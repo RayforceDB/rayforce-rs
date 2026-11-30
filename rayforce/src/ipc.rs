@@ -133,16 +133,21 @@ impl TcpClient {
                 // one, so the common paths do not allocate. Nothing runs
                 // between the call returning and the errno read but this
                 // match, which cannot disturb it.
-                let reason: Cow<'static, str> = match handle {
-                    sys::RAY_IPC_ERR_AUTH_REQUIRED => "server requires authentication".into(),
+                let reason: Cow<'static, str> = match handle as i32 {
+                    sys::RAY_IPC_ERR_REFUSED => "connection refused".into(),
+                    sys::RAY_IPC_ERR_AUTH_NEEDED => "server requires authentication".into(),
                     sys::RAY_IPC_ERR_AUTH_FAILED => "authentication failed".into(),
-                    sys::RAY_IPC_ERR_WIRE_VERSION => "wire version mismatch".into(),
+                    sys::RAY_IPC_ERR_WIRE => "wire version mismatch".into(),
                     sys::RAY_IPC_ERR_TIMEOUT => "timed out".into(),
-                    sys::RAY_IPC_ERR_OS => std::io::Error::last_os_error().to_string().into(),
-                    // RAY_IPC_ERR_REFUSED is the core's catch-all as much as
-                    // it is its "refused", and a future core may return a code
-                    // this build has never heard of.
-                    _ => "connection refused".into(),
+                    sys::RAY_IPC_ERR_SOCKET => std::io::Error::last_os_error().to_string().into(),
+                    sys::RAY_IPC_ERR_TRANSPORT => "transport not available on this link".into(),
+                    sys::RAY_IPC_ERR_NO_POLL => "no poll attached".into(),
+                    sys::RAY_IPC_ERR_HANDSHAKE => "handshake cut short".into(),
+                    sys::RAY_IPC_ERR_CREDENTIALS => "user:password too long".into(),
+                    sys::RAY_IPC_ERR_RESOURCES => "out of memory or connections".into(),
+                    sys::RAY_IPC_ERR_UPGRADE => "transport upgrade failed".into(),
+                    // a future core may return a code this build has never heard of
+                    code => format!("error {code}").into(),
                 };
                 return Err(RayError::binding(format!(
                     "connect to {host}:{port} failed: {reason}"

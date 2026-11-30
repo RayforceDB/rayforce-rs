@@ -22,15 +22,15 @@ use std::process::Command;
 /// but a crate unpacked from crates.io has no git history — without this the
 /// core would report itself as `0.0.0`.
 ///
-/// When `vendor/rayforce` is pinned to a release, this is that release's tag.
-/// When it is pinned to a `dev` commit, as now, it is the newest release that
+/// When `vendor/rayforce` is pinned to a release, as now, this is that release's tag.
+/// When it is pinned to a `dev` commit, it is the newest release that
 /// commit contains, which is what the core's own Makefile stamps on it.
 /// Release tags sit on `master`: a dev commit contains one when the release
 /// commit is in its history, or the release commit's parent with the same
 /// tree, the release PR's head, is. CI asserts either form, see
 /// `scripts/check-vendored-pin.sh` and the "Check vendored core pin" step in
 /// `.github/workflows/ci.yml`.
-const CORE_VERSION: &str = "3.0.2";
+const CORE_VERSION: &str = "3.5.0";
 
 /// Commit the `vendor/rayforce` submodule is pinned to, stamped alongside
 /// [`CORE_VERSION`]. Also checked by CI's "Check vendored core pin" step.
@@ -41,7 +41,7 @@ const CORE_VERSION: &str = "3.0.2";
 /// under OUT_DIR, an unset value does not fall back to "unknown" — it silently
 /// reports the HEAD of whatever unrelated repository happens to enclose the
 /// build directory.
-const CORE_COMMIT: &str = "e6deb32";
+const CORE_COMMIT: &str = "61a56d8";
 
 /// Warning flags for the vendored core build — the core's own `WARNS_BASE`
 /// (`Makefile:44`) minus `-Werror`. Consumers compile this with whatever

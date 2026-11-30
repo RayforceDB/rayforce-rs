@@ -3,6 +3,30 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Changed
+
+- **The vendored core is v3.5.0 (`61a56d8`), from dev `e6deb32`.** A release
+  pin again: `CORE_VERSION` is `3.5.0` and `.sys.build` reports it. The core's
+  own notes list what changed in Rayfall, and several changes break source
+  passed to `eval`: `read-csv`/`write-csv` are `.csv.read`/`.csv.write`,
+  `stddev_pop` is `dev_pop`, and in a query `median`, `year`, `month`, `day`,
+  `hour`, `second` and `cond` are gone (`med`, `yyyy`, `mm`, `dd`, `hh`, `ss`,
+  nested `if`). rayforce-q stays at 2.7.0.
+- **`rayforce-sys` takes the `ray_ipc_connect` failure codes from the core's
+  header.** The core now publishes them, so the hand-kept `i64` constants are
+  gone and bindgen's `i32` ones replace them, three under the core's names:
+  `RAY_IPC_ERR_AUTH_REQUIRED` is `RAY_IPC_ERR_AUTH_NEEDED`,
+  `RAY_IPC_ERR_WIRE_VERSION` is `RAY_IPC_ERR_WIRE` and `RAY_IPC_ERR_OS` is
+  `RAY_IPC_ERR_SOCKET`. Code that names them needs the new name and a cast.
+- **`TcpClient::connect` names six more causes.** -1 was the core's catch-all
+  and is now only a refused connection; the rest have their own codes and
+  messages: `transport not available on this link`, `no poll attached`,
+  `handshake cut short`, `user:password too long`, `out of memory or
+  connections` and `transport upgrade failed`. A code this build does not know
+  reads `error <code>`, where it read `connection refused`.
+
 ## 1.5.0
 
 ### Added
