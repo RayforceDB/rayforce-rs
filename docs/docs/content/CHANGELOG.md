@@ -13,7 +13,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   value lost its contents and the reference it held was never released:
   `Value::i64(5).push(1i64)` failed with `type` and left a null, and every
   such failure leaked one reference to the value. Now `self` keeps its value
-  and its reference.
+  and its reference. `q::decode_response_cols`, which builds a text column
+  with `ray_str_vec_append`, now releases the column when an append fails,
+  where it leaked it.
 
 ## 1.7.0
 

@@ -825,17 +825,16 @@ fn str_vector(col: &Value) -> Result<Option<Value>> {
     unsafe {
         let mut out = Value::from_owned(check(sys::ray_vec_new(sys::RAY_STR as i8, n as i64))?);
         for item in items {
-            // `col` holds `item` alive. ray_str_vec_append consumes the
-            // vector it is given and returns the one to keep. On an error it
-            // leaves the vector it was given alive; as at the crate's other
-            // consuming calls (`install_mutation`), that one is let go rather
-            // than risk a double release.
-            let next = sys::ray_str_vec_append(
-                out.into_raw(),
+            // `col` holds `item` alive. On success ray_str_vec_append takes
+            // the vector it is given and answers the one to keep. On an error
+            // it leaves that vector untouched and still ours (core #1862), so
+            // `out` releases it on the way out.
+            let next = check(sys::ray_str_vec_append(
+                out.as_ptr(),
                 sys::ray_str_ptr(item),
                 sys::ray_str_len(item),
-            );
-            out = Value::from_owned(check(next)?);
+            ))?;
+            out.replace_ptr_consumed(next);
         }
         Ok(Some(out))
     }
