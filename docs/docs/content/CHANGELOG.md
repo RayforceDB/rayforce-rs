@@ -3,6 +3,18 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Changed
+
+- **rayforce-q is 2.7.1 (`0c04dde`), from 2.7.0 (`8bab7ec`).** It closes three
+  ways a restricted q connection reached unrestricted evaluation: a request's
+  `let` no longer binds into a frame the embedder has open, a `.q.on` hook no
+  longer sees the frames of the request that reached it, and
+  `.q.dispatch_sync` refuses a string from a restricted caller with `access`.
+  A hook that read its caller's locals no longer can. The bindings are
+  unchanged.
+
 ## 1.6.0
 
 ### Changed
