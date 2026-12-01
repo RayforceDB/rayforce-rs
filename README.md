@@ -10,7 +10,7 @@
       </a>
     </td>
     <td style="border:0;padding:0;">
-      <h1>High-Performance, Zero-Copy Rust bindings for <a href="https://core.rayforcedb.com"><picture>
+      <h1>High-Performance, Zero-Copy Rust bindings for <a href="https://github.com/RayforceDB/rayforce"><picture>
             <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/RayforceDB/rayforce-rs/refs/heads/master/docs/docs/assets/logo_light_full.svg">
             <img src="https://raw.githubusercontent.com/RayforceDB/rayforce-rs/refs/heads/master/docs/docs/assets/logo_dark_full.svg" alt="RayforceDB" height="40" style="vertical-align: bottom;">
         </picture></a></h1>
@@ -24,7 +24,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-e5601f.svg)](LICENCE)
 ![Rust Version](https://img.shields.io/badge/rustc-1.74%2B-orange.svg)
 
-Rust bindings for [RayforceDB](https://core.rayforcedb.com), a high-performance columnar
+Rust bindings for [RayforceDB](https://github.com/RayforceDB/rayforce), a high-performance columnar
 database designed for analytics and data operations. The core is written in pure C with
 minimal overhead — combining columnar storage with SIMD vectorization for lightning-fast
 analytics on time-series and big-data workloads.
