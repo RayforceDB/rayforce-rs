@@ -345,10 +345,10 @@ Runtime::scope(|rt| {
 With the poll restricted, the server answers `access` to a peer's bare string
 of source text and to its calls of `.q.on`, `.q.post`, `.q.connect` or any
 other builtin marked restricted. The hook is the embedder's code, so it runs
-unrestricted and may insert what it was handed. `Poll::set_restricted`'s
-documentation lists which connections copy the flag, and has a table of what
-restricted mode does on each wire. A q request, for one, can still bind into a
-frame the embedder has open while it pumps the poll.
+unrestricted and may insert what it was handed, but it must never `eval` it.
+`Poll::set_restricted`'s documentation lists which connections copy the flag,
+has a table of what restricted mode does on each wire, and says what a hook
+has to check.
 
 ## :material-shield-check: Serving IPC
 

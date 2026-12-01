@@ -163,24 +163,23 @@ impl Poll {
     /// | calls a builtin registered `RAY_FN_RESTRICTED`, such as `set`, `del`, `.sys.exec`, `.ipc.open` or `.q.on` | is refused with `access` | is refused with `access` |
     /// | runs `update`, `delete`, `insert` or `upsert` | gets a new table on a table value, `access` on a named target such as `(insert 't row)` | the same |
     /// | is a bare string of source text | runs it | is refused with `access` |
-    /// | sends `(.q.dispatch_sync; "text")` | runs the text, or a q sync hook gets it as data | the same, on a frame kind no `.q.on` hook covers |
-    /// | binds a name with `let` | binds only in a frame it opened itself | binds in any frame but the global one, including one the embedder has open while it pumps this poll |
-    /// | fails, sent sync | gets, if its client set capability `0x20`, the frames in its own text and a `{hidden: n}` for the server's | gets the error's code and message |
+    /// | sends `(.q.dispatch_sync; x)` | is refused with `access` when `x` is a string, and otherwise hands `x` to a q sync hook as data, or runs it restricted with no hook | the same |
+    /// | binds a name with `let` | binds only in a frame it opened itself | the same |
+    /// | fails, sent sync | gets, if its client set capability `0x20`, the frames in its own text and a `{hidden: n}` for the server's | gets the error's code and message, and an uncaught `(raise x)` the raised value with an empty code |
     ///
-    /// Reads, queries and aggregations run on both wires. The binding rows
-    /// differ because the core's IPC records the frames already open when a
-    /// request starts (`ray_eval_restrict_enter`) and rayforce-q only sets the
-    /// flag (its q_server.c, `ray_eval_set_restricted`). An unrestricted IPC
+    /// Reads, queries and aggregations run on both wires. An unrestricted IPC
     /// connection answers a client that set handshake capability `0x20`
     /// (`RAY_IPC_CAP_ETRACE`), as the core's clients do, with every frame of a
     /// failed request, file paths and lines of the server's code included.
     ///
-    /// A `.q.on` hook is the embedder's code, so it runs unrestricted on the
-    /// request it is handed. `.q.dispatch_sync` is registered unrestricted, so
-    /// a restricted caller on either wire reaches a q sync hook, and that hook
-    /// has to check its caller. In it, `(.q.handle)` is -1 when no q
-    /// connection is calling, as for a Rayforce IPC client or a journal replay
-    /// outside a q handler.
+    /// A `.q.on` hook is the embedder's code, so it runs unrestricted, and
+    /// isolated from the frames of the request that reached it. A restricted
+    /// caller on either wire can still hand a q sync hook any call list
+    /// through `.q.dispatch_sync`, so the hook checks the head and never
+    /// `eval`s or `parse`s its argument, which would run the peer's expression
+    /// unrestricted. In it, `(.q.handle)` is -1 when no q connection is
+    /// calling, as for a Rayforce IPC client or a journal replay outside a q
+    /// handler.
     ///
     /// The flag is the poll's, one for all its listeners, and every connection
     /// on the poll copies it when it is made. Inbound, that is a Rayforce IPC
@@ -196,7 +195,7 @@ impl Poll {
     ///
     /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
     /// restricted mode)" and "Errors with the server's frames". rayforce-q's
-    /// README has the q one, in "For an untrusted Q peer".
+    /// README has the q one, in "Restricted connections".
     ///
     /// Fails, as [`Poll::run_for`] does, when this handle outlived its
     /// runtime.

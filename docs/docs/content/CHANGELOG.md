@@ -13,15 +13,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `RAY_FN_RESTRICTED`, `set` and `.sys.exec` among them, and `update`,
   `delete`, `insert` and `upsert` on a named target. So a Rayforce IPC client
   cannot rebind the hooks `Poll::serve_ipc` guards it with. The wires differ
-  in where a request may bind, what a failed request's reply carries and what
-  a bare string of source text does, and the method's documentation has a
-  table of them. A q request, unlike a Rayforce IPC one, can bind into a frame
-  the embedder has open while it pumps the poll. Outbound connections copy the
-  flag too, which restricts what their server pushes. A connection copies the
-  flag when it is made, so call it before the listener's first accept and
-  before the first outbound connection. The core's `ray_poll_auth_set` sets the
-  same flag. On a handle that outlived its runtime it returns an error, as
-  `run_for` does.
+  in what a failed request's reply carries and what a bare string of source
+  text does, and the method's documentation has a table of them. Outbound
+  connections copy the flag too, which restricts what their server pushes. A
+  connection copies the flag when it is made, so call it before the
+  listener's first accept and before the first outbound connection. The
+  core's `ray_poll_auth_set` sets the same flag. On a handle that outlived its
+  runtime it returns an error, as `run_for` does.
 - **rayforce-q's `.q.*` verbs in every runtime.** `rayforce-sys` compiles
   rayforce-q's `embed/rayforce_q.c`, and each runtime calls its
   `q_env_register` when it starts, as rayforce-q's binary does. So `.q.on`
@@ -31,10 +29,21 @@ All notable changes to `rayforce` are documented here. This project adheres to
   evaluates it as `(.q.dispatch_sync (quote <request>))`. The verbs that
   connect, send, post, list connections or install a hook are registered
   restricted, so a restricted peer gains none of them. `.q.dispatch_sync` is
-  not, so a restricted caller on either wire can call it, and a q sync hook it
-  reaches runs unrestricted. The runtime releases a hook set before any poll
-  existed when it is dropped. `rayforce-sys` binds `q_env_register` and
-  `q_hooks_release`.
+  not, so a restricted caller on either wire can hand a q sync hook a call
+  list, and `Poll::set_restricted`'s documentation says what that hook has to
+  check. The runtime releases a hook set before any poll existed when it is
+  dropped. `rayforce-sys` binds `q_env_register` and `q_hooks_release`.
+
+### Changed
+
+- **The vendored rayforce-q is `068b441`, 2.7.0 plus its restricted-mode
+  fixes.** They are RayforceDB/rayforce-q#68, not yet merged, and the pin
+  moves to its merge commit or release once it lands. A restricted q request
+  now binds only in frames it opens itself, as a Rayforce IPC one does, so it
+  can no longer bind into a frame the embedder has open while it pumps the
+  poll. A `.q.on` hook runs isolated from the frames of the request that
+  reached it. `.q.dispatch_sync` answers a restricted caller's string with
+  `access`, hook or no hook.
 
 ## 1.6.0
 
