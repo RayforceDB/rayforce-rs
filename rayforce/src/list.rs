@@ -5,7 +5,6 @@
 //! own reference.
 
 use crate::error::{check, RayError, Result};
-use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -16,17 +15,14 @@ impl Value {
         assert_on_runtime_thread("Value::list");
         unsafe {
             let mut l = match check(sys::ray_list_new(items.len() as i64)) {
-                Ok(p) => p,
+                Ok(p) => Value::from_owned(p),
                 Err(e) => panic!("rayforce: failed to allocate list: {e}"),
             };
             for item in items {
-                let r = sys::ray_list_append(l, item.as_ptr());
-                l = match check(r) {
-                    Ok(p) => p,
-                    Err(e) => panic!("rayforce: failed to append to list: {e}"),
-                };
+                let r = sys::ray_list_append(l.as_ptr(), item.as_ptr());
+                l.grow_or_panic(r, "Value::list");
             }
-            Value::from_owned(l)
+            l
         }
     }
 
@@ -52,14 +48,8 @@ impl Value {
             return Err(RayError::binding("list_push: value is not a list"));
         }
         unsafe {
-            let r: Raw = sys::ray_list_append(self.as_ptr(), item.as_ptr());
-            if raw::is_err(r) {
-                let e = RayError::from_obj(r);
-                self.replace_ptr_consumed(raw::null_obj());
-                return Err(RayError::binding(format!("list_push: {e}")));
-            }
-            self.replace_ptr_consumed(r);
-            Ok(())
+            let r = sys::ray_list_append(self.as_ptr(), item.as_ptr());
+            self.install_mutation(r, "list_push")
         }
     }
 }

@@ -8,7 +8,8 @@
 //! [`Value::guid_slice`]).
 //!
 //! Mutators (`set`/`push`) follow the core's copy-on-write move semantics: they
-//! consume the current buffer and install the (possibly relocated) result.
+//! consume the current buffer and install the (possibly relocated) result. A
+//! write that fails leaves the value as it was.
 
 use crate::error::{check, RayError, Result};
 use crate::raw::{self, Raw};
@@ -101,15 +102,16 @@ impl Value {
                 sys::RAY_SYM_W64 as u8,
                 items.len() as i64,
             )) {
-                Ok(v) => v,
+                Ok(v) => Value::from_owned(v),
                 Err(e) => panic!("rayforce: failed to build symbol vector: {e}"),
             };
             for it in items {
                 let s = it.as_ref();
                 let id = sys::ray_sym_intern(s.as_ptr() as *const _, s.len());
-                v = append_or_panic(v, &id as *const i64 as *const c_void, "symbol vector");
+                let r = sys::ray_vec_append(v.as_ptr(), &id as *const i64 as *const c_void);
+                v.grow_or_panic(r, "Value::sym_vec");
             }
-            Value::from_owned(v)
+            v
         }
     }
 
@@ -118,18 +120,15 @@ impl Value {
         assert_on_runtime_thread("Value::str_vec");
         unsafe {
             let mut v = match check(sys::ray_vec_new(sys::RAY_STR as i8, items.len() as i64)) {
-                Ok(v) => v,
+                Ok(v) => Value::from_owned(v),
                 Err(e) => panic!("rayforce: failed to build string vector: {e}"),
             };
             for it in items {
                 let s = it.as_ref();
-                let next = sys::ray_str_vec_append(v, s.as_ptr() as *const _, s.len());
-                v = match check(next) {
-                    Ok(p) => p,
-                    Err(e) => panic!("rayforce: failed to append to string vector: {e}"),
-                };
+                let r = sys::ray_str_vec_append(v.as_ptr(), s.as_ptr() as *const _, s.len());
+                v.grow_or_panic(r, "Value::str_vec");
             }
-            Value::from_owned(v)
+            v
         }
     }
 
@@ -363,9 +362,7 @@ impl Value {
         if self.abs_type() != T::RAY_TYPE {
             return Err(RayError::binding("set: element type mismatch"));
         }
-        // Bounds-check here: ray_vec_set's range error returns *before* its
-        // copy-on-write step, so it does not consume our reference — letting
-        // install_mutation's null swap leak the vector. Reject up front.
+        // Bounds-check here, so the error names the index and the length.
         let n = self.len();
         if idx >= n {
             return Err(RayError::binding(format!(
@@ -429,26 +426,39 @@ impl Value {
         }
     }
 
-    /// Install the result of a consuming (cow) mutation, or surface an error.
-    unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
-        if raw::is_err(result) {
-            let e = RayError::from_obj(result);
-            // The cow path may already have released our old buffer; replace
-            // with the null singleton so Drop cannot double-free.
-            self.replace_ptr_consumed(raw::null_obj());
-            return Err(RayError::binding(format!("{op}: {e}")));
-        }
-        self.replace_ptr_consumed(result);
+    /// Install the answer of a growing write on `self`, or answer its error as
+    /// the core classed it.
+    ///
+    /// # Safety
+    /// `result` must be what a growing write (`ray_vec_append`, `ray_vec_set`,
+    /// `ray_list_append` and the like) answered for `self.as_ptr()`.
+    pub(crate) unsafe fn try_install(&mut self, result: Raw) -> Result<()> {
+        // A growing write that fails leaves its input untouched and still the
+        // caller's (core #1862), so `self` keeps its value and its reference.
+        // Only the error is ours to free, and `check` frees it.
+        self.replace_ptr_consumed(check(result)?);
         Ok(())
     }
-}
 
-/// Append helper for builders: consumes `v`, returns the new buffer or panics.
-unsafe fn append_or_panic(v: Raw, elem: *const c_void, what: &str) -> Raw {
-    let r = sys::ray_vec_append(v, elem);
-    match check(r) {
-        Ok(p) => p,
-        Err(e) => panic!("rayforce: failed to append to {what}: {e}"),
+    /// [`Value::try_install`], reporting an error as the binding's own,
+    /// `<op>: <core error>`.
+    ///
+    /// # Safety
+    /// As for [`Value::try_install`].
+    pub(crate) unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
+        self.try_install(result)
+            .map_err(|e| RayError::binding(format!("{op}: {e}")))
+    }
+
+    /// [`Value::install_mutation`] for a builder, which panics on an error.
+    /// `self` still holds what it had built, so the unwind releases it.
+    ///
+    /// # Safety
+    /// As for [`Value::install_mutation`].
+    pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, op: &str) {
+        if let Err(e) = self.install_mutation(result, op) {
+            panic!("rayforce: {e}");
+        }
     }
 }
 
