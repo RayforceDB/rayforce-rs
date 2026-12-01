@@ -16,11 +16,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use rayforce::{q, Poll, Runtime};
-use support::pump_until;
 use support::wire::{
     char_vec, dict, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec, ASYNC,
     RESPONSE, SYNC,
 };
+use support::{install_recording_sync_hook, pump_until, CREATE_SEEN};
 
 /// A port for a listener. `q_serve` refuses 0, so the number has to be
 /// chosen here: a counter over a range below every ephemeral range, which no
@@ -140,9 +140,10 @@ fn a_restricted_listener_refuses_source_text() {
 
 /// rayforce-q registers `.q.dispatch_sync` unrestricted (its
 /// embed/rayforce_q.c, `q_env_register`), so a restricted peer can call it as
-/// `(.q.dispatch_sync; "text")`. It answers a string from a restricted caller
-/// with `access`, as it answers a string request (its README, "Restricted
-/// connections"), so no source text runs that way, a read included.
+/// `(.q.dispatch_sync; "text")`. With no sync hook installed it answers a
+/// string from a restricted caller with `access`, as it answers a string
+/// request (its README, "Restricted connections"), so no source text runs
+/// that way, a read included. The next test installs a hook.
 #[test]
 fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
     Runtime::scope(|rt| {
@@ -167,6 +168,39 @@ fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
             assert!(refused.contains("access"), "{text}: {refused}");
         }
         assert!(rt.eval("zz").is_err(), "the refused set bound nothing");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// With a `.q.on 'sync` hook installed, rayforce-q evaluates every sync
+/// request as `(.q.dispatch_sync (quote <request>))` (its q_server.c,
+/// `eval_request`). So `.q.dispatch_sync` gets the peer's whole request, a
+/// list, and hands it to the hook with the string still inside. It refuses
+/// only a string passed as its argument itself, which is why a hook must
+/// never `eval` or `parse` what it is handed (rayforce-q's README,
+/// "Restricted connections").
+#[test]
+fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
+    Runtime::scope(|rt| {
+        rt.eval(CREATE_SEEN)?;
+        install_recording_sync_hook(rt)?;
+        let poll = Poll::install()?;
+        poll.set_restricted(true)?;
+        let port = free_port();
+        let _listener = poll.serve_q(port)?;
+
+        let peer = connect(port);
+        let sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
+        let request = list(&[sym_atom(".q.dispatch_sync"), char_vec("(+ 1 2)")]);
+        let reply = send_sync(&sock, request);
+        let (msgtype, body) = pump_until(&poll, || reply.try_recv().ok()).expect("answered");
+
+        assert_eq!(msgtype, RESPONSE);
+        assert_eq!(body, long_atom(42), "the hook answered");
+        let head = rt.eval("(last (at seen 'head))")?;
+        assert_eq!(head.as_sym()?, ".q.dispatch_sync", "the whole request");
+        assert_eq!(rt.eval("(last (at seen 'n))")?.as_i64()?, 2);
         Ok(())
     })
     .unwrap();

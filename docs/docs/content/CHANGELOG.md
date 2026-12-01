@@ -42,8 +42,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   now binds only in frames it opens itself, as a Rayforce IPC one does, so it
   can no longer bind into a frame the embedder has open while it pumps the
   poll. A `.q.on` hook runs isolated from the frames of the request that
-  reached it. `.q.dispatch_sync` answers a restricted caller's string with
-  `access`, hook or no hook.
+  reached it. `.q.dispatch_sync` answers `access` to a string a restricted
+  caller passes as its argument, hook or no hook. A string nested in a call
+  list still reaches a q sync hook, so a hook never parses its argument.
 
 ## 1.6.0
 

@@ -451,9 +451,7 @@ fn a_restricted_client_cannot_install_a_q_hook() {
 /// sync hook trusted (its q_server.c, `q_hook_apply`). So a restricted client
 /// hands the embedder's hook a call list of its own choosing, and the hook's
 /// insert lands where the client's own insert is refused. Checking the head is
-/// the hook's job (rayforce-q's README, "Restricted connections"). A string is
-/// refused with `access` before the hook sees it, so a hook that parsed its
-/// argument would still get no source text.
+/// the hook's job (rayforce-q's README, "Restricted connections").
 #[test]
 fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
     Runtime::scope(|rt| {
