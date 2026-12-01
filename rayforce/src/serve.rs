@@ -474,7 +474,8 @@ fn evaluate(payload: &Value) -> Value {
     if raw.is_null() {
         Value::null()
     } else {
-        // SAFETY: ray_eval and ray_eval_str hand back an owned reference.
+        // SAFETY: each branch hands back an owned reference: ray_eval_str's,
+        // or ray_lazy_materialize's.
         unsafe { Value::from_owned(raw) }
     }
 }
