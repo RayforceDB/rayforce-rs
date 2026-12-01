@@ -9,13 +9,14 @@ mod support;
 use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
 use rayforce::{env, q, q::QConnection, Poll, Runtime, Value};
+use support::ipc::{self, Reply};
 use support::wire::{
     char_vec, dict, drain_one, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec,
     ASYNC, RESPONSE, SYNC,
@@ -70,6 +71,20 @@ fn accept_subscriber(listener: &TcpListener, ack: &[u8]) -> Option<TcpStream> {
     }
     let _ = sock.write_all(&frame(RESPONSE, ack));
     Some(sock)
+}
+
+/// A port for a `serve_ipc` listener: a counter over a range no other test
+/// file uses, below every ephemeral range, and a bind to skip a port some
+/// other process on the box already holds.
+fn free_port() -> u16 {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    const BASE: u16 = 24000;
+    loop {
+        let port = BASE + NEXT.fetch_add(1, Ordering::Relaxed);
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// Block until the client goes away, so the publisher never closes first.
@@ -510,7 +525,17 @@ impl env::VaryFn for OnLanded {
     }
 }
 
-/// Cues the publisher, then runs the poll until its push has landed.
+/// The port of a `serve_ipc` server [`Pump`] asks once the push has landed,
+/// or 0 for none.
+static IPC_PORT: AtomicU16 = AtomicU16::new(0);
+
+/// What that server answered, once it has.
+static IPC_REPLY: Mutex<Option<Reply>> = Mutex::new(None);
+
+/// Cues the publisher, then runs the poll until its push has landed. With
+/// [`IPC_PORT`] set it then asks that server `(+ 1 2)` and runs the poll until
+/// the answer is in [`IPC_REPLY`], so that request is dispatched inside the
+/// same frame as the q one.
 struct Pump;
 impl env::UnaryFn for Pump {
     fn call(_arg: Value) -> Value {
@@ -519,6 +544,13 @@ impl env::UnaryFn for Pump {
         }
         let poll = Poll::install().unwrap();
         pump_until_holds(&poll, || LANDED.load(Ordering::SeqCst));
+        let port = IPC_PORT.load(Ordering::SeqCst);
+        if port != 0 {
+            let client = thread::spawn(move || ipc::ask(port, "(+ 1 2)"));
+            if pump_until_holds(&poll, || client.is_finished()) {
+                *IPC_REPLY.lock().unwrap() = client.join().ok();
+            }
+        }
         Value::null()
     }
 }
@@ -593,6 +625,48 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
         let refused = refusal(reply.try_recv().ok());
         assert!(refused.contains("access"), "the let was refused: {refused}");
         assert!(rt.eval("k").is_err(), "nothing bound globally");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The same refusal keeps a q peer from shadowing the `.ipc.on.sync` hook
+/// [`Poll::serve_ipc`] installed, for a Rayforce IPC request dispatched while
+/// the embedder's frame is open. Bound there, the peer's lambda would answer
+/// the request in place of the guard, which would then never see it.
+#[test]
+fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
+    Runtime::scope(|rt| {
+        LANDED.store(false, Ordering::SeqCst);
+        rt.eval("(set fortytwo (fn [x] 42))")?;
+        let shadow = evaluated(&[
+            sym_atom("let"),
+            sym_atom(".ipc.on.sync"),
+            sym_atom("fortytwo"),
+        ]);
+        let (port, reply) = spawn_cued_publisher(shadow);
+
+        let poll = Poll::install()?;
+        poll.set_restricted(true)?;
+        let server = poll
+            .serve_ipc(free_port())
+            .budget(Duration::from_secs(10))
+            .start()?;
+        IPC_PORT.store(server.port(), Ordering::SeqCst);
+        env::bind_vary::<OnLanded>("landed")?;
+        env::bind_unary::<Pump>("pump")?;
+        let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
+        sub.execute(".u.sub[`trade;`]")?;
+
+        let z = rt.eval("(do (let z 1) (pump 0) z)");
+        IPC_PORT.store(0, Ordering::SeqCst);
+        assert_eq!(z?.as_i64()?, 1);
+        assert_eq!(IPC_REPLY.lock().unwrap().take(), Some(Reply::Long(3)));
+        let ends = server.drain();
+        assert_eq!(ends.len(), 1, "the guard saw the request: {ends:?}");
+        assert_eq!(ends[0].text, "(+ 1 2)");
+        let refused = refusal(reply.try_recv().ok());
+        assert!(refused.contains("access"), "the let was refused: {refused}");
         Ok(())
     })
     .unwrap();
