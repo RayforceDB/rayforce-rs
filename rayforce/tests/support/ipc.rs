@@ -1,13 +1,17 @@
 //! A raw client for Rayforce's own IPC, the wire `rdb-query` speaks: a 2-byte
-//! handshake, then each request a SYNC frame holding one string atom. Raw
-//! sockets on helper threads, because a `TcpClient` needs a runtime on its
-//! thread and the one runtime a process may hold is the server's.
+//! handshake, then each request a SYNC frame holding one serialized object, a
+//! string atom for source text. Raw sockets on helper threads, because a
+//! `TcpClient` needs a runtime on its thread and the one runtime a process may
+//! hold is the server's.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::fd::AsRawFd;
 
 const PREFIX: u32 = 0xCEFA_DEFA;
+/// The size of a frame's header, the core's `ray_ipc_header_t`: prefix,
+/// version, flags, byte order, message type, then the body's size.
+const HEADER: usize = 16;
 /// The core's `RAY_SERDE_WIRE_VERSION`: 4 since core #1107, which put an
 /// error's message on the wire after its code. The server drops a peer whose
 /// handshake names any other version, and checks it in every frame header.
@@ -45,9 +49,14 @@ pub fn send(sock: &mut TcpStream, text: &str) {
     send_payload(sock, &payload);
 }
 
-/// Send a SYNC frame around `payload`, an object already serialized: the
-/// bytes `Value::serialize` gives after its own 16-byte header.
-pub fn send_payload(sock: &mut TcpStream, payload: &[u8]) {
+/// Send an object as a request: `serialized` is what `Value::serialize` gave
+/// on the runtime's thread, its own header included.
+pub fn send_serialized(sock: &mut TcpStream, serialized: &[u8]) {
+    send_payload(sock, &serialized[HEADER..]);
+}
+
+/// Send a SYNC frame around `payload`, an object's serialized body.
+fn send_payload(sock: &mut TcpStream, payload: &[u8]) {
     let mut frame = PREFIX.to_le_bytes().to_vec();
     frame.extend_from_slice(&[VERSION, 0, 0, SYNC]);
     frame.extend_from_slice(&(payload.len() as i64).to_le_bytes());
@@ -56,9 +65,9 @@ pub fn send_payload(sock: &mut TcpStream, payload: &[u8]) {
 }
 
 pub fn reply(sock: &mut TcpStream) -> Reply {
-    let mut header = [0u8; 16];
+    let mut header = [0u8; HEADER];
     sock.read_exact(&mut header).expect("an answer");
-    let size = i64::from_le_bytes(header[8..16].try_into().unwrap()) as usize;
+    let size = i64::from_le_bytes(header[8..].try_into().unwrap()) as usize;
     let mut body = vec![0u8; size];
     sock.read_exact(&mut body).unwrap();
     match body[0] {

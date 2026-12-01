@@ -166,9 +166,9 @@ fn an_expression_whose_value_is_lazy_is_cancelled_past_its_budget() {
     Runtime::scope(|rt| {
         rt.eval("(set v (rand 20000000 1000000000))")?;
         let expression = rt.eval(&format!("(parse \"{}\")", lazy()))?;
-        let payload = expression.serialize()?[16..].to_vec();
+        let serialized = expression.serialize()?;
         let poll = Poll::install()?;
-        assert_cancelled_by_budget(&poll, move |sock| ipc::send_payload(sock, &payload))
+        assert_cancelled_by_budget(&poll, move |sock| ipc::send_serialized(sock, &serialized))
     })
     .unwrap();
 }
