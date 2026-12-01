@@ -36,9 +36,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Changed
 
-- **The vendored rayforce-q is `068b441`, 2.7.0 plus its restricted-mode
-  fixes.** They are RayforceDB/rayforce-q#68, not yet merged, and the pin
-  moves to its merge commit or release once it lands. A restricted q request
+- **The vendored rayforce-q is 2.7.1 (`0c04dde`), from 2.7.0 (`8bab7ec`).**
+  It carries the restricted-mode fixes of RayforceDB/rayforce-q#68. A restricted q request
   now binds only in frames it opens itself, as a Rayforce IPC one does, so it
   can no longer bind into a frame the embedder has open while it pumps the
   poll. A `.q.on` hook runs isolated from the frames of the request that
