@@ -15,8 +15,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   such failure leaked one reference to the value. Now `self` keeps its value
   and its reference. `q::decode_response_cols`, which builds a text column
   with `ray_str_vec_append`, now releases the column when an append fails,
-  where it leaked it, and its error keeps the core's code (`oom`, `range`)
-  and names `str_vector` in the message. The builders `Value::list`,
+  where it leaked it. Its error now names `str_vector` in the message and keeps
+  the core's code (`oom`, `range`), as before. The builders `Value::list`,
   `Value::str_vec` and `Value::sym_vec` release what they built when an
   append fails and they panic, naming the builder in the panic message.
 
