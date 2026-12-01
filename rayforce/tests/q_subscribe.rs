@@ -9,8 +9,9 @@ mod support;
 use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
+use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
@@ -483,6 +484,98 @@ fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
             "the hook's value"
         );
         assert_eq!(rt.eval("(at (at seen 'head) 1)")?.as_sym()?, "eod");
+        Ok(())
+    })
+    .unwrap();
+}
+
+// --- Where a restricted q request binds -------------------------------------
+//
+// An embedder that pumps the poll from a bound function does it from inside
+// whatever Rayfall frame called that function, so a q frame can be evaluated
+// while the embedder's own frame is open.
+
+static LANDED: AtomicBool = AtomicBool::new(false);
+
+/// Hands the publisher its cue, once [`Pump`] is running inside the frame.
+static CUE: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+
+/// Marks the publisher's last push as dispatched. Frames on one connection are
+/// dispatched in order, so every push before it has been too.
+struct OnLanded;
+impl env::VaryFn for OnLanded {
+    fn call(_args: env::Args<'_>) -> Value {
+        LANDED.store(true, Ordering::SeqCst);
+        Value::null()
+    }
+}
+
+/// Cues the publisher, then runs the poll until its pushes have landed.
+struct Pump;
+impl env::UnaryFn for Pump {
+    fn call(_arg: Value) -> Value {
+        if let Some(cue) = CUE.lock().unwrap().take() {
+            let _ = cue.send(());
+        }
+        let poll = Poll::install().unwrap();
+        pump_until_holds(&poll, || LANDED.load(Ordering::SeqCst));
+        Value::null()
+    }
+}
+
+/// A publisher that answers the subscribe and waits for its cue before it
+/// pushes, so the pushes cannot be dispatched before [`Pump`] runs.
+fn spawn_cued_publisher(pushes: Vec<Vec<u8>>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (cue, wait) = mpsc::channel();
+    *CUE.lock().unwrap() = Some(cue);
+    thread::spawn(move || {
+        let Some(mut sock) = accept_subscriber(&listener, &long_vec(&[])) else {
+            return;
+        };
+        if wait.recv().is_err() {
+            return;
+        }
+        for p in &pushes {
+            if sock.write_all(&frame(ASYNC, p)).is_err() {
+                return;
+            }
+        }
+        linger(&mut sock);
+    });
+    port
+}
+
+/// rayforce-q evaluates a restricted q frame with the flag set (its
+/// q_server.c, `ray_eval_set_restricted`) but does not record the frames
+/// already open, as the core's own IPC does with `ray_eval_restrict_enter`.
+/// So the core refuses a q request's `let` only in the global frame, and one
+/// evaluated while the embedder runs the poll from inside a frame binds into
+/// that frame. This pins today's behaviour. If `k` stays 1, rayforce-q records
+/// the frames now: flip the assertion and correct `Poll::set_restricted`'s
+/// table, and the CHANGELOG's entry while it is unreleased.
+#[test]
+fn a_restricted_q_push_binds_into_a_frame_the_embedder_has_open() {
+    Runtime::scope(|rt| {
+        LANDED.store(false, Ordering::SeqCst);
+        // A restricted peer's source text has to go through
+        // `.q.dispatch_sync`, since a bare string is refused.
+        let bind = list(&[sym_atom(".q.dispatch_sync"), char_vec("(let k 99)")]);
+        let landed = list(&[sym_atom("landed"), long_vec(&[1])]);
+        let port = spawn_cued_publisher(vec![bind, landed]);
+
+        let poll = Poll::install()?;
+        poll.set_restricted(true)?;
+        env::bind_vary::<OnLanded>("landed")?;
+        env::bind_unary::<Pump>("pump")?;
+        let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
+        sub.execute(".u.sub[`trade;`]")?;
+
+        let k = rt.eval("(do (let k 1) (pump 0) k)")?;
+        assert!(LANDED.load(Ordering::SeqCst), "the pushes landed");
+        assert_eq!(k.as_i64()?, 99, "the push rebound the embedder's k");
+        assert!(rt.eval("k").is_err(), "nothing bound globally");
         Ok(())
     })
     .unwrap();

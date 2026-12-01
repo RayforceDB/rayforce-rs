@@ -8,17 +8,20 @@ All notable changes to `rayforce` are documented here. This project adheres to
 ### Added
 
 - **`Poll::set_restricted` turns on the core's restricted mode from safe
-  code.** It wraps `ray_poll_set_restricted`. Every connection the poll makes
-  from then on evaluates without the builtins the core registers
-  `RAY_FN_RESTRICTED`, `set` and `.sys.exec` among them, and without
-  `update`, `delete`, `insert` and `upsert` on a named target. It binds
-  only in frames it opened itself, so a client cannot rebind the hooks
-  `Poll::serve_ipc` guards it with. Outbound connections copy the flag too,
-  which restricts what their server pushes. A connection copies the flag when
-  it is made, so call it before the listener's first accept and before the
-  first outbound connection. Its documentation lists the connections that copy
-  the flag and what a restricted caller can still reach. On a handle that
-  outlived its runtime it returns an error, as `run_for` does.
+  code.** It wraps `ray_poll_set_restricted`. On either wire, a connection the
+  poll makes from then on is refused the builtins the core registers
+  `RAY_FN_RESTRICTED`, `set` and `.sys.exec` among them, and `update`,
+  `delete`, `insert` and `upsert` on a named target. So a Rayforce IPC client
+  cannot rebind the hooks `Poll::serve_ipc` guards it with. The wires differ
+  in where a request may bind, what a failed request's reply carries and what
+  a bare string of source text does, and the method's documentation has a
+  table of them. A q request, unlike a Rayforce IPC one, can bind into a frame
+  the embedder has open while it pumps the poll. Outbound connections copy the
+  flag too, which restricts what their server pushes. A connection copies the
+  flag when it is made, so call it before the listener's first accept and
+  before the first outbound connection. The core's `ray_poll_auth_set` sets the
+  same flag. On a handle that outlived its runtime it returns an error, as
+  `run_for` does.
 - **rayforce-q's `.q.*` verbs in every runtime.** `rayforce-sys` compiles
   rayforce-q's `embed/rayforce_q.c`, and each runtime calls its
   `q_env_register` when it starts, as rayforce-q's binary does. So `.q.on`

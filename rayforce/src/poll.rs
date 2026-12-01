@@ -156,15 +156,31 @@ impl Poll {
     /// Make every connection this poll creates from here on evaluate
     /// restricted, or not.
     ///
-    /// A restricted request cannot call a builtin the core registers
-    /// `RAY_FN_RESTRICTED`, such as `set`, `del`, `.sys.exec` or `.ipc.open`,
-    /// and binds a name only in a frame it opened itself, so it cannot rebind
-    /// a global other code reads or install a connection hook. Such a call
-    /// answers with the error `access`. Reads, queries and aggregations are
-    /// allowed. `update`, `delete`, `insert` and `upsert` run on a table value
-    /// and answer a new table, but are refused on a named target such as
-    /// `(insert 't row)`. The core's `storage/ipc.md`, "-U (password +
-    /// restricted mode)", has the whole rule.
+    /// What a restricted request may do depends on the wire it came in on:
+    ///
+    /// | A restricted request that | Rayforce IPC | q frames, through rayforce-q |
+    /// |---|---|---|
+    /// | calls a builtin registered `RAY_FN_RESTRICTED`, such as `set`, `del`, `.sys.exec`, `.ipc.open` or `.q.on` | is refused with `access` | is refused with `access` |
+    /// | runs `update`, `delete`, `insert` or `upsert` | gets a new table on a table value, `access` on a named target such as `(insert 't row)` | the same |
+    /// | is a bare string of source text | runs it | is refused with `access` |
+    /// | sends `(.q.dispatch_sync; "text")` | runs the text, or a q sync hook gets it as data | the same, on a frame kind no `.q.on` hook covers |
+    /// | binds a name with `let` | binds only in a frame it opened itself | binds in any frame but the global one, including one the embedder has open while it pumps this poll |
+    /// | fails, sent sync | gets, if its client set capability `0x20`, the frames in its own text and a `{hidden: n}` for the server's | gets the error's code and message |
+    ///
+    /// Reads, queries and aggregations run on both wires. The binding rows
+    /// differ because the core's IPC records the frames already open when a
+    /// request starts (`ray_eval_restrict_enter`) and rayforce-q only sets the
+    /// flag (its q_server.c, `ray_eval_set_restricted`). An unrestricted IPC
+    /// connection answers a client that set handshake capability `0x20`
+    /// (`RAY_IPC_CAP_ETRACE`), as the core's clients do, with every frame of a
+    /// failed request, file paths and lines of the server's code included.
+    ///
+    /// A `.q.on` hook is the embedder's code, so it runs unrestricted on the
+    /// request it is handed. `.q.dispatch_sync` is registered unrestricted, so
+    /// a restricted caller on either wire reaches a q sync hook, and that hook
+    /// has to check its caller. In it, `(.q.handle)` is -1 when no q
+    /// connection is calling, as for a Rayforce IPC client or a journal replay
+    /// outside a q handler.
     ///
     /// The flag is the poll's, one for all its listeners, and every connection
     /// on the poll copies it when it is made. Inbound, that is a Rayforce IPC
@@ -174,21 +190,13 @@ impl Poll {
     /// an outbound connection it restricts what the server pushes back. A
     /// connection made before the call keeps the mode it was made with. So
     /// call this before the listener's first accept and before the first
-    /// outbound connection.
+    /// outbound connection. The core's `ray_poll_auth_set(poll, password,
+    /// restricted)` sets the same flag, and `rayforce-sys` exports it, so the
+    /// later of the two calls decides.
     ///
-    /// A restricted q connection refuses a bare string of source text
-    /// (rayforce-q's README, "For an untrusted Q peer"). A hook `.q.on`
-    /// installed is the embedder's code, so it runs unrestricted on whatever
-    /// the peer sent (rayforce-q's q_server.c, `q_hook_apply`). The connection
-    /// does not refuse `(.q.dispatch_sync; "text")` on a frame kind no `.q.on`
-    /// hook covers, because rayforce-q registers `.q.dispatch_sync`
-    /// unrestricted. With no q sync hook, that runs the text under the
-    /// restricted rule above. With one, the hook gets the caller's data. A
-    /// restricted Rayforce IPC client can call `.q.dispatch_sync` too, so a
-    /// runtime with both a q sync hook and a Rayforce IPC listener has to
-    /// check the caller in the hook. In the sync hook, `(.q.handle)` is -1
-    /// when no q connection is calling, as for a Rayforce IPC client or a
-    /// journal replay outside a q handler.
+    /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
+    /// restricted mode)" and "Errors with the server's frames". rayforce-q's
+    /// README has the q one, in "For an untrusted Q peer".
     ///
     /// Fails, as [`Poll::run_for`] does, when this handle outlived its
     /// runtime.

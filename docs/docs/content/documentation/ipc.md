@@ -346,8 +346,9 @@ With the poll restricted, the server answers `access` to a peer's bare string
 of source text and to its calls of `.q.on`, `.q.post`, `.q.connect` or any
 other builtin marked restricted. The hook is the embedder's code, so it runs
 unrestricted and may insert what it was handed. `Poll::set_restricted`'s
-documentation lists which connections copy the flag and what a restricted
-caller can still reach.
+documentation lists which connections copy the flag, and has a table of what
+restricted mode does on each wire. A q request, for one, can still bind into a
+frame the embedder has open while it pumps the poll.
 
 ## :material-shield-check: Serving IPC
 
@@ -391,8 +392,8 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   before `start`. The core then answers `access` to a client's `set` or `del`
   of a hook, and to any other builtin it marks restricted. The flag belongs to
   the poll, so it restricts the poll's other connections made after it too.
-  `Poll::set_restricted`'s documentation lists them and what a restricted
-  client can still reach.
+  `Poll::set_restricted`'s documentation lists them, and has a table of what
+  restricted mode does on each wire.
 - As with the Q listener, the socket closes only with the runtime. Dropping the
   `IpcServer` stops the guard, not the serving.
 - A zero budget, which would cancel every request, and port 0 are refused.
