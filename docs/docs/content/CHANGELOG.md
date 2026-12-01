@@ -5,6 +5,35 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## 1.7.0
 
+### Added
+
+- **`Poll::set_restricted` turns on the core's restricted mode from safe
+  code.** It wraps `ray_poll_set_restricted`. On either wire, a connection the
+  poll makes from then on is refused the builtins the core registers
+  `RAY_FN_RESTRICTED`, `set` and `.sys.exec` among them, and `update`,
+  `delete`, `insert` and `upsert` on a named target. So a Rayforce IPC client
+  cannot rebind the hooks `Poll::serve_ipc` guards it with. The wires differ
+  in what a failed request's reply carries and what a bare string of source
+  text does, and the method's documentation has a table of them. Outbound
+  connections copy the flag too, which restricts what their server pushes. A
+  connection copies the flag when it is made, so call it before the
+  listener's first accept and before the first outbound connection. The
+  core's `ray_poll_auth_set` sets the same flag. On a handle that outlived its
+  runtime it returns an error, as `run_for` does.
+- **rayforce-q's `.q.*` verbs in every runtime.** `rayforce-sys` compiles
+  rayforce-q's `embed/rayforce_q.c`, and each runtime calls its
+  `q_env_register` when it starts, as rayforce-q's binary does. So `.q.on`
+  hooks, `.q.dispatch_sync`, `.q.handle`, `.q.post`, `.q.handles`,
+  `.q.readonly` and the client verbs exist in an embedding. A sync frame on a
+  connection with a sync hook used to fail with `name`, because rayforce-q
+  evaluates it as `(.q.dispatch_sync (quote <request>))`. The verbs that
+  connect, send, post, list connections or install a hook are registered
+  restricted, so a restricted peer gains none of them. `.q.dispatch_sync` is
+  not, so a restricted caller on either wire can hand a q sync hook a call
+  list, and `Poll::set_restricted`'s documentation says what that hook has to
+  check. The runtime releases a hook set before any poll existed when it is
+  dropped. `rayforce-sys` binds `q_env_register` and `q_hooks_release`.
+
 ### Changed
 
 - **rayforce-q is 2.7.1 (`0c04dde`), from 2.7.0 (`8bab7ec`).** It closes three
@@ -12,8 +41,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `let` no longer binds into a frame the embedder has open, a `.q.on` hook no
   longer sees the frames of the request that reached it, and
   `.q.dispatch_sync` refuses a string from a restricted caller with `access`.
-  A hook that read its caller's locals no longer can. The bindings are
-  unchanged.
+  A string nested in a call list still reaches a q sync hook, so a hook never
+  parses its argument. A hook that read its caller's locals no longer can.
 
 ## 1.6.0
 

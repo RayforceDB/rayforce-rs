@@ -75,18 +75,8 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace
 
-      # A .crate missing its vendored sources would build fine in this job (the
-      # submodule is on disk) and then fail for every consumer and on docs.rs.
-      # This is the last point at which that is catchable.
       - name: Check the packaged crate carries the vendored core
-        run: |
-          cargo package -p rayforce-sys --list > /tmp/pkg.txt
-          for f in vendor/rayforce/include/rayforce.h vendor/rayforce/Makefile vendor/rayforce-q/q.c vendor/rayforce-q/q_server.c; do
-            grep -qx "$f" /tmp/pkg.txt || { echo "::error::$f missing from the packaged crate"; exit 1; }
-          done
-          if grep -qE '\.(o|d)$' /tmp/pkg.txt; then
-            echo "::error::build artifacts leaked into the packaged crate"; exit 1
-          fi
+        run: ./scripts/check-packaged-crate.sh
 
       # Trusted Publishing: exchanges the job's OIDC identity for a short-lived
       # crates.io token. No CARGO_REGISTRY_TOKEN secret needed — but both

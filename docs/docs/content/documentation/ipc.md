@@ -318,6 +318,34 @@ The `QListener` is a handle, not an owner: the socket belongs to the poll and
 closes with the runtime, and dropping the handle does not stop serving. Port 0
 is refused, so pick the port yourself.
 
+Every runtime has rayforce-q's own `.q.*` verbs, as its binary does: `.q.on`
+installs a hook for the q frames of every connection, inbound or attached, and
+`.q.handle`, `.q.post` and `.q.dispatch_sync` work as rayforce-q's README
+describes. The exception is a runtime that ends with an inbound q connection
+still open. Its `'close` hook sees `(.q.handle)` as -1 and cannot `.q.post`,
+so it should use the handle it gets as its argument. A hook takes the request
+as data in place of evaluating it:
+
+```rust
+use rayforce::{Poll, Runtime};
+
+Runtime::scope(|rt| {
+    rt.eval("(set seen (table [head n] (list ['none] [0])))")?;
+    rt.eval("(.q.on 'async (fn [r] (insert 'seen (list (first r) (count r)))))")?;
+    let poll = Poll::install()?;
+    poll.set_restricted(true)?;   // before the first accept or attach
+    let _listener = poll.serve_q(5010)?;
+    loop {
+        poll.run_for(200)?;
+    }
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+
+`Poll::set_restricted`'s documentation has a table of what a restricted peer
+may do on each wire, lists which connections copy the flag, and says what a
+hook has to check.
+
 ## :material-shield-check: Serving IPC
 
 `Poll::serve_ipc(port)` serves the native IPC, the wire `rayforce -p` serves and
@@ -355,8 +383,13 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   an order of its own. Each wait is at most a budget.
 - The guard works through the core's `.ipc.on.sync` and `.ipc.on.async` hooks,
   which are one per process, so a second `serve_ipc` is refused. They are
-  globals a client can redefine: serve clients in restricted mode to hold the
-  budget against them.
+  globals a client can redefine, so a server that holds the budget against its
+  clients serves them in restricted mode, with `poll.set_restricted(true)?`
+  before `start`. The core then answers `access` to a client's `set` or `del`
+  of a hook, and to any other builtin it marks restricted. The flag belongs to
+  the poll, so it restricts the poll's other connections made after it too.
+  `Poll::set_restricted`'s documentation lists them, and has a table of what
+  restricted mode does on each wire.
 - As with the Q listener, the socket closes only with the runtime. Dropping the
   `IpcServer` stops the guard, not the serving.
 - A zero budget, which would cancel every request, and port 0 are refused.

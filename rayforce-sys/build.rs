@@ -183,16 +183,62 @@ fn main() {
          checkout, or unset it to build the vendored one.",
         q_src.display()
     );
+    // rayforce-q's restricted-mode fixes, RayforceDB/rayforce-q#68: a
+    // restricted q request binds only in frames it opens itself, a `.q.on`
+    // hook runs isolated from its caller's frames, and `.q.dispatch_sync`
+    // refuses a restricted caller's string. A checkout without them builds
+    // and links, and `Poll::set_restricted`'s table is then wrong for the q
+    // wire, so say so here. q_server.h turns the frame guard on only when the
+    // core's rayforce.h defines `RAY_POLL_AUTH_API` (core #1215), so an older
+    // core under RAYFORCE_SRC drops it just as silently.
+    let q_server_h = q_src.join("q_server.h");
+    assert!(
+        fs::read_to_string(&q_server_h).is_ok_and(|h| h.contains("Q_HAVE_RESTRICT_FRAMES"))
+            && fs::read_to_string(&q_server_c).is_ok_and(|c| c.contains("q_source_refused")),
+        "rayforce-q at {} lacks the restricted-mode fixes of RayforceDB/rayforce-q#68 \
+         (Q_HAVE_RESTRICT_FRAMES in q_server.h, q_source_refused in q_server.c).\n\
+         Point RAYFORCE_Q_SRC at a checkout that has them, or unset it to \
+         build the vendored one.",
+        q_src.display()
+    );
+    assert!(
+        fs::read_to_string(&header_src).is_ok_and(|h| h.contains("RAY_POLL_AUTH_API")),
+        "rayforce core at {} does not define RAY_POLL_AUTH_API in include/rayforce.h.\n\
+         Core v3.5.0 does (#1215). Without it rayforce-q builds \
+         Q_HAVE_RESTRICT_FRAMES as 0, and a restricted q request binds into \
+         the embedder's frames. Point RAYFORCE_SRC at a newer core, or unset \
+         it to build the vendored one.",
+        core_src.display()
+    );
+    // `embed/rayforce_q.c` is rayforce-q's own glue: `q_env_register`, which
+    // binds the `.q.*` verbs (`.q.on`, `.q.dispatch_sync`, `.q.post`, ...) in a
+    // runtime, as rayforce-q's binary does. Without it an embedding cannot
+    // install a q hook, and a sync frame on a hooked connection is evaluated
+    // as `(.q.dispatch_sync (quote <request>))` (`eval_request` in
+    // q_server.c) against a verb nobody bound. Reused rather than copied, so
+    // which verbs are `RAY_FN_RESTRICTED` stays rayforce-q's call.
+    let q_embed_c = q_src.join("embed/rayforce_q.c");
+    assert!(
+        q_embed_c.exists(),
+        "rayforce-q's verb glue not found at {}.\n\
+         Point RAYFORCE_Q_SRC at a rayforce-q checkout that ships embed/, \
+         or unset it to build the vendored one.",
+        q_embed_c.display()
+    );
+    // One list drives both the compile and its rerun lines, so a source
+    // cannot be compiled without cargo watching it for an edit under
+    // RAYFORCE_Q_SRC. The headers are watched only.
+    let q_sources = [&q_c, &q_server_c, &q_embed_c];
     cc::Build::new()
-        .file(&q_c)
-        .file(&q_server_c)
+        .files(q_sources)
         .include(&q_src)
         .include(&include)
         .include(core.join("src"))
         .warnings(false)
         .compile("rayforce_q");
-    for f in ["q.c", "q.h", "q_server.c", "q_server.h"] {
-        println!("cargo:rerun-if-changed={}", q_src.join(f).display());
+    let q_headers = [q_h, q_server_h];
+    for f in q_sources.into_iter().chain(&q_headers) {
+        println!("cargo:rerun-if-changed={}", f.display());
     }
 
     // --- linking ---

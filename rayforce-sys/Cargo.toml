@@ -23,6 +23,11 @@ build = "build.rs"
 # The extension filters are load-bearing: an `include` list is matched against
 # the filesystem, not against git, so a bare `src/**` would package the .o/.d
 # artifacts of a local `make lib` despite the core's .gitignore.
+#
+# scripts/check-packaged-crate.sh, which CI and the release workflow run, fails
+# unless the package carries every vendored file build.rs reads. It takes the
+# core's from git and lists rayforce-q's by hand, so a rayforce-q file build.rs
+# starts reading goes on its list as well as here.
 include = [
     "src/**",
     "tests/**",
@@ -37,6 +42,7 @@ include = [
     "vendor/rayforce-q/q.h",
     "vendor/rayforce-q/q_server.c",
     "vendor/rayforce-q/q_server.h",
+    "vendor/rayforce-q/embed/rayforce_q.c",
     "vendor/rayforce-q/LICENSE",
 ]
 

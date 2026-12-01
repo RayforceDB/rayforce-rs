@@ -182,6 +182,10 @@ impl Runtime {
             LIVE.store(false, Ordering::SeqCst);
             return Err(RayError::binding("ray_runtime_create failed"));
         }
+        // rayforce-q's `.q.*` verbs, in every runtime as in rayforce-q's own
+        // binary, so a `.q.on` hook can take what a q connection pushes. It
+        // also forgets the hooks an earlier runtime left behind.
+        unsafe { sys::q_env_register() };
         // `ray_runtime_create` bound `__VM` to this thread and nowhere else.
         OWNS_RUNTIME.set(true);
         Ok(Runtime {
@@ -214,11 +218,24 @@ impl Drop for Runtime {
             // engine objects held for it — so it has to go down first, while
             // the heap is still there. `ray_runtime_destroy` does not do this
             // itself, so a process that only ever used a `TcpClient` leaked it.
+            //
+            // It is detached before the destroy. Left attached, a native
+            // `.ipc.on.close` hook that calls `.q.on` during the destroy would
+            // register a new `.q.on` anchor in a slot the loop has already passed,
+            // leaking a pipe and a selector each teardown. In exchange a
+            // `.q.on 'close` hook run here sees `(.q.handle)` as -1 and cannot
+            // `.q.post`, so it has only its argument. The core's binary
+            // destroys the poll still attached (`src/app/main.c`), the order
+            // to take if an embedder needs `.q.handle` in that hook.
             let poll = sys::ray_runtime_get_poll();
             if !poll.is_null() {
                 sys::ray_runtime_set_poll(ptr::null_mut());
                 sys::ray_poll_destroy(poll.cast());
             }
+            // A `.q.on` hook lives on this heap. The poll released it above
+            // if the hook reached one; one set before any poll existed is
+            // released here, while the heap is still there (q_server.h).
+            sys::q_hooks_release();
             sys::ray_runtime_destroy(self.rt);
         }
         // `Runtime` is `!Send` and never leaves `scope`, so this runs on the

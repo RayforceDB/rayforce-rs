@@ -153,6 +153,63 @@ impl Poll {
         Ok(rc)
     }
 
+    /// Make every connection this poll creates from here on evaluate
+    /// restricted, or not.
+    ///
+    /// What a restricted request may do depends on the wire it came in on:
+    ///
+    /// | A restricted request that | Rayforce IPC | q frames, through rayforce-q |
+    /// |---|---|---|
+    /// | calls a builtin registered `RAY_FN_RESTRICTED`, such as `set`, `del`, `.sys.exec`, `.ipc.open` or `.q.on` | is refused with `access` | is refused with `access` |
+    /// | runs `update`, `delete`, `insert` or `upsert` | gets a new table on a table value, `access` on a named target such as `(insert 't row)` | the same |
+    /// | is a bare string of source text | runs it | is refused with `access` |
+    /// | sends `(.q.dispatch_sync; x)` | is refused with `access` when `x` itself is a string, and otherwise hands `x`, a string nested in it included, to a q sync hook as data, or runs it restricted with no hook | sent sync with a q sync hook installed, hands the hook the whole request as data, a string `x` included; with none, is refused with `access` when `x` is a string and otherwise runs `x` restricted |
+    /// | binds a name with `let` | binds only in a frame it opened itself | the same |
+    /// | fails, sent sync | gets, if its client set capability `0x20`, the frames in its own text and a `{hidden: n}` for the server's | gets the error's code and message, and an uncaught `(raise x)` the raised value with an empty code |
+    ///
+    /// Reads, queries and aggregations run on both wires. An unrestricted IPC
+    /// connection answers a client that set handshake capability `0x20`
+    /// (`RAY_IPC_CAP_ETRACE`), as the core's clients do, with every frame of a
+    /// failed request, file paths and lines of the server's code included.
+    ///
+    /// A `.q.on` hook is the embedder's code, so it runs unrestricted, and
+    /// isolated from the frames of the request that reached it. A restricted
+    /// caller on either wire can still hand a q sync hook any call list, a
+    /// string of source text nested in it included. Only a string sent as
+    /// `.q.dispatch_sync`'s argument itself is refused, as a bare string
+    /// request is on the q wire, where a hook gets every other sync request
+    /// whole. So the hook checks the head and never `eval`s or `parse`s its
+    /// argument, which would run the peer's expression unrestricted
+    /// (rayforce-q's README, "Restricted connections"). In a hook,
+    /// `(.q.handle)` is -1 when no q connection is calling, as for a Rayforce
+    /// IPC client or a journal replay outside a q handler.
+    ///
+    /// The flag is the poll's, one for all its listeners, and every connection
+    /// on the poll copies it when it is made. Inbound, that is a Rayforce IPC
+    /// connection the listener accepts and a q connection [`Poll::serve_q`]
+    /// accepts. Outbound, it is a [`crate::TcpClient`] or `.ipc.open`, and a q
+    /// connection from [`crate::q::QConnection::attach`] or `.q.connect`. On
+    /// an outbound connection it restricts what the server pushes back. A
+    /// connection made before the call keeps the mode it was made with. So
+    /// call this before the listener's first accept and before the first
+    /// outbound connection. The core's `ray_poll_auth_set(poll, password,
+    /// restricted)` sets the same flag, and `rayforce-sys` exports it, so the
+    /// later of the two calls decides.
+    ///
+    /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
+    /// restricted mode)" and "Errors with the server's frames". rayforce-q's
+    /// README has the q one, in "Restricted connections".
+    ///
+    /// Fails, as [`Poll::run_for`] does, when this handle outlived its
+    /// runtime.
+    pub fn set_restricted(&self, restricted: bool) -> Result<()> {
+        self.check_current()?;
+        // SAFETY: the poll is live, since `check_current` holds on this
+        // thread, and the header asks for the owning thread, which this is.
+        unsafe { sys::ray_poll_set_restricted(self.ptr, restricted) };
+        Ok(())
+    }
+
     /// Stop a blocking [`Poll::run_for`]. A no-op on a retired handle.
     pub fn exit(&self, code: i64) {
         if self.is_current() {
