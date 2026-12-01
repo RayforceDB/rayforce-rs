@@ -23,6 +23,10 @@ build = "build.rs"
 # The extension filters are load-bearing: an `include` list is matched against
 # the filesystem, not against git, so a bare `src/**` would package the .o/.d
 # artifacts of a local `make lib` despite the core's .gitignore.
+#
+# scripts/check-packaged-crate.sh, which CI and the release workflow run, fails
+# when a file on its list is not packaged: the core's header and Makefile, and
+# every rayforce-q source build.rs compiles. A new one goes on both lists.
 include = [
     "src/**",
     "tests/**",
