@@ -109,7 +109,7 @@ impl Value {
                 let s = it.as_ref();
                 let id = sys::ray_sym_intern(s.as_ptr() as *const _, s.len());
                 let r = sys::ray_vec_append(v.as_ptr(), &id as *const i64 as *const c_void);
-                v.grow_or_panic(r, "symbol vector");
+                v.grow_or_panic(r, "Value::sym_vec");
             }
             v
         }
@@ -126,7 +126,7 @@ impl Value {
             for it in items {
                 let s = it.as_ref();
                 let r = sys::ray_str_vec_append(v.as_ptr(), s.as_ptr() as *const _, s.len());
-                v.grow_or_panic(r, "string vector");
+                v.grow_or_panic(r, "Value::str_vec");
             }
             v
         }
@@ -448,10 +448,9 @@ impl Value {
     ///
     /// # Safety
     /// As for [`Value::install_mutation`].
-    pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, what: &str) {
-        match check(result) {
-            Ok(p) => self.replace_ptr_consumed(p),
-            Err(e) => panic!("rayforce: failed to append to {what}: {e}"),
+    pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, op: &str) {
+        if let Err(e) = self.install_mutation(result, op) {
+            panic!("rayforce: {e}");
         }
     }
 }

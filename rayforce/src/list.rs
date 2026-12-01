@@ -20,7 +20,7 @@ impl Value {
             };
             for item in items {
                 let r = sys::ray_list_append(l.as_ptr(), item.as_ptr());
-                l.grow_or_panic(r, "list");
+                l.grow_or_panic(r, "Value::list");
             }
             l
         }
