@@ -102,15 +102,16 @@ impl Value {
                 sys::RAY_SYM_W64 as u8,
                 items.len() as i64,
             )) {
-                Ok(v) => v,
+                Ok(v) => Value::from_owned(v),
                 Err(e) => panic!("rayforce: failed to build symbol vector: {e}"),
             };
             for it in items {
                 let s = it.as_ref();
                 let id = sys::ray_sym_intern(s.as_ptr() as *const _, s.len());
-                v = append_or_panic(v, &id as *const i64 as *const c_void, "symbol vector");
+                let r = sys::ray_vec_append(v.as_ptr(), &id as *const i64 as *const c_void);
+                v.grow_or_panic(r, "symbol vector");
             }
-            Value::from_owned(v)
+            v
         }
     }
 
@@ -119,18 +120,15 @@ impl Value {
         assert_on_runtime_thread("Value::str_vec");
         unsafe {
             let mut v = match check(sys::ray_vec_new(sys::RAY_STR as i8, items.len() as i64)) {
-                Ok(v) => v,
+                Ok(v) => Value::from_owned(v),
                 Err(e) => panic!("rayforce: failed to build string vector: {e}"),
             };
             for it in items {
                 let s = it.as_ref();
-                let next = sys::ray_str_vec_append(v, s.as_ptr() as *const _, s.len());
-                v = match check(next) {
-                    Ok(p) => p,
-                    Err(e) => panic!("rayforce: failed to append to string vector: {e}"),
-                };
+                let r = sys::ray_str_vec_append(v.as_ptr(), s.as_ptr() as *const _, s.len());
+                v.grow_or_panic(r, "string vector");
             }
-            Value::from_owned(v)
+            v
         }
     }
 
@@ -444,14 +442,17 @@ impl Value {
         self.replace_ptr_consumed(result);
         Ok(())
     }
-}
 
-/// Append helper for builders: consumes `v`, returns the new buffer or panics.
-unsafe fn append_or_panic(v: Raw, elem: *const c_void, what: &str) -> Raw {
-    let r = sys::ray_vec_append(v, elem);
-    match check(r) {
-        Ok(p) => p,
-        Err(e) => panic!("rayforce: failed to append to {what}: {e}"),
+    /// [`Value::install_mutation`] for a builder, which panics on an error.
+    /// `self` still holds what it had built, so the unwind releases it.
+    ///
+    /// # Safety
+    /// As for [`Value::install_mutation`].
+    pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, what: &str) {
+        match check(result) {
+            Ok(p) => self.replace_ptr_consumed(p),
+            Err(e) => panic!("rayforce: failed to append to {what}: {e}"),
+        }
     }
 }
 

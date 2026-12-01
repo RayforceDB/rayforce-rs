@@ -15,17 +15,14 @@ impl Value {
         assert_on_runtime_thread("Value::list");
         unsafe {
             let mut l = match check(sys::ray_list_new(items.len() as i64)) {
-                Ok(p) => p,
+                Ok(p) => Value::from_owned(p),
                 Err(e) => panic!("rayforce: failed to allocate list: {e}"),
             };
             for item in items {
-                let r = sys::ray_list_append(l, item.as_ptr());
-                l = match check(r) {
-                    Ok(p) => p,
-                    Err(e) => panic!("rayforce: failed to append to list: {e}"),
-                };
+                let r = sys::ray_list_append(l.as_ptr(), item.as_ptr());
+                l.grow_or_panic(r, "list");
             }
-            Value::from_owned(l)
+            l
         }
     }
 
