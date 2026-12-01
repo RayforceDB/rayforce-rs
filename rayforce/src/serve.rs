@@ -462,7 +462,14 @@ fn evaluate(payload: &Value) -> Value {
         unsafe { sys::ray_eval_str(source.as_ptr()) }
     } else {
         // SAFETY: a live object, on the runtime's thread.
-        unsafe { sys::ray_eval(payload.as_ptr()) }
+        let value = unsafe { sys::ray_eval(payload.as_ptr()) };
+        // `ray_eval` hands back a lazy chain unforced, where `ray_eval_str`
+        // forces it. Forcing is the work, so it runs here, with the request
+        // registered: the core forces what the hook returns too, but only
+        // after `finish`, out of reach of the budget and the hangup check.
+        // SAFETY: consumes an owned reference; null, an error or a value that
+        // is not lazy comes back as it went in.
+        unsafe { sys::ray_lazy_materialize(value) }
     };
     if raw.is_null() {
         Value::null()

@@ -36,6 +36,17 @@ fn slow() -> String {
     format!("(count {q})")
 }
 
+/// `slow`'s stand-in for an expression payload: thirty sorts and a distinct
+/// over 20 M rows, about 1 s on a laptop, every one of them deferred. Its
+/// value from `ray_eval` is a lazy chain, so all of the work is in forcing it.
+fn lazy() -> String {
+    let mut q = "v".to_owned();
+    for i in 0..30 {
+        q = format!("({} {q})", if i % 2 == 0 { "asc" } else { "desc" });
+    }
+    format!("(count (distinct {q}))")
+}
+
 /// How long a test lets a slow request get going before it acts on it.
 const SETTLE: Duration = Duration::from_millis(200);
 
@@ -137,6 +148,38 @@ fn a_request_past_its_budget_is_cancelled() {
         let ends = ipc.drain();
         assert_eq!(ended(&ends), [Ended::Cancelled(By::Budget)]);
         assert!(ends[0].duration >= BUDGET, "measured on the server's clock");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A payload sent as an expression, not as source text, is evaluated with
+/// `ray_eval`, which hands back a lazy chain unforced. The chain is the work:
+/// forcing it is what has to run inside the budget, as `ray_eval_str` forces
+/// it for source text.
+#[test]
+fn an_expression_whose_value_is_lazy_is_cancelled_past_its_budget() {
+    Runtime::scope(|rt| {
+        rt.eval("(set v (rand 20000000 1000000000))")?;
+        let expression = rt.eval(&format!("(parse \"{}\")", lazy()))?;
+        let payload = expression.serialize()?[16..].to_vec();
+        let poll = Poll::install()?;
+        let hand = Hand::new();
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .clock(hand.clone())
+            .start()?;
+        let port = ipc.port();
+        let reply = with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            ipc::send_payload(&mut sock, &payload);
+            thread::sleep(SETTLE);
+            hand.advance(BUDGET);
+            ipc::reply(&mut sock)
+        });
+        assert_eq!(reply, Reply::Error("cancel".into()));
+        assert_eq!(ended(&ipc.drain()), [Ended::Cancelled(By::Budget)]);
         Ok(())
     })
     .unwrap();

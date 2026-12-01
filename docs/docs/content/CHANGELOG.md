@@ -3,6 +3,19 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Fixed
+
+- **`Poll::serve_ipc`'s budget and hangup check now hold an expression
+  payload whose value is lazy (#24).** The guard evaluates a payload that is
+  not a string with `ray_eval`, which hands back a lazy chain unforced, where
+  `ray_eval_str` forces it. So the guard recorded such a request as `Answered`
+  and let it go, and the core forced the chain afterwards, past the budget and
+  a hangup, while every other client waited. The guard now forces the chain
+  while the request is still its own, so a request that runs past its budget
+  is `Cancelled(By::Budget)`, as it is when sent as source text.
+
 ## 1.7.0
 
 ### Added

@@ -42,10 +42,16 @@ pub fn send(sock: &mut TcpStream, text: &str) {
     let mut payload = vec![STR as u8, 0];
     payload.extend_from_slice(&(text.len() as i64).to_le_bytes());
     payload.extend_from_slice(text.as_bytes());
+    send_payload(sock, &payload);
+}
+
+/// Send a SYNC frame around `payload`, an object already serialized: the
+/// bytes `Value::serialize` gives after its own 16-byte header.
+pub fn send_payload(sock: &mut TcpStream, payload: &[u8]) {
     let mut frame = PREFIX.to_le_bytes().to_vec();
     frame.extend_from_slice(&[VERSION, 0, 0, SYNC]);
     frame.extend_from_slice(&(payload.len() as i64).to_le_bytes());
-    frame.extend_from_slice(&payload);
+    frame.extend_from_slice(payload);
     sock.write_all(&frame).unwrap();
 }
 
