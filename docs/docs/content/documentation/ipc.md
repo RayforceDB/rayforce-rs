@@ -342,13 +342,9 @@ Runtime::scope(|rt| {
 # Ok::<(), rayforce::RayError>(())
 ```
 
-With the poll restricted, the server answers `access` to a peer's bare string
-of source text and to its calls of `.q.on`, `.q.post`, `.q.connect` or any
-other builtin marked restricted. The hook is the embedder's code, so it runs
-unrestricted and may insert what it was handed, but it must never `eval` it.
-`Poll::set_restricted`'s documentation lists which connections copy the flag,
-has a table of what restricted mode does on each wire, and says what a hook
-has to check.
+`Poll::set_restricted`'s documentation has a table of what a restricted peer
+may do on each wire, lists which connections copy the flag, and says what a
+hook has to check.
 
 ## :material-shield-check: Serving IPC
 
