@@ -426,21 +426,28 @@ impl Value {
         }
     }
 
-    /// Install the answer of a growing write on `self`, or surface its error.
+    /// Install the answer of a growing write on `self`, or answer its error as
+    /// the core classed it.
     ///
     /// # Safety
     /// `result` must be what a growing write (`ray_vec_append`, `ray_vec_set`,
     /// `ray_list_append` and the like) answered for `self.as_ptr()`.
-    pub(crate) unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
-        if raw::is_err(result) {
-            // A growing write that fails leaves its input untouched and still
-            // the caller's (core #1862), so `self` keeps its value and its
-            // reference. Only the error is ours to free.
-            let e = RayError::from_obj(result);
-            return Err(RayError::binding(format!("{op}: {e}")));
-        }
-        self.replace_ptr_consumed(result);
+    pub(crate) unsafe fn try_install(&mut self, result: Raw) -> Result<()> {
+        // A growing write that fails leaves its input untouched and still the
+        // caller's (core #1862), so `self` keeps its value and its reference.
+        // Only the error is ours to free, and `check` frees it.
+        self.replace_ptr_consumed(check(result)?);
         Ok(())
+    }
+
+    /// [`Value::try_install`], reporting an error as the binding's own,
+    /// `<op>: <core error>`.
+    ///
+    /// # Safety
+    /// As for [`Value::try_install`].
+    pub(crate) unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
+        self.try_install(result)
+            .map_err(|e| RayError::binding(format!("{op}: {e}")))
     }
 
     /// [`Value::install_mutation`] for a builder, which panics on an error.

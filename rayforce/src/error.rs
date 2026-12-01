@@ -75,6 +75,16 @@ impl RayError {
         }
     }
 
+    /// Name the operation that failed, keeping the core's category and code.
+    pub(crate) fn context(mut self, op: &str) -> Self {
+        self.message = if self.message.is_empty() {
+            op.to_owned()
+        } else {
+            format!("{op}: {}", self.message)
+        };
+        self
+    }
+
     /// Build a [`RayError`] from a core `RAY_ERROR` object and release it.
     ///
     /// # Safety
