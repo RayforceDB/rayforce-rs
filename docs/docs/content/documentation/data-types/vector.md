@@ -77,8 +77,8 @@ v.push(4i64)?;
 assert_eq!(v.as_slice::<i64>()?, &[1, 99, 3, 4]);
 ```
 
-Both are type-checked, and an out-of-range `set` fails without corrupting or
-leaking the vector:
+Both are type-checked. A failed `set` or `push` leaves the value as it was,
+without corrupting or leaking it:
 
 ```rust
 let mut v = Value::vec(&[1i64, 2, 3]);

@@ -8,7 +8,8 @@
 //! [`Value::guid_slice`]).
 //!
 //! Mutators (`set`/`push`) follow the core's copy-on-write move semantics: they
-//! consume the current buffer and install the (possibly relocated) result.
+//! consume the current buffer and install the (possibly relocated) result. A
+//! write that fails leaves the value as it was.
 
 use crate::error::{check, RayError, Result};
 use crate::raw::{self, Raw};
@@ -363,9 +364,7 @@ impl Value {
         if self.abs_type() != T::RAY_TYPE {
             return Err(RayError::binding("set: element type mismatch"));
         }
-        // Bounds-check here: ray_vec_set's range error returns *before* its
-        // copy-on-write step, so it does not consume our reference — letting
-        // install_mutation's null swap leak the vector. Reject up front.
+        // Bounds-check here, so the error names the index and the length.
         let n = self.len();
         if idx >= n {
             return Err(RayError::binding(format!(
@@ -429,13 +428,17 @@ impl Value {
         }
     }
 
-    /// Install the result of a consuming (cow) mutation, or surface an error.
-    unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
+    /// Install the answer of a growing write on `self`, or surface its error.
+    ///
+    /// # Safety
+    /// `result` must be what a growing write (`ray_vec_append`, `ray_vec_set`,
+    /// `ray_list_append` and the like) answered for `self.as_ptr()`.
+    pub(crate) unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
         if raw::is_err(result) {
+            // A growing write that fails leaves its input untouched and still
+            // the caller's (core #1862), so `self` keeps its value and its
+            // reference. Only the error is ours to free.
             let e = RayError::from_obj(result);
-            // The cow path may already have released our old buffer; replace
-            // with the null singleton so Drop cannot double-free.
-            self.replace_ptr_consumed(raw::null_obj());
             return Err(RayError::binding(format!("{op}: {e}")));
         }
         self.replace_ptr_consumed(result);
