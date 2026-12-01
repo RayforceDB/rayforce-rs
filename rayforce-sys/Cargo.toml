@@ -25,8 +25,9 @@ build = "build.rs"
 # artifacts of a local `make lib` despite the core's .gitignore.
 #
 # scripts/check-packaged-crate.sh, which CI and the release workflow run, fails
-# when a file on its list is not packaged: the core's header and Makefile, and
-# every rayforce-q source build.rs compiles. A new one goes on both lists.
+# unless the package carries every vendored file build.rs reads. It takes the
+# core's from git and lists rayforce-q's by hand, so a rayforce-q file build.rs
+# starts reading goes on its list as well as here.
 include = [
     "src/**",
     "tests/**",
