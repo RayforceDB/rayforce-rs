@@ -15,7 +15,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use rayforce::{env, q::QConnection, Poll, Runtime, Value};
+use rayforce::{env, q, q::QConnection, Poll, Runtime, Value};
 use support::wire::{
     char_vec, dict, drain_one, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec,
     ASYNC, RESPONSE, SYNC,
@@ -376,7 +376,7 @@ fn attaching_leaves_the_next_scope_startable() {
 }
 
 /// A q connection copies the poll's restricted flag when it is attached
-/// (rayforce-q's README, "For an untrusted Q peer, call
+/// (rayforce-q's README, "Restricted connections": "call
 /// `ray_poll_set_restricted(poll, true)` before `q_serve` or `q_conn_attach`").
 /// A bare string of pushed source text is then refused, and a pushed call
 /// still reaches a handler the embedder bound.
@@ -413,7 +413,7 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
 // binary does (its embed/rayforce_q.c, `q_env_register`). A hook installed
 // with `.q.on` is the embedder's code, so it runs unrestricted on a
 // restricted connection and gets the request as data (rayforce-q's README,
-// "For an untrusted Q peer").
+// "Restricted connections").
 
 /// A publisher that answers the subscribe, then sends one SYNC frame and
 /// hands back the subscriber's reply to it.
@@ -500,8 +500,8 @@ static LANDED: AtomicBool = AtomicBool::new(false);
 /// Hands the publisher its cue, once [`Pump`] is running inside the frame.
 static CUE: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
 
-/// Marks the publisher's last push as dispatched. Frames on one connection are
-/// dispatched in order, so every push before it has been too.
+/// Marks the publisher's push as dispatched. Frames on one connection are
+/// dispatched in order, so the request before it has been answered too.
 struct OnLanded;
 impl env::VaryFn for OnLanded {
     fn call(_args: env::Args<'_>) -> Value {
@@ -510,7 +510,7 @@ impl env::VaryFn for OnLanded {
     }
 }
 
-/// Cues the publisher, then runs the poll until its pushes have landed.
+/// Cues the publisher, then runs the poll until its push has landed.
 struct Pump;
 impl env::UnaryFn for Pump {
     fn call(_arg: Value) -> Value {
@@ -523,47 +523,62 @@ impl env::UnaryFn for Pump {
     }
 }
 
-/// A publisher that answers the subscribe and waits for its cue before it
-/// pushes, so the pushes cannot be dispatched before [`Pump`] runs.
-fn spawn_cued_publisher(pushes: Vec<Vec<u8>>) -> u16 {
+/// A publisher that answers the subscribe, waits for its cue, sends `request`
+/// as a SYNC frame and hands back the reply, then pushes `(landed 1)`. The
+/// cue keeps the request from being dispatched before [`Pump`] runs, and the
+/// push lands only once the request has been answered.
+fn spawn_cued_publisher(request: Vec<u8>) -> (u16, Receiver<(u8, Vec<u8>)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (cue, wait) = mpsc::channel();
     *CUE.lock().unwrap() = Some(cue);
+    let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         let Some(mut sock) = accept_subscriber(&listener, &long_vec(&[])) else {
             return;
         };
-        if wait.recv().is_err() {
+        if wait.recv().is_err() || sock.write_all(&frame(SYNC, &request)).is_err() {
             return;
         }
-        for p in &pushes {
-            if sock.write_all(&frame(ASYNC, p)).is_err() {
-                return;
-            }
+        if let Some(reply) = read_frame(&mut sock) {
+            let _ = tx.send(reply);
         }
-        linger(&mut sock);
+        let landed = list(&[sym_atom("landed"), long_vec(&[1])]);
+        if sock.write_all(&frame(ASYNC, &landed)).is_ok() {
+            linger(&mut sock);
+        }
     });
-    port
+    (port, rx)
 }
 
-/// rayforce-q evaluates a restricted q frame with the flag set (its
-/// q_server.c, `ray_eval_set_restricted`) but does not record the frames
-/// already open, as the core's own IPC does with `ray_eval_restrict_enter`.
-/// So the core refuses a q request's `let` only in the global frame, and one
-/// evaluated while the embedder runs the poll from inside a frame binds into
-/// that frame. This pins today's behaviour. If `k` stays 1, rayforce-q records
-/// the frames now: flip the assertion and correct `Poll::set_restricted`'s
-/// table, and the CHANGELOG's entry while it is unreleased.
+/// `(eval <call>)` as a q request. rayforce-q quotes a request's arguments
+/// (its q_server.c, `q_journal_form`), so a `let` sent as a call gets a
+/// quoted name and fails with `type`. Handed to `eval`, the quoted call is
+/// evaluated as written, with the request's restriction.
+fn evaluated(call: &[Vec<u8>]) -> Vec<u8> {
+    list(&[sym_atom("eval"), list(call)])
+}
+
+/// The error a q peer read in `reply`, or a panic naming the value it read.
+fn refusal(reply: Option<(u8, Vec<u8>)>) -> String {
+    let (msgtype, body) = reply.expect("the request should be answered");
+    assert_eq!(msgtype, RESPONSE);
+    q::decode_response(&frame(RESPONSE, &body))
+        .expect_err("an error, not a value")
+        .to_string()
+}
+
+/// rayforce-q evaluates a restricted q frame with the core's
+/// `ray_eval_restrict_enter` (its q_server.c, `q_read_body`), which records
+/// the frames already open as not the request's. So a peer's `let` is refused
+/// in the frame the embedder has open while it runs the poll, as it is in the
+/// global frame.
 #[test]
-fn a_restricted_q_push_binds_into_a_frame_the_embedder_has_open() {
+fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
     Runtime::scope(|rt| {
         LANDED.store(false, Ordering::SeqCst);
-        // A restricted peer's source text has to go through
-        // `.q.dispatch_sync`, since a bare string is refused.
-        let bind = list(&[sym_atom(".q.dispatch_sync"), char_vec("(let k 99)")]);
-        let landed = list(&[sym_atom("landed"), long_vec(&[1])]);
-        let port = spawn_cued_publisher(vec![bind, landed]);
+        let bind = evaluated(&[sym_atom("let"), sym_atom("k"), long_atom(99)]);
+        let (port, reply) = spawn_cued_publisher(bind);
 
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
@@ -573,8 +588,10 @@ fn a_restricted_q_push_binds_into_a_frame_the_embedder_has_open() {
         sub.execute(".u.sub[`trade;`]")?;
 
         let k = rt.eval("(do (let k 1) (pump 0) k)")?;
-        assert!(LANDED.load(Ordering::SeqCst), "the pushes landed");
-        assert_eq!(k.as_i64()?, 99, "the push rebound the embedder's k");
+        assert!(LANDED.load(Ordering::SeqCst), "the request was answered");
+        assert_eq!(k.as_i64()?, 1, "the embedder's k is its own");
+        let refused = refusal(reply.try_recv().ok());
+        assert!(refused.contains("access"), "the let was refused: {refused}");
         assert!(rt.eval("k").is_err(), "nothing bound globally");
         Ok(())
     })

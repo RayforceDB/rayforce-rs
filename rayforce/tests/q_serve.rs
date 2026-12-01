@@ -113,8 +113,8 @@ fn an_async_push_reaches_a_rayfall_function() {
 
 /// The listener's connections copy the poll's restricted flag when it
 /// accepts them, and a restricted q connection refuses a bare string of
-/// source text (rayforce-q's README, "For an untrusted Q peer"). The next
-/// test sends the same text in a form it does not refuse.
+/// source text (rayforce-q's README, "Restricted connections"). The next
+/// test sends text through `.q.dispatch_sync`, which refuses it too.
 #[test]
 fn a_restricted_listener_refuses_source_text() {
     Runtime::scope(|_rt| {
@@ -139,15 +139,12 @@ fn a_restricted_listener_refuses_source_text() {
 }
 
 /// rayforce-q registers `.q.dispatch_sync` unrestricted (its
-/// embed/rayforce_q.c, `q_env_register`), so a restricted peer can send
-/// source text as `(.q.dispatch_sync; "text")` on a frame no hook covers.
-/// With no sync hook the text runs under the restricted rule, so a read
-/// answers and a `set` is refused. This pins today's behaviour. If the read
-/// starts failing with `access`, rayforce-q has closed the gap. Flip that
-/// assertion and correct `Poll::set_restricted`, which the IPC guide points
-/// at, and the CHANGELOG's entry while it is unreleased.
+/// embed/rayforce_q.c, `q_env_register`), so a restricted peer can call it as
+/// `(.q.dispatch_sync; "text")`. It answers a string from a restricted caller
+/// with `access`, as it answers a string request (its README, "Restricted
+/// connections"), so no source text runs that way, a read included.
 #[test]
-fn a_restricted_peer_runs_source_text_through_dispatch_sync() {
+fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
     Runtime::scope(|rt| {
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
@@ -161,13 +158,14 @@ fn a_restricted_peer_runs_source_text_through_dispatch_sync() {
             let reply = send_sync(&sock, request);
             let (_, body) = pump_until(&poll, || reply.try_recv().ok()).expect("answered");
             q::decode_response(&frame(RESPONSE, &body))
+                .expect_err("an error, not a value")
+                .to_string()
         };
 
-        assert_eq!(dispatch("(+ 40 2)")?.as_i64()?, 42);
-        let refused = dispatch("(set zz 1)")
-            .expect_err("an error, not a value")
-            .to_string();
-        assert!(refused.contains("access"), "refused with access: {refused}");
+        for text in ["(+ 40 2)", "(set zz 1)"] {
+            let refused = dispatch(text);
+            assert!(refused.contains("access"), "{text}: {refused}");
+        }
         assert!(rt.eval("zz").is_err(), "the refused set bound nothing");
         Ok(())
     })

@@ -448,13 +448,12 @@ fn a_restricted_client_cannot_install_a_q_hook() {
 }
 
 /// rayforce-q registers `.q.dispatch_sync` unrestricted, and it runs the q
-/// sync hook with the restriction lifted (its q_server.c, `q_hook_apply`).
-/// So a restricted client hands the embedder's hook data of its own choosing,
-/// and the hook's insert lands where the client's own insert is refused. This
-/// pins today's behaviour. If the call starts failing with `access`,
-/// rayforce-q has closed the gap. Flip these assertions and correct
-/// `Poll::set_restricted`, which the IPC guide points at, and the
-/// CHANGELOG's entry while it is unreleased.
+/// sync hook trusted (its q_server.c, `q_hook_apply`). So a restricted client
+/// hands the embedder's hook a call list of its own choosing, and the hook's
+/// insert lands where the client's own insert is refused. Checking the head is
+/// the hook's job (rayforce-q's README, "Restricted connections"). A string is
+/// refused with `access` before the hook sees it, so a hook that parsed its
+/// argument would still get no source text.
 #[test]
 fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
     Runtime::scope(|rt| {
@@ -464,14 +463,16 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
         poll.set_restricted(true)?;
         let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
         let port = ipc.port();
-        let (direct, dispatched) = with_client(&poll, move || {
+        let (direct, dispatched, source) = with_client(&poll, move || {
             (
                 ipc::ask(port, "(insert 'seen (list 'direct 1))"),
                 ipc::ask(port, "(.q.dispatch_sync (list 'eod 7))"),
+                ipc::ask(port, "(.q.dispatch_sync \"(+ 1 2)\")"),
             )
         });
         assert_eq!(direct, Reply::Error("access".into()));
         assert_eq!(dispatched, Reply::Long(42), "the hook answered");
+        assert_eq!(source, Reply::Error("access".into()), "string refused");
         assert_eq!(rt.eval("(count seen)")?.as_i64()?, 2);
         assert_eq!(rt.eval("(last (at seen 'head))")?.as_sym()?, "eod");
         Ok(())
