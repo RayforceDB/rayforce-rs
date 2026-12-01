@@ -15,13 +15,16 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use rayforce::{env, q, q::QConnection, Poll, Runtime, Value};
+use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
     char_vec, dict, drain_one, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec,
     ASYNC, RESPONSE, SYNC,
 };
-use support::{install_recording_sync_hook, pump_until, CREATE_SEEN, RECORDING_HOOK};
+use support::{
+    free_port, install_recording_sync_hook, pump_until, refusal, with_client, CREATE_SEEN,
+    Q_SUBSCRIBE_PORTS, RECORDING_HOOK,
+};
 
 /// A publisher: handshake, answer one sync request, then push `pushes`.
 ///
@@ -71,20 +74,6 @@ fn accept_subscriber(listener: &TcpListener, ack: &[u8]) -> Option<TcpStream> {
     }
     let _ = sock.write_all(&frame(RESPONSE, ack));
     Some(sock)
-}
-
-/// A port for a `serve_ipc` listener: a counter over a range no other test
-/// file uses, below every ephemeral range, and a bind to skip a port some
-/// other process on the box already holds.
-fn free_port() -> u16 {
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    const BASE: u16 = 24000;
-    loop {
-        let port = BASE + NEXT.fetch_add(1, Ordering::Relaxed);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
 }
 
 /// Block until the client goes away, so the publisher never closes first.
@@ -430,9 +419,16 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
 // restricted connection and gets the request as data (rayforce-q's README,
 // "Restricted connections").
 
-/// A publisher that answers the subscribe, then sends one SYNC frame and
-/// hands back the subscriber's reply to it.
-fn spawn_sync_publisher(request: Vec<u8>) -> (u16, Receiver<(u8, Vec<u8>)>) {
+/// A publisher that answers the subscribe, then sends `request` as a SYNC
+/// frame and hands back the subscriber's reply to it. With a `cue` it sends
+/// the request only once the cue arrives. With `push_after` it pushes that
+/// once the reply is in, so the push lands only after the request was
+/// answered.
+fn spawn_sync_publisher(
+    request: Vec<u8>,
+    cue: Option<Receiver<()>>,
+    push_after: Option<Vec<u8>>,
+) -> (u16, Receiver<(u8, Vec<u8>)>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = mpsc::channel();
@@ -440,9 +436,16 @@ fn spawn_sync_publisher(request: Vec<u8>) -> (u16, Receiver<(u8, Vec<u8>)>) {
         let Some(mut sock) = accept_subscriber(&listener, &long_vec(&[])) else {
             return;
         };
-        let _ = sock.write_all(&frame(SYNC, &request));
+        if cue.is_some_and(|cue| cue.recv().is_err())
+            || sock.write_all(&frame(SYNC, &request)).is_err()
+        {
+            return;
+        }
         if let Some(reply) = read_frame(&mut sock) {
             let _ = tx.send(reply);
+        }
+        if push_after.is_some_and(|push| sock.write_all(&frame(ASYNC, &push)).is_err()) {
+            return;
         }
         linger(&mut sock);
     });
@@ -486,7 +489,7 @@ fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
         install_recording_sync_hook(rt)?;
 
         let request = list(&[sym_atom("eod"), long_vec(&[7])]);
-        let (port, reply) = spawn_sync_publisher(request);
+        let (port, reply) = spawn_sync_publisher(request, None, None);
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
@@ -514,6 +517,19 @@ static LANDED: AtomicBool = AtomicBool::new(false);
 
 /// Hands the publisher its cue, once [`Pump`] is running inside the frame.
 static CUE: Mutex<Option<mpsc::Sender<()>>> = Mutex::new(None);
+
+/// The cue [`Pump`] sends, for [`spawn_sync_publisher`] to wait on, so the
+/// request is not dispatched before `Pump` runs.
+fn cue_from_pump() -> Receiver<()> {
+    let (cue, wait) = mpsc::channel();
+    *CUE.lock().unwrap() = Some(cue);
+    wait
+}
+
+/// The push that marks the request ahead of it answered, `(landed 1)`.
+fn landed() -> Vec<u8> {
+    list(&[sym_atom("landed"), long_vec(&[1])])
+}
 
 /// Marks the publisher's push as dispatched. Frames on one connection are
 /// dispatched in order, so the request before it has been answered too.
@@ -546,41 +562,11 @@ impl env::UnaryFn for Pump {
         pump_until_holds(&poll, || LANDED.load(Ordering::SeqCst));
         let port = IPC_PORT.load(Ordering::SeqCst);
         if port != 0 {
-            let client = thread::spawn(move || ipc::ask(port, "(+ 1 2)"));
-            if pump_until_holds(&poll, || client.is_finished()) {
-                *IPC_REPLY.lock().unwrap() = client.join().ok();
-            }
+            let reply = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
+            *IPC_REPLY.lock().unwrap() = Some(reply);
         }
         Value::null()
     }
-}
-
-/// A publisher that answers the subscribe, waits for its cue, sends `request`
-/// as a SYNC frame and hands back the reply, then pushes `(landed 1)`. The
-/// cue keeps the request from being dispatched before [`Pump`] runs, and the
-/// push lands only once the request has been answered.
-fn spawn_cued_publisher(request: Vec<u8>) -> (u16, Receiver<(u8, Vec<u8>)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let (cue, wait) = mpsc::channel();
-    *CUE.lock().unwrap() = Some(cue);
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let Some(mut sock) = accept_subscriber(&listener, &long_vec(&[])) else {
-            return;
-        };
-        if wait.recv().is_err() || sock.write_all(&frame(SYNC, &request)).is_err() {
-            return;
-        }
-        if let Some(reply) = read_frame(&mut sock) {
-            let _ = tx.send(reply);
-        }
-        let landed = list(&[sym_atom("landed"), long_vec(&[1])]);
-        if sock.write_all(&frame(ASYNC, &landed)).is_ok() {
-            linger(&mut sock);
-        }
-    });
-    (port, rx)
 }
 
 /// `(eval <call>)` as a q request. rayforce-q quotes a request's arguments
@@ -589,15 +575,6 @@ fn spawn_cued_publisher(request: Vec<u8>) -> (u16, Receiver<(u8, Vec<u8>)>) {
 /// evaluated as written, with the request's restriction.
 fn evaluated(call: &[Vec<u8>]) -> Vec<u8> {
     list(&[sym_atom("eval"), list(call)])
-}
-
-/// The error a q peer read in `reply`, or a panic naming the value it read.
-fn refusal(reply: Option<(u8, Vec<u8>)>) -> String {
-    let (msgtype, body) = reply.expect("the request should be answered");
-    assert_eq!(msgtype, RESPONSE);
-    q::decode_response(&frame(RESPONSE, &body))
-        .expect_err("an error, not a value")
-        .to_string()
 }
 
 /// rayforce-q evaluates a restricted q frame with the core's
@@ -610,7 +587,7 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
     Runtime::scope(|rt| {
         LANDED.store(false, Ordering::SeqCst);
         let bind = evaluated(&[sym_atom("let"), sym_atom("k"), long_atom(99)]);
-        let (port, reply) = spawn_cued_publisher(bind);
+        let (port, reply) = spawn_sync_publisher(bind, Some(cue_from_pump()), Some(landed()));
 
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
@@ -644,12 +621,12 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
             sym_atom(".ipc.on.sync"),
             sym_atom("fortytwo"),
         ]);
-        let (port, reply) = spawn_cued_publisher(shadow);
+        let (port, reply) = spawn_sync_publisher(shadow, Some(cue_from_pump()), Some(landed()));
 
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
         let server = poll
-            .serve_ipc(free_port())
+            .serve_ipc(free_port(Q_SUBSCRIBE_PORTS))
             .budget(Duration::from_secs(10))
             .start()?;
         IPC_PORT.store(server.port(), Ordering::SeqCst);

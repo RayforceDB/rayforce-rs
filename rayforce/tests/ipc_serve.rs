@@ -8,8 +8,8 @@
 mod support;
 
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use std::net::TcpStream;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use rayforce::{By, Clock, Ended, ErrorCode, Poll, Runtime};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
-use support::{install_recording_sync_hook, CREATE_SEEN};
+use support::{free_port, install_recording_sync_hook, with_client, CREATE_SEEN, IPC_SERVE_PORTS};
 
 const BUDGET: Duration = Duration::from_secs(10);
 
@@ -38,25 +38,6 @@ fn slow() -> String {
 
 /// How long a test lets a slow request get going before it acts on it.
 const SETTLE: Duration = Duration::from_millis(200);
-
-fn free_port() -> u16 {
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    loop {
-        let port = 23000 + NEXT.fetch_add(1, Ordering::Relaxed);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-}
-
-/// Run `client` on a helper thread and the loop on this one until it is done.
-fn with_client<T: Send + 'static>(poll: &Poll, client: impl FnOnce() -> T + Send + 'static) -> T {
-    let handle = thread::spawn(client);
-    while !handle.is_finished() {
-        poll.run_for(20).unwrap();
-    }
-    handle.join().unwrap()
-}
 
 /// A clock the test moves by hand.
 #[derive(Clone)]
@@ -92,7 +73,10 @@ fn ended(ends: &[rayforce::RequestEnd]) -> Vec<Ended> {
 fn a_request_is_answered_and_handed_back_whole() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         // Longer than the 256 characters the core's query log keeps.
         let text = format!(";; {}\n(+ 1 2)", "x".repeat(300));
@@ -116,7 +100,10 @@ fn a_request_is_answered_and_handed_back_whole() {
 fn an_error_is_answered_and_handed_back_as_failed() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         let reply = with_client(&poll, move || ipc::ask(port, "(no_such_name 1)"));
         assert_eq!(reply, Reply::Error("name".into()));
@@ -133,7 +120,7 @@ fn a_request_past_its_budget_is_cancelled() {
         let poll = Poll::install()?;
         let hand = Hand::new();
         let ipc = poll
-            .serve_ipc(free_port())
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(BUDGET)
             .clock(hand.clone())
             .start()?;
@@ -160,7 +147,10 @@ fn a_request_whose_client_hangs_up_is_cancelled() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
         let poll = Poll::install()?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         let probe = with_client(&poll, move || {
             let mut sock = ipc::connect(port);
@@ -184,7 +174,10 @@ fn a_cancel_from_the_client_is_reported_as_the_clients() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
         let poll = Poll::install()?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         let reply = with_client(&poll, move || {
             let mut sock = ipc::connect(port);
@@ -218,8 +211,8 @@ fn a_push_is_answered_once_the_queries_ahead_of_it_end() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
         let poll = Poll::install()?;
-        let ipc = poll.serve_ipc(free_port()).start()?;
-        let listener = poll.serve_q(free_port())?;
+        let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
+        let listener = poll.serve_q(free_port(IPC_SERVE_PORTS))?;
         let (ipc_port, q_port) = (ipc.port(), listener.port());
         let (first, second, push, reply) = with_client(&poll, move || {
             let start = Instant::now();
@@ -261,7 +254,7 @@ fn a_zero_budget_is_refused() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
         assert!(poll
-            .serve_ipc(free_port())
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(Duration::ZERO)
             .start()
             .is_err());
@@ -274,9 +267,9 @@ fn a_zero_budget_is_refused() {
 fn a_second_server_in_one_process_is_refused() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
-        let _first = poll.serve_ipc(free_port()).start()?;
+        let _first = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
         assert!(
-            poll.serve_ipc(free_port()).start().is_err(),
+            poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start().is_err(),
             "the core's hooks are one per process"
         );
         Ok(())
@@ -302,7 +295,10 @@ fn on_a_restricted_poll_a_read_is_answered_and_a_write_refused() {
         rt.eval(SMALL)?;
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         let (read, write) = with_client(&poll, move || {
             (ipc::ask(port, "(count t)"), ipc::ask(port, "(set x 1)"))
@@ -325,7 +321,10 @@ fn on_a_restricted_poll_update_runs_on_a_table_value_and_not_on_a_name() {
         rt.eval(SMALL)?;
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         let (value, named) = with_client(&poll, move || {
             (
@@ -346,7 +345,10 @@ fn a_restricted_client_cannot_replace_the_guards_hooks() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         let replies = with_client(&poll, move || {
             let mut sock = ipc::connect(port);
@@ -386,7 +388,7 @@ fn a_request_past_its_budget_is_cancelled_on_a_restricted_poll() {
         poll.set_restricted(true)?;
         let hand = Hand::new();
         let ipc = poll
-            .serve_ipc(free_port())
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(BUDGET)
             .clock(hand.clone())
             .start()?;
@@ -412,7 +414,10 @@ fn a_request_past_its_budget_is_cancelled_on_a_restricted_poll() {
 fn a_connection_accepted_before_restricting_keeps_its_mode() {
     Runtime::scope(|rt| {
         let poll = Poll::install()?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         // The server answers the handshake after it accepted.
         let mut early = with_client(&poll, move || ipc::connect(port));
@@ -438,7 +443,10 @@ fn a_restricted_client_cannot_install_a_q_hook() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         let reply = with_client(&poll, move || ipc::ask(port, "(.q.on 'async 0)"));
         assert_eq!(reply, Reply::Error("access".into()));
@@ -459,7 +467,10 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
         install_recording_sync_hook(rt)?;
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let ipc = poll.serve_ipc(free_port()).budget(BUDGET).start()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
         let port = ipc.port();
         let (direct, dispatched, source) = with_client(&poll, move || {
             (

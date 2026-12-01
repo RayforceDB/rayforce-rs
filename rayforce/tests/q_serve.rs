@@ -10,32 +10,18 @@
 mod support;
 
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use rayforce::{q, Poll, Runtime};
+use rayforce::{Poll, Runtime};
 use support::wire::{
     char_vec, dict, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec, ASYNC,
     RESPONSE, SYNC,
 };
-use support::{install_recording_sync_hook, pump_until, CREATE_SEEN};
-
-/// A port for a listener. `q_serve` refuses 0, so the number has to be
-/// chosen here: a counter over a range below every ephemeral range, which no
-/// two calls in this process can share, and a bind to skip a port some other
-/// process on the box already holds.
-fn free_port() -> u16 {
-    static NEXT: AtomicU16 = AtomicU16::new(0);
-    const BASE: u16 = 21000;
-    loop {
-        let port = BASE + NEXT.fetch_add(1, Ordering::Relaxed);
-        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
-            return port;
-        }
-    }
-}
+use support::{
+    free_port, install_recording_sync_hook, pump_until, refusal, CREATE_SEEN, Q_SERVE_PORTS,
+};
 
 /// Connect and log in anonymously on a helper thread, handing the socket back
 /// once the listener has answered the handshake. On a thread because that
@@ -71,7 +57,7 @@ fn send_sync(sock: &TcpStream, body: Vec<u8>) -> Receiver<(u8, Vec<u8>)> {
 fn a_sync_string_is_evaluated_and_answered() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
-        let port = free_port();
+        let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
 
         let peer = connect(port);
@@ -93,7 +79,7 @@ fn an_async_push_reaches_a_rayfall_function() {
     Runtime::scope(|rt| {
         rt.eval("(set upd (fn [p] (set got p)))")?;
         let poll = Poll::install()?;
-        let port = free_port();
+        let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
 
         let peer = connect(port);
@@ -120,18 +106,13 @@ fn a_restricted_listener_refuses_source_text() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let port = free_port();
+        let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
 
         let peer = connect(port);
         let sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
         let reply = send_sync(&sock, char_vec("(+ 1 2)"));
-        let (msgtype, body) = pump_until(&poll, || reply.try_recv().ok()).expect("answered");
-
-        assert_eq!(msgtype, RESPONSE);
-        let refused = q::decode_response(&frame(RESPONSE, &body))
-            .expect_err("an error, not a value")
-            .to_string();
+        let refused = refusal(pump_until(&poll, || reply.try_recv().ok()));
         assert!(refused.contains("access"), "refused with access: {refused}");
         Ok(())
     })
@@ -149,7 +130,7 @@ fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
     Runtime::scope(|rt| {
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let port = free_port();
+        let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
 
         let peer = connect(port);
@@ -157,10 +138,7 @@ fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
         let dispatch = |text: &str| {
             let request = list(&[sym_atom(".q.dispatch_sync"), char_vec(text)]);
             let reply = send_sync(&sock, request);
-            let (_, body) = pump_until(&poll, || reply.try_recv().ok()).expect("answered");
-            q::decode_response(&frame(RESPONSE, &body))
-                .expect_err("an error, not a value")
-                .to_string()
+            refusal(pump_until(&poll, || reply.try_recv().ok()))
         };
 
         for text in ["(+ 40 2)", "(set zz 1)"] {
@@ -187,7 +165,7 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
         install_recording_sync_hook(rt)?;
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let port = free_port();
+        let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
 
         let peer = connect(port);
