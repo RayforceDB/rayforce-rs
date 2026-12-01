@@ -9,12 +9,7 @@
 //! `u32::MAX` bytes, so they are the ones these tests drive; the others are an
 //! `oom`.
 
-use rayforce::{eval, set_global, Runtime, Value};
-
-/// The reference count of the global `name`, as the core reports it.
-fn rc_of(name: &str) -> i64 {
-    eval(&format!("(rc {name})")).unwrap().as_i64().unwrap()
-}
+use rayforce::{eval, Runtime, Value};
 
 #[test]
 fn a_failed_push_keeps_the_value() {
@@ -33,13 +28,12 @@ fn a_failed_push_keeps_the_value() {
 fn a_failed_push_releases_its_reference() {
     Runtime::scope(|_rt| {
         let a = Value::i64(123_456_789);
-        set_global("a", &a)?;
-        let before = rc_of("a");
+        let before = a.ref_count();
         for _ in 0..1000 {
             let mut b = a.clone();
             assert!(b.push(1i64).is_err());
         }
-        assert_eq!(rc_of("a"), before, "each failed push kept a reference");
+        assert_eq!(a.ref_count(), before, "each failed push kept a reference");
         Ok(())
     })
     .unwrap();
