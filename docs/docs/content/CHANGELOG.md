@@ -36,14 +36,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Changed
 
-- **The vendored rayforce-q is 2.7.1 (`0c04dde`), from 2.7.0 (`8bab7ec`).**
-  It carries the restricted-mode fixes of RayforceDB/rayforce-q#68. A restricted q request
-  now binds only in frames it opens itself, as a Rayforce IPC one does, so it
-  can no longer bind into a frame the embedder has open while it pumps the
-  poll. A `.q.on` hook runs isolated from the frames of the request that
-  reached it. `.q.dispatch_sync` answers `access` to a string a restricted
-  caller passes as its argument, hook or no hook. A string nested in a call
-  list still reaches a q sync hook, so a hook never parses its argument.
+- **rayforce-q is 2.7.1 (`0c04dde`), from 2.7.0 (`8bab7ec`).** It closes three
+  ways a restricted q connection reached unrestricted evaluation: a request's
+  `let` no longer binds into a frame the embedder has open, a `.q.on` hook no
+  longer sees the frames of the request that reached it, and
+  `.q.dispatch_sync` refuses a string from a restricted caller with `access`.
+  A string nested in a call list still reaches a q sync hook, so a hook never
+  parses its argument. A hook that read its caller's locals no longer can.
 
 ## 1.6.0
 

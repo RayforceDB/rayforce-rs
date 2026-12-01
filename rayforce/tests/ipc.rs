@@ -268,7 +268,12 @@ fn send_timeout_expires_and_closes_the_client() {
         let waited = started.elapsed();
         assert_eq!(e.code, ErrorCode::Io, "{e}");
         assert!(e.message.contains("timed out"), "{e}");
-        assert!(waited >= budget, "gave up early, after {waited:?}");
+        // The core's deadline is on a clock of whole milliseconds, so it can
+        // fire up to 1 ms early.
+        assert!(
+            waited + Duration::from_millis(1) >= budget,
+            "gave up early, after {waited:?}"
+        );
         assert!(waited < Duration::from_secs(5), "overran, {waited:?}");
 
         // Closed for good: no second exchange, and no wait for one.
