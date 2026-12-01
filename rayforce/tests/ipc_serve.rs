@@ -9,8 +9,7 @@ mod support;
 
 use std::io::Write;
 use std::net::TcpStream;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -36,37 +35,72 @@ fn slow() -> String {
     format!("(count {q})")
 }
 
+/// `slow`'s stand-in for an expression payload: thirty sorts and a distinct
+/// over 20 M rows, every one of them deferred. Its value from `ray_eval` is a
+/// lazy chain, so all of the work is in forcing it. A single sort already
+/// outlasts a watcher tick; the rest is margin for a faster host.
+fn lazy() -> String {
+    let mut q = "v".to_owned();
+    for i in 0..30 {
+        q = format!("({} {q})", if i % 2 == 0 { "asc" } else { "desc" });
+    }
+    format!("(count (distinct {q}))")
+}
+
 /// How long a test lets a slow request get going before it acts on it.
 const SETTLE: Duration = Duration::from_millis(200);
 
-/// A clock the test moves by hand.
-#[derive(Clone)]
-struct Hand {
+/// A clock that moves one budget on every read. The server reads it when a
+/// request begins and on each watcher tick while the request runs, so a
+/// request is past its budget at the first tick, however fast the host.
+struct Lapsing {
     base: Instant,
-    ms: Arc<AtomicU64>,
+    reads: AtomicU32,
 }
 
-impl Hand {
+impl Lapsing {
     fn new() -> Self {
         Self {
             base: Instant::now(),
-            ms: Arc::new(AtomicU64::new(0)),
+            reads: AtomicU32::new(0),
         }
-    }
-
-    fn advance(&self, by: Duration) {
-        self.ms.fetch_add(by.as_millis() as u64, Ordering::SeqCst);
     }
 }
 
-impl Clock for Hand {
+impl Clock for Lapsing {
     fn now(&self) -> Instant {
-        self.base + Duration::from_millis(self.ms.load(Ordering::SeqCst))
+        self.base + BUDGET * (self.reads.fetch_add(1, Ordering::SeqCst) + 1)
     }
 }
 
 fn ended(ends: &[rayforce::RequestEnd]) -> Vec<Ended> {
     ends.iter().map(|e| e.ended).collect()
+}
+
+/// The request `send` puts on the wire, served on `poll` with a budget, is
+/// answered `cancel` and ends cancelled by that budget.
+#[track_caller]
+fn assert_cancelled_by_budget(
+    poll: &Poll,
+    send: impl FnOnce(&mut TcpStream) + Send + 'static,
+) -> rayforce::Result<()> {
+    let ipc = poll
+        .serve_ipc(free_port(IPC_SERVE_PORTS))
+        .budget(BUDGET)
+        .clock(Lapsing::new())
+        .start()?;
+    let port = ipc.port();
+    let reply = with_client(poll, move || {
+        let mut sock = ipc::connect(port);
+        send(&mut sock);
+        ipc::reply(&mut sock)
+    });
+    assert_eq!(reply, Reply::Error("cancel".into()));
+
+    let ends = ipc.drain();
+    assert_eq!(ended(&ends), [Ended::Cancelled(By::Budget)]);
+    assert!(ends[0].duration >= BUDGET, "measured on the server's clock");
+    Ok(())
 }
 
 #[test]
@@ -118,26 +152,23 @@ fn a_request_past_its_budget_is_cancelled() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
         let poll = Poll::install()?;
-        let hand = Hand::new();
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .clock(hand.clone())
-            .start()?;
-        let port = ipc.port();
-        let reply = with_client(&poll, move || {
-            let mut sock = ipc::connect(port);
-            ipc::send(&mut sock, &slow());
-            thread::sleep(SETTLE);
-            hand.advance(BUDGET);
-            ipc::reply(&mut sock)
-        });
-        assert_eq!(reply, Reply::Error("cancel".into()));
+        assert_cancelled_by_budget(&poll, |sock| ipc::send(sock, &slow()))
+    })
+    .unwrap();
+}
 
-        let ends = ipc.drain();
-        assert_eq!(ended(&ends), [Ended::Cancelled(By::Budget)]);
-        assert!(ends[0].duration >= BUDGET, "measured on the server's clock");
-        Ok(())
+/// A payload sent as an expression, not as source text, is evaluated with
+/// `ray_eval`, which hands back a lazy chain unforced. The chain is the work:
+/// forcing it is what has to run inside the budget, as `ray_eval_str` forces
+/// it for source text.
+#[test]
+fn an_expression_whose_value_is_lazy_is_cancelled_past_its_budget() {
+    Runtime::scope(|rt| {
+        rt.eval("(set v (rand 20000000 1000000000))")?;
+        let expression = rt.eval(&format!("(parse \"{}\")", lazy()))?;
+        let serialized = expression.serialize()?;
+        let poll = Poll::install()?;
+        assert_cancelled_by_budget(&poll, move |sock| ipc::send_serialized(sock, &serialized))
     })
     .unwrap();
 }
@@ -386,23 +417,7 @@ fn a_request_past_its_budget_is_cancelled_on_a_restricted_poll() {
         rt.eval(TABLE)?;
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
-        let hand = Hand::new();
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .clock(hand.clone())
-            .start()?;
-        let port = ipc.port();
-        let reply = with_client(&poll, move || {
-            let mut sock = ipc::connect(port);
-            ipc::send(&mut sock, &slow());
-            thread::sleep(SETTLE);
-            hand.advance(BUDGET);
-            ipc::reply(&mut sock)
-        });
-        assert_eq!(reply, Reply::Error("cancel".into()));
-        assert_eq!(ended(&ipc.drain()), [Ended::Cancelled(By::Budget)]);
-        Ok(())
+        assert_cancelled_by_budget(&poll, |sock| ipc::send(sock, &slow()))
     })
     .unwrap();
 }

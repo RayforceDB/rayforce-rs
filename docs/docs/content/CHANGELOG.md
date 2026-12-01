@@ -20,6 +20,18 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `Value::str_vec` and `Value::sym_vec` release what they built when an
   append fails and they panic, naming the builder in the panic message.
 
+- **`Poll::serve_ipc`'s budget and hangup check now hold an expression
+  payload whose value is lazy (#24).** The guard evaluates a payload that is
+  not a string with `ray_eval`, which hands back a lazy chain unforced, where
+  `ray_eval_str` forces it. So the guard recorded such a request as `Answered`
+  and let it go, and the core forced the chain afterwards, past the budget and
+  a hangup, while every other client waited. The guard now forces the chain
+  while the request is still its own, so a request that runs past its budget
+  is `Cancelled(By::Budget)`, as it is when sent as source text. Its
+  `RequestEnd` now records what forcing gave: an error raised while forcing is
+  `Failed(code)` where it was `Answered`, a client's cancel then is
+  `Cancelled(By::Client)`, and `duration` includes the forcing.
+
 ## 1.7.0
 
 ### Added
