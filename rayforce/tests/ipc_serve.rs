@@ -1,6 +1,6 @@
 //! `Poll::serve_ipc`: Rayforce's own IPC served from an embedding, each request
 //! stopped when it runs past the budget or its client leaves, and each one's
-//! end handed back whole. telmio3 TPR-161 and TPR-149.
+//! end handed back whole.
 //!
 //! The server runs on the test thread; clients are raw sockets on helper
 //! threads, for the reason `support::ipc` gives.
