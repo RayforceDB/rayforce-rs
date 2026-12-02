@@ -2,17 +2,19 @@
 # and sources. Both crates are published, so what they pull in reaches every user's build:
 # a licence, a known advisory, a second copy of a crate or a crate from outside crates.io
 # should fail here rather than be found downstream. CI runs it on every pull request and
-# push to master; run `cargo deny check` from the workspace root to see the same locally.
+# push to master.
 #
-# Cargo.lock is not committed, so each run resolves the graph fresh: a dependency release
-# can change the result without a change in this repository.
+# Cargo.lock is not committed, so each CI run resolves the graph fresh: a dependency
+# release can change the result without a change in this repository. A local Cargo.lock
+# keeps the versions it was first resolved with, so run `cargo update` before
+# `cargo deny check`, from the workspace root, to see what CI sees.
 
 [graph]
 # The platforms the crate builds on: Linux and macOS, on x86_64 and aarch64. rayforce-sys
 # compiles the C core with `make`, so there is no Windows or wasm build. With no list,
-# cargo-deny keeps every target's dependencies, and chrono's Windows and wasm ones
-# (windows-core and its derive macros, wasm-bindgen) would add licences and a second syn
-# that no supported build compiles.
+# cargo-deny keeps every target's dependencies. chrono's Windows and wasm ones add no new
+# licence, only a second syn: windows-core's derive macros use syn 2, beside bindgen's
+# syn 3, and no supported build compiles them.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",
@@ -75,8 +77,9 @@ ignore = false
 registries = []
 
 [bans]
-# Two versions of one crate double the build and the audit surface; warn, because the
-# resolver sometimes has no choice, and the warning says which crate to unify. A second
+# Two versions of one crate double the build and what there is to audit. This only warns,
+# as the resolver sometimes has no choice. The warning is a line in the job's log naming
+# the crate to unify; the job stays green and GitHub shows no annotation for it. A second
 # copy only dev-dependencies bring in is not counted, as users never build it.
 multiple-versions = "warn"
 wildcards = "deny"
