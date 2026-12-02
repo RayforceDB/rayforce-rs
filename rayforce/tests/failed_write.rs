@@ -9,14 +9,16 @@
 //! `u32::MAX` bytes, so they are the ones these tests drive; the others are an
 //! `oom`.
 
-use rayforce::{eval, Runtime, Value};
+use rayforce::{eval, ErrorCode, Runtime, Value};
 
 #[test]
 fn a_failed_push_keeps_the_value() {
     Runtime::scope(|_rt| {
         let mut v = Value::i64(5);
         let err = v.push(1i64).unwrap_err();
-        assert!(err.to_string().contains("type"), "{err}");
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(err.code_str, "type");
+        assert!(err.message.starts_with("push"), "{err}");
         assert!(!v.is_null(), "the failed push emptied the value");
         assert_eq!(v.as_i64().unwrap(), 5);
         Ok(())
@@ -62,7 +64,9 @@ fn a_builder_that_panics_releases_what_it_built() {
 
         let before = bytes_allocated();
         let built = std::panic::catch_unwind(|| Value::str_vec(&items));
-        assert!(built.is_err(), "the append past u32::MAX did not fail");
+        let panic = built.expect_err("the append past u32::MAX did not fail");
+        let msg = panic.downcast_ref::<String>().expect("a formatted panic");
+        assert!(msg.starts_with("rayforce: Value::str_vec: range"), "{msg}");
         assert_eq!(bytes_allocated(), before, "the half-built vector leaked");
         Ok(())
     })

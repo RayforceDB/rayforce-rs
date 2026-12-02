@@ -831,20 +831,10 @@ fn str_vector(col: &Value) -> Result<Option<Value>> {
                 sys::ray_str_ptr(item),
                 sys::ray_str_len(item),
             );
-            install_str_append(&mut out, r)?;
+            out.install_mutation(r, "str_vector")?;
         }
         Ok(Some(out))
     }
-}
-
-/// Install what `ray_str_vec_append` answered for `out`. An error keeps the
-/// core's category and code (`oom`, `range`) and names `str_vector` in its
-/// message.
-///
-/// # Safety
-/// `r` must be what `ray_str_vec_append` answered for `out.as_ptr()`.
-unsafe fn install_str_append(out: &mut Value, r: *mut sys::ray_t) -> Result<()> {
-    out.try_install(r).map_err(|e| e.context("str_vector"))
 }
 
 /// Check the 8-byte wire header of a complete Q response message and return
@@ -896,29 +886,4 @@ unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Resul
     }
     let ok = check(res)?;
     Ok(Value::from_owned(ok))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::error::ErrorCode;
-    use crate::Runtime;
-
-    #[test]
-    fn a_failed_str_append_keeps_the_core_error_and_the_column() {
-        Runtime::scope(|_rt| {
-            let mut out = Value::str_vec(&["kept"]);
-            let err = unsafe {
-                let r = sys::ray_error(c"range".as_ptr(), std::ptr::null());
-                install_str_append(&mut out, r).unwrap_err()
-            };
-            assert_eq!(err.code, ErrorCode::Range, "{err}");
-            assert_eq!(err.code_str, "range");
-            assert!(err.message.starts_with("str_vector"), "{err}");
-            assert_eq!(out.len(), 1, "the failed append changed the column");
-            assert_eq!(out.get(0)?.as_string()?, "kept");
-            Ok(())
-        })
-        .unwrap();
-    }
 }

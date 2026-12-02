@@ -439,24 +439,22 @@ impl Value {
         Ok(())
     }
 
-    /// [`Value::try_install`], reporting an error as the binding's own,
-    /// `<op>: <core error>`.
+    /// [`Value::try_install`], naming `op` in the error's message.
     ///
     /// # Safety
     /// As for [`Value::try_install`].
     pub(crate) unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
-        self.try_install(result)
-            .map_err(|e| RayError::binding(format!("{op}: {e}")))
+        self.try_install(result).map_err(|e| e.context(op))
     }
 
-    /// [`Value::install_mutation`] for a builder, which panics on an error.
+    /// [`Value::try_install`] for a builder, which panics on an error.
     /// `self` still holds what it had built, so the unwind releases it.
     ///
     /// # Safety
-    /// As for [`Value::install_mutation`].
+    /// As for [`Value::try_install`].
     pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, op: &str) {
-        if let Err(e) = self.install_mutation(result, op) {
-            panic!("rayforce: {e}");
+        if let Err(e) = self.try_install(result) {
+            panic!("rayforce: {op}: {e}");
         }
     }
 }
@@ -477,5 +475,33 @@ impl Iterator for VecIter<'_> {
         let r = self.value.get(self.idx);
         self.idx += 1;
         Some(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+    use crate::Runtime;
+
+    // Every growing write that answers its caller an error goes through
+    // install_mutation, the q decoder's str_vector among them, and only an
+    // injected error reaches it without memory pressure.
+    #[test]
+    fn a_failed_install_keeps_the_core_error_and_the_value() {
+        Runtime::scope(|_rt| {
+            let mut out = Value::str_vec(&["kept"]);
+            let err = unsafe {
+                let r = sys::ray_error(c"range".as_ptr(), std::ptr::null());
+                out.install_mutation(r, "str_vector").unwrap_err()
+            };
+            assert_eq!(err.code, ErrorCode::Range, "{err}");
+            assert_eq!(err.code_str, "range");
+            assert!(err.message.starts_with("str_vector"), "{err}");
+            assert_eq!(out.len(), 1, "the failed append changed the value");
+            assert_eq!(out.get(0)?.as_string()?, "kept");
+            Ok(())
+        })
+        .unwrap();
     }
 }

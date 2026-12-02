@@ -24,6 +24,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   (err 15)` and reads `reserve: set_global(.sys.x)`. A binder that fails to
   build its function object also frees the core's error, which it leaked.
 
+- **A failed `push`, `set` or `list_push` reports the core's error code
+  (`type`, `oom`, `range`) where it reported `Other`.** The message names the
+  call after the code: `Value::i64(5).push(1i64)` read `rayforce error: push:
+  type: vec_append: …` and reads `type: push: vec_append: …`. A builder's
+  panic drops the doubled prefix: `rayforce: rayforce error: Value::str_vec:
+  range: …` reads `rayforce: Value::str_vec: range: …`.
+
 ### Fixed
 
 - **A request refused in restricted mode ends as
