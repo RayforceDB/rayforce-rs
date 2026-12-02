@@ -5,7 +5,26 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
+### Changed
+
+- **Breaking: `ErrorCode` is `#[non_exhaustive]`, and gains `Reserved`,
+  `Version`, `FpEnv` and `Access` (#38).** They are the core's `ray_err_t`
+  codes after `RAY_ERR_LIMIT`, with the code strings `reserve`, `version`,
+  `fpenv` and `access`, so the enum mirrors `ray_err_t` again. A `match` on
+  `ErrorCode` outside this crate needs a `_` arm, and stops compiling until it
+  has one. That is the last time: a code the core adds later becomes a new
+  variant without breaking such a `match` again.
+
 ### Fixed
+
+- **A request refused in restricted mode ends as
+  `Failed(ErrorCode::Access)` (#38).** `ErrorCode` stopped at `Limit`, so the
+  core's last four codes all read as `Other`. A `RayError` still told them
+  apart by `code_str`, but `Poll::serve_ipc`'s `RequestEnd` carries the
+  `ErrorCode` alone, so a request restricted mode refused looked like any other
+  `Failed(ErrorCode::Other)`. A `RayError` from the core now carries `Reserved`,
+  `Version`, `FpEnv` or `Access` for those codes, and `Other` is left to the
+  errors the bindings raise themselves.
 
 - **A failed `push`, `set` or `list_push` keeps the value (#32).** Since core
   #1862 a growing write that fails leaves its input untouched and still the

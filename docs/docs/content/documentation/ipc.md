@@ -386,7 +386,8 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   globals a client can redefine, so a server that holds the budget against its
   clients serves them in restricted mode, with `poll.set_restricted(true)?`
   before `start`. The core then answers `access` to a client's `set` or `del`
-  of a hook, and to any other builtin it marks restricted. The flag belongs to
+  of a hook, and to any other builtin it marks restricted, and `drain` hands
+  back such a request as `Failed(ErrorCode::Access)`. The flag belongs to
   the poll, so it restricts the poll's other connections made after it too.
   `Poll::set_restricted`'s documentation lists them, and has a table of what
   restricted mode does on each wire.
