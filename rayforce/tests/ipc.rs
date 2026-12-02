@@ -215,42 +215,38 @@ fn a_client_is_closed_before_its_scope_ends() {
 }
 
 /// Bind a listener that completes the handshake as a server without
-/// authentication does, and then swallows every request without answering,
-/// until the client hangs up. Returns the port.
+/// authentication does, then hands the connection to `then`. Returns the port.
 ///
 /// The reply echoes the client's wire version, the one byte a server of that
 /// version answers with (`RAY_SERDE_WIRE_VERSION`, 4 since core #1107, was 3),
 /// so a later bump does not turn this into a version-mismatch peer. Its second
 /// byte is 0x00: no auth required and no transport capability shared, so the
 /// connection stays on TCP however the client's capabilities read.
-fn spawn_silent_peer() -> u16 {
+fn spawn_handshake_peer(then: fn(TcpStream)) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
         if let Ok((mut sock, _)) = listener.accept() {
             let mut hs = [0u8; 2];
             if sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x00]).is_ok() {
-                let _ = std::io::copy(&mut sock, &mut std::io::sink());
+                then(sock);
             }
         }
     });
     port
 }
 
-/// Bind a listener that completes the handshake as [`spawn_silent_peer`]
-/// does, then hangs up. Returns the port.
+/// A handshake peer that swallows every request without answering, until the
+/// client hangs up.
+fn spawn_silent_peer() -> u16 {
+    spawn_handshake_peer(|mut sock| {
+        let _ = std::io::copy(&mut sock, &mut std::io::sink());
+    })
+}
+
+/// A handshake peer that hangs up straight after the handshake.
 fn spawn_hangup_peer() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        if let Ok((mut sock, _)) = listener.accept() {
-            let mut hs = [0u8; 2];
-            if sock.read_exact(&mut hs).is_ok() {
-                let _ = sock.write_all(&[hs[0], 0x00]);
-            }
-        }
-    });
-    port
+    spawn_handshake_peer(drop)
 }
 
 #[test]
