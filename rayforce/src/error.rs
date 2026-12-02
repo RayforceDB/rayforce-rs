@@ -201,20 +201,30 @@ mod tests {
     use crate::Runtime;
 
     #[test]
-    fn every_core_code_after_limit_has_its_own_category() {
+    fn every_core_code_has_its_own_category() {
         Runtime::scope(|_rt| {
-            for (e, code) in [
-                (sys::ray_err_t_RAY_ERR_RESERVED, ErrorCode::Reserved),
-                (sys::ray_err_t_RAY_ERR_VERSION, ErrorCode::Version),
-                (sys::ray_err_t_RAY_ERR_FPENV, ErrorCode::FpEnv),
-                (sys::ray_err_t_RAY_ERR_ACCESS, ErrorCode::Access),
-            ] {
-                let err = unsafe {
-                    let s = sys::ray_err_code_str(e);
-                    RayError::from_obj(sys::ray_error(s, std::ptr::null()))
+            // ray_err_code_str answers "error" past the last code, so the sweep
+            // reaches any code a core bump adds. The oracle is the variant's
+            // name, not a copy of from_err_t's arms, so a swapped arm fails too.
+            let mut e: sys::ray_err_t = 1;
+            loop {
+                let s = unsafe { sys::ray_err_code_str(e) };
+                let core_str = unsafe { cstr_to_string(s) };
+                if core_str == "error" {
+                    break;
+                }
+                let (back, err) = unsafe {
+                    let obj = sys::ray_error(s, std::ptr::null());
+                    (sys::ray_err_from_obj(obj), RayError::from_obj(obj))
                 };
-                assert_eq!(err.code, code, "{err}");
+                assert_eq!(err.code_str, core_str);
+                assert_eq!(back, e, "{err}");
+                assert_ne!(err.code, ErrorCode::Other, "{err}");
+                let name = format!("{:?}", err.code).to_lowercase();
+                assert!(name.starts_with(&err.code_str), "{name} for {err}");
+                e += 1;
             }
+            assert!(e > sys::ray_err_t_RAY_ERR_ACCESS);
             Ok(())
         })
         .unwrap();
