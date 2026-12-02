@@ -161,16 +161,9 @@ after `RAYFORCE_CORE_DEBUG` changes drops every object under `src/` and the
 tracked by git is touched.
 
 `bindgen` loads `libclang` while the build script runs. On macOS, with Xcode or the
-Command Line Tools installed (`xcode-select --install`), nothing needs setting: bindgen
-finds their `libclang` on its own. On Debian and Ubuntu, install `clang` and
-`libclang-dev`. `LIBCLANG_PATH`, the directory holding the `libclang` to load, is an
-override only: set it when bindgen finds no `libclang`, or to choose a different one. On
-Debian and Ubuntu, point it at the LLVM of clang's major version, the first field of what
-`clang -dumpversion` prints:
-
-```sh
-export LIBCLANG_PATH=/usr/lib/llvm-$(clang -dumpversion | cut -d. -f1)/lib
-```
+Command Line Tools installed (`xcode-select --install`), nothing needs setting. On Debian
+and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `libclang`, see
+[Installation](https://rs.rayforcedb.com/content/get-started/installation.html).
 
 The `chrono` is on by default for date/time/timestamp conversions.
 
