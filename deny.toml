@@ -1,0 +1,116 @@
+# cargo-deny's four checks over the resolved dependency graph: advisories, licenses, bans
+# and sources. Both crates are published, so what they pull in reaches every user's build:
+# a licence, a known advisory or a crate from outside crates.io should fail here rather
+# than be found downstream, and a second copy of a crate is logged as a warning. CI runs
+# it on every pull request and push to master.
+#
+# Cargo.lock is not committed, so each CI run resolves the graph fresh: a dependency
+# release can change the result without a change in this repository. A local Cargo.lock
+# keeps the versions it was first resolved with, so run `cargo update` before
+# `cargo deny check`, from the workspace root, to see what CI sees.
+
+[graph]
+# The platforms the crate builds on: Linux and macOS, on x86_64 and aarch64. rayforce-sys
+# compiles the C core with `make`, so there is no Windows or wasm build. With no list,
+# cargo-deny keeps every target's dependencies. chrono's Windows and wasm ones add no new
+# licence, only a second syn: windows-core's derive macros use syn 2, beside bindgen's
+# syn 3, and no supported build compiles them. macOS stays though CI tests on Linux only:
+# users build there, as the README documents, so its dependencies reach their builds.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+# Every feature, as a user may turn on any of them. Today that is rayforce's `chrono`,
+# which is also its default.
+all-features = true
+no-default-features = false
+
+[advisories]
+# A vulnerability fails by default. The defaults are looser for the rest: an unmaintained
+# or unsound crate fails only as a direct dependency of a workspace crate, and a yanked
+# version only warns. A transitive crate reaches users' builds just the same, so all
+# three fail here wherever they sit in the graph.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# An entry here names an advisory with no vulnerability and no patched version, in a crate
+# the crate cannot drop without breaking its API. Say which crate and why, and when to
+# re-check.
+ignore = [
+    # chrono backs rayforce's `chrono` feature, on by default: the ToValue/FromValue
+    # conversions for NaiveDate, NaiveTime and DateTime<Utc> in convert.rs. The advisory
+    # marks chrono unmaintained (chronotope/chrono#1768); it reports no vulnerability, and
+    # no version is patched. Removing the feature or its default breaks users' code.
+    # Re-check when rayforce gains jiff or time conversions to move users to, or when
+    # chrono gets a maintainer again. A vulnerability in chrono has its own advisory ID
+    # and still fails.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; it backs the default `chrono` feature's public conversions" },
+]
+
+[licenses]
+# Permissive only, and only what the graph needs today, so a new licence fails the check
+# and is decided on before it ships. Dev-only crates (criterion, behind the benchmarks)
+# are not checked, as they never reach a user's build. What needs each:
+# - MIT: rayforce and rayforce-sys themselves, nom, and most others as "MIT OR Apache-2.0".
+# - Apache-2.0: clang-sys, under Apache-2.0 alone.
+# - BSD-3-Clause: bindgen, which rayforce-sys's build script runs.
+# - ISC: libloading, which clang-sys loads libclang through.
+# - Unicode-3.0: unicode-ident, which every proc-macro crate depends on.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
+# How sure the SPDX detector has to be about a licence file before it counts.
+confidence-threshold = 0.8
+# A licence the graph stops using should leave the list, so the list stays what the
+# graph needs.
+unused-allowed-license = "warn"
+exceptions = []
+
+[licenses.private]
+# Both crates are published, so their own licence field is checked like any other.
+ignore = false
+registries = []
+
+[bans]
+# Two versions of one crate double the build and what there is to audit. This only warns,
+# as the resolver sometimes has no choice. The warning is a line in the job's log naming
+# the crate to unify; the job stays green and GitHub shows no annotation for it. A second
+# copy only dev-dependencies bring in is not counted, as users never build it.
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+allow-workspace = false
+deny = []
+skip = []
+skip-tree = []
+
+# bindgen formats the bindings with rustfmt, its default formatter, and build.rs picks no
+# other. Its `prettyplease` feature, on among bindgen's defaults, only compiled a crate
+# nothing called (#44), and the checks above cannot see an unused feature: prettyplease
+# shares bindgen's syn and has an allowed licence. bindgen's enabled features must be
+# exactly the ones rayforce-sys's Cargo.toml names for it: `runtime`, which loads
+# libclang when build.rs runs rather than linking it, and `logging`, the other default
+# #45 kept. Any other bindgen feature fails, prettyplease included, and so does a bare
+# `bindgen = "0.73"`, through the prettyplease its defaults turn on. Dropping one of the
+# two fails as well, so this list cannot go stale beside the manifest.
+[[bans.features]]
+crate = "bindgen"
+allow = ["logging", "runtime"]
+exact = true
+
+[sources]
+# Every crate comes from crates.io. A git dependency cannot be published, and is a pin
+# nothing re-examines, so one has to be listed here on purpose, with the reason beside it.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

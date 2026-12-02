@@ -8,6 +8,14 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# A new push to a pull request cancels the run of its previous head, which
+# would otherwise hold runners for a result nobody reads. Any other event
+# gets a group per commit and is never cancelled. A group per branch would
+# not do: by default a group keeps one pending run, and a newer one replaces it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -22,10 +30,12 @@ jobs:
         # pool allocator, so DFD is the only tool for this bug class.
         core: [release, debug]
     env:
-      # Job-scoped, not step-scoped: the core binary is built in its own step and
-      # must use the same flavour, or build.rs would see a flavour flip at
-      # `cargo test` time and `make clean` the binary away. Empty on the release
-      # leg — build.rs and the core's dfd_enabled() both read empty as off.
+      # Job-scoped, not step-scoped: build.rs runs under the build step's
+      # `cargo build`, whose librayforce.a the DFD check reads. `cargo test`
+      # re-runs it only if RAYFORCE_CORE_DEBUG changed, and would then rebuild
+      # the archive at the other flavour, so the leg would test an archive the
+      # DFD check never read. Empty on the release leg — build.rs and the
+      # core's dfd_enabled() both read empty as off.
       RAYFORCE_CORE_DEBUG: ${{ matrix.core == 'debug' && '1' || '' }}
       RAY_DFD: ${{ matrix.core == 'debug' && '1' || '' }}
     steps:
@@ -95,14 +105,14 @@ jobs:
       # reports as a pass, so that coverage was silently absent from CI.
       #
       # Ordering matters: `cargo build` runs build.rs, which stages the vendored
-      # core into OUT_DIR and runs `make lib` there at this leg's flavour. That
-      # staged tree is what `make release` is pointed at, so it reuses those
-      # objects untouched and only adds main.c plus the link — a quarter second,
-      # not a second engine build. On the debug leg the engine objects carry DFD,
-      # so the server checks its own side of every exchange. (main.c itself is
-      # compiled at the Makefile's default RELEASE_CFLAGS either way. `-DDEBUG`
-      # reaches no struct in the public header — only the RAY_ASSERT_VALUE macro
-      # at rayforce.h:246 — so the two agree on layout.)
+      # core into OUT_DIR and runs `make lib` there. This step runs `make
+      # release` in that tree. The targets build disjoint objects (*.lib.o and
+      # *.rel.o), so the server is a second engine build, one file at a time,
+      # on every leg. A cached target/ does not help, as the fresh checkout is
+      # newer than the staged copies and build.rs copies them again. build.rs
+      # passes its debug flags only to its own `make lib`, so the server is
+      # built at release flags on every leg, and only the librayforce.a the
+      # Rust tests link carries DFD on the debug leg.
       #
       # The three make variables are read back out of build.rs rather than
       # restated, the way scripts/check-vendored-pin.sh already reads them: the
@@ -176,3 +186,44 @@ jobs:
 
       - name: Check the packaged crate carries the vendored core
         run: ./scripts/check-packaged-crate.sh --allow-dirty
+
+  # cargo-deny over the dependency graph, configured in deny.toml: advisories,
+  # licences, duplicate and wildcard dependencies, and sources. It resolves the
+  # graph through cargo metadata, which fetches the dependencies but compiles
+  # nothing: no build script runs, so no submodules, toolchain deps or libclang.
+  deny:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        checks:
+          - advisories
+          - bans licenses sources
+    # Cargo.lock is not committed, so every run resolves the graph fresh and
+    # reads the advisory database as it is that day. A new advisory is the
+    # likeliest thing to turn an unrelated pull request red, so the advisories
+    # leg's failure shows on its own check but leaves the run green. The other
+    # leg fails the run, though an upstream release can break it too, with a
+    # new licence.
+    continue-on-error: ${{ matrix.checks == 'advisories' }}
+    # The job runs a third-party image over the checkout. It writes nothing
+    # back, so it gets a read-only token and no copy of it in .git/config.
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Pinned to v2.1.5 rather than v2. Each action release bakes one
+      # cargo-deny version into its image, 0.22.2 here, and deny.toml is
+      # written against it; a floating tag would swap the checker silently.
+      - name: Check dependencies
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          command: check ${{ matrix.checks }}
+          # Without `arguments` the action adds --all-features. --workspace is
+          # what a virtual manifest implies anyway, so deny.toml's [graph] alone
+          # decides the features.
+          arguments: --workspace
