@@ -8,6 +8,14 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# A new push to a pull request cancels the run of its previous head, which
+# would otherwise hold runners, hosted macOS ones above all. Any other event
+# gets a group per commit and is never cancelled. A group per branch would
+# not do: by default a group keeps one pending run, and a newer one replaces it.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
