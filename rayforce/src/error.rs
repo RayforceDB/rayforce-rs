@@ -97,15 +97,18 @@ impl RayError {
         }
     }
 
-    /// Build a [`RayError`] from a `ray_err_t` a core call answered, its
-    /// message naming `op`. `e` must not be `RAY_OK`.
-    pub(crate) fn from_code(e: sys::ray_err_t, op: impl Into<String>) -> Self {
-        RayError {
+    /// Check a `ray_err_t` a core call answered: `Ok` for `RAY_OK`, otherwise
+    /// an error keeping the core's code, its message naming `op`.
+    pub(crate) fn check_code(e: sys::ray_err_t, op: impl FnOnce() -> String) -> Result<()> {
+        if e == sys::ray_err_t_RAY_OK {
+            return Ok(());
+        }
+        Err(RayError {
             code: ErrorCode::from_err_t(e),
             // SAFETY: the core answers a static string for any value of `e`.
             code_str: unsafe { cstr_to_string(sys::ray_err_code_str(e)) },
-            message: op.into(),
-        }
+            message: op(),
+        })
     }
 
     /// Name the operation that failed, keeping the core's category and code.
@@ -214,6 +217,19 @@ pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
 mod tests {
     use super::*;
     use crate::Runtime;
+
+    #[test]
+    fn check_code_passes_ok_and_keeps_the_cores_code_otherwise() {
+        RayError::check_code(sys::ray_err_t_RAY_OK, || {
+            unreachable!("formatted on success")
+        })
+        .unwrap();
+        let err =
+            RayError::check_code(sys::ray_err_t_RAY_ERR_RESERVED, || "op".into()).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Reserved);
+        assert_eq!(err.code_str, "reserve");
+        assert_eq!(err.message, "op");
+    }
 
     #[test]
     fn every_core_code_has_its_own_category() {

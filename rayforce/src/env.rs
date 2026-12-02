@@ -156,21 +156,21 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
     if unsafe { raw::is_err(f) } {
         return Err(unsafe { RayError::from_obj(f) }.context(&built()));
     }
-    unsafe {
+    let (a, b) = unsafe {
         let id = sys::ray_sym_intern(c.as_ptr(), name.len());
         let a = sys::ray_env_bind(id, f);
         let b = sys::ray_env_bind_flat(id, f);
         sys::ray_release(f);
-        // Both binders can refuse: `oom` once the global table is full, and
-        // `type` for a dotted name whose prefix is bound to a non-dict (the
-        // dotted binder only). Neither checks for a reserved name. Silently
-        // returning Ok would leave the caller waiting for frames that dispatch
-        // nowhere.
-        if let Some(e) = [a, b].into_iter().find(|&e| e != sys::ray_err_t_RAY_OK) {
-            return Err(RayError::from_code(e, format!("could not bind `{name}`")));
-        }
-    }
-    Ok(())
+        (a, b)
+    };
+    // Both binders can refuse: `oom` once the global table is full, and
+    // `type` for a dotted name whose prefix is bound to a non-dict (the
+    // dotted binder only). Neither checks for a reserved name. Silently
+    // returning Ok would leave the caller waiting for frames that dispatch
+    // nowhere.
+    let op = || format!("could not bind `{name}`");
+    RayError::check_code(a, op)?;
+    RayError::check_code(b, op)
 }
 
 /// Bind `H` under `name` as a variadic function.

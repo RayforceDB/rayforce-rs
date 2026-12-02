@@ -400,13 +400,8 @@ impl Value {
     /// value — so the sentinel stays and the element remains null until the
     /// caller overwrites it with [`Value::set`].
     pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
-        unsafe {
-            let e = sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null);
-            if e != sys::ray_err_t_RAY_OK {
-                return Err(RayError::from_code(e, format!("set_null({idx})")));
-            }
-        }
-        Ok(())
+        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null) };
+        RayError::check_code(e, || format!("set_null({idx})"))
     }
 
     /// A zero-copy sub-range view `[offset, offset+len)`.

@@ -234,13 +234,8 @@ impl TcpClient {
     /// Fire-and-forget send (no response).
     pub fn send_async(&self, msg: &Value) -> Result<()> {
         let handle = self.live_handle()?;
-        unsafe {
-            let e = sys::ray_ipc_send_async(handle, msg.as_ptr());
-            if e != sys::ray_err_t_RAY_OK {
-                return Err(RayError::from_code(e, "ipc send_async"));
-            }
-        }
-        Ok(())
+        let e = unsafe { sys::ray_ipc_send_async(handle, msg.as_ptr()) };
+        RayError::check_code(e, || "ipc send_async".into())
     }
 
     /// Close the connection (also done on drop).
