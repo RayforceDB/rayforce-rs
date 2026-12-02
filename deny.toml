@@ -83,6 +83,15 @@ deny = []
 skip = []
 skip-tree = []
 
+# bindgen formats the bindings with rustfmt, its default formatter, and build.rs picks no
+# other. Its `prettyplease` feature, on among bindgen's defaults, only compiled a crate
+# nothing called (#44). The checks above cannot see an unused feature: prettyplease
+# shares bindgen's syn and has an allowed licence. Denying the feature by name keeps it
+# from coming back, as it would with a bare `bindgen = "0.73"`.
+[[bans.features]]
+crate = "bindgen"
+deny = ["prettyplease"]
+
 [sources]
 # Every crate comes from crates.io. A git dependency cannot be published, and is a pin
 # nothing re-examines, so one has to be listed here on purpose, with the reason beside it.
