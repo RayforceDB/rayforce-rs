@@ -4,6 +4,12 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  # Weekly, so an advisory published against a dependency shows without
+  # waiting for a push. A scheduled run runs the deny job alone, on master's
+  # head. In a public repository GitHub disables the schedule after 60 days
+  # without activity in it.
+  schedule:
+    - cron: '17 6 * * 1'
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,6 +24,7 @@ concurrency:
 
 jobs:
   test:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
       # Both legs must report: a debug-flavour failure is a real memory bug and
@@ -201,11 +208,14 @@ jobs:
           - bans licenses sources
     # Cargo.lock is not committed, so every run resolves the graph fresh and
     # reads the advisory database as it is that day. A new advisory is the
-    # likeliest thing to turn an unrelated pull request red, so the advisories
-    # leg's failure shows on its own check but leaves the run green. The other
-    # leg fails the run, though an upstream release can break it too, with a
-    # new licence.
-    continue-on-error: ${{ matrix.checks == 'advisories' }}
+    # likeliest thing to turn an unrelated pull request red, so on a pull
+    # request the advisories leg's failure shows on its own check but leaves
+    # the run green. Everywhere else it fails the run: the weekly run exists
+    # to report it, and GitHub notifies whoever last edited the cron of a
+    # failed scheduled run, but not of a green run with one red job. The
+    # other leg always fails the run, though an upstream release can break it
+    # too, with a new licence.
+    continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
     # The job runs a third-party image over the checkout. It writes nothing
     # back, so it gets a read-only token and no copy of it in .git/config.
     permissions:

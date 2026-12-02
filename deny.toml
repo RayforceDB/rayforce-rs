@@ -2,7 +2,7 @@
 # and sources. Both crates are published, so what they pull in reaches every user's build:
 # a licence, a known advisory or a crate from outside crates.io should fail here rather
 # than be found downstream, and a second copy of a crate is logged as a warning. CI runs
-# it on every pull request and push to master.
+# it on every pull request and push to master, and weekly on master.
 #
 # Cargo.lock is not committed, so each CI run resolves the graph fresh: a dependency
 # release can change the result without a change in this repository. A local Cargo.lock
@@ -37,7 +37,8 @@ unsound = "all"
 yanked = "deny"
 # An entry here names an advisory with no vulnerability and no patched version, in a crate
 # the crate cannot drop without breaking its API. Say which crate and why, and when to
-# re-check.
+# re-check, and give it an `expiry` date: past it, the advisory fails the check again, so
+# the re-check comes due on its own, at the latest in CI's weekly run.
 ignore = [
     # chrono backs rayforce's `chrono` feature, on by default: the ToValue/FromValue
     # conversions for NaiveDate, NaiveTime and DateTime<Utc> in convert.rs. The advisory
@@ -46,7 +47,7 @@ ignore = [
     # Re-check when rayforce gains jiff or time conversions to move users to, or when
     # chrono gets a maintainer again. A vulnerability in chrono has its own advisory ID
     # and still fails.
-    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; it backs the default `chrono` feature's public conversions" },
+    { id = "RUSTSEC-2026-0543", expiry = "2027-06-01", reason = "chrono is unmaintained, not vulnerable; it backs the default `chrono` feature's public conversions" },
 ]
 
 [licenses]
