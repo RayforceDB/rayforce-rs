@@ -200,13 +200,14 @@ impl Value {
     }
 
     /// Exact length in bytes of the frame [`serialize`](Self::serialize) would return for
-    /// this value, IPC header included, computed without building that frame.
+    /// this value, IPC header included, computed without building that frame. It builds one
+    /// only if the core's size pass refuses the value and `serialize` then accepts it.
     ///
     /// Errors (never a guessed size): a value `serialize` refuses fails with the error
     /// `serialize` gives for it, the same code and its message prefixed with `frame_len`.
     /// A lazy value fails with [`ErrorCode::Other`](crate::ErrorCode::Other) rather than being
-    /// evaluated: one can reach a `Value` (through [`get_global`](crate::get_global), for one),
-    /// and sizing it must not run its query. A total past `usize` fails with `Other` too.
+    /// evaluated: [`get_global`](crate::get_global), for example, can return one, and sizing
+    /// it must not run its query. A total past `usize` fails with `Other` too.
     pub fn frame_len(&self) -> Result<usize> {
         // SAFETY: a live object, on the runtime's thread.
         if unsafe { raw::is_lazy(self.as_ptr()) } {
