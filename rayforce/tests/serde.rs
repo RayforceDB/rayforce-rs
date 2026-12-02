@@ -185,6 +185,11 @@ fn frame_len_fails_as_serialize_does() {
                 (want.code, want.code_str.as_str()),
                 "{name}: frame_len {got:?}, serialize {want:?}"
             );
+            assert_eq!(
+                got.message,
+                format!("frame_len: {}", want.message),
+                "{name}"
+            );
         }
         Ok(())
     })

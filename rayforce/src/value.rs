@@ -200,39 +200,37 @@ impl Value {
     }
 
     /// Exact length in bytes of the frame [`serialize`](Self::serialize) would return for
-    /// this value — IPC header plus payload — computed without allocating the serialized frame buffer.
+    /// this value, IPC header included, computed without building that frame.
     ///
-    /// This is also the number of bytes the core's `.log.write` appends for the same value
-    /// (`ray_log_write_fn`: one `ray_ipc_header_t` + `ray_serde_size` payload bytes).
-    ///
-    /// Errors (never a guessed size): a value [`serialize`](Self::serialize) refuses (a
-    /// process-local handle such as a graph, a shared value past the size budget, an encoded
-    /// column that fails to decode) fails with the error `serialize` reports, the core's code
-    /// included. A total past `usize` and a deferred (lazy) result fail with
-    /// [`ErrorCode::Other`](crate::ErrorCode::Other). A lazy value, which can reach a `Value`
-    /// (through [`get_global`](crate::get_global), for one), is refused rather than evaluated.
+    /// Errors (never a guessed size): a value `serialize` refuses fails with the error
+    /// `serialize` gives for it, the same code and its message prefixed with `frame_len`.
+    /// A lazy value fails with [`ErrorCode::Other`](crate::ErrorCode::Other) rather than being
+    /// evaluated: one can reach a `Value` (through [`get_global`](crate::get_global), for one),
+    /// and sizing it must not run its query. A total past `usize` fails with `Other` too.
     pub fn frame_len(&self) -> Result<usize> {
-        unsafe {
-            if raw::is_lazy(self.as_ptr()) {
-                return Err(crate::error::RayError::binding(
-                    "frame_len: lazy value (materialize first)",
-                ));
-            }
-            let payload = sys::ray_serde_size(self.as_ptr());
-            if payload <= 0 {
-                // The core builds its error from what the size pass leaves behind (an encoded
-                // column's code, or `domain`). `ray_ser` runs the same size pass and refuses
-                // before it allocates the frame, so its error is the one to report.
-                return match self.serialize() {
-                    Err(e) => Err(e.context("frame_len")),
-                    Ok(frame) => Ok(frame.len()),
-                };
-            }
-            usize::try_from(payload)
-                .ok()
-                .and_then(|p| p.checked_add(std::mem::size_of::<sys::ray_ipc_header_t>()))
-                .ok_or_else(|| crate::error::RayError::binding("frame_len: size overflow"))
+        // SAFETY: a live object, on the runtime's thread.
+        if unsafe { raw::is_lazy(self.as_ptr()) } {
+            return Err(error::RayError::binding(
+                "frame_len: lazy value, refused rather than evaluated",
+            ));
         }
+        // SAFETY: a live object, on the runtime's thread (the size pass uses thread-local state).
+        let payload = unsafe { sys::ray_serde_size(self.as_ptr()) };
+        if payload <= 0 {
+            // The core builds its error from what the size pass leaves behind (an encoded
+            // column's code, or `domain`). `ray_ser` runs the same size pass and refuses
+            // before it allocates the frame, so a refusal runs the pass twice, deliberately:
+            // the error reported is the one the core builds itself.
+            return match self.serialize() {
+                Err(e) => Err(e.context("frame_len")),
+                // Only when this size pass and `ray_ser`'s disagree; builds the full frame.
+                Ok(frame) => Ok(frame.len()),
+            };
+        }
+        usize::try_from(payload)
+            .ok()
+            .and_then(|p| p.checked_add(std::mem::size_of::<sys::ray_ipc_header_t>()))
+            .ok_or_else(|| error::RayError::binding("frame_len: size overflow"))
     }
 
     /// Serialize to a byte vector (core wire format with IPC header).

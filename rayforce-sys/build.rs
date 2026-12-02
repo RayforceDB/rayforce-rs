@@ -97,8 +97,8 @@ const INTERNAL_FNS: &[&str] = &[
     // src/store/serde.h — serialize / deserialize a U8 vector with IPC header
     "ray_ser",
     "ray_de",
-    // src/store/serde.h — payload size `ray_ser`/`.log.write` will emit (excluding the
-    // IPC header; <= 0 on failure). Paired with the `ray_ipc_header_t` type below.
+    // src/store/serde.h — payload size `ray_ser` will emit (excluding the IPC header;
+    // <= 0 on failure). Paired with the `ray_ipc_header_t` type below.
     "ray_serde_size",
     // src/core/runtime.h — last per-VM error message (set with a RAY_ERROR)
     "ray_error_msg",
