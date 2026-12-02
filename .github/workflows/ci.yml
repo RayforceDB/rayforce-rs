@@ -107,12 +107,12 @@ jobs:
       # Ordering matters: `cargo build` runs build.rs, which stages the vendored
       # core into OUT_DIR and runs `make lib` there. This step runs `make
       # release` in that tree. The targets build disjoint objects (*.lib.o and
-      # *.rel.o), so the server is a second engine build, one file at a time,
-      # on every leg. A cached target/ does not help, as the fresh checkout is
-      # newer than the staged copies and build.rs copies them again. build.rs
-      # passes its debug flags only to its own `make lib`, so the server is
-      # built at release flags on every leg, and only the librayforce.a the
-      # Rust tests link carries DFD on the debug leg.
+      # *.rel.o), so the server is a second engine build on every leg, one
+      # compile per runner core at a time. A cached target/ does not help, as
+      # the fresh checkout is newer than the staged copies and build.rs copies
+      # them again. build.rs passes its debug flags only to its own `make lib`,
+      # so the server is built at release flags on every leg, and only the
+      # librayforce.a the Rust tests link carries DFD on the debug leg.
       #
       # The three make variables are read back out of build.rs rather than
       # restated, the way scripts/check-vendored-pin.sh already reads them: the
@@ -137,7 +137,7 @@ jobs:
             echo "::error::cargo reported no rayforce-sys OUT_DIR holding core/librayforce.a"; exit 1
           fi
           field() { sed -n "s/^const $1: &str = \"\(.*\)\";\$/\1/p" rayforce-sys/build.rs; }
-          make -C "$CORE" release \
+          make -C "$CORE" -j"$(nproc)" release \
             WARNS="$(field CORE_WARNS)" \
             RAY_VERSION="$(field CORE_VERSION)" \
             GIT_HASH="$(field CORE_COMMIT)"
