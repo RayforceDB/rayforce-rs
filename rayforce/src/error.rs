@@ -33,7 +33,8 @@ pub enum ErrorCode {
     Limit,
     /// A write to a reserved name. The core's code string is `reserve`.
     Reserved,
-    /// A stored format generation this core does not read or write.
+    /// A serialized object or stored column in a format version this core
+    /// does not read or write.
     Version,
     /// Unsupported floating-point controls.
     FpEnv,
