@@ -480,8 +480,10 @@ mod tests {
     use crate::Runtime;
 
     // Every growing write that answers its caller an error goes through
-    // install_mutation, the q decoder's str_vector among them, and only an
-    // injected error reaches it without memory pressure.
+    // install_mutation, the q decoder's str_vector among them. This drives it
+    // with `range`, which str_vector's append answers only once a string or
+    // its pool passes u32::MAX bytes; tests/failed_write.rs drives `type`
+    // through a push on an atom.
     #[test]
     fn a_failed_install_keeps_the_core_error_and_the_value() {
         Runtime::scope(|_rt| {
