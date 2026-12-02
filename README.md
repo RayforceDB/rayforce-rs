@@ -160,17 +160,10 @@ after `RAYFORCE_CORE_DEBUG` changes drops every object under `src/` and the
 `librayforce.a` beside them, and records the flags in an untracked `.stamp`. Nothing
 tracked by git is touched.
 
-`bindgen` locates `libclang` via `LIBCLANG_PATH`. This is deliberately **not** set in the
-repo's `.cargo/config.toml`. If bindgen can't auto-detect libclang, set it yourself:
-
-```sh
-# macOS (CTL):
-export LIBCLANG_PATH="/Library/Developer/CommandLineTools/usr/lib"
-# Linux: the directory of libclang itself. A pattern like libclang*.so* also
-# matches libclang-cpp and the libclang_rt runtime, whose directory has none.
-export LIBCLANG_PATH="$(dirname "$(find /usr/lib -regextype posix-extended \
-  -regex '.*/libclang(-[0-9][0-9.]*)?\.so(\.[0-9]+)*' | sort -V | tail -1)")"
-```
+`bindgen` loads `libclang` while the build script runs. On macOS, with Xcode or the
+Command Line Tools installed (`xcode-select --install`), nothing needs setting. On Debian
+and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `libclang`, see
+[Installation](https://rs.rayforcedb.com/content/get-started/installation.html).
 
 The `chrono` is on by default for date/time/timestamp conversions.
 

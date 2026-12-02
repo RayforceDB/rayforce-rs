@@ -4,6 +4,11 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  # Two workflows call this one: release.yml on a push of a release tag,
+  # before it publishes, and weekly.yml on its schedule. In a called run the
+  # github context is the caller's, so github.event_name is `push` or
+  # `schedule`, never `workflow_call`.
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
@@ -12,12 +17,17 @@ env:
 # would otherwise hold runners for a result nobody reads. Any other event
 # gets a group per commit and is never cancelled. A group per branch would
 # not do: by default a group keeps one pending run, and a newer one replaces it.
+# A release's call groups by its tag and commit, apart from master's run of the
+# same commit, and release.yml sets no group of its own for this to wait on.
 concurrency:
   group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
+    # weekly.yml's call is there for new advisories, so it runs the deny job
+    # alone.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
       # Both legs must report: a debug-flavour failure is a real memory bug and
@@ -107,12 +117,12 @@ jobs:
       # Ordering matters: `cargo build` runs build.rs, which stages the vendored
       # core into OUT_DIR and runs `make lib` there. This step runs `make
       # release` in that tree. The targets build disjoint objects (*.lib.o and
-      # *.rel.o), so the server is a second engine build, one file at a time,
-      # on every leg. A cached target/ does not help, as the fresh checkout is
-      # newer than the staged copies and build.rs copies them again. build.rs
-      # passes its debug flags only to its own `make lib`, so the server is
-      # built at release flags on every leg, and only the librayforce.a the
-      # Rust tests link carries DFD on the debug leg.
+      # *.rel.o), so the server is a second engine build on every leg, one
+      # compile per runner core at a time. A cached target/ does not help, as
+      # the fresh checkout is newer than the staged copies and build.rs copies
+      # them again. build.rs passes its debug flags only to its own `make lib`,
+      # so the server is built at release flags on every leg, and only the
+      # librayforce.a the Rust tests link carries DFD on the debug leg.
       #
       # The three make variables are read back out of build.rs rather than
       # restated, the way scripts/check-vendored-pin.sh already reads them: the
@@ -137,7 +147,7 @@ jobs:
             echo "::error::cargo reported no rayforce-sys OUT_DIR holding core/librayforce.a"; exit 1
           fi
           field() { sed -n "s/^const $1: &str = \"\(.*\)\";\$/\1/p" rayforce-sys/build.rs; }
-          make -C "$CORE" release \
+          make -C "$CORE" -j"$(nproc)" release \
             WARNS="$(field CORE_WARNS)" \
             RAY_VERSION="$(field CORE_VERSION)" \
             GIT_HASH="$(field CORE_COMMIT)"
@@ -199,13 +209,19 @@ jobs:
         checks:
           - advisories
           - bans licenses sources
-    # Cargo.lock is not committed, so every run resolves the graph fresh and
-    # reads the advisory database as it is that day. A new advisory is the
-    # likeliest thing to turn an unrelated pull request red, so the advisories
-    # leg's failure shows on its own check but leaves the run green. The other
-    # leg fails the run, though an upstream release can break it too, with a
-    # new licence.
-    continue-on-error: ${{ matrix.checks == 'advisories' }}
+    # It runs on every pull request, every push to master, weekly.yml's call
+    # and release.yml's call before publishing. Cargo.lock is not committed,
+    # so every run resolves the graph fresh and reads the advisory database as
+    # it is that day. A new advisory is the likeliest thing to turn an
+    # unrelated pull request red, so on a pull request the advisories leg's
+    # failure shows on its own check but leaves the run green. Everywhere else
+    # it fails the run: a release stops until deny.toml decides on the
+    # advisory, and weekly.yml's run exists to report it. GitHub notifies the
+    # user it assigns weekly.yml's scheduled runs to (whoever last edited its
+    # cron, or last enabled it) of a failed run, but not of a green run with
+    # one red job. The other leg always fails the run, though an upstream
+    # release can break it too, with a new licence.
+    continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
     # The job runs a third-party image over the checkout. It writes nothing
     # back, so it gets a read-only token and no copy of it in .git/config.
     permissions:

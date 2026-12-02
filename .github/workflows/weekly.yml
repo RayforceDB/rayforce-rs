@@ -1,0 +1,20 @@
+name: Weekly
+
+# Weekly, so an advisory published against a dependency shows without waiting
+# for a push. It calls ci.yml on master's head; ci.yml decides which of its
+# jobs run on `schedule`.
+#
+# The schedule has a file of its own because GitHub disables a whole workflow,
+# not one trigger: in a public repository a workflow with a schedule is
+# disabled after 60 days without activity in the repository. With the cron in
+# ci.yml, push and pull_request CI would stop with it. Here only this file
+# stops, until someone enables it again in the Actions tab.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
