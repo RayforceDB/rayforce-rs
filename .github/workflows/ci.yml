@@ -10,12 +10,16 @@ env:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
-      # Both legs must report: a debug-flavour failure is a real memory bug and
+      # Every leg must report: a debug-flavour failure is a real memory bug and
       # cancelling the release leg over it (or vice versa) hides half the story.
       fail-fast: false
       matrix:
+        # The core's own build-and-test matrix on a pull request to its master:
+        # Linux and macOS, each in debug and release. The core's Linux legs pick
+        # gcc; here the core's Makefile default, clang, builds it on every leg.
+        os: [ubuntu-latest, macos-latest]
         # Which flavour of librayforce.a to link. `debug` compiles the core with
         # -DDEBUG, arming the engine's stale retain/release detector (DFD) — see
         # rayforce-sys/build.rs. ASan cannot see into the engine's mmap-backed
@@ -39,7 +43,13 @@ jobs:
       - name: Check vendored core pin
         run: ./scripts/check-vendored-pin.sh
 
+      # macOS skips this step and the next: the runner's Xcode ships clang,
+      # make and libclang, and clang-sys, which loads libclang for bindgen,
+      # finds it on its own under `xcode-select --print-path`'s
+      # Toolchains/XcodeDefault.xctoolchain/usr/lib. The core's macOS legs
+      # build with this same clang and install nothing.
       - name: Install toolchain deps
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang libclang-dev build-essential
 
       # bindgen loads libclang, LLVM's C API, while rayforce-sys's build script
@@ -50,6 +60,7 @@ jobs:
       # installed above, and load each candidate to check it exports
       # clang_createIndex before bindgen is pointed at its directory.
       - name: Locate libclang
+        if: runner.os == 'Linux'
         run: |
           major="$(clang -dumpversion | cut -d. -f1)"
           LIB=""
@@ -82,6 +93,8 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ hashFiles('**/Cargo.toml') }}
 
       # Lints are flavour-independent; running them twice only doubles the wait.
+      # They run on each OS's release leg: bindgen generates the bindings that
+      # Clippy reads for the target it builds on.
       - name: Format check
         if: matrix.core == 'release'
         run: cargo fmt --all -- --check
@@ -157,6 +170,8 @@ jobs:
           # so a present symbol reads as absent. That inverts this check into
           # one that passes for the wrong reason on the release leg, which is
           # the bug class the whole step exists to catch. Observed locally.
+          # Unanchored, so macOS's nm, which prints the C symbol with a
+          # leading underscore (_ray_dfd_check_live), counts it too.
           n=$(nm "$RAYFORCE_CORE_DIR/librayforce.a" | grep -c ray_dfd_check_live || true)
           if [ "${{ matrix.core }}" = debug ]; then
             if [ "$n" -eq 0 ]; then
