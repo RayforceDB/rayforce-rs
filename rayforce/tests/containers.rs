@@ -406,3 +406,89 @@ fn set_null_reports_the_cores_code() {
     })
     .unwrap();
 }
+
+#[test]
+fn set_null_on_a_clone_leaves_the_original() {
+    Runtime::scope(|_rt| {
+        let a = Value::vec(&[1i64, 2, 3]);
+        let mut b = a.clone();
+        b.set_null(0, true)?;
+        assert!(b.is_null_at(0));
+        assert!(!a.is_null_at(0), "the original changed with its clone");
+        assert_eq!(a.as_slice::<i64>()?, &[1, 2, 3]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_refused_set_null_on_a_clone_copies_nothing() {
+    Runtime::scope(|_rt| {
+        let a = Value::vec(&[1i64, 2, 3]);
+        let mut b = a.clone();
+        let err = b.set_null(3, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Range, "{err}");
+        assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_null_past_the_end_of_a_shared_slice_answers_type() {
+    Runtime::scope(|_rt| {
+        let v = Value::vec(&[1i64, 2, 3, 4]);
+        let s = v.slice(1, 2)?;
+        let mut t = s.clone();
+        let err = t.set_null(5, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(s.ref_count(), 2, "the refused call detached the clone");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_null_on_a_global_leaves_the_environment() {
+    Runtime::scope(|rt| {
+        rt.eval("(set set_null_cow_gx [1 2 3])")?;
+        let mut g = rt.get_global("set_null_cow_gx")?;
+        g.set_null(1, true)?;
+        assert!(g.is_null_at(1));
+        let bound = rt.eval("set_null_cow_gx")?;
+        assert!(!bound.is_null_at(1), "the global changed with its copy");
+        assert_eq!(bound.as_slice::<i64>()?, &[1, 2, 3]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_null_refuses_an_atom_or_a_list() {
+    Runtime::scope(|_rt| {
+        // The core read an atom's value as a vector length: -1 answered range.
+        let err = Value::i64(-1).set_null(0, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        let err = Value::list(&[Value::i64(1)])
+            .set_null(0, false)
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_null_on_a_quoted_symbol_keeps_its_attribute() {
+    Runtime::scope(|_rt| {
+        // The core cleared the attribute before any type check.
+        let mut quoted = eval("'abc")?;
+        let attrs = quoted.attrs();
+        assert_ne!(attrs, 0, "a quoted symbol carries its attribute");
+        let err = quoted.set_null(0, false).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(quoted.attrs(), attrs);
+        Ok(())
+    })
+    .unwrap();
+}

@@ -65,6 +65,7 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
     "core/ipc.h",
     "core/poll.h",
     "lang/env.h",
+    "mem/heap.h",
 ];
 
 /// Symbols the safe crate calls that `include/rayforce.h` does not declare.
@@ -114,6 +115,12 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_fn_vary",
     "ray_env_bind",
     "ray_env_bind_flat",
+    // src/mem/heap.h — copy a shared block before an in-place write. Answers
+    // its argument when the caller holds the only reference or the block is an
+    // arena block; otherwise a copy, releasing one reference of the argument.
+    // A failed copy answers NULL or an error object, and the argument keeps
+    // its reference.
+    "ray_cow",
 ];
 
 fn main() {
