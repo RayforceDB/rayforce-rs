@@ -9,9 +9,9 @@ use std::net::TcpStream;
 use std::os::fd::AsRawFd;
 
 const PREFIX: u32 = 0xCEFA_DEFA;
-/// The size of a frame's header, the core's `ray_ipc_header_t`: prefix,
-/// version, flags, byte order, message type, then the body's size.
-const HEADER: usize = 16;
+/// The size of a frame's header: prefix, version, flags, byte order, message
+/// type, then the body's size.
+const HEADER: usize = std::mem::size_of::<rayforce::sys::ray_ipc_header_t>();
 /// The core's `RAY_SERDE_WIRE_VERSION`: 4 since core #1107, which put an
 /// error's message on the wire after its code. The server drops a peer whose
 /// handshake names any other version, and checks it in every frame header.
