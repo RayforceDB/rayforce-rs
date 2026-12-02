@@ -575,6 +575,13 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
     // Make command-line assignments override the Makefile's own definitions,
     // including `?=` ones.
     let mut defs = vec![format!("WARNS={CORE_WARNS}")];
+    // The Makefile compiles for `-march=$(RAY_MARCH)`, `native` when unset: code for the
+    // building CPU, which dies with SIGILL on one without its instructions. Passed on and
+    // stamped, so a change rebuilds the objects rather than archiving two CPUs' code.
+    println!("cargo:rerun-if-env-changed=RAY_MARCH");
+    if let Some(march) = env::var("RAY_MARCH").ok().filter(|m| !m.is_empty()) {
+        defs.push(format!("RAY_MARCH={march}"));
+    }
     if core_flavour() == Flavour::Debug {
         // `DEBUG_CFLAGS` from the core's Makefile minus `-fsanitize=address,
         // undefined`: the sanitizers cannot see into the pool allocator (the

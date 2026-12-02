@@ -28,6 +28,16 @@ building, and nothing to install at runtime.
     export LIBCLANG_PATH=/usr/lib/llvm-$(clang -dumpversion | cut -d. -f1)/lib
     ```
 
+!!! note "The core is built for the building machine's CPU"
+    The core compiles with `-march=native`, so a binary built on one machine can
+    die with `SIGILL` on another whose CPU lacks some of its instructions. To
+    build for a baseline instead, set `RAY_MARCH` to a `-march` value before
+    building, `x86-64-v3` (AVX2) for instance. A change rebuilds the core.
+
+    ```sh
+    export RAY_MARCH=x86-64-v3
+    ```
+
 ## :material-tag-outline: Which core version gets linked
 
 Each release of `rayforce` links one specific core version. It is pinned in two

@@ -3,6 +3,16 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Added
+
+- **`RAY_MARCH` chooses the CPU the core is built for.** The core compiles with
+  `-march=native`, so a binary built on one machine could die with `SIGILL` on
+  another. Set `RAY_MARCH` to a `-march` value, such as `x86-64-v3`, to build
+  for a baseline instead; changing it rebuilds the core rather than mixing
+  objects built for two CPUs.
+
 ## 1.8.0
 
 ### Added
