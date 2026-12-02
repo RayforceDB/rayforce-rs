@@ -31,7 +31,11 @@ pub enum ErrorCode {
     Parse,
     Name,
     Limit,
-    /// A write to a reserved name. The core's code string is `reserve`.
+    /// A reserved name: binding, setting or deleting a name that starts with
+    /// `.`, the system namespaces' prefix, or a stored column whose file would
+    /// land on the symfile or its lock. The five `.ipc.on.*` connection hooks
+    /// are exempt, except as a lambda parameter. The core's code string is
+    /// `reserve`.
     Reserved,
     /// A serialized object or stored column in a format version this core
     /// does not read or write.
