@@ -20,12 +20,12 @@ building, and nothing to install at runtime.
     `libclang-dev`.
 
     `LIBCLANG_PATH`, the directory holding the `libclang` to load, is an
-    override only, for one `bindgen` does not find or a different one than it
-    picks. On Debian and Ubuntu that is the LLVM of clang's major version `N`,
-    which `clang -dumpversion` prints:
+    override only: set it when `bindgen` finds no `libclang`, or to choose a
+    different one. On Debian and Ubuntu, point it at the LLVM of clang's major
+    version, the first field of what `clang -dumpversion` prints:
 
     ```sh
-    export LIBCLANG_PATH=/usr/lib/llvm-N/lib
+    export LIBCLANG_PATH=/usr/lib/llvm-$(clang -dumpversion | cut -d. -f1)/lib
     ```
 
 ## :material-tag-outline: Which core version gets linked
