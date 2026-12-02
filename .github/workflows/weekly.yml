@@ -1,8 +1,8 @@
 name: Weekly
 
 # Weekly, so an advisory published against a dependency shows without waiting
-# for a push. The call runs ci.yml on master's head, where the test job sees
-# `schedule` and skips, so the deny job runs alone.
+# for a push. It calls ci.yml on master's head; ci.yml decides which of its
+# jobs run on `schedule`.
 #
 # The schedule has a file of its own because GitHub disables a whole workflow,
 # not one trigger: in a public repository a workflow with a schedule is

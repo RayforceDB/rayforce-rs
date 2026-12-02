@@ -13,9 +13,9 @@ env:
 
 jobs:
   # The whole of CI, on the tagged commit: both test legs, the lints and
-  # cargo-deny. Publishing waits for it, as crates.io can only yank. Here the
-  # advisories leg fails the run, so a new advisory stops a release until
-  # deny.toml decides on it. ci.yml reads no secrets and writes nothing.
+  # cargo-deny. Publishing waits for it, as crates.io can only yank. ci.yml's
+  # deny job says which of its failures fail the run. ci.yml reads no secrets
+  # and writes nothing.
   ci:
     name: CI
     uses: ./.github/workflows/ci.yml

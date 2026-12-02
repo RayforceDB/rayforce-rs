@@ -209,15 +209,18 @@ jobs:
         checks:
           - advisories
           - bans licenses sources
-    # Cargo.lock is not committed, so every run resolves the graph fresh and
-    # reads the advisory database as it is that day. A new advisory is the
-    # likeliest thing to turn an unrelated pull request red, so on a pull
-    # request the advisories leg's failure shows on its own check but leaves
-    # the run green. Everywhere else it fails the run: weekly.yml's run exists
-    # to report it, and GitHub notifies whoever last edited its cron of a
-    # failed scheduled run, but not of a green run with one red job. The
-    # other leg always fails the run, though an upstream release can break it
-    # too, with a new licence.
+    # It runs on every pull request, every push to master, weekly.yml's call
+    # and release.yml's call before publishing. Cargo.lock is not committed,
+    # so every run resolves the graph fresh and reads the advisory database as
+    # it is that day. A new advisory is the likeliest thing to turn an
+    # unrelated pull request red, so on a pull request the advisories leg's
+    # failure shows on its own check but leaves the run green. Everywhere else
+    # it fails the run: a release stops until deny.toml decides on the
+    # advisory, and weekly.yml's run exists to report it. GitHub notifies the
+    # user it assigns weekly.yml's scheduled runs to (whoever last edited its
+    # cron, or last enabled it) of a failed run, but not of a green run with
+    # one red job. The other leg always fails the run, though an upstream
+    # release can break it too, with a new licence.
     continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
     # The job runs a third-party image over the checkout. It writes nothing
     # back, so it gets a read-only token and no copy of it in .git/config.

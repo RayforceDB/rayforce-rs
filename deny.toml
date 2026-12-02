@@ -1,16 +1,15 @@
 # cargo-deny's four checks over the resolved dependency graph: advisories, licenses, bans
 # and sources. Both crates are published, so what they pull in reaches every user's build:
 # a licence, a known advisory or a crate from outside crates.io should fail here rather
-# than be found downstream, and a second copy of a crate is logged as a warning. CI runs
-# it on every pull request and push to master, weekly on master, and on a release tag
-# before publishing, where a failure stops the release.
+# than be found downstream, and a second copy of a crate is logged as a warning. The deny
+# job in .github/workflows/ci.yml runs it, and says when and which failures fail the run.
 #
 # Cargo.lock is not committed, so each CI run resolves the graph fresh: a dependency
 # release can change the result without a change in this repository. A local Cargo.lock
 # keeps the versions it was first resolved with, so run `cargo update` before
-# `cargo deny check`, from the workspace root, to see what CI sees. CI runs cargo-deny
-# 0.22.2, the version the cargo-deny-action release pinned in ci.yml carries; releases
-# before 0.21 reject the `expiry` key below.
+# `cargo deny check`, from the workspace root, to see what CI sees. CI runs the
+# cargo-deny that the cargo-deny-action release pinned in ci.yml carries, named beside the
+# pin; releases before 0.21 reject the `expiry` key below.
 
 [graph]
 # The platforms the crate builds on: Linux and macOS, on x86_64 and aarch64. rayforce-sys
