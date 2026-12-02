@@ -392,22 +392,16 @@ impl Value {
 
     /// Mark element `idx` as null: writes the type's sentinel into the payload
     /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
-    /// and raises `HAS_NULLS` so [`Value::is_null_at`] reports it. Rejected for
-    /// `bool`/`u8` vectors and for slices.
+    /// and raises `HAS_NULLS` so [`Value::is_null_at`] reports it. Rejected with
+    /// `type` for `bool`/`u8` vectors and for slices, and with `range` for an
+    /// index past the end.
     ///
     /// `is_null = false` is a no-op in the core — it cannot know the prior real
     /// value — so the sentinel stays and the element remains null until the
     /// caller overwrites it with [`Value::set`].
     pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
-        unsafe {
-            let e = sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null);
-            if e != sys::ray_err_t_RAY_OK {
-                return Err(RayError::binding(format!(
-                    "set_null: failed (err {e}) — index {idx} out of range or unsupported type"
-                )));
-            }
-        }
-        Ok(())
+        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null) };
+        RayError::check_code(e, || format!("set_null({idx})"))
     }
 
     /// A zero-copy sub-range view `[offset, offset+len)`.
@@ -440,24 +434,22 @@ impl Value {
         Ok(())
     }
 
-    /// [`Value::try_install`], reporting an error as the binding's own,
-    /// `<op>: <core error>`.
+    /// [`Value::try_install`], naming `op` in the error's message.
     ///
     /// # Safety
     /// As for [`Value::try_install`].
     pub(crate) unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
-        self.try_install(result)
-            .map_err(|e| RayError::binding(format!("{op}: {e}")))
+        self.try_install(result).map_err(|e| e.context(op))
     }
 
-    /// [`Value::install_mutation`] for a builder, which panics on an error.
+    /// [`Value::try_install`] for a builder, which panics on an error.
     /// `self` still holds what it had built, so the unwind releases it.
     ///
     /// # Safety
-    /// As for [`Value::install_mutation`].
+    /// As for [`Value::try_install`].
     pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, op: &str) {
-        if let Err(e) = self.install_mutation(result, op) {
-            panic!("rayforce: {e}");
+        if let Err(e) = self.try_install(result) {
+            panic!("rayforce: {op}: {e}");
         }
     }
 }
@@ -478,5 +470,35 @@ impl Iterator for VecIter<'_> {
         let r = self.value.get(self.idx);
         self.idx += 1;
         Some(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ErrorCode;
+    use crate::Runtime;
+
+    // Every growing write that answers its caller an error goes through
+    // install_mutation, the q decoder's str_vector among them. This drives it
+    // with `range`, which str_vector's append answers only once a string or
+    // its pool passes u32::MAX bytes; tests/failed_write.rs drives `type`
+    // through a push on an atom.
+    #[test]
+    fn a_failed_install_keeps_the_core_error_and_the_value() {
+        Runtime::scope(|_rt| {
+            let mut out = Value::str_vec(&["kept"]);
+            let err = unsafe {
+                let r = sys::ray_error(c"range".as_ptr(), std::ptr::null());
+                out.install_mutation(r, "str_vector").unwrap_err()
+            };
+            assert_eq!(err.code, ErrorCode::Range, "{err}");
+            assert_eq!(err.code_str, "range");
+            assert!(err.message.starts_with("str_vector"), "{err}");
+            assert_eq!(out.len(), 1, "the failed append changed the value");
+            assert_eq!(out.get(0)?.as_string()?, "kept");
+            Ok(())
+        })
+        .unwrap();
     }
 }

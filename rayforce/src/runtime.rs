@@ -281,16 +281,11 @@ pub(crate) fn assert_on_runtime_thread(what: &str) {
 /// Bind `value` to a global name. Requires a live [`Runtime`] on this thread.
 pub fn set_global(name: &str, value: &Value) -> Result<()> {
     assert_on_runtime_thread("set_global");
-    unsafe {
+    let e = unsafe {
         let id = sys::ray_sym_intern(name.as_ptr() as *const _, name.len());
-        let e = sys::ray_env_set(id, value.as_ptr());
-        if e != sys::ray_err_t_RAY_OK {
-            return Err(RayError::binding(format!(
-                "set_global({name}) failed (err {e})"
-            )));
-        }
-    }
-    Ok(())
+        sys::ray_env_set(id, value.as_ptr())
+    };
+    RayError::check_code(e, || format!("set_global({name})"))
 }
 
 /// Look up a global binding. Requires a live [`Runtime`] on this thread.

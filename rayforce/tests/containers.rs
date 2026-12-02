@@ -1,6 +1,6 @@
 //! Phase 3: vectors (zero-copy), lists, dicts.
 
-use rayforce::{eval, set_global, Guid, Runtime, Value};
+use rayforce::{eval, set_global, ErrorCode, Guid, Runtime, Value};
 
 #[test]
 fn vector_zero_copy_slice() {
@@ -387,6 +387,21 @@ fn guid_vector_matches_engine() {
         set_global("guid_vec_test", &ours).unwrap();
         let back = eval("(de (ser guid_vec_test))").unwrap();
         assert_eq!(back.guid_slice().unwrap(), &[G1, G2]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_null_reports_the_cores_code() {
+    Runtime::scope(|_rt| {
+        let mut v = Value::vec(&[1i64, 2, 3]);
+        let err = v.set_null(3, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Range, "{err}");
+        assert_eq!(err.code_str, "range");
+        let mut b = Value::bool_vec(&[true]);
+        let err = b.set_null(0, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
         Ok(())
     })
     .unwrap();

@@ -15,6 +15,24 @@ All notable changes to `rayforce` are documented here. This project adheres to
   has one. That is the last time: a code the core adds later becomes a new
   variant without breaking such a `match` again.
 
+- **`set_global`, `Value::set_null`, `TcpClient::send_async`, `bind_unary`
+  and `bind_vary` report the core's error code (#41).** They took the core's
+  `ray_err_t` and reported `ErrorCode::Other` with an empty `code_str`, the
+  number in the message. They now carry the core's code (`reserve`, `range`,
+  `type`, `io`, `oom` …), and the message names the call alone:
+  `set_global(".sys.x", …)` read `rayforce error: set_global(.sys.x) failed
+  (err 15)` and reads `reserve: set_global(.sys.x)`. A binder that fails to
+  build its function object also frees the core's error, which it leaked.
+
+- **A failed `push`, `set` or `list_push` reports the core's error code
+  (`type`, `oom`) where it reported `Other` (#41).** The message names the
+  call after the code: `Value::i64(5).push(1i64)` read `rayforce error: push:
+  type: vec_append: …` and reads `type: push: vec_append: …`. The binding's
+  own checks still report `Other`: a `push` or `set` of the wrong element
+  type, a `set` past the end, and a `list_push` onto a value that is not a
+  list. A builder's panic drops the doubled prefix: `rayforce: rayforce
+  error: Value::str_vec: range: …` reads `rayforce: Value::str_vec: range: …`.
+
 ### Fixed
 
 - **A request refused in restricted mode ends as
