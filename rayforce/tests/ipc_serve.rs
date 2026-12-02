@@ -401,8 +401,8 @@ fn a_restricted_client_cannot_replace_the_guards_hooks() {
         assert_eq!(
             ended(&ipc.drain()),
             [
-                Ended::Failed(ErrorCode::Other),
-                Ended::Failed(ErrorCode::Other),
+                Ended::Failed(ErrorCode::Access),
+                Ended::Failed(ErrorCode::Access),
                 Ended::Answered
             ]
         );

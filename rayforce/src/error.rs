@@ -31,7 +31,16 @@ pub enum ErrorCode {
     Parse,
     Name,
     Limit,
-    /// A code the core produced that doesn't map to a known category.
+    /// A write to a reserved name. The core's code string is `reserve`.
+    Reserved,
+    /// A stored format generation this core does not read or write.
+    Version,
+    /// Unsupported floating-point controls.
+    FpEnv,
+    /// Refused in restricted mode.
+    Access,
+    /// An error the bindings raised, whose `code_str` is empty, or a core code
+    /// this crate does not map yet.
     Other,
 }
 
@@ -53,6 +62,10 @@ impl ErrorCode {
             sys::ray_err_t_RAY_ERR_PARSE => ErrorCode::Parse,
             sys::ray_err_t_RAY_ERR_NAME => ErrorCode::Name,
             sys::ray_err_t_RAY_ERR_LIMIT => ErrorCode::Limit,
+            sys::ray_err_t_RAY_ERR_RESERVED => ErrorCode::Reserved,
+            sys::ray_err_t_RAY_ERR_VERSION => ErrorCode::Version,
+            sys::ray_err_t_RAY_ERR_FPENV => ErrorCode::FpEnv,
+            sys::ray_err_t_RAY_ERR_ACCESS => ErrorCode::Access,
             _ => ErrorCode::Other,
         }
     }
@@ -179,4 +192,30 @@ pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
         return Err(RayError::from_obj(m));
     }
     Ok(m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Runtime;
+
+    #[test]
+    fn every_core_code_after_limit_has_its_own_category() {
+        Runtime::scope(|_rt| {
+            for (e, code) in [
+                (sys::ray_err_t_RAY_ERR_RESERVED, ErrorCode::Reserved),
+                (sys::ray_err_t_RAY_ERR_VERSION, ErrorCode::Version),
+                (sys::ray_err_t_RAY_ERR_FPENV, ErrorCode::FpEnv),
+                (sys::ray_err_t_RAY_ERR_ACCESS, ErrorCode::Access),
+            ] {
+                let err = unsafe {
+                    let s = sys::ray_err_code_str(e);
+                    RayError::from_obj(sys::ray_error(s, std::ptr::null()))
+                };
+                assert_eq!(err.code, code, "{err}");
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
 }
