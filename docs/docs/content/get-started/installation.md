@@ -13,16 +13,20 @@ building, and nothing to install at runtime.
 - **`libclang`**, required by [`bindgen`](https://github.com/rust-lang/rust-bindgen)
   to generate the raw FFI bindings.
 
-!!! note "macOS: `LIBCLANG_PATH`"
-    On macOS `bindgen` may not find `libclang` automatically. Point it at your
-    installation, for example:
+!!! note "Where `bindgen` finds `libclang`"
+    On macOS, with Xcode or the Command Line Tools installed
+    (`xcode-select --install`), nothing needs setting: `bindgen` finds their
+    `libclang` on its own. On Debian and Ubuntu, install `clang` and
+    `libclang-dev`.
+
+    `LIBCLANG_PATH`, the directory holding the `libclang` to load, is an
+    override only, for one `bindgen` does not find or a different one than it
+    picks. On Debian and Ubuntu that is the LLVM of clang's major version `N`,
+    which `clang -dumpversion` prints:
 
     ```sh
-    export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+    export LIBCLANG_PATH=/usr/lib/llvm-N/lib
     ```
-
-    The repository's `.cargo/config.toml` is the place to set this permanently
-    for local builds.
 
 ## :material-tag-outline: Which core version gets linked
 

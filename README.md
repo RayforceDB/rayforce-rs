@@ -160,14 +160,14 @@ after `RAYFORCE_CORE_DEBUG` changes drops every object under `src/` and the
 `librayforce.a` beside them, and records the flags in an untracked `.stamp`. Nothing
 tracked by git is touched.
 
-`bindgen` locates `libclang` via `LIBCLANG_PATH`. This is deliberately **not** set in the
-repo's `.cargo/config.toml`. If bindgen can't auto-detect libclang, set it yourself:
+`bindgen` loads `libclang` while the build script runs. On macOS, with Xcode or the
+Command Line Tools installed, nothing needs setting: bindgen finds their `libclang` on its
+own. On Debian and Ubuntu, install `clang` and `libclang-dev`. `LIBCLANG_PATH`, the
+directory holding the `libclang` to load, is an override only, for one bindgen does not
+find or a different one than it picks. On Debian and Ubuntu that is the LLVM of clang's
+major version N, which `clang -dumpversion` prints:
 
 ```sh
-# macOS (CTL):
-export LIBCLANG_PATH="/Library/Developer/CommandLineTools/usr/lib"
-# Linux (Debian, Ubuntu): with clang and libclang-dev installed, the LLVM of
-# clang's major version N, which `clang -dumpversion` prints.
 export LIBCLANG_PATH=/usr/lib/llvm-N/lib
 ```
 
