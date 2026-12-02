@@ -14,7 +14,8 @@
 # compiles the C core with `make`, so there is no Windows or wasm build. With no list,
 # cargo-deny keeps every target's dependencies. chrono's Windows and wasm ones add no new
 # licence, only a second syn: windows-core's derive macros use syn 2, beside bindgen's
-# syn 3, and no supported build compiles them.
+# syn 3, and no supported build compiles them. macOS stays though CI tests on Linux only:
+# users build there, as the README documents, so its dependencies reach their builds.
 targets = [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",

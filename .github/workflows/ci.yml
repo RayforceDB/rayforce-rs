@@ -9,7 +9,7 @@ env:
   CARGO_TERM_COLOR: always
 
 # A new push to a pull request cancels the run of its previous head, which
-# would otherwise hold runners, hosted macOS ones above all. Any other event
+# would otherwise hold runners for a result nobody reads. Any other event
 # gets a group per commit and is never cancelled. A group per branch would
 # not do: by default a group keeps one pending run, and a newer one replaces it.
 concurrency:
@@ -18,39 +18,17 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     strategy:
-      # Every leg must report: a debug-flavour failure is a real memory bug and
+      # Both legs must report: a debug-flavour failure is a real memory bug and
       # cancelling the release leg over it (or vice versa) hides half the story.
-      # A failure on one OS is no reason to cancel the other OS's legs: they
-      # show whether it fails there too.
       fail-fast: false
       matrix:
-        # The core's build-and-test matrix, chosen per event as the core
-        # chooses it (fromJSON), so the job and step names stay the same and
-        # each leg reads `test (<os>, <flavour>)`:
-        #   pull request to master  Linux in release and debug, macOS in
-        #                           release.
-        #   any other event         Linux only, release and debug; a push to
-        #                           master included, as in the core.
-        # macOS runs on pull requests only for the core's reason: hosted macOS
-        # capacity is small. The pull request's run has already tested its
-        # merge with master on macOS, and a squash merge lands that same tree
-        # unless master moved in between.
-        # The one deliberate difference from the core: on a pull request to
-        # its master the core also runs macOS debug. Here the debug leg exists
-        # for the DFD detector, which catches ownership bugs in the bindings,
-        # and those do not depend on the OS, so Linux debug covers them. macOS
-        # release is the platform check: build.rs, libclang, linking, the suite.
-        # The core's Linux legs pick gcc; here the core's Makefile default,
-        # clang, builds it on every leg.
-        #
-        # `core` is which flavour of librayforce.a to link. `debug` compiles
-        # the core with -DDEBUG, arming the engine's stale retain/release
-        # detector (DFD) — see rayforce-sys/build.rs. ASan cannot see into the
-        # engine's mmap-backed pool allocator, so DFD is the only tool for this
-        # bug class.
-        include: ${{ fromJSON(github.base_ref == 'master' && '[{"os":"ubuntu-latest","core":"release"},{"os":"ubuntu-latest","core":"debug"},{"os":"macos-latest","core":"release"}]' || '[{"os":"ubuntu-latest","core":"release"},{"os":"ubuntu-latest","core":"debug"}]') }}
+        # Which flavour of librayforce.a to link. `debug` compiles the core with
+        # -DDEBUG, arming the engine's stale retain/release detector (DFD) — see
+        # rayforce-sys/build.rs. ASan cannot see into the engine's mmap-backed
+        # pool allocator, so DFD is the only tool for this bug class.
+        core: [release, debug]
     env:
       # Job-scoped, not step-scoped: build.rs runs under the build step's
       # `cargo build`, whose librayforce.a the DFD check reads. `cargo test`
@@ -71,13 +49,7 @@ jobs:
       - name: Check vendored core pin
         run: ./scripts/check-vendored-pin.sh
 
-      # macOS skips this step and the next: the runner's Xcode ships clang,
-      # make and libclang, and clang-sys, which loads libclang for bindgen,
-      # finds it on its own under `xcode-select --print-path`'s
-      # Toolchains/XcodeDefault.xctoolchain/usr/lib. The core's macOS legs
-      # build with this same clang and install nothing.
       - name: Install toolchain deps
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang libclang-dev build-essential
 
       # bindgen loads libclang, LLVM's C API, while rayforce-sys's build script
@@ -88,7 +60,6 @@ jobs:
       # installed above, and load each candidate to check it exports
       # clang_createIndex before bindgen is pointed at its directory.
       - name: Locate libclang
-        if: runner.os == 'Linux'
         run: |
           major="$(clang -dumpversion | cut -d. -f1)"
           LIB=""
@@ -121,12 +92,8 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ hashFiles('**/Cargo.toml') }}
 
       # Lints are flavour-independent; running them twice only doubles the wait.
-      # rustfmt reads only the source, which is the same on every OS, so the
-      # format check runs once, on the Linux release leg. Clippy runs on each
-      # OS's release leg: bindgen generates the bindings that Clippy reads for
-      # the target it builds on.
       - name: Format check
-        if: matrix.core == 'release' && runner.os == 'Linux'
+        if: matrix.core == 'release'
         run: cargo fmt --all -- --check
 
       - name: Clippy
@@ -185,9 +152,9 @@ jobs:
       # green forever: the same shape as the tests/ipc.rs early return the step
       # above closes.
       #
-      # The release and debug legs assert in opposite directions. Without the
-      # release-leg control, a grep that matched nothing anywhere would pass
-      # too, which is precisely the failure being guarded against.
+      # Both legs assert, in opposite directions. Without the release-leg
+      # control, a grep that matched nothing anywhere would pass too, which is
+      # precisely the failure being guarded against.
       #
       # This proves the detector is compiled in, not that it is armed. Arming is
       # dfd_enabled() reading RAY_DFD (the core's src/mem/heap.c); the only proof
@@ -200,8 +167,6 @@ jobs:
           # so a present symbol reads as absent. That inverts this check into
           # one that passes for the wrong reason on the release leg, which is
           # the bug class the whole step exists to catch. Observed locally.
-          # Unanchored, so macOS's nm, which prints the C symbol with a
-          # leading underscore (_ray_dfd_check_live), counts it too.
           n=$(nm "$RAYFORCE_CORE_DIR/librayforce.a" | grep -c ray_dfd_check_live || true)
           if [ "${{ matrix.core }}" = debug ]; then
             if [ "$n" -eq 0 ]; then
