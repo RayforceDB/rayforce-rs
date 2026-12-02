@@ -108,14 +108,14 @@ jobs:
       # reports as a pass, so that coverage was silently absent from CI.
       #
       # Ordering matters: `cargo build` runs build.rs, which stages the vendored
-      # core into OUT_DIR and runs `make lib` there at this leg's flavour. That
-      # staged tree is what `make release` is pointed at, so it reuses those
-      # objects untouched and only adds main.c plus the link — a quarter second,
-      # not a second engine build. On the debug leg the engine objects carry DFD,
-      # so the server checks its own side of every exchange. (main.c itself is
-      # compiled at the Makefile's default RELEASE_CFLAGS either way. `-DDEBUG`
-      # reaches no struct in the public header — only the RAY_ASSERT_VALUE macro
-      # at rayforce.h:246 — so the two agree on layout.)
+      # core into OUT_DIR and runs `make lib` there. This step runs `make
+      # release` in that tree. The targets build disjoint objects (*.lib.o and
+      # *.rel.o), so the server is a second engine build, one file at a time,
+      # on every leg. A cached target/ does not help, as the fresh checkout is
+      # newer than the staged copies and build.rs copies them again. build.rs
+      # passes its debug flags only to its own `make lib`, so the server is
+      # built at release flags on both legs, and only the librayforce.a the
+      # Rust tests link carries DFD on the debug leg.
       #
       # The three make variables are read back out of build.rs rather than
       # restated, the way scripts/check-vendored-pin.sh already reads them: the
