@@ -412,11 +412,7 @@ impl Value {
         }
         unsafe {
             // The core's setter writes in place and leaves the copy to us.
-            let own = sys::ray_cow(self.as_ptr());
-            if own.is_null() {
-                return RayError::check_code(sys::ray_err_t_RAY_ERR_OOM, op);
-            }
-            self.try_install(own).map_err(|e| e.context(&op()))?;
+            self.install_mutation(sys::ray_cow(self.as_ptr()), "set_null")?;
             let e = sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null);
             RayError::check_code(e, op)
         }
@@ -439,16 +435,20 @@ impl Value {
     }
 
     /// Install the answer of a growing write on `self`, or answer its error as
-    /// the core classed it.
+    /// the core classed it. A NULL answer, `ray_cow`'s failed copy, is `oom`.
+    /// On an error `self` keeps its value.
     ///
     /// # Safety
     /// `result` must be what a growing write (`ray_vec_append`, `ray_vec_set`,
     /// `ray_list_append` and the like) or `ray_cow` answered for
     /// `self.as_ptr()`.
     pub(crate) unsafe fn try_install(&mut self, result: Raw) -> Result<()> {
-        // A growing write that fails leaves its input untouched and still the
-        // caller's (core #1862), so `self` keeps its value and its reference.
-        // Only the error is ours to free, and `check` frees it.
+        // A growing write or a copy that fails leaves its input untouched and
+        // still the caller's (core #1862), so `self` keeps its value and its
+        // reference. Only an error object is ours to free, and `check` frees it.
+        if result.is_null() {
+            RayError::check_code(sys::ray_err_t_RAY_ERR_OOM, String::new)?;
+        }
         self.replace_ptr_consumed(check(result)?);
         Ok(())
     }
@@ -516,6 +516,29 @@ mod tests {
             assert!(err.message.starts_with("str_vector"), "{err}");
             assert_eq!(out.len(), 1, "the failed append changed the value");
             assert_eq!(out.get(0)?.as_string()?, "kept");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    // ray_cow answers NULL when its copy fails to allocate.
+    #[test]
+    fn a_null_answer_is_oom_and_keeps_the_value() {
+        Runtime::scope(|_rt| {
+            let mut v = Value::vec(&[1i64, 2, 3]);
+            let held = v.as_ptr();
+            let r = unsafe { v.try_install(std::ptr::null_mut()) };
+            let kept = v.as_ptr() == held;
+            if !kept {
+                // Put the reference back before anything reads or drops `v`.
+                unsafe { v.replace_ptr_consumed(held) };
+            }
+            let err = r.expect_err("try_install(NULL) answered Ok");
+            assert!(kept, "try_install(NULL) replaced the value");
+            assert_eq!(err.code, ErrorCode::Oom, "{err}");
+            assert_eq!(err.code_str, "oom");
+            assert!(err.message.is_empty(), "{err}");
+            assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]);
             Ok(())
         })
         .unwrap();
