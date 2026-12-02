@@ -402,14 +402,22 @@ impl Value {
     /// caller overwrites it with [`Value::set`].
     ///
     /// A vector this value shares (a clone, a global from `get_global`) is
-    /// copied first, so the write reaches this value alone.
+    /// copied first, so the write reaches this value alone. A refused call
+    /// copies nothing.
     pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
         let op = || format!("set_null({idx})");
-        // The core would read an atom's value as a length, and clear a
-        // quoted symbol's attribute before its own type check.
-        if !self.is_vec() {
-            return RayError::check_code(sys::ray_err_t_RAY_ERR_TYPE, op);
-        }
+        // The core's refusals, in its order, before the copy: a refused call
+        // must not copy nor detach. The core would also read an atom's value
+        // as a length, and clear a quoted symbol's attribute before its own
+        // type check.
+        let refused = if !self.is_vec() || self.attrs() & sys::RAY_ATTR_SLICE as u8 != 0 {
+            sys::ray_err_t_RAY_ERR_TYPE
+        } else if idx >= self.len() {
+            sys::ray_err_t_RAY_ERR_RANGE
+        } else {
+            sys::ray_err_t_RAY_OK
+        };
+        RayError::check_code(refused, op)?;
         unsafe {
             // The core's setter writes in place and leaves the copy to us.
             self.install_mutation(sys::ray_cow(self.as_ptr()), "set_null")?;

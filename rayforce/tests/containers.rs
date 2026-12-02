@@ -422,6 +422,33 @@ fn set_null_on_a_clone_leaves_the_original() {
 }
 
 #[test]
+fn a_refused_set_null_on_a_clone_copies_nothing() {
+    Runtime::scope(|_rt| {
+        let a = Value::vec(&[1i64, 2, 3]);
+        let mut b = a.clone();
+        let err = b.set_null(3, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Range, "{err}");
+        assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_null_past_the_end_of_a_shared_slice_answers_type() {
+    Runtime::scope(|_rt| {
+        let v = Value::vec(&[1i64, 2, 3, 4]);
+        let s = v.slice(1, 2)?;
+        let mut t = s.clone();
+        let err = t.set_null(5, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(s.ref_count(), 2, "the refused call detached the clone");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn set_null_on_a_global_leaves_the_environment() {
     Runtime::scope(|rt| {
         rt.eval("(set set_null_cow_gx [1 2 3])")?;
