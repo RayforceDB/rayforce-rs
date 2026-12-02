@@ -29,14 +29,19 @@ jobs:
         # The core's build-and-test matrix, chosen per event as the core
         # chooses it (fromJSON), so the job and step names stay the same and
         # each leg reads `test (<os>, <flavour>)`:
-        #   pull request to master  Linux and macOS, each in release and debug,
-        #                           as on a pull request to the core's master.
+        #   pull request to master  Linux in release and debug, macOS in
+        #                           release.
         #   any other event         Linux only, release and debug; a push to
         #                           master included, as in the core.
         # macOS runs on pull requests only for the core's reason: hosted macOS
         # capacity is small. The pull request's run has already tested its
         # merge with master on macOS, and a squash merge lands that same tree
         # unless master moved in between.
+        # The one deliberate difference from the core: on a pull request to
+        # its master the core also runs macOS debug. Here the debug leg exists
+        # for the DFD detector, which catches ownership bugs in the bindings,
+        # and those do not depend on the OS, so Linux debug covers them. macOS
+        # release is the platform check: build.rs, libclang, linking, the suite.
         # The core's Linux legs pick gcc; here the core's Makefile default,
         # clang, builds it on every leg.
         #
@@ -45,7 +50,7 @@ jobs:
         # detector (DFD) — see rayforce-sys/build.rs. ASan cannot see into the
         # engine's mmap-backed pool allocator, so DFD is the only tool for this
         # bug class.
-        include: ${{ fromJSON(github.base_ref == 'master' && '[{"os":"ubuntu-latest","core":"release"},{"os":"ubuntu-latest","core":"debug"},{"os":"macos-latest","core":"release"},{"os":"macos-latest","core":"debug"}]' || '[{"os":"ubuntu-latest","core":"release"},{"os":"ubuntu-latest","core":"debug"}]') }}
+        include: ${{ fromJSON(github.base_ref == 'master' && '[{"os":"ubuntu-latest","core":"release"},{"os":"ubuntu-latest","core":"debug"},{"os":"macos-latest","core":"release"}]' || '[{"os":"ubuntu-latest","core":"release"},{"os":"ubuntu-latest","core":"debug"}]') }}
     env:
       # Job-scoped, not step-scoped: build.rs runs under the build step's
       # `cargo build`, whose librayforce.a the DFD check reads. `cargo test`
@@ -139,7 +144,7 @@ jobs:
       # on every leg. A cached target/ does not help, as the fresh checkout is
       # newer than the staged copies and build.rs copies them again. build.rs
       # passes its debug flags only to its own `make lib`, so the server is
-      # built at release flags on both legs, and only the librayforce.a the
+      # built at release flags on every leg, and only the librayforce.a the
       # Rust tests link carries DFD on the debug leg.
       #
       # The three make variables are read back out of build.rs rather than
@@ -180,9 +185,9 @@ jobs:
       # green forever: the same shape as the tests/ipc.rs early return the step
       # above closes.
       #
-      # Both legs assert, in opposite directions. Without the release-leg
-      # control, a grep that matched nothing anywhere would pass too, which is
-      # precisely the failure being guarded against.
+      # The release and debug legs assert in opposite directions. Without the
+      # release-leg control, a grep that matched nothing anywhere would pass
+      # too, which is precisely the failure being guarded against.
       #
       # This proves the detector is compiled in, not that it is armed. Arming is
       # dfd_enabled() reading RAY_DFD (the core's src/mem/heap.c); the only proof
