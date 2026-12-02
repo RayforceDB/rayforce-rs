@@ -33,6 +33,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   list. A builder's panic drops the doubled prefix: `rayforce: rayforce
   error: Value::str_vec: range: …` reads `rayforce: Value::str_vec: range: …`.
 
+- **`rayforce-sys` no longer builds `prettyplease` (#44).** It took bindgen's
+  default features, which compile `prettyplease` for a formatter the build
+  script never selects: bindgen formats with `rustfmt` unless told otherwise.
+  It now asks for `logging` and `runtime` alone. The generated `bindings.rs`
+  is byte-identical.
+
 ### Fixed
 
 - **`Value::set_null` no longer changes a clone's original or a global
