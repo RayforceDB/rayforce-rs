@@ -25,10 +25,16 @@ all-features = true
 no-default-features = false
 
 [advisories]
-# The defaults deny vulnerabilities, unmaintained crates, unsound crates and yanked
-# versions. An entry here names an advisory with no vulnerability and no patched version,
-# in a crate the crate cannot drop without breaking its API. Say which crate and why, and
-# when to re-check.
+# A vulnerability fails by default. The defaults are looser for the rest: an unmaintained
+# or unsound crate fails only as a direct dependency of a workspace crate, and a yanked
+# version only warns. A transitive crate reaches users' builds just the same, so all
+# three fail here wherever they sit in the graph.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+# An entry here names an advisory with no vulnerability and no patched version, in a crate
+# the crate cannot drop without breaking its API. Say which crate and why, and when to
+# re-check.
 ignore = [
     # chrono backs rayforce's `chrono` feature, on by default: the ToValue/FromValue
     # conversions for NaiveDate, NaiveTime and DateTime<Utc> in convert.rs. The advisory
