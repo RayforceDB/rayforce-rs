@@ -4,14 +4,10 @@ on:
   push:
     branches: [master, main]
   pull_request:
-  # Weekly, so an advisory published against a dependency shows without
-  # waiting for a push. A scheduled run runs the deny job alone, on master's
-  # head. In a public repository GitHub disables the schedule after 60 days
-  # without activity in it.
-  schedule:
-    - cron: '17 6 * * 1'
-  # release.yml runs this whole workflow before it publishes. In that run the
-  # github context is the caller's: a push of the release tag.
+  # Two workflows call this one: release.yml on a push of a release tag,
+  # before it publishes, and weekly.yml on its schedule. In a called run the
+  # github context is the caller's, so github.event_name is `push` or
+  # `schedule`, never `workflow_call`.
   workflow_call:
 
 env:
@@ -29,6 +25,8 @@ concurrency:
 
 jobs:
   test:
+    # weekly.yml's call is there for new advisories, so it runs the deny job
+    # alone.
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
@@ -215,8 +213,8 @@ jobs:
     # reads the advisory database as it is that day. A new advisory is the
     # likeliest thing to turn an unrelated pull request red, so on a pull
     # request the advisories leg's failure shows on its own check but leaves
-    # the run green. Everywhere else it fails the run: the weekly run exists
-    # to report it, and GitHub notifies whoever last edited the cron of a
+    # the run green. Everywhere else it fails the run: weekly.yml's run exists
+    # to report it, and GitHub notifies whoever last edited its cron of a
     # failed scheduled run, but not of a green run with one red job. The
     # other leg always fails the run, though an upstream release can break it
     # too, with a new licence.
