@@ -406,3 +406,32 @@ fn set_null_reports_the_cores_code() {
     })
     .unwrap();
 }
+
+#[test]
+fn set_null_on_a_clone_leaves_the_original() {
+    Runtime::scope(|_rt| {
+        let a = Value::vec(&[1i64, 2, 3]);
+        let mut b = a.clone();
+        b.set_null(0, true)?;
+        assert!(b.is_null_at(0));
+        assert!(!a.is_null_at(0), "the original changed with its clone");
+        assert_eq!(a.as_slice::<i64>()?, &[1, 2, 3]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_null_on_a_global_leaves_the_environment() {
+    Runtime::scope(|rt| {
+        rt.eval("(set set_null_cow_gx [1 2 3])")?;
+        let mut g = rt.get_global("set_null_cow_gx")?;
+        g.set_null(1, true)?;
+        assert!(g.is_null_at(1));
+        let bound = rt.eval("set_null_cow_gx")?;
+        assert!(!bound.is_null_at(1), "the global changed with its copy");
+        assert_eq!(bound.as_slice::<i64>()?, &[1, 2, 3]);
+        Ok(())
+    })
+    .unwrap();
+}

@@ -399,9 +399,21 @@ impl Value {
     /// `is_null = false` is a no-op in the core — it cannot know the prior real
     /// value — so the sentinel stays and the element remains null until the
     /// caller overwrites it with [`Value::set`].
+    ///
+    /// A vector this value shares (a clone, a global from `get_global`) is
+    /// copied first, so the write reaches this value alone.
     pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
-        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null) };
-        RayError::check_code(e, || format!("set_null({idx})"))
+        let op = || format!("set_null({idx})");
+        unsafe {
+            // The core's setter writes in place and leaves the copy to us.
+            let own = sys::ray_cow(self.as_ptr());
+            if own.is_null() {
+                return RayError::check_code(sys::ray_err_t_RAY_ERR_OOM, op);
+            }
+            self.try_install(own).map_err(|e| e.context(&op()))?;
+            let e = sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null);
+            RayError::check_code(e, op)
+        }
     }
 
     /// A zero-copy sub-range view `[offset, offset+len)`.
@@ -425,7 +437,8 @@ impl Value {
     ///
     /// # Safety
     /// `result` must be what a growing write (`ray_vec_append`, `ray_vec_set`,
-    /// `ray_list_append` and the like) answered for `self.as_ptr()`.
+    /// `ray_list_append` and the like) or `ray_cow` answered for
+    /// `self.as_ptr()`.
     pub(crate) unsafe fn try_install(&mut self, result: Raw) -> Result<()> {
         // A growing write that fails leaves its input untouched and still the
         // caller's (core #1862), so `self` keeps its value and its reference.
