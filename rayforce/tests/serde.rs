@@ -128,7 +128,8 @@ fn deserialize_garbage_errors() {
     .unwrap();
 }
 
-/// `frame_len` is exactly `serialize().len()` for every value shape, without serializing.
+/// `frame_len` equals `serialize().len()` for atoms, vectors, lists, a dict, a table, a nested
+/// list, and a list with shared parts.
 #[test]
 fn frame_len_matches_serialize() {
     Runtime::scope(|rt| {
@@ -152,6 +153,11 @@ fn frame_len_matches_serialize() {
                 .unwrap(),
         );
         values.push(rt.eval("(list (list 1 (list 2 \"deep\")) [4 5])").unwrap());
+        // Each level holds the one below twice: the size pass charges a shared part's bytes
+        // again on each later visit, as the write pass writes them again.
+        rt.eval("(set S (list 1))")?;
+        rt.eval("(times 3 (set S (list S S)))")?;
+        values.push(rt.eval("S")?);
         for v in &values {
             let bytes = v.serialize().unwrap();
             assert_eq!(v.frame_len().unwrap(), bytes.len(), "{v:?}");
