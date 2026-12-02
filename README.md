@@ -166,10 +166,9 @@ repo's `.cargo/config.toml`. If bindgen can't auto-detect libclang, set it yours
 ```sh
 # macOS (CTL):
 export LIBCLANG_PATH="/Library/Developer/CommandLineTools/usr/lib"
-# Linux: the directory of libclang itself. A pattern like libclang*.so* also
-# matches libclang-cpp and the libclang_rt runtime, whose directory has none.
-export LIBCLANG_PATH="$(dirname "$(find /usr/lib -regextype posix-extended \
-  -regex '.*/libclang(-[0-9][0-9.]*)?\.so(\.[0-9]+)*' | sort -V | tail -1)")"
+# Linux (Debian, Ubuntu): with clang and libclang-dev installed, the LLVM of
+# clang's major version N, which `clang -dumpversion` prints.
+export LIBCLANG_PATH=/usr/lib/llvm-N/lib
 ```
 
 The `chrono` is on by default for date/time/timestamp conversions.
