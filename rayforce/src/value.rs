@@ -209,11 +209,11 @@ impl Value {
     /// process-local handle such as a graph, a shared value past the size budget, an encoded
     /// column that fails to decode) fails with the error `serialize` reports, the core's code
     /// included. A total past `usize` and a deferred (lazy) result fail with
-    /// [`ErrorCode::Other`](crate::ErrorCode::Other). Values built by this crate are always
-    /// materialized; a lazy one is refused rather than evaluated just to be sized.
+    /// [`ErrorCode::Other`](crate::ErrorCode::Other). A lazy value, which can reach a `Value`
+    /// (through [`get_global`](crate::get_global), for one), is refused rather than evaluated.
     pub fn frame_len(&self) -> Result<usize> {
         unsafe {
-            if raw::type_code(self.as_ptr()) == error::RAY_LAZY {
+            if raw::is_lazy(self.as_ptr()) {
                 return Err(crate::error::RayError::binding(
                     "frame_len: lazy value (materialize first)",
                 ));

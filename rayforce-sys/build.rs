@@ -74,9 +74,11 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// name alone, so a hand-copied signature that drifts from the core is
 /// undefined behavior with no diagnostic anywhere in the build.
 ///
-/// Everything else bindgen generates comes from the public header; this list is
-/// the entire deliberate exception to that, so a core bump that renames or
-/// removes one of these fails the build rather than passing silently.
+/// Everything else bindgen generates comes from the public header; this list,
+/// with the `ray_ipc_header_t` type and the `RAY_LAZY` constant allowlisted
+/// beside it in `main`, is the entire deliberate exception to that, so a core
+/// bump that renames or removes one of these fails the build rather than
+/// passing silently.
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",
@@ -303,6 +305,9 @@ fn main() {
     // src/store/serde.h — the IPC frame header `ray_ser` prepends, so the safe crate can
     // size a full frame from the real layout instead of a hand-copied constant.
     builder = builder.allowlist_type("ray_ipc_header_t");
+    // src/ops/ops.h — the lazy DAG handle's type tag, so the safe crate can mirror the
+    // header's static-inline `ray_is_lazy` (which bindgen does not emit).
+    builder = builder.allowlist_var("RAY_LAZY");
 
     builder
         .generate()

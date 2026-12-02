@@ -1,6 +1,9 @@
 //! Phase 7: serialization round-trips.
 
-use rayforce::{Runtime, Table, Value};
+use std::cell::RefCell;
+
+use rayforce::env::{bind_unary, UnaryFn};
+use rayforce::{get_global, sys, ErrorCode, Runtime, Table, Value};
 
 fn roundtrip(v: &Value) -> Value {
     let bytes = v.serialize().unwrap();
@@ -183,6 +186,48 @@ fn frame_len_fails_as_serialize_does() {
                 "{name}: frame_len {got:?}, serialize {want:?}"
             );
         }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// What [`PeekV`] saw of `v`.
+struct Peeked {
+    /// `v`'s type before `frame_len`.
+    before: i64,
+    len: Result<usize, ErrorCode>,
+}
+
+thread_local! {
+    static PEEKED: RefCell<Option<Peeked>> = const { RefCell::new(None) };
+}
+
+/// Reads the global `v` from inside a running lambda and sizes it.
+struct PeekV;
+impl UnaryFn for PeekV {
+    fn call(_arg: Value) -> Value {
+        let v = get_global("v").expect("v is bound while the lambda runs");
+        let before = i64::from(v.type_code());
+        let len = v.frame_len().map_err(|e| e.code);
+        PEEKED.with(|p| *p.borrow_mut() = Some(Peeked { before, len }));
+        Value::i64(1)
+    }
+}
+
+/// A lazy value reaches a `Value` through `get_global` (a lambda parameter bound to an
+/// unforced DAG, read inside an `eval` window); `frame_len` refuses it rather than force it.
+#[test]
+fn frame_len_refuses_a_lazy_value() {
+    Runtime::scope(|rt| {
+        bind_unary::<PeekV>("peekv")?;
+        rt.eval("((fn [v] (do (eval (quote (peekv 0))) (count v))) (distinct [1 2 1]))")?;
+        let Peeked { before, len } = PEEKED.with(|p| p.borrow_mut().take()).expect("peekv ran");
+        let lazy = i64::from(sys::RAY_LAZY);
+        assert_eq!(
+            before, lazy,
+            "the core no longer hands this path a lazy value"
+        );
+        assert_eq!(len, Err(ErrorCode::Other));
         Ok(())
     })
     .unwrap();

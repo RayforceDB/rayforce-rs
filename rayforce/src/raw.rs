@@ -158,6 +158,12 @@ pub(crate) unsafe fn is_err(v: Raw) -> bool {
     !v.is_null() && (v as usize) > 31 && type_code(v) == sys::RAY_ERROR as i8
 }
 
+/// True if `v` is a lazy DAG handle. Mirrors the header's static-inline `ray_is_lazy`.
+#[inline]
+pub(crate) unsafe fn is_lazy(v: Raw) -> bool {
+    !v.is_null() && !is_err(v) && i64::from(type_code(v)) == i64::from(sys::RAY_LAZY)
+}
+
 /// SSO string length byte (valid only for `-RAY_STR` atoms).
 #[inline]
 unsafe fn sso_len(v: Raw) -> u8 {
