@@ -28,10 +28,12 @@ jobs:
         # pool allocator, so DFD is the only tool for this bug class.
         core: [release, debug]
     env:
-      # Job-scoped, not step-scoped: the core binary is built in its own step and
-      # must use the same flavour, or build.rs would see a flavour flip at
-      # `cargo test` time and `make clean` the binary away. Empty on the release
-      # leg — build.rs and the core's dfd_enabled() both read empty as off.
+      # Job-scoped, not step-scoped: build.rs runs under the build step's
+      # `cargo build`, whose librayforce.a the DFD check reads. `cargo test`
+      # re-runs it only if RAYFORCE_CORE_DEBUG changed, and would then rebuild
+      # the archive at the other flavour, so the leg would test an archive the
+      # DFD check never read. Empty on the release leg — build.rs and the
+      # core's dfd_enabled() both read empty as off.
       RAYFORCE_CORE_DEBUG: ${{ matrix.core == 'debug' && '1' || '' }}
       RAY_DFD: ${{ matrix.core == 'debug' && '1' || '' }}
     steps:
