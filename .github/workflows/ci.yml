@@ -14,6 +14,8 @@ jobs:
     strategy:
       # Every leg must report: a debug-flavour failure is a real memory bug and
       # cancelling the release leg over it (or vice versa) hides half the story.
+      # A failure on one OS is no reason to cancel the other OS's legs: they
+      # show whether it fails there too.
       fail-fast: false
       matrix:
         # The core's own build-and-test matrix on a pull request to its master:
@@ -93,10 +95,12 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ hashFiles('**/Cargo.toml') }}
 
       # Lints are flavour-independent; running them twice only doubles the wait.
-      # They run on each OS's release leg: bindgen generates the bindings that
-      # Clippy reads for the target it builds on.
+      # rustfmt reads only the source, which is the same on every OS, so the
+      # format check runs once, on the Linux release leg. Clippy runs on each
+      # OS's release leg: bindgen generates the bindings that Clippy reads for
+      # the target it builds on.
       - name: Format check
-        if: matrix.core == 'release'
+        if: matrix.core == 'release' && runner.os == 'Linux'
         run: cargo fmt --all -- --check
 
       - name: Clippy
