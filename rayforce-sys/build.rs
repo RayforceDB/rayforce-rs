@@ -66,6 +66,8 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
     "core/poll.h",
     "lang/env.h",
     "mem/heap.h",
+    "store/enccol.h",
+    "lang/format.h",
 ];
 
 /// Symbols the safe crate calls that `include/rayforce.h` does not declare.
@@ -100,6 +102,12 @@ const INTERNAL_FNS: &[&str] = &[
     // src/store/serde.h — payload size `ray_ser` will emit (excluding the IPC header;
     // <= 0 on failure). Paired with the `ray_ipc_header_t` type below.
     "ray_serde_size",
+    // src/store/serde.h — the code of the encoded column whose decode failed the last
+    // size pass (NULL when none did), and its reset, called before the pass.
+    "ray_serde_fail_code",
+    "ray_serde_fail_clear",
+    // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
+    "ray_type_name",
     // src/core/runtime.h — last per-VM error message (set with a RAY_ERROR)
     "ray_error_msg",
     // src/core/ipc.h — whether a handle still names a live connection
@@ -126,6 +134,10 @@ const INTERNAL_FNS: &[&str] = &[
     // A failed copy answers NULL or an error object, and the argument keeps
     // its reference.
     "ray_cow",
+    // src/store/enccol.h — test hook: the nth allocation inside an encoded column's
+    // decode or materialization fails with `oom`, a transient failure (0 disarms).
+    // Compiled into both core flavours; the safe crate's tests arm it.
+    "ray_enccol_test_fail_alloc",
 ];
 
 fn main() {
