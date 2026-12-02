@@ -4,7 +4,7 @@
 //! `Runtime::scope`, which also exercises create → destroy → recreate within one
 //! process — the property the whole test suite relies on.
 
-use rayforce::{eval, Runtime};
+use rayforce::{eval, ErrorCode, Runtime};
 
 #[test]
 fn eval_arithmetic() {
@@ -68,6 +68,19 @@ fn value_type_inspection() {
         assert!(v.is_atom());
         assert!(!v.is_vec());
         assert!(!v.is_null());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_global_reports_the_cores_code_for_a_reserved_name() {
+    Runtime::scope(|_rt| {
+        let err = rayforce::set_global(".sys.x", &rayforce::Value::i64(1)).unwrap_err();
+        // The same refusal `(set .sys.x 1)` gets from eval.
+        assert_eq!(err.code, ErrorCode::Reserved, "{err}");
+        assert_eq!(err.code_str, "reserve");
+        assert!(err.message.contains(".sys.x"), "{err}");
         Ok(())
     })
     .unwrap();

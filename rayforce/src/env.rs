@@ -148,28 +148,26 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
 /// a pushed frame. rayforce-q's own `embed/rayforce_q.c` calls both for the
 /// same reason.
 fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
-    if f.is_null() || unsafe { raw::is_err(f) } {
-        // `ray_fn_*` reports allocation failure as an error *object*, not NULL.
-        if !f.is_null() {
-            unsafe { sys::ray_release(f) };
-        }
-        return Err(RayError::binding(format!(
-            "could not build a function object for `{name}`"
-        )));
+    let built = || format!("could not build a function object for `{name}`");
+    if f.is_null() {
+        return Err(RayError::binding(built()));
+    }
+    // `ray_fn_*` reports allocation failure as an error *object*, not NULL.
+    if unsafe { raw::is_err(f) } {
+        return Err(unsafe { RayError::from_obj(f) }.context(&built()));
     }
     unsafe {
         let id = sys::ray_sym_intern(c.as_ptr(), name.len());
         let a = sys::ray_env_bind(id, f);
         let b = sys::ray_env_bind_flat(id, f);
         sys::ray_release(f);
-        // Both binders can refuse — the global table is capped, and reserved
-        // names are rejected outright. Silently returning Ok would leave the
-        // caller waiting for frames that dispatch nowhere.
-        if a != sys::ray_err_t_RAY_OK || b != sys::ray_err_t_RAY_OK {
-            return Err(RayError::binding(format!(
-                "could not bind `{name}` (rc {}, flat rc {})",
-                a as i64, b as i64
-            )));
+        // Both binders can refuse: `oom` once the global table is full, and
+        // `type` for a dotted name whose prefix is bound to a non-dict (the
+        // dotted binder only). Neither checks for a reserved name. Silently
+        // returning Ok would leave the caller waiting for frames that dispatch
+        // nowhere.
+        if let Some(e) = [a, b].into_iter().find(|&e| e != sys::ray_err_t_RAY_OK) {
+            return Err(RayError::from_code(e, format!("could not bind `{name}`")));
         }
     }
     Ok(())

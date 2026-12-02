@@ -97,6 +97,17 @@ impl RayError {
         }
     }
 
+    /// Build a [`RayError`] from a `ray_err_t` a core call answered, its
+    /// message naming `op`. `e` must not be `RAY_OK`.
+    pub(crate) fn from_code(e: sys::ray_err_t, op: impl Into<String>) -> Self {
+        RayError {
+            code: ErrorCode::from_err_t(e),
+            // SAFETY: the core answers a static string for any value of `e`.
+            code_str: unsafe { cstr_to_string(sys::ray_err_code_str(e)) },
+            message: op.into(),
+        }
+    }
+
     /// Name the operation that failed, keeping the core's category and code.
     pub(crate) fn context(mut self, op: &str) -> Self {
         self.message = if self.message.is_empty() {

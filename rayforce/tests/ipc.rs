@@ -237,6 +237,45 @@ fn spawn_silent_peer() -> u16 {
     port
 }
 
+/// Bind a listener that completes the handshake as [`spawn_silent_peer`]
+/// does, then hangs up. Returns the port.
+fn spawn_hangup_peer() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        if let Ok((mut sock, _)) = listener.accept() {
+            let mut hs = [0u8; 2];
+            if sock.read_exact(&mut hs).is_ok() {
+                let _ = sock.write_all(&[hs[0], 0x00]);
+            }
+        }
+    });
+    port
+}
+
+#[test]
+fn a_failed_send_async_reports_the_cores_code() {
+    Runtime::scope(|_rt| {
+        let client = TcpClient::connect("127.0.0.1", spawn_hangup_peer(), "", "").unwrap();
+        // The first write after the hangup can still land in the socket
+        // buffer; the peer's reset fails a later one.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let err = loop {
+            match client.send_async(&rayforce::Value::i64(1)) {
+                Err(err) => break err,
+                Ok(()) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Ok(()) => panic!("send_async to a peer that hung up kept succeeding"),
+            }
+        };
+        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code_str, "io");
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn send_timeout_answers_within_its_budget() {
     let bin = require_binary!();

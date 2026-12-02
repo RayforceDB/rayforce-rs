@@ -15,6 +15,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
   has one. That is the last time: a code the core adds later becomes a new
   variant without breaking such a `match` again.
 
+- **`set_global`, `Value::set_null`, `TcpClient::send_async`, `bind_unary`
+  and `bind_vary` report the core's error code.** They took the core's
+  `ray_err_t` and reported `ErrorCode::Other` with an empty `code_str`, the
+  number in the message. They now carry the core's code (`reserve`, `range`,
+  `type`, `io`, `oom` …), and the message names the call alone:
+  `set_global(".sys.x", …)` read `rayforce error: set_global(.sys.x) failed
+  (err 15)` and reads `reserve: set_global(.sys.x)`. A binder that fails to
+  build its function object also frees the core's error, which it leaked.
+
 ### Fixed
 
 - **A request refused in restricted mode ends as

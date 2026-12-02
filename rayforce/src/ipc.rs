@@ -237,9 +237,7 @@ impl TcpClient {
         unsafe {
             let e = sys::ray_ipc_send_async(handle, msg.as_ptr());
             if e != sys::ray_err_t_RAY_OK {
-                return Err(RayError::binding(format!(
-                    "ipc send_async failed (err {e})"
-                )));
+                return Err(RayError::from_code(e, "ipc send_async"));
             }
         }
         Ok(())

@@ -342,6 +342,20 @@ fn an_empty_binding_name_is_rejected() {
 }
 
 #[test]
+fn a_refused_binding_reports_the_cores_code() {
+    Runtime::scope(|_rt| {
+        // `ns` holds a number, so the dotted bind cannot nest `f` under it.
+        rayforce::set_global("ns", &Value::i64(1))?;
+        let err = env::bind_unary::<OnEod>("ns.f").unwrap_err();
+        assert_eq!(err.code, rayforce::ErrorCode::Type, "{err}");
+        assert_eq!(err.code_str, "type");
+        assert!(err.message.contains("ns.f"), "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn dropping_a_subscription_leaves_the_poll_usable() {
     Runtime::scope(|_rt| {
         let port = spawn_publisher(long_vec(&[]), vec![], None);

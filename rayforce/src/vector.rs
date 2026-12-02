@@ -392,8 +392,9 @@ impl Value {
 
     /// Mark element `idx` as null: writes the type's sentinel into the payload
     /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
-    /// and raises `HAS_NULLS` so [`Value::is_null_at`] reports it. Rejected for
-    /// `bool`/`u8` vectors and for slices.
+    /// and raises `HAS_NULLS` so [`Value::is_null_at`] reports it. Rejected with
+    /// `type` for `bool`/`u8` vectors and for slices, and with `range` for an
+    /// index past the end.
     ///
     /// `is_null = false` is a no-op in the core — it cannot know the prior real
     /// value — so the sentinel stays and the element remains null until the
@@ -402,9 +403,7 @@ impl Value {
         unsafe {
             let e = sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null);
             if e != sys::ray_err_t_RAY_OK {
-                return Err(RayError::binding(format!(
-                    "set_null: failed (err {e}) — index {idx} out of range or unsupported type"
-                )));
+                return Err(RayError::from_code(e, format!("set_null({idx})")));
             }
         }
         Ok(())

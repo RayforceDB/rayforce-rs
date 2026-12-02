@@ -285,9 +285,7 @@ pub fn set_global(name: &str, value: &Value) -> Result<()> {
         let id = sys::ray_sym_intern(name.as_ptr() as *const _, name.len());
         let e = sys::ray_env_set(id, value.as_ptr());
         if e != sys::ray_err_t_RAY_OK {
-            return Err(RayError::binding(format!(
-                "set_global({name}) failed (err {e})"
-            )));
+            return Err(RayError::from_code(e, format!("set_global({name})")));
         }
     }
     Ok(())
