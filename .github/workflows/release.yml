@@ -12,8 +12,19 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # The whole of CI, on the tagged commit: both test legs, the lints and
+  # cargo-deny. Publishing waits for it, as crates.io can only yank. Here the
+  # advisories leg fails the run, so a new advisory stops a release until
+  # deny.toml decides on it. ci.yml reads no secrets and writes nothing.
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   publish:
     name: Publish to crates.io
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       # Required to mint the short-lived crates.io token via Trusted Publishing.
@@ -28,9 +39,8 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Check vendored core pin
-        run: ./scripts/check-vendored-pin.sh
-
+      # `cargo publish` builds each crate from its package before uploading
+      # it, so rayforce-sys's build script runs here too, bindgen included.
       - name: Install toolchain deps
         run: sudo apt-get update && sudo apt-get install -y clang libclang-dev build-essential
 
@@ -71,9 +81,6 @@ jobs:
             echo "::error::Tag ${TAG} does not match Cargo.toml version ${CRATE_VERSION}" >&2
             exit 1
           fi
-
-      - name: Test workspace
-        run: cargo test --workspace
 
       - name: Check the packaged crate carries the vendored core
         run: ./scripts/check-packaged-crate.sh

@@ -10,6 +10,9 @@ on:
   # without activity in it.
   schedule:
     - cron: '17 6 * * 1'
+  # release.yml runs this whole workflow before it publishes. In that run the
+  # github context is the caller's: a push of the release tag.
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
@@ -18,6 +21,8 @@ env:
 # would otherwise hold runners for a result nobody reads. Any other event
 # gets a group per commit and is never cancelled. A group per branch would
 # not do: by default a group keeps one pending run, and a newer one replaces it.
+# A release's call groups by its tag and commit, apart from master's run of the
+# same commit, and release.yml sets no group of its own for this to wait on.
 concurrency:
   group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
