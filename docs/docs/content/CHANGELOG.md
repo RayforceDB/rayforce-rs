@@ -5,6 +5,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
+### Changed
+
+- **Breaking: `ErrorCode` is `#[non_exhaustive]` (#38).** A `match` on it
+  outside this crate needs a `_` arm, and stops compiling until it has one.
+  That is the last time: a code the core adds later becomes a new variant
+  without breaking such a `match` again.
+
 ### Fixed
 
 - **A failed `push`, `set` or `list_push` keeps the value (#32).** Since core

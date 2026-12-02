@@ -11,7 +11,11 @@ use std::fmt;
 
 /// A categorized RayforceDB error code (mirrors the core `ray_err_t` enum and
 /// the short codes carried by `RAY_ERROR` objects).
+///
+/// The core adds codes, and a variant follows each, so a `match` on this
+/// outside the crate needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ErrorCode {
     Oom,
     Type,
