@@ -204,10 +204,11 @@ jobs:
           - advisories
           - bans licenses sources
     # Cargo.lock is not committed, so every run resolves the graph fresh and
-    # reads the advisory database as it is that day. An advisory published
-    # upstream would otherwise fail an unrelated pull request: the advisories
-    # leg reports, and the other three checks, which only a change here can
-    # break, block.
+    # reads the advisory database as it is that day. A new advisory is the
+    # likeliest thing to turn an unrelated pull request red, so the advisories
+    # leg's failure shows on its own check but leaves the run green. The other
+    # leg fails the run, though an upstream release can break it too, with a
+    # new licence.
     continue-on-error: ${{ matrix.checks == 'advisories' }}
     steps:
       - name: Checkout bindings
