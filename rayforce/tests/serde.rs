@@ -157,3 +157,33 @@ fn frame_len_matches_serialize() {
     })
     .unwrap();
 }
+
+/// `frame_len` refuses what `serialize` refuses, with the core's code `serialize` reports.
+#[test]
+fn frame_len_fails_as_serialize_does() {
+    Runtime::scope(|rt| {
+        // A graph is a process-local handle: no wire form.
+        rt.eval("(set WEdges (table [src dst w] (list [0 1] [1 2] [1.0 2.0])))")?;
+        rt.eval("(set Wg (.graph.build WEdges 'src 'dst 'w))")?;
+        // Shared 30 levels deep: 4^30 copies once written out, past the size budget.
+        rt.eval("(set X (list 1))")?;
+        rt.eval("(times 30 (set X (dict [a b] (list (list X X) (list X X)))))")?;
+        let cases = [
+            ("graph", rt.eval("Wg")?),
+            ("graph in a list", rt.eval("(list Wg)")?),
+            ("graph in a dict", rt.eval("(dict ['g] (list Wg))")?),
+            ("shared past the budget", rt.eval("X")?),
+        ];
+        for (name, v) in &cases {
+            let want = v.serialize().unwrap_err();
+            let got = v.frame_len().unwrap_err();
+            assert_eq!(
+                (got.code, got.code_str.as_str()),
+                (want.code, want.code_str.as_str()),
+                "{name}: frame_len {got:?}, serialize {want:?}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}

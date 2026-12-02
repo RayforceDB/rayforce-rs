@@ -205,9 +205,11 @@ impl Value {
     /// This is also the number of bytes the core's `.log.write` appends for the same value
     /// (`ray_log_write_fn`: one `ray_ipc_header_t` + `ray_serde_size` payload bytes).
     ///
-    /// Errors (never a guessed size): the core reports a non-positive payload size (e.g. an
-    /// encoded column that fails to decode, or size overflow), the total overflows `usize`,
-    /// or the value is a deferred (lazy) result. Values built by this crate are always
+    /// Errors (never a guessed size): a value [`serialize`](Self::serialize) refuses (a
+    /// process-local handle such as a graph, a shared value past the size budget, an encoded
+    /// column that fails to decode) fails with the error `serialize` reports, the core's code
+    /// included. A total past `usize` and a deferred (lazy) result fail with
+    /// [`ErrorCode::Other`](crate::ErrorCode::Other). Values built by this crate are always
     /// materialized; a lazy one is refused rather than evaluated just to be sized.
     pub fn frame_len(&self) -> Result<usize> {
         unsafe {
@@ -218,17 +220,13 @@ impl Value {
             }
             let payload = sys::ray_serde_size(self.as_ptr());
             if payload <= 0 {
-                let detail = {
-                    let m = sys::ray_error_msg();
-                    if m.is_null() {
-                        String::new()
-                    } else {
-                        std::ffi::CStr::from_ptr(m).to_string_lossy().into_owned()
-                    }
+                // The core builds its error from what the size pass leaves behind (an encoded
+                // column's code, or `domain`). `ray_ser` runs the same size pass and refuses
+                // before it allocates the frame, so its error is the one to report.
+                return match self.serialize() {
+                    Err(e) => Err(e.context("frame_len")),
+                    Ok(frame) => Ok(frame.len()),
                 };
-                return Err(crate::error::RayError::binding(format!(
-                    "frame_len: payload size {payload} {detail}"
-                )));
             }
             usize::try_from(payload)
                 .ok()
