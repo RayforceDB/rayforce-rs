@@ -5,6 +5,17 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
+### Added
+
+- **`Value::frame_len` gives the length of the frame `serialize` would return,
+  without building it (#28).** The core's size pass plus its IPC header: the
+  same count as `serialize()?.len()`, for checking a byte budget before
+  serializing. When the size pass refuses a value (a graph handle, a shared
+  value past the size budget, an encoded column that fails to decode, `oom`
+  included), it fails with the code `serialize` gives for that refusal and a
+  message naming `frame_len`, and builds no frame; a lazy value is refused
+  rather than evaluated.
+
 ### Changed
 
 - **Breaking: `ErrorCode` is `#[non_exhaustive]`, and gains `Reserved`,

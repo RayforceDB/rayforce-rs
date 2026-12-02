@@ -15,6 +15,8 @@ it is the **same wire format** the [IPC](ipc.md) layer uses on the network.
 
 - `value.serialize() -> Result<Vec<u8>>` encodes a `Value` into bytes.
 - `Value::deserialize(&[u8]) -> Result<Value>` decodes bytes back into a `Value`.
+- `value.frame_len() -> Result<usize>` gives the length of the bytes `serialize`
+  would return, without building them.
 
 ```rust
 use rayforce::{Runtime, Value};

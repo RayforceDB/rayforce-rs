@@ -1,6 +1,9 @@
 //! Phase 7: serialization round-trips.
 
-use rayforce::{Runtime, Table, Value};
+use std::cell::RefCell;
+
+use rayforce::env::{bind_unary, UnaryFn};
+use rayforce::{get_global, sys, ErrorCode, Runtime, Table, Value};
 
 fn roundtrip(v: &Value) -> Value {
     let bytes = v.serialize().unwrap();
@@ -120,6 +123,181 @@ fn deserialize_garbage_errors() {
         // Random bytes are not a valid wire payload.
         let bad = [0u8, 1, 2, 3, 4, 5, 6, 7];
         assert!(Value::deserialize(&bad).is_err());
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `frame_len` equals `serialize().len()` for atoms, vectors, lists, a dict, a table, a nested
+/// list, and a list with shared parts.
+#[test]
+fn frame_len_matches_serialize() {
+    Runtime::scope(|rt| {
+        let mut values = vec![
+            Value::i64(7),
+            Value::f64(1.25),
+            Value::bool(false),
+            Value::sym("s"),
+            Value::string(""),
+            Value::string("a string value"),
+            Value::string(&"x".repeat(1 << 16)),
+            Value::vec(&[1i64, 2, 3]),
+            Value::vec::<i64>(&[]),
+            Value::vec(&[1.5f64, 2.5]),
+            Value::list(&[Value::i64(1), Value::string("two"), Value::sym("three")]),
+            Value::list(&[]),
+        ];
+        values.push(rt.eval("(dict [a b] (list 1 \"x\"))").unwrap());
+        values.push(
+            rt.eval("(table [a b c] (list [1 2 3] ['x 'y 'z] (list \"p\" \"q\" \"r\")))")
+                .unwrap(),
+        );
+        values.push(rt.eval("(list (list 1 (list 2 \"deep\")) [4 5])").unwrap());
+        // Each level holds the one below twice: the size pass charges a shared part's bytes
+        // again on each later visit, as the write pass writes them again.
+        rt.eval("(set S (list 1))")?;
+        rt.eval("(times 3 (set S (list S S)))")?;
+        values.push(rt.eval("S")?);
+        for v in &values {
+            let bytes = v.serialize().unwrap();
+            assert_eq!(v.frame_len().unwrap(), bytes.len(), "{v:?}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `frame_len` refuses what `serialize` refuses, with the core's code `serialize` reports.
+#[test]
+fn frame_len_fails_as_serialize_does() {
+    Runtime::scope(|rt| {
+        // A graph is a process-local handle: no wire form.
+        rt.eval("(set WEdges (table [src dst w] (list [0 1] [1 2] [1.0 2.0])))")?;
+        rt.eval("(set Wg (.graph.build WEdges 'src 'dst 'w))")?;
+        // Shared 30 levels deep: 4^30 copies once written out, past the size budget.
+        rt.eval("(set X (list 1))")?;
+        rt.eval("(times 30 (set X (dict [a b] (list (list X X) (list X X)))))")?;
+        let cases = [
+            ("graph", rt.eval("Wg")?),
+            ("graph in a list", rt.eval("(list Wg)")?),
+            ("graph in a dict", rt.eval("(dict ['g] (list Wg))")?),
+            ("shared past the budget", rt.eval("X")?),
+        ];
+        for (name, v) in &cases {
+            let want = v.serialize().unwrap_err();
+            let got = v.frame_len().unwrap_err();
+            assert_eq!(
+                (got.code, got.code_str.as_str()),
+                (want.code, want.code_str.as_str()),
+                "{name}: frame_len {got:?}, serialize {want:?}"
+            );
+            let message = if want.message.is_empty() {
+                "frame_len".to_owned()
+            } else {
+                format!("frame_len: {}", want.message)
+            };
+            assert_eq!(got.message, message, "{name}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// What [`PeekV`] saw: `get_global("v")`'s result, as `v`'s type before `frame_len` and
+/// `frame_len`'s result. The test body asserts on it; a panic in the handler would be
+/// swallowed and turned into a null reply.
+type Peeked = rayforce::Result<(i64, rayforce::Result<usize>)>;
+
+thread_local! {
+    static PEEKED: RefCell<Option<Peeked>> = const { RefCell::new(None) };
+}
+
+/// Reads the global `v` from inside a running lambda and sizes it.
+struct PeekV;
+impl UnaryFn for PeekV {
+    fn call(_arg: Value) -> Value {
+        let seen = get_global("v").map(|v| (i64::from(v.type_code()), v.frame_len()));
+        PEEKED.with(|p| *p.borrow_mut() = Some(seen));
+        Value::i64(1)
+    }
+}
+
+/// A lazy value reaches a `Value` through `get_global` (a lambda parameter bound to an
+/// unforced DAG, read inside an `eval` window); `frame_len` refuses it rather than force it.
+#[test]
+fn frame_len_refuses_a_lazy_value() {
+    Runtime::scope(|rt| {
+        bind_unary::<PeekV>("peekv")?;
+        rt.eval("((fn [v] (do (eval (quote (peekv 0))) (count v))) (distinct [1 2 1]))")?;
+        let seen = PEEKED.with(|p| p.borrow_mut().take()).expect("peekv ran");
+        let (before, len) = seen.expect("get_global resolves the lambda's parameter v");
+        let lazy = i64::from(sys::RAY_LAZY);
+        assert_eq!(
+            before, lazy,
+            "the core no longer hands this path a lazy value"
+        );
+        let err = len.expect_err("frame_len refuses a lazy value");
+        assert_eq!(err.code, ErrorCode::Other, "{err:?}");
+        assert!(err.message.contains("lazy value"), "{err:?}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Bytes of the encoded columns' whole-column decodes the core keeps (`.sys.mem`).
+fn decode_cache_bytes(rt: &Runtime) -> rayforce::Result<i64> {
+    rt.eval("(at (.sys.mem) 'decode-cache-bytes)")?.as_i64()
+}
+
+/// A size pass that fails on a transient `oom` while materializing an encoded column fails
+/// `frame_len` with that error. `frame_len` does not retry through `serialize`, whose own
+/// size pass would then materialize the column and build the whole frame.
+#[test]
+fn frame_len_reports_a_failed_materialization_without_building_the_frame() {
+    Runtime::scope(|rt| {
+        let dir =
+            std::env::temp_dir().join(format!("rayforce_rs_frame_len_enc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = dir.to_str().expect("temp dir is UTF-8").to_owned();
+        rt.eval(&format!(
+            "(.db.splayed.set \"{dir}\" (table [a] (list (til 3000))) {{compress:true}})"
+        ))?;
+        let t = rt.eval(&format!("(.db.splayed.get \"{dir}\")"))?;
+        assert_eq!(
+            decode_cache_bytes(rt)?,
+            0,
+            "column `a` is not materialized yet"
+        );
+
+        // SAFETY: a test hook; it only counts the core's decode allocations.
+        unsafe { sys::ray_enccol_test_fail_alloc(1) };
+        let got = t.frame_len();
+        // SAFETY: as above; 0 disarms.
+        unsafe { sys::ray_enccol_test_fail_alloc(0) };
+        let err = got.expect_err("the size pass failed to materialize column `a`");
+        assert_eq!(
+            (err.code, err.code_str.as_str()),
+            (ErrorCode::Oom, "oom"),
+            "{err:?}"
+        );
+        // The core's message for the failed decode, naming frame_len.
+        assert_eq!(
+            err.message,
+            format!("frame_len: column {dir}/a: materialize")
+        );
+        // A frame needs a size pass, which needs column `a` decoded: still none, so the
+        // serializer's own pass never ran and no frame was built.
+        assert_eq!(
+            decode_cache_bytes(rt)?,
+            0,
+            "frame_len decoded column `a` after all"
+        );
+
+        let len = t.frame_len()?;
+        assert_eq!(len, t.serialize()?.len());
+        // The probe sees a decode: the 0 above is not vacuous.
+        assert!(decode_cache_bytes(rt)? > 0, "column `a` decoded once sized");
+        let _ = std::fs::remove_dir_all(&dir);
         Ok(())
     })
     .unwrap();

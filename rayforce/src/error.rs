@@ -190,17 +190,13 @@ pub(crate) unsafe fn check(v: Raw) -> Result<Raw> {
     }
 }
 
-/// `RAY_LAZY` — the deferred-DAG result type returned by `ray_eval` and
-/// graph-aware builtins.
-const RAY_LAZY: i8 = 104;
-
 /// Materialize a lazy DAG result into a concrete value. A no-op for non-lazy
 /// inputs; consumes the lazy reference and returns the owned materialized one.
 ///
 /// # Safety
 /// `v` must be an owned, non-error pointer (post-[`check`]).
 pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
-    if v.is_null() || raw::type_code(v) != RAY_LAZY {
+    if !raw::is_lazy(v) {
         return Ok(v);
     }
     let m = sys::ray_lazy_materialize(v);
