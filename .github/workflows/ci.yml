@@ -26,15 +26,26 @@ jobs:
       # show whether it fails there too.
       fail-fast: false
       matrix:
-        # The core's own build-and-test matrix on a pull request to its master:
-        # Linux and macOS, each in debug and release. The core's Linux legs pick
-        # gcc; here the core's Makefile default, clang, builds it on every leg.
-        os: [ubuntu-latest, macos-latest]
-        # Which flavour of librayforce.a to link. `debug` compiles the core with
-        # -DDEBUG, arming the engine's stale retain/release detector (DFD) — see
-        # rayforce-sys/build.rs. ASan cannot see into the engine's mmap-backed
-        # pool allocator, so DFD is the only tool for this bug class.
-        core: [release, debug]
+        # The core's build-and-test matrix, chosen per event as the core
+        # chooses it (fromJSON), so the job and step names stay the same and
+        # each leg reads `test (<os>, <flavour>)`:
+        #   pull request to master  Linux and macOS, each in release and debug,
+        #                           as on a pull request to the core's master.
+        #   any other event         Linux only, release and debug; a push to
+        #                           master included, as in the core.
+        # macOS runs on pull requests only for the core's reason: hosted macOS
+        # capacity is small. The pull request's run has already tested its
+        # merge with master on macOS, and a squash merge lands that same tree
+        # unless master moved in between.
+        # The core's Linux legs pick gcc; here the core's Makefile default,
+        # clang, builds it on every leg.
+        #
+        # `core` is which flavour of librayforce.a to link. `debug` compiles
+        # the core with -DDEBUG, arming the engine's stale retain/release
+        # detector (DFD) — see rayforce-sys/build.rs. ASan cannot see into the
+        # engine's mmap-backed pool allocator, so DFD is the only tool for this
+        # bug class.
+        include: ${{ fromJSON(github.base_ref == 'master' && '[{"os":"ubuntu-latest","core":"release"},{"os":"ubuntu-latest","core":"debug"},{"os":"macos-latest","core":"release"},{"os":"macos-latest","core":"debug"}]' || '[{"os":"ubuntu-latest","core":"release"},{"os":"ubuntu-latest","core":"debug"}]') }}
     env:
       # Job-scoped, not step-scoped: build.rs runs under the build step's
       # `cargo build`, whose librayforce.a the DFD check reads. `cargo test`
