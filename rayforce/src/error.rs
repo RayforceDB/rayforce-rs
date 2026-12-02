@@ -32,10 +32,10 @@ pub enum ErrorCode {
     Name,
     Limit,
     /// A reserved name: binding, setting or deleting a name that starts with
-    /// `.`, the system namespaces' prefix, or a stored column whose file would
-    /// land on the symfile or its lock. The five `.ipc.on.*` connection hooks
-    /// are exempt, except as a lambda parameter. The core's code string is
-    /// `reserve`.
+    /// `.` (the system namespaces' prefix), or writing a stored column whose
+    /// file would land on the symfile or its lock. The five `.ipc.on.*`
+    /// connection hooks are exempt, except as a lambda parameter. The core's
+    /// code string is `reserve`.
     Reserved,
     /// A serialized object or stored column in a format version this core
     /// does not read or write.
@@ -210,7 +210,7 @@ mod tests {
             // ray_err_code_str answers "error" past the last code, so the sweep
             // reaches any code a core bump adds. The oracle is the variant's
             // name, not a copy of from_err_t's arms, so a swapped arm fails too.
-            let mut e: sys::ray_err_t = 1;
+            let mut e = sys::ray_err_t_RAY_ERR_OOM;
             loop {
                 let s = unsafe { sys::ray_err_code_str(e) };
                 let core_str = unsafe { cstr_to_string(s) };
