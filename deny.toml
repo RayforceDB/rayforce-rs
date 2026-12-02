@@ -1,8 +1,8 @@
 # cargo-deny's four checks over the resolved dependency graph: advisories, licenses, bans
 # and sources. Both crates are published, so what they pull in reaches every user's build:
-# a licence, a known advisory, a second copy of a crate or a crate from outside crates.io
-# should fail here rather than be found downstream. CI runs it on every pull request and
-# push to master.
+# a licence, a known advisory or a crate from outside crates.io should fail here rather
+# than be found downstream, and a second copy of a crate is logged as a warning. CI runs
+# it on every pull request and push to master.
 #
 # Cargo.lock is not committed, so each CI run resolves the graph fresh: a dependency
 # release can change the result without a change in this repository. A local Cargo.lock
