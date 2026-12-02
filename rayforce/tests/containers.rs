@@ -435,3 +435,33 @@ fn set_null_on_a_global_leaves_the_environment() {
     })
     .unwrap();
 }
+
+#[test]
+fn set_null_refuses_an_atom_or_a_list() {
+    Runtime::scope(|_rt| {
+        // The core read an atom's value as a vector length: -1 answered range.
+        let err = Value::i64(-1).set_null(0, true).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        let err = Value::list(&[Value::i64(1)])
+            .set_null(0, false)
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn set_null_on_a_quoted_symbol_keeps_its_attribute() {
+    Runtime::scope(|_rt| {
+        // The core cleared the attribute before any type check.
+        let mut quoted = eval("'abc")?;
+        let attrs = quoted.attrs();
+        assert_ne!(attrs, 0, "a quoted symbol carries its attribute");
+        let err = quoted.set_null(0, false).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(quoted.attrs(), attrs);
+        Ok(())
+    })
+    .unwrap();
+}

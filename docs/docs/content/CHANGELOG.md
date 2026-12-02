@@ -35,6 +35,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **`Value::set_null` no longer changes a clone's original or a global
+  (#42).** It wrote the null in place, through whatever block the `Value`
+  shared, so `a.clone().set_null(0, true)` nulled `a[0]` too, and a
+  `set_null` on a value from `get_global` changed the global. It now copies a
+  vector someone else holds before the write, as `push` and `set` do. It
+  also answers `type` for an atom or a list, which it handed to the core:
+  `Value::i64(-1).set_null(0, true)` answered `range`, and
+  `set_null(0, false)` on a quoted symbol answered `Ok` and cleared its
+  quoted attribute.
+
 - **A request refused in restricted mode ends as
   `Failed(ErrorCode::Access)` (#38).** `ErrorCode` stopped at `Limit`, so the
   core's last four codes all read as `Other`. A `RayError` still told them

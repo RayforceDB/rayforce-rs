@@ -393,8 +393,9 @@ impl Value {
     /// Mark element `idx` as null: writes the type's sentinel into the payload
     /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
     /// and raises `HAS_NULLS` so [`Value::is_null_at`] reports it. Rejected with
-    /// `type` for `bool`/`u8` vectors and for slices, and with `range` for an
-    /// index past the end.
+    /// `type` for an atom, a list or anything else that is not a vector, for
+    /// `bool`/`u8` vectors and for slices, and with `range` for an index past
+    /// the end.
     ///
     /// `is_null = false` is a no-op in the core — it cannot know the prior real
     /// value — so the sentinel stays and the element remains null until the
@@ -404,6 +405,11 @@ impl Value {
     /// copied first, so the write reaches this value alone.
     pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
         let op = || format!("set_null({idx})");
+        // The core would read an atom's value as a length, and clear a
+        // quoted symbol's attribute before its own type check.
+        if !self.is_vec() {
+            return RayError::check_code(sys::ray_err_t_RAY_ERR_TYPE, op);
+        }
         unsafe {
             // The core's setter writes in place and leaves the copy to us.
             let own = sys::ray_cow(self.as_ptr());
