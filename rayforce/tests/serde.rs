@@ -191,23 +191,22 @@ fn frame_len_fails_as_serialize_does() {
                 (want.code, want.code_str.as_str()),
                 "{name}: frame_len {got:?}, serialize {want:?}"
             );
-            assert_eq!(
-                got.message,
-                format!("frame_len: {}", want.message),
-                "{name}"
-            );
+            let message = if want.message.is_empty() {
+                "frame_len".to_owned()
+            } else {
+                format!("frame_len: {}", want.message)
+            };
+            assert_eq!(got.message, message, "{name}");
         }
         Ok(())
     })
     .unwrap();
 }
 
-/// What [`PeekV`] saw of `v`.
-struct Peeked {
-    /// `v`'s type before `frame_len`.
-    before: i64,
-    len: Result<usize, ErrorCode>,
-}
+/// What [`PeekV`] saw: `get_global("v")`'s result, as `v`'s type before `frame_len` and
+/// `frame_len`'s result. The test body asserts on it; a panic in the handler would be
+/// swallowed and turned into a null reply.
+type Peeked = rayforce::Result<(i64, rayforce::Result<usize>)>;
 
 thread_local! {
     static PEEKED: RefCell<Option<Peeked>> = const { RefCell::new(None) };
@@ -217,10 +216,8 @@ thread_local! {
 struct PeekV;
 impl UnaryFn for PeekV {
     fn call(_arg: Value) -> Value {
-        let v = get_global("v").expect("v is bound while the lambda runs");
-        let before = i64::from(v.type_code());
-        let len = v.frame_len().map_err(|e| e.code);
-        PEEKED.with(|p| *p.borrow_mut() = Some(Peeked { before, len }));
+        let seen = get_global("v").map(|v| (i64::from(v.type_code()), v.frame_len()));
+        PEEKED.with(|p| *p.borrow_mut() = Some(seen));
         Value::i64(1)
     }
 }
@@ -232,13 +229,16 @@ fn frame_len_refuses_a_lazy_value() {
     Runtime::scope(|rt| {
         bind_unary::<PeekV>("peekv")?;
         rt.eval("((fn [v] (do (eval (quote (peekv 0))) (count v))) (distinct [1 2 1]))")?;
-        let Peeked { before, len } = PEEKED.with(|p| p.borrow_mut().take()).expect("peekv ran");
+        let seen = PEEKED.with(|p| p.borrow_mut().take()).expect("peekv ran");
+        let (before, len) = seen.expect("get_global resolves the lambda's parameter v");
         let lazy = i64::from(sys::RAY_LAZY);
         assert_eq!(
             before, lazy,
             "the core no longer hands this path a lazy value"
         );
-        assert_eq!(len, Err(ErrorCode::Other));
+        let err = len.expect_err("frame_len refuses a lazy value");
+        assert_eq!(err.code, ErrorCode::Other, "{err:?}");
+        assert!(err.message.contains("lazy value"), "{err:?}");
         Ok(())
     })
     .unwrap();
