@@ -176,3 +176,33 @@ jobs:
 
       - name: Check the packaged crate carries the vendored core
         run: ./scripts/check-packaged-crate.sh --allow-dirty
+
+  # cargo-deny over the dependency graph, configured in deny.toml: advisories,
+  # licences, duplicate and wildcard dependencies, and sources. It reads
+  # Cargo.toml alone, so no submodules, toolchain deps or libclang.
+  deny:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        checks:
+          - advisories
+          - bans licenses sources
+    # Cargo.lock is not committed, so every run resolves the graph fresh and
+    # reads the advisory database as it is that day. An advisory published
+    # upstream would otherwise fail an unrelated pull request: the advisories
+    # leg reports, and the other three checks, which only a change here can
+    # break, block.
+    continue-on-error: ${{ matrix.checks == 'advisories' }}
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@v4
+
+      - name: Check dependencies
+        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        with:
+          command: check ${{ matrix.checks }}
+          # Without `arguments` the action adds --all-features. --workspace is
+          # what a virtual manifest implies anyway, so deny.toml's [graph] alone
+          # decides the features.
+          arguments: --workspace
