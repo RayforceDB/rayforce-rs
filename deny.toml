@@ -1,0 +1,92 @@
+# cargo-deny's four checks over the resolved dependency graph: advisories, licenses, bans
+# and sources. Both crates are published, so what they pull in reaches every user's build:
+# a licence, a known advisory, a second copy of a crate or a crate from outside crates.io
+# should fail here rather than be found downstream. CI runs it on every pull request and
+# push to master; run `cargo deny check` from the workspace root to see the same locally.
+#
+# Cargo.lock is not committed, so each run resolves the graph fresh: a dependency release
+# can change the result without a change in this repository.
+
+[graph]
+# The platforms the crate builds on: Linux and macOS, on x86_64 and aarch64. rayforce-sys
+# compiles the C core with `make`, so there is no Windows or wasm build. With no list,
+# cargo-deny keeps every target's dependencies, and chrono's Windows and wasm ones
+# (windows-core and its derive macros, wasm-bindgen) would add licences and a second syn
+# that no supported build compiles.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+# Every feature, as a user may turn on any of them. Today that is rayforce's `chrono`,
+# which is also its default.
+all-features = true
+no-default-features = false
+
+[advisories]
+# The defaults deny vulnerabilities, unmaintained crates, unsound crates and yanked
+# versions. An entry here names an advisory with no vulnerability and no patched version,
+# in a crate the crate cannot drop without breaking its API. Say which crate and why, and
+# when to re-check.
+ignore = [
+    # chrono backs rayforce's `chrono` feature, on by default: the ToValue/FromValue
+    # conversions for NaiveDate, NaiveTime and DateTime<Utc> in convert.rs. The advisory
+    # marks chrono unmaintained (chronotope/chrono#1768); it reports no vulnerability, and
+    # no version is patched. Removing the feature or its default breaks users' code.
+    # Re-check when rayforce gains jiff or time conversions to move users to, or when
+    # chrono gets a maintainer again. A vulnerability in chrono has its own advisory ID
+    # and still fails.
+    { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained, not vulnerable; it backs the default `chrono` feature's public conversions" },
+]
+
+[licenses]
+# Permissive only, and only what the graph needs today, so a new licence fails the check
+# and is decided on before it ships. Dev-only crates (criterion, behind the benchmarks)
+# are not checked, as they never reach a user's build. What needs each:
+# - MIT: rayforce and rayforce-sys themselves, nom, and most others as "MIT OR Apache-2.0".
+# - Apache-2.0: clang-sys, under Apache-2.0 alone.
+# - BSD-3-Clause: bindgen, which rayforce-sys's build script runs.
+# - ISC: libloading, which clang-sys loads libclang through.
+# - Unicode-3.0: unicode-ident, which every proc-macro crate depends on.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
+# How sure the SPDX detector has to be about a licence file before it counts.
+confidence-threshold = 0.8
+# A licence the graph stops using should leave the list, so the list stays what the
+# graph needs.
+unused-allowed-license = "warn"
+exceptions = []
+
+[licenses.private]
+# Both crates are published, so their own licence field is checked like any other.
+ignore = false
+registries = []
+
+[bans]
+# Two versions of one crate double the build and the audit surface; warn, because the
+# resolver sometimes has no choice, and the warning says which crate to unify. A second
+# copy only dev-dependencies bring in is not counted, as users never build it.
+multiple-versions = "warn"
+wildcards = "deny"
+highlight = "all"
+workspace-default-features = "allow"
+external-default-features = "allow"
+allow = []
+allow-workspace = false
+deny = []
+skip = []
+skip-tree = []
+
+[sources]
+# Every crate comes from crates.io. A git dependency cannot be published, and is a pin
+# nothing re-examines, so one has to be listed here on purpose, with the reason beside it.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
