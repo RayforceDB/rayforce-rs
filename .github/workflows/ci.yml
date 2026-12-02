@@ -48,6 +48,12 @@ jobs:
       # core's dfd_enabled() both read empty as off.
       RAYFORCE_CORE_DEBUG: ${{ matrix.core == 'debug' && '1' || '' }}
       RAY_DFD: ${{ matrix.core == 'debug' && '1' || '' }}
+      # The core compiles for `-march=native` unless told otherwise, and `target` is
+      # cached across runners: a core built on one runner's CPU dies with SIGILL on a
+      # runner without its instructions. x86-64-v3 (AVX2) is the baseline every hosted
+      # x86 runner has. build.rs and the server build's `make` both read it, and the
+      # cache key names it, so no cache built for another target is restored.
+      RAY_MARCH: x86-64-v3
     steps:
       # The C core and the rayforce-q client are submodules under
       # rayforce-sys/vendor/, so this one checkout brings the whole build.
@@ -99,7 +105,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ hashFiles('**/Cargo.toml') }}
+          key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ env.RAY_MARCH }}-${{ hashFiles('**/Cargo.toml') }}
 
       # Lints are flavour-independent; running them twice only doubles the wait.
       - name: Format check
