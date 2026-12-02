@@ -95,14 +95,16 @@ skip-tree = []
 # bindgen formats the bindings with rustfmt, its default formatter, and build.rs picks no
 # other. Its `prettyplease` feature, on among bindgen's defaults, only compiled a crate
 # nothing called (#44), and the checks above cannot see an unused feature: prettyplease
-# shares bindgen's syn and has an allowed licence. The list is the features
-# rayforce-sys's Cargo.toml names for bindgen: `runtime`, which loads libclang when
-# build.rs runs rather than linking it, and `logging`, the other default #45 kept. Any
-# other bindgen feature fails, prettyplease included, and so does a bare
-# `bindgen = "0.73"`, through the prettyplease its defaults turn on.
+# shares bindgen's syn and has an allowed licence. bindgen's enabled features must be
+# exactly the ones rayforce-sys's Cargo.toml names for it: `runtime`, which loads
+# libclang when build.rs runs rather than linking it, and `logging`, the other default
+# #45 kept. Any other bindgen feature fails, prettyplease included, and so does a bare
+# `bindgen = "0.73"`, through the prettyplease its defaults turn on. Dropping one of the
+# two fails as well, so this list cannot go stale beside the manifest.
 [[bans.features]]
 crate = "bindgen"
 allow = ["logging", "runtime"]
+exact = true
 
 [sources]
 # Every crate comes from crates.io. A git dependency cannot be published, and is a pin

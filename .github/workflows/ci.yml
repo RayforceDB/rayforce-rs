@@ -218,8 +218,9 @@ jobs:
         run: ./scripts/check-packaged-crate.sh --allow-dirty
 
   # cargo-deny over the dependency graph, configured in deny.toml: advisories,
-  # licences, duplicate and wildcard dependencies, and sources. It reads
-  # Cargo.toml alone, so no submodules, toolchain deps or libclang.
+  # licences, duplicate and wildcard dependencies, and sources. It resolves the
+  # graph through cargo metadata, which fetches the dependencies but compiles
+  # nothing: no build script runs, so no submodules, toolchain deps or libclang.
   deny:
     runs-on: ubuntu-latest
     strategy:
