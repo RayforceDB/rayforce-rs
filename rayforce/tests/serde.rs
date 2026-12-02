@@ -243,3 +243,62 @@ fn frame_len_refuses_a_lazy_value() {
     })
     .unwrap();
 }
+
+/// Bytes of the encoded columns' whole-column decodes the core keeps (`.sys.mem`).
+fn decode_cache_bytes(rt: &Runtime) -> rayforce::Result<i64> {
+    rt.eval("(at (.sys.mem) 'decode-cache-bytes)")?.as_i64()
+}
+
+/// A size pass that fails on a transient `oom` while materializing an encoded column fails
+/// `frame_len` with that error. `frame_len` does not retry through `serialize`, whose own
+/// size pass would then materialize the column and build the whole frame.
+#[test]
+fn frame_len_reports_a_failed_materialization_without_building_the_frame() {
+    Runtime::scope(|rt| {
+        let dir =
+            std::env::temp_dir().join(format!("rayforce_rs_frame_len_enc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let dir = dir.to_str().expect("temp dir is UTF-8").to_owned();
+        rt.eval(&format!(
+            "(.db.splayed.set \"{dir}\" (table [a] (list (til 3000))) {{compress:true}})"
+        ))?;
+        let t = rt.eval(&format!("(.db.splayed.get \"{dir}\")"))?;
+        assert_eq!(
+            decode_cache_bytes(rt)?,
+            0,
+            "column `a` is not materialized yet"
+        );
+
+        // SAFETY: a test hook; it only counts the core's decode allocations.
+        unsafe { sys::ray_enccol_test_fail_alloc(1) };
+        let got = t.frame_len();
+        // SAFETY: as above; 0 disarms.
+        unsafe { sys::ray_enccol_test_fail_alloc(0) };
+        let err = got.expect_err("the size pass failed to materialize column `a`");
+        assert_eq!(
+            (err.code, err.code_str.as_str()),
+            (ErrorCode::Oom, "oom"),
+            "{err:?}"
+        );
+        // The core's message for the failed decode, naming frame_len.
+        assert_eq!(
+            err.message,
+            format!("frame_len: column {dir}/a: materialize")
+        );
+        // A frame needs a size pass, which needs column `a` decoded: still none, so the
+        // serializer's own pass never ran and no frame was built.
+        assert_eq!(
+            decode_cache_bytes(rt)?,
+            0,
+            "frame_len decoded column `a` after all"
+        );
+
+        let len = t.frame_len()?;
+        assert_eq!(len, t.serialize()?.len());
+        // The probe sees a decode: the 0 above is not vacuous.
+        assert!(decode_cache_bytes(rt)? > 0, "column `a` decoded once sized");
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    })
+    .unwrap();
+}

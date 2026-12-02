@@ -9,6 +9,7 @@
 use crate::error::{self, Result};
 use crate::raw::{self, Raw};
 use rayforce_sys as sys;
+use std::ffi::{CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
 
@@ -200,11 +201,11 @@ impl Value {
     }
 
     /// Exact length in bytes of the frame [`serialize`](Self::serialize) would return for
-    /// this value, IPC header included, computed without building that frame. It builds one
-    /// only if the core's size pass refuses the value and `serialize` then accepts it.
+    /// this value, IPC header included, computed without building that frame.
     ///
-    /// Errors (never a guessed size): a value `serialize` refuses fails with the error
-    /// `serialize` gives for it, the same code and its message prefixed with `frame_len`.
+    /// Errors (never a guessed size, never a frame built): when the core's size pass refuses
+    /// the value, the error carries the code `serialize` gives for that refusal (an encoded
+    /// column's failed decode, `oom` included, or `domain`) and a message naming `frame_len`.
     /// A lazy value fails with [`ErrorCode::Other`](crate::ErrorCode::Other) rather than being
     /// evaluated: [`get_global`](crate::get_global), for example, can return one, and sizing
     /// it must not run its query. A total past `usize` fails with `Other` too.
@@ -215,23 +216,54 @@ impl Value {
                 "frame_len: lazy value, refused rather than evaluated",
             ));
         }
-        // SAFETY: a live object, on the runtime's thread (the size pass uses thread-local state).
-        let payload = unsafe { sys::ray_serde_size(self.as_ptr()) };
+        // SAFETY: a live object, on the runtime's thread (the size pass and its fail code are
+        // thread-local); the fail code is cleared first, as `ray_ser` does.
+        let payload = unsafe {
+            sys::ray_serde_fail_clear();
+            sys::ray_serde_size(self.as_ptr())
+        };
         if payload <= 0 {
-            // The core builds its error from what the size pass leaves behind (an encoded
-            // column's code, or `domain`). `ray_ser` runs the same size pass and refuses
-            // before it allocates the frame, so a refusal runs the pass twice, deliberately:
-            // the error reported is the one the core builds itself.
-            return match self.serialize() {
-                Err(e) => Err(e.context("frame_len")),
-                // Only when this size pass and `ray_ser`'s disagree; builds the full frame.
-                Ok(frame) => Ok(frame.len()),
-            };
+            return Err(self.size_refusal(payload));
         }
         usize::try_from(payload)
             .ok()
             .and_then(|p| p.checked_add(std::mem::size_of::<sys::ray_ipc_header_t>()))
             .ok_or_else(|| error::RayError::binding("frame_len: size overflow"))
+    }
+
+    /// The error `ray_ser` makes when its size pass answers `payload` (`<= 0`): its code and
+    /// message, read from what this size pass left behind. Not a retry through `serialize`:
+    /// a failed decode can be transient (`oom`), and a retry that succeeds builds the frame.
+    fn size_refusal(&self, payload: i64) -> error::RayError {
+        // SAFETY: on the runtime's thread, straight after the size pass whose thread-local
+        // fail code and message these read; each pointer is NUL-terminated or NULL, and every
+        // format string is given the arguments it names.
+        unsafe {
+            let fail = sys::ray_serde_fail_code();
+            let err = if payload < 0 && !fail.is_null() {
+                // An encoded column failed to decode: its code, and the message it left,
+                // copied out first because making the error overwrites the thread's message.
+                let msg = sys::ray_error_msg();
+                let msg = if msg.is_null() {
+                    CString::default()
+                } else {
+                    CStr::from_ptr(msg).to_owned()
+                };
+                sys::ray_error(fail, c"%s".as_ptr(), msg.as_ptr())
+            } else if payload < 0 {
+                sys::ray_error(
+                    c"domain".as_ptr(),
+                    c"serialize: payload size overflow".as_ptr(),
+                )
+            } else {
+                sys::ray_error(
+                    c"domain".as_ptr(),
+                    c"serialize: zero serialized size for %s".as_ptr(),
+                    sys::ray_type_name(self.type_code()),
+                )
+            };
+            error::RayError::from_obj(err).context("frame_len")
+        }
     }
 
     /// Serialize to a byte vector (core wire format with IPC header).
