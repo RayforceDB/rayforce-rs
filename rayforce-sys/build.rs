@@ -566,8 +566,8 @@ fn core_flavour() -> Flavour {
 /// pinned submodule staged under OUT_DIR, rather than a `RAYFORCE_SRC`
 /// checkout building in place with its own git history. It selects whether to
 /// pass `RAY_VERSION`/`GIT_HASH`, and nothing else — object invalidation is
-/// deliberately not gated on it, because either tree can flip [`Flavour`]. See
-/// [`invalidate_on_stamp_change`].
+/// deliberately not gated on it, because either tree can flip [`Flavour`] or
+/// `RAY_MARCH`. See [`invalidate_on_stamp_change`].
 fn build_core_lib(core: &Path, stamp_version: bool) {
     // Cargo budgets build-script parallelism via NUM_JOBS. Without it make runs
     // serially — minutes of wall clock for ~100 translation units at -O3, which
@@ -577,15 +577,11 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
     // Make command-line assignments override the Makefile's own definitions,
     // including `?=` ones.
     let mut defs = vec![format!("WARNS={CORE_WARNS}")];
-    // The Makefile compiles for `-march=$(RAY_MARCH)`, `native` when unset:
-    // code for the building CPU, which dies with SIGILL on one without its
-    // instructions. Passed on and stamped, so a change rebuilds the objects
-    // rather than archiving two CPUs' code. Empty means unset, so it is also
-    // taken out of make's environment: `?=` keeps an empty value from there,
-    // and the objects would compile with a bare `-march=`.
+    // The Makefile compiles for `-march=$(RAY_MARCH)`, `native` when unset.
+    // Passed as a definition, so it rides in the stamp; see
+    // [`invalidate_on_stamp_change`]. Empty means unset.
     println!("cargo:rerun-if-env-changed=RAY_MARCH");
-    let march = env::var("RAY_MARCH").ok().filter(|m| !m.is_empty());
-    if let Some(march) = &march {
+    if let Some(march) = env::var("RAY_MARCH").ok().filter(|m| !m.is_empty()) {
         defs.push(format!("RAY_MARCH={march}"));
     }
     if core_flavour() == Flavour::Debug {
@@ -610,11 +606,10 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
     }
     invalidate_on_stamp_change(core, &defs.join(" "));
 
-    let mut make = Command::new("make");
-    if march.is_none() {
-        make.env_remove("RAY_MARCH");
-    }
-    let status = make
+    // The definition above is make's only source of `RAY_MARCH`: `?=` would
+    // keep an empty value from the environment and compile a bare `-march=`.
+    let status = Command::new("make")
+        .env_remove("RAY_MARCH")
         .arg("lib")
         .arg(format!("-j{jobs}"))
         .args(&defs)
