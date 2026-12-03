@@ -474,18 +474,20 @@ fn walk(root: &Path, visit: &mut dyn FnMut(&Path)) {
 /// so editing [`CORE_VERSION`] on its own would otherwise leave the previous
 /// string baked into objects that `make` still considers up to date.
 ///
-/// The same blindness is what makes a [`Flavour`] switch unsafe: release and
-/// debug objects share every filename, so make would archive a mixed library.
-/// Both flavour and version ride in the one stamp, so one comparison covers
-/// both.
+/// The same blindness is what makes a [`Flavour`] switch or a `RAY_MARCH`
+/// change unsafe: release and debug objects, and objects built for two CPUs,
+/// share every filename, so make would archive a mixed library. Flavour,
+/// `RAY_MARCH` and version ride in the one stamp, so one comparison covers all
+/// three.
 ///
 /// # This runs for a `RAYFORCE_SRC` checkout too
 ///
 /// It has to: only the vendored copy stamps a version, but either tree can flip
-/// flavour, and a mixed archive is as wrong in a checkout the user owns as it is
-/// under OUT_DIR. The consequence is worth stating plainly — in such a checkout
-/// the first build after a flavour change deletes every object under `src/` and
-/// the `librayforce.a` beside them, forcing a full core rebuild, and leaves a
+/// flavour or `RAY_MARCH`, and a mixed archive is as wrong in a checkout the
+/// user owns as it is under OUT_DIR. The consequence is worth stating plainly —
+/// in such a checkout the first build after a flavour or `RAY_MARCH` change
+/// (setting it included) deletes every object under `src/` and the
+/// `librayforce.a` beside them, forcing a full core rebuild, and leaves a
 /// `.stamp` file behind. The objects are `.gitignore`d upstream so nothing
 /// tracked is touched; `.stamp` is not, so it shows up as untracked.
 fn invalidate_on_stamp_change(core: &Path, stamp: &str) {
@@ -575,11 +577,15 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
     // Make command-line assignments override the Makefile's own definitions,
     // including `?=` ones.
     let mut defs = vec![format!("WARNS={CORE_WARNS}")];
-    // The Makefile compiles for `-march=$(RAY_MARCH)`, `native` when unset: code for the
-    // building CPU, which dies with SIGILL on one without its instructions. Passed on and
-    // stamped, so a change rebuilds the objects rather than archiving two CPUs' code.
+    // The Makefile compiles for `-march=$(RAY_MARCH)`, `native` when unset:
+    // code for the building CPU, which dies with SIGILL on one without its
+    // instructions. Passed on and stamped, so a change rebuilds the objects
+    // rather than archiving two CPUs' code. Empty means unset, so it is also
+    // taken out of make's environment: `?=` keeps an empty value from there,
+    // and the objects would compile with a bare `-march=`.
     println!("cargo:rerun-if-env-changed=RAY_MARCH");
-    if let Some(march) = env::var("RAY_MARCH").ok().filter(|m| !m.is_empty()) {
+    let march = env::var("RAY_MARCH").ok().filter(|m| !m.is_empty());
+    if let Some(march) = &march {
         defs.push(format!("RAY_MARCH={march}"));
     }
     if core_flavour() == Flavour::Debug {
@@ -604,7 +610,11 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
     }
     invalidate_on_stamp_change(core, &defs.join(" "));
 
-    let status = Command::new("make")
+    let mut make = Command::new("make");
+    if march.is_none() {
+        make.env_remove("RAY_MARCH");
+    }
+    let status = make
         .arg("lib")
         .arg(format!("-j{jobs}"))
         .args(&defs)

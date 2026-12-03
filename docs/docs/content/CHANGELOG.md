@@ -5,13 +5,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
-### Added
+### Fixed
 
-- **`RAY_MARCH` chooses the CPU the core is built for.** The core compiles with
-  `-march=native`, so a binary built on one machine could die with `SIGILL` on
-  another. Set `RAY_MARCH` to a `-march` value, such as `x86-64-v3`, to build
-  for a baseline instead; changing it rebuilds the core rather than mixing
-  objects built for two CPUs.
+- **A `RAY_MARCH` change rebuilds the core rather than archiving objects
+  built for two CPUs.** The core compiles for `-march=$(RAY_MARCH)`, `native`
+  when unset, and the build script neither re-ran on `RAY_MARCH` nor stamped
+  it, so a change kept the objects built for the previous CPU, and a binary
+  could die with `SIGILL` on a machine without their instructions. It now
+  rides in the stamp beside the core flavour, so setting or changing it drops
+  the core's objects, in a `RAYFORCE_SRC` checkout too. An empty `RAY_MARCH`
+  now means unset; it used to pass a bare `-march=`, which clang rejects.
 
 ## 1.8.0
 
