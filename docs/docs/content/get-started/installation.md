@@ -28,6 +28,18 @@ building, and nothing to install at runtime.
     export LIBCLANG_PATH=/usr/lib/llvm-$(clang -dumpversion | cut -d. -f1)/lib
     ```
 
+!!! note "The core is built for the building machine's CPU"
+    The core compiles with `-march=native`, so a binary built on one machine can
+    die with `SIGILL` on another whose CPU lacks some of its instructions. To
+    build for a baseline instead, set `RAY_MARCH` to a `-march` value before
+    building: `x86-64-v3` (AVX2) on x86-64, `armv8.2-a` on 64-bit ARM. Empty
+    means unset. A change rebuilds the core, in a
+    [checkout of your own](#building-against-your-own-core-checkout) too.
+
+    ```sh
+    export RAY_MARCH=x86-64-v3   # or armv8.2-a on 64-bit ARM
+    ```
+
 ## :material-tag-outline: Which core version gets linked
 
 Each release of `rayforce` links one specific core version. It is pinned in two
@@ -54,15 +66,16 @@ precedence over the vendored copy, and is built in place so your incremental
 state and the version its git history reports are preserved. `RAYFORCE_Q_SRC`
 does the same for the `rayforce-q` IPC client.
 
-!!! warning "Switching core flavour rebuilds your checkout from scratch"
+!!! warning "Switching core flavour or `RAY_MARCH` rebuilds your checkout from scratch"
 
     The one exception to "incremental state is preserved". Release and debug
-    objects share every filename and `make` tracks headers but not flags, so
-    flipping `RAYFORCE_CORE_DEBUG` would otherwise archive a mixed library. The
-    build script therefore drops every object under `src/` and the
-    `librayforce.a` beside them on the first build after a change, and records
-    the flags in an untracked `.stamp` file next to them. Nothing tracked by git
-    is touched.
+    objects share every filename, as do objects built for two CPUs, and `make`
+    tracks headers but not flags, so flipping `RAYFORCE_CORE_DEBUG` or setting
+    or changing [`RAY_MARCH`](#prerequisites) would otherwise archive a mixed
+    library. The build script therefore drops every object under `src/` and
+    the `librayforce.a` beside them on the first build after a change, and
+    records the flags in an untracked `.stamp` file next to them. Nothing
+    tracked by git is touched.
 
 ```sh
 export RAYFORCE_SRC=/path/to/rayforce

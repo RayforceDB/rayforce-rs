@@ -3,6 +3,19 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Fixed
+
+- **A `RAY_MARCH` change rebuilds the core rather than archiving objects
+  built for two CPUs.** The core compiles for `-march=$(RAY_MARCH)`, `native`
+  when unset, and the build script neither re-ran on `RAY_MARCH` nor stamped
+  it, so a change kept the objects built for the previous CPU, and a binary
+  could die with `SIGILL` on a machine without their instructions. It now
+  rides in the stamp beside the core flavour, so setting or changing it drops
+  the core's objects, in a `RAYFORCE_SRC` checkout too. An empty `RAY_MARCH`
+  now means unset; it used to pass a bare `-march=`, which clang rejects.
+
 ## 1.8.0
 
 ### Added
