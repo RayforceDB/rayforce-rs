@@ -21,7 +21,7 @@
 [![CI](https://github.com/RayforceDB/rayforce-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/RayforceDB/rayforce-rs/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/rayforce.svg)](https://crates.io/crates/rayforce)
 [![Docs.rs](https://img.shields.io/docsrs/rayforce)](https://docs.rs/rayforce)
-[![License: MIT](https://img.shields.io/badge/License-MIT-e5601f.svg)](LICENCE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-e5601f.svg)](LICENSE)
 ![Rust Version](https://img.shields.io/badge/rustc-1.74%2B-orange.svg)
 
 Rust bindings for [RayforceDB](https://github.com/RayforceDB/rayforce), a high-performance columnar
@@ -166,7 +166,7 @@ Command Line Tools installed (`xcode-select --install`), nothing needs setting. 
 and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `libclang`, see
 [Installation](https://rs.rayforcedb.com/content/get-started/installation.html).
 
-The `chrono` is on by default for date/time/timestamp conversions.
+The `chrono` feature is on by default for date/time/timestamp conversions.
 
 ---
 
