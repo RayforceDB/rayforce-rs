@@ -48,11 +48,12 @@ jobs:
       # core's dfd_enabled() both read empty as off.
       RAYFORCE_CORE_DEBUG: ${{ matrix.core == 'debug' && '1' || '' }}
       RAY_DFD: ${{ matrix.core == 'debug' && '1' || '' }}
-      # The core compiles for `-march=native` unless told otherwise, and `target` is
-      # cached across runners: a core built on one runner's CPU dies with SIGILL on a
-      # runner without its instructions. x86-64-v3 (AVX2) is the baseline every hosted
-      # x86 runner has. build.rs and the server build's `make` both read it, and the
-      # cache key names it, so no cache built for another target is restored.
+      # The core compiles for `-march=native` unless told otherwise: code for
+      # the building CPU, which dies with SIGILL on one without its
+      # instructions. The core's Makefile names x86-64-v3 (AVX2, which every
+      # hosted x86 runner has) as the CI choice, as clang's -march=native
+      # reports an invalid feature combination on an AVX10 host. build.rs and
+      # the server build's `make` both read it, and the cache key names it.
       RAY_MARCH: x86-64-v3
     steps:
       # The C core and the rayforce-q client are submodules under
@@ -107,6 +108,18 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ env.RAY_MARCH }}-${{ hashFiles('**/Cargo.toml') }}
 
+      # A restored target/ keeps the times of the job that saved it, which may
+      # have built after this job's checkout: the 1.8.0 tag's leg checked out,
+      # then restored a cache master saved later. Its outputs and build.rs's
+      # staged core were newer than the sources, so cargo, build.rs and make
+      # all kept another job's build: the same commit, built for another
+      # runner's CPU (a different commit's cache would keep that commit's
+      # code). Touching every tracked file, the submodules' too, dates the
+      # sources after any restored output; the cache still spares fetching
+      # and compiling the registry dependencies.
+      - name: Date the sources after the restored cache
+        run: git ls-files -z --recurse-submodules | xargs -0r touch
+
       # Lints are flavour-independent; running them twice only doubles the wait.
       - name: Format check
         if: matrix.core == 'release'
@@ -125,10 +138,11 @@ jobs:
       # release` in that tree. The targets build disjoint objects (*.lib.o and
       # *.rel.o), so the server is a second engine build on every leg, one
       # compile per runner core at a time. A cached target/ does not help, as
-      # the fresh checkout is newer than the staged copies and build.rs copies
-      # them again. build.rs passes its debug flags only to its own `make lib`,
-      # so the server is built at release flags on every leg, and only the
-      # librayforce.a the Rust tests link carries DFD on the debug leg.
+      # the step after "Cache cargo" dates the sources after it, so build.rs
+      # stages them again and make compiles every object anew. build.rs passes
+      # its debug flags only to its own `make lib`, so the server is built at
+      # release flags on every leg, and only the librayforce.a the Rust tests
+      # link carries DFD on the debug leg.
       #
       # The three make variables are read back out of build.rs rather than
       # restated, the way scripts/check-vendored-pin.sh already reads them: the
