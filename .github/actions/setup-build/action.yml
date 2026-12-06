@@ -1,0 +1,42 @@
+name: Set up the native build
+description: >
+  What rayforce-sys's build script needs beyond a Rust toolchain: a C compiler
+  and make for the core, and a libclang for bindgen to load. Every job that
+  compiles the workspace starts with it, so the steps live in one place.
+
+runs:
+  using: composite
+  steps:
+    # macOS runners carry Xcode's clang and libclang, which bindgen finds by
+    # itself, so only Linux installs anything.
+    - name: Install toolchain deps
+      if: runner.os == 'Linux'
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y clang libclang-dev build-essential
+
+    # bindgen loads libclang, LLVM's C API, while rayforce-sys's build script
+    # runs. Name that library exactly: a pattern as broad as `libclang*.so*`
+    # also matches the compiler runtime under llvm-<v>/lib/clang/<v>/lib/linux
+    # (libclang_rt.*), a directory holding no libclang, and on the runners of
+    # 2026-10-20 `find | head -1` picked it. Prefer the LLVM of the `clang`
+    # installed above, and load each candidate to check it exports
+    # clang_createIndex before bindgen is pointed at its directory.
+    - name: Locate libclang
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        major="$(clang -dumpversion | cut -d. -f1)"
+        LIB=""
+        for f in "/usr/lib/llvm-$major/lib/libclang.so" \
+                 $(find /usr/lib -regextype posix-extended \
+                     -regex '.*/libclang(-[0-9][0-9.]*)?\.so(\.[0-9]+)*' | sort -V -r); do
+          if python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).clang_createIndex' "$f" 2>/dev/null; then
+            LIB="$f"
+            break
+          fi
+        done
+        if [ -z "$LIB" ]; then
+          echo "::error::no libclang under /usr/lib exports clang_createIndex"; exit 1
+        fi
+        echo "LIBCLANG_PATH=$(dirname "$LIB")" >> "$GITHUB_ENV"
+        echo "Using $LIB, so LIBCLANG_PATH=$(dirname "$LIB")"

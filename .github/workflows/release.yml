@@ -24,7 +24,7 @@ jobs:
       # Full history, no submodules: the ancestry check needs master's commits
       # and nothing here compiles.
       - name: Checkout bindings
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -77,42 +77,19 @@ jobs:
       # built and published here is exactly what a crates.io consumer gets —
       # no separate checkout to keep in step with build.rs.
       - name: Checkout bindings
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
 
       # `cargo publish` builds each crate from its package before uploading
       # it, so rayforce-sys's build script runs here too, bindgen included.
-      - name: Install toolchain deps
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev build-essential
-
-      # bindgen loads libclang, LLVM's C API, while rayforce-sys's build script
-      # runs. Name that library exactly: a pattern as broad as `libclang*.so*`
-      # also matches the compiler runtime under llvm-<v>/lib/clang/<v>/lib/linux
-      # (libclang_rt.*), a directory holding no libclang, and on the runners of
-      # 2026-10-20 `find | head -1` picked it. Prefer the LLVM of the `clang`
-      # installed above, and load each candidate to check it exports
-      # clang_createIndex before bindgen is pointed at its directory.
-      - name: Locate libclang
-        run: |
-          major="$(clang -dumpversion | cut -d. -f1)"
-          LIB=""
-          for f in "/usr/lib/llvm-$major/lib/libclang.so" \
-                   $(find /usr/lib -regextype posix-extended \
-                       -regex '.*/libclang(-[0-9][0-9.]*)?\.so(\.[0-9]+)*' | sort -V -r); do
-            if python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).clang_createIndex' "$f" 2>/dev/null; then
-              LIB="$f"
-              break
-            fi
-          done
-          if [ -z "$LIB" ]; then
-            echo "::error::no libclang under /usr/lib exports clang_createIndex"; exit 1
-          fi
-          echo "LIBCLANG_PATH=$(dirname "$LIB")" >> "$GITHUB_ENV"
-          echo "Using $LIB, so LIBCLANG_PATH=$(dirname "$LIB")"
+      - name: Set up the native build
+        uses: ./.github/actions/setup-build
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
+        with:
+          toolchain: stable
 
       - name: Check the packaged crate carries the vendored core
         run: ./scripts/check-packaged-crate.sh
@@ -122,7 +99,7 @@ jobs:
       # `rayforce` and `rayforce-sys` must have this repo/workflow registered as
       # a trusted publisher on crates.io.
       - name: Authenticate to crates.io
-        uses: rust-lang/crates-io-auth-action@v1
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: auth
 
       - name: Publish rayforce-sys
@@ -175,7 +152,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout bindings
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
