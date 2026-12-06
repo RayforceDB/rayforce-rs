@@ -1,2 +1,9 @@
 # Every change needs a review from a code owner.
 * @protocolstardust
+
+# The release path: what CI runs, what publishes to crates.io, and what is
+# compiled into every user's build. Listed apart from `*` so these can get
+# their own owners without touching the rule above.
+/.github/               @protocolstardust
+/scripts/               @protocolstardust
+/rayforce-sys/build.rs  @protocolstardust
