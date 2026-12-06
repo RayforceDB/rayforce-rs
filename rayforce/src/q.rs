@@ -529,7 +529,7 @@ impl Subscription<'_> {
     /// Send `expr` as a char vector for the peer to evaluate, and return its
     /// answer.
     ///
-    /// The peer evaluates the string itself — q on a kdb+ process, Rayfall on a
+    /// The peer evaluates the string itself — q on a q process, Rayfall on a
     /// `rayforce -q` server — which is also how you tell the two apart.
     pub fn execute(&self, expr: &str) -> Result<Value> {
         self.send(&Value::string(expr))

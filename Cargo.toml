@@ -11,7 +11,7 @@ repository = "https://github.com/RayforceDB/rayforce-rs"
 homepage = "https://rs.rayforcedb.com"
 documentation = "https://rs.rayforcedb.com"
 readme = "README.md"
-keywords = ["rayforce", "database", "columnar", "kdb", "timeseries"]
+keywords = ["rayforce", "database", "columnar", "timeseries"]
 categories = ["database", "api-bindings"]
 rust-version = "1.83"
 

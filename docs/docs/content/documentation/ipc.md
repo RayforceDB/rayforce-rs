@@ -197,7 +197,7 @@ dispatched to the function the publisher named. You bind that name.
 ```rust,no_run
 use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 
-// The push handler. A kdb+ tickerplant sends `(`upd;`trade;tbl)` — two
+// The push handler. A q tickerplant sends `(`upd;`trade;tbl)` — two
 // arguments — while a dict-form publisher sends `(`upd;dict)` — one. Binding
 // it *vary* is what lets one build serve both: a fixed arity does not error,
 // it silently drops every frame from the other kind of peer.
