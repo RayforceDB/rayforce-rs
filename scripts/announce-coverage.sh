@@ -47,7 +47,7 @@ fi
 [ -n "${ZULIP_BOT_API_KEY:-}" ] || { echo "Error: ZULIP_BOT_API_KEY is not set" >&2; exit 1; }
 
 # The key goes to curl on stdin (-K -), so it is in no process's arguments.
-curl -fsS -X POST https://rayforcedb.zulipchat.com/api/v1/messages \
+curl --fail-with-body -sS -X POST https://rayforcedb.zulipchat.com/api/v1/messages \
   -K - <<<"user = \"releases-bot@rayforcedb.zulipchat.com:${ZULIP_BOT_API_KEY}\"" \
   -d type=stream \
   -d to=rayforce-rs-cargo-llvm-cov \
