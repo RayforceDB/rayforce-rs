@@ -53,7 +53,8 @@ and `make docs` serves the documentation site locally.
   reviewed sooner.
 - **A test** for a change in behaviour. A bug fix comes with the test that fails without it.
 - **A changelog entry** under `## Unreleased` in [`CHANGELOG.md`](CHANGELOG.md), in the
-  `Added`, `Changed` or `Fixed` group. Follow the entries already there: a bold first
+  `Added`, `Changed` or `Fixed` group. Add the heading back at the top if a release
+  has just taken it. Follow the entries already there: a bold first
   sentence that says what changed for the user, then what it was before, what it is now,
   and the issue number. Say plainly when a change breaks existing code. A pull request
   that changes nothing a user can see (CI, docs, repository upkeep) gets the
