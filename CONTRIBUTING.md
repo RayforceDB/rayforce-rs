@@ -22,27 +22,30 @@ and moving the pinned core version.
 
 ## Before you open a pull request
 
-CI runs these, and a pull request merges only when they pass:
+The Makefile is the one entry point; `make` alone lists its targets. CI runs the same
+ones, and a pull request merges only when they pass:
 
 ```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+make check    # rustfmt, clippy and rustdoc, warnings denied
+make test     # the whole suite, against a real server
+make ci       # both, plus the vendored-pin, packaging and cargo-deny checks
 ```
 
-Three things about the tests are easy to miss:
+Three things about the tests are worth knowing:
 
-- **They run on one thread.** The runtime is a process-wide singleton, so
-  `.cargo/config.toml` sets `RUST_TEST_THREADS=1`. Do not override it.
+- **They run on one thread.** The runtime is a process-wide singleton, so the Makefile
+  and `.cargo/config.toml` set `RUST_TEST_THREADS=1`. Do not override it.
 - **The IPC tests need a server binary.** `rayforce/tests/ipc.rs` and the q tests start a
-  real `rayforce` process, found through `RAYFORCE_BINARY`. Without one they return early
-  and report as passed. CI builds the binary and sets `RAYFORCE_REQUIRE_SERVER=1`, which
-  turns a missing binary into a failure, so a change to IPC code should be run that way
-  locally too.
+  real `rayforce` process. `make test` builds it from the vendored core and fails if a
+  test cannot find it. A bare `cargo test` has no binary, and those tests then return
+  early and report as passed.
 - **CI runs the suite twice**, against a release and a debug build of the core. The debug
-  build (`RAYFORCE_CORE_DEBUG=1 RAY_DFD=1`) arms the core's detector for a stale retain or
-  release, the bug class a binding is most likely to introduce. Run it when you touch
-  ownership: `Value`, `raw.rs`, anything that calls `ray_retain` or `ray_release`.
+  build arms the core's detector for a stale retain or release, the bug class a binding
+  is most likely to introduce. Run `make test CORE=debug` when you touch ownership:
+  `Value`, `raw.rs`, anything that calls `ray_retain` or `ray_release`.
+
+`make coverage` prints how much of the crate the tests run (it needs `cargo-llvm-cov`),
+and `make docs` serves the documentation site locally.
 
 ## What a pull request needs
 
@@ -50,7 +53,8 @@ Three things about the tests are easy to miss:
   reviewed sooner.
 - **A test** for a change in behaviour. A bug fix comes with the test that fails without it.
 - **A changelog entry** under `## Unreleased` in [`CHANGELOG.md`](CHANGELOG.md), in the
-  `Added`, `Changed` or `Fixed` group. Follow the entries already there: a bold first
+  `Added`, `Changed` or `Fixed` group. Add the heading back at the top if a release
+  has just taken it. Follow the entries already there: a bold first
   sentence that says what changed for the user, then what it was before, what it is now,
   and the issue number. Say plainly when a change breaks existing code. A pull request
   that changes nothing a user can see (CI, docs, repository upkeep) gets the
@@ -68,11 +72,18 @@ Pull requests are squash-merged, so the pull request's title becomes the commit 
 
 ## Releases
 
-Maintainers release. The version in the root `Cargo.toml` is bumped and the changelog's
-`## Unreleased` heading becomes the version, in a pull request titled `release: X.Y.Z`.
-Once it is merged, a tag `X.Y.Z` on that commit starts `.github/workflows/release.yml`,
-which runs the whole of CI again and then publishes `rayforce-sys` and `rayforce` to
-crates.io. A published version cannot be replaced, and a tag is never moved.
+Maintainers release, in two commands:
+
+```sh
+make release VERSION=X.Y.Z   # opens the pull request "release: X.Y.Z"
+make tag                     # after it is merged: tags master's head, pushes that one tag
+```
+
+`make release` bumps the version in `Cargo.toml` and `Cargo.lock` and turns the
+changelog's `## Unreleased` heading into `## X.Y.Z - <date>`. The tag starts
+`.github/workflows/release.yml`, which checks the tag, runs the whole of CI again,
+publishes `rayforce-sys` and `rayforce` to crates.io and creates the GitHub Release from
+the changelog section. A published version cannot be replaced, and a tag is never moved.
 
 Versions follow [Semantic Versioning](https://semver.org). Both crates share one version.
 
