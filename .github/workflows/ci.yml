@@ -165,6 +165,46 @@ jobs:
       - name: Check with the minimum supported Rust
         run: cargo check --workspace --all-features --locked
 
+  # How much of the rayforce crate the tests run, as a table in this job's log.
+  # A report, not a gate: no threshold fails it. A push to master also posts
+  # it to Zulip. Not on a release tag or the weekly run, which would only
+  # repeat master's number.
+  coverage:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    env:
+      RAY_MARCH: x86-64-v3
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: recursive
+
+      - name: Set up the native build
+        uses: ./.github/actions/setup-build
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
+        with:
+          toolchain: stable
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Coverage
+        run: make coverage
+
+      # A pull request from a fork has no secrets, and its number is in the
+      # log above; the stream gets one message per commit on master.
+      - name: Post coverage to Zulip
+        if: github.event_name == 'push'
+        env:
+          ZULIP_BOT_API_KEY: ${{ secrets.ZULIP_RELEASES_BOT_TOKEN }}
+        run: ./scripts/announce-coverage.sh
+
   # Compares each crate's public API with its newest release on crates.io and
   # reports a change the version in Cargo.toml does not allow. Advisory: a
   # failure shows on this check and leaves the run green, as a breaking change
