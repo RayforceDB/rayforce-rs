@@ -13,6 +13,10 @@ on:
 env:
   CARGO_TERM_COLOR: always
 
+# No job writes to the repository. A job that needs more says so itself.
+permissions:
+  contents: read
+
 # A new push to a pull request cancels the run of its previous head, which
 # would otherwise hold runners for a result nobody reads. Any other event
 # gets a group per commit and is never cancelled. A group per branch would
@@ -58,48 +62,24 @@ jobs:
       # The C core and the rayforce-q client are submodules under
       # rayforce-sys/vendor/, so this one checkout brings the whole build.
       - name: Checkout bindings
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
 
       - name: Check vendored core pin
         run: ./scripts/check-vendored-pin.sh
 
-      - name: Install toolchain deps
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev build-essential
-
-      # bindgen loads libclang, LLVM's C API, while rayforce-sys's build script
-      # runs. Name that library exactly: a pattern as broad as `libclang*.so*`
-      # also matches the compiler runtime under llvm-<v>/lib/clang/<v>/lib/linux
-      # (libclang_rt.*), a directory holding no libclang, and on the runners of
-      # 2026-10-20 `find | head -1` picked it. Prefer the LLVM of the `clang`
-      # installed above, and load each candidate to check it exports
-      # clang_createIndex before bindgen is pointed at its directory.
-      - name: Locate libclang
-        run: |
-          major="$(clang -dumpversion | cut -d. -f1)"
-          LIB=""
-          for f in "/usr/lib/llvm-$major/lib/libclang.so" \
-                   $(find /usr/lib -regextype posix-extended \
-                       -regex '.*/libclang(-[0-9][0-9.]*)?\.so(\.[0-9]+)*' | sort -V -r); do
-            if python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1]).clang_createIndex' "$f" 2>/dev/null; then
-              LIB="$f"
-              break
-            fi
-          done
-          if [ -z "$LIB" ]; then
-            echo "::error::no libclang under /usr/lib exports clang_createIndex"; exit 1
-          fi
-          echo "LIBCLANG_PATH=$(dirname "$LIB")" >> "$GITHUB_ENV"
-          echo "Using $LIB, so LIBCLANG_PATH=$(dirname "$LIB")"
+      - name: Set up the native build
+        uses: ./.github/actions/setup-build
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
         with:
+          toolchain: stable
           components: rustfmt, clippy
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -239,12 +219,11 @@ jobs:
     # release can break it too, with a new licence.
     continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
     # The job runs a third-party image over the checkout. It writes nothing
-    # back, so it gets a read-only token and no copy of it in .git/config.
-    permissions:
-      contents: read
+    # back: the workflow's token is read-only, and no copy of it is left in
+    # .git/config.
     steps:
       - name: Checkout bindings
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -252,7 +231,7 @@ jobs:
       # cargo-deny version into its image, 0.22.2 here, and deny.toml is
       # written against it; a floating tag would swap the checker silently.
       - name: Check dependencies
-        uses: EmbarkStudios/cargo-deny-action@v2.1.5
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check ${{ matrix.checks }}
           # Without `arguments` the action adds --all-features. --workspace is
