@@ -4,7 +4,7 @@
 # without notes stops there, and again for the GitHub Release and the Zulip
 # announcement, so all three read the same text.
 #
-# A heading is `## X.Y.Z`, optionally followed by a date: `## X.Y.Z — 2026-12-06`.
+# A heading is `## X.Y.Z`, optionally followed by a date: `## X.Y.Z - 2026-12-06`.
 set -euo pipefail
 
 version="${1:?usage: $0 VERSION}"
