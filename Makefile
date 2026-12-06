@@ -42,11 +42,10 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
 	  cargo test --workspace --locked $(ARGS)
 
-coverage: ## Test coverage of the rayforce crate, to the terminal and target/coverage.json (needs cargo-llvm-cov)
+coverage: ## Test coverage of the rayforce crate, printed as a table (needs cargo-llvm-cov)
 	core="$$(./scripts/core-server.sh)" && \
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
 	  cargo llvm-cov --workspace --locked --no-report
-	cargo llvm-cov report $(COV_IGNORE) --json --summary-only --output-path target/coverage.json
 	cargo llvm-cov report $(COV_IGNORE)
 
 ci: check test ## Everything CI requires of a pull request (needs cargo-deny)
