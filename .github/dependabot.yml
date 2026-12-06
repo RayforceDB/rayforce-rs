@@ -6,16 +6,19 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: dev
     schedule:
       interval: monthly
     labels: [dependencies, skip-changelog]
   - package-ecosystem: cargo
     directory: /
+    target-branch: dev
     schedule:
       interval: monthly
     labels: [dependencies, skip-changelog]
   - package-ecosystem: pip
     directory: /docs
+    target-branch: dev
     schedule:
       interval: monthly
     labels: [dependencies, skip-changelog]

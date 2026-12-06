@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [dev]
   pull_request:
-  # Two workflows call this one: release.yml on a push of a release tag,
-  # before it publishes, and weekly.yml on its schedule. In a called run the
+  # Two workflows call this one: release.yml on a push to master, before it
+  # publishes (which is why master is not among the branches above), and weekly.yml on its schedule. In a called run the
   # github context is the caller's, so github.event_name is `push` or
   # `schedule`, never `workflow_call`.
   workflow_call:
@@ -21,8 +21,8 @@ permissions:
 # would otherwise hold runners for a result nobody reads. Any other event
 # gets a group per commit and is never cancelled. A group per branch would
 # not do: by default a group keeps one pending run, and a newer one replaces it.
-# A release's call groups by its tag and commit, apart from master's run of the
-# same commit, and release.yml sets no group of its own for this to wait on.
+# A release's call groups by master and its commit, and release.yml sets no
+# group of its own for this to wait on.
 concurrency:
   group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -166,10 +166,10 @@ jobs:
         run: cargo check --workspace --all-features --locked
 
   # How much of the rayforce crate the tests run, as a table in this job's log.
-  # A report, not a gate: no threshold fails it. Not on a release tag or the
-  # weekly run, which would only repeat master's number.
+  # A report, not a gate: no threshold fails it. Not on a release or the
+  # weekly run, which would only repeat dev's number.
   coverage:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     env:
       RAY_MARCH: x86-64-v3
@@ -231,7 +231,7 @@ jobs:
         checks:
           - advisories
           - bans licenses sources
-    # It runs on every pull request, every push to master, weekly.yml's call
+    # It runs on every pull request, every push to dev, weekly.yml's call
     # and release.yml's call before publishing. It checks the graph Cargo.lock
     # names (weekly.yml's run updates it first) against the advisory database
     # as it is that day. A new advisory is the likeliest thing to turn an
