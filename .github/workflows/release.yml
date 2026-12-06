@@ -12,12 +12,54 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # What can be read off the tag alone, checked in seconds before CI spends
+  # minutes: a tag that fails here publishes nothing. crates.io can only yank,
+  # so each of the three is a mistake that could not be taken back.
+  preflight:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Full history, no submodules: the ancestry check needs master's commits
+      # and nothing here compiles.
+      - name: Checkout bindings
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify tag matches Cargo.toml version
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          CRATE_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
+          echo "Tag: ${TAG}  Cargo.toml: ${CRATE_VERSION}"
+          if [ "$TAG" != "$CRATE_VERSION" ]; then
+            echo "::error::Tag ${TAG} does not match Cargo.toml version ${CRATE_VERSION}" >&2
+            exit 1
+          fi
+
+      # master only takes reviewed pull requests. A tag on any other commit
+      # would publish code that went through neither review nor master's CI.
+      - name: Verify the tagged commit is on master
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/master; then
+            echo "::error::${GITHUB_REF#refs/tags/} points at ${GITHUB_SHA}, which is not on master" >&2
+            exit 1
+          fi
+
+      # The GitHub Release and the announcement are made from this section,
+      # after publishing. Without it they would fail with the crates already out.
+      - name: Verify the changelog has the version's section
+        run: ./scripts/changelog-section.sh "${GITHUB_REF#refs/tags/}" > /dev/null
+
   # The whole of CI, on the tagged commit: both test legs, the lints and
   # cargo-deny. Publishing waits for it, as crates.io can only yank. ci.yml's
   # deny job says which of its failures fail the run. ci.yml reads no secrets
   # and writes nothing.
   ci:
     name: CI
+    needs: preflight
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -72,16 +114,6 @@ jobs:
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Verify tag matches Cargo.toml version
-        run: |
-          TAG="${GITHUB_REF#refs/tags/}"
-          CRATE_VERSION="$(grep -m1 '^version = ' Cargo.toml | sed 's/.*"\(.*\)".*/\1/')"
-          echo "Tag: ${TAG}  Cargo.toml: ${CRATE_VERSION}"
-          if [ "$TAG" != "$CRATE_VERSION" ]; then
-            echo "::error::Tag ${TAG} does not match Cargo.toml version ${CRATE_VERSION}" >&2
-            exit 1
-          fi
-
       - name: Check the packaged crate carries the vendored core
         run: ./scripts/check-packaged-crate.sh
 
@@ -132,12 +164,36 @@ jobs:
             cargo publish -p rayforce
           fi
 
-      - name: Extract version from tag
-        id: version
-        run: echo "version=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+  # After the crates are out, so the release never names a version crates.io
+  # does not have. A job of its own: creating a release needs a token that can
+  # write to the repository, and the publishing job should not hold one.
+  github-release:
+    name: GitHub Release and announcement
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The notes are the changelog section without its `## X.Y.Z` heading,
+      # which the release's title already carries. A tag with a pre-release
+      # part (X.Y.Z-rc.1) makes a pre-release, so it is not shown as latest.
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF#refs/tags/}"
+          ./scripts/changelog-section.sh "$TAG" | tail -n +2 > "$RUNNER_TEMP/notes.md"
+          PRERELEASE=""
+          case "$TAG" in *-*) PRERELEASE="--prerelease" ;; esac
+          gh release create "$TAG" --verify-tag --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" $PRERELEASE
 
       - name: Announce release on Zulip
-        if: success()
-        run: |
-          chmod +x scripts/announce-release.sh
-          ./scripts/announce-release.sh "${{ steps.version.outputs.version }}" "${{ secrets.ZULIP_RELEASES_BOT_TOKEN }}"
+        env:
+          ZULIP_BOT_API_KEY: ${{ secrets.ZULIP_RELEASES_BOT_TOKEN }}
+        run: ./scripts/announce-release.sh "${GITHUB_REF#refs/tags/}"
