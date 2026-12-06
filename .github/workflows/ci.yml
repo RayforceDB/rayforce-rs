@@ -32,7 +32,7 @@ jobs:
     # weekly.yml's call is there for new advisories, so it runs the deny job
     # alone.
     if: github.event_name != 'schedule'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       # Both legs must report: a debug-flavour failure is a real memory bug and
       # cancelling the release leg over it (or vice versa) hides half the story.
@@ -43,6 +43,13 @@ jobs:
         # rayforce-sys/build.rs. ASan cannot see into the engine's mmap-backed
         # pool allocator, so DFD is the only tool for this bug class.
         core: [release, debug]
+        os: [ubuntu-latest]
+        # macOS is a platform the crate documents and deny.toml counts, so it
+        # is built and tested too. One leg: the debug flavour's detector lives
+        # in the core and is not platform code.
+        include:
+          - core: release
+            os: macos-latest
     env:
       # Job-scoped, not step-scoped: build.rs runs under the build step's
       # `cargo build`, whose librayforce.a the DFD check reads. `cargo test`
@@ -56,8 +63,9 @@ jobs:
       # (AVX2, which every hosted x86 runner has) as the CI choice, as clang's
       # -march=native reports an invalid feature combination on an AVX10 host.
       # build.rs and the server build's `make` both read it, and the cache key
-      # names it.
-      RAY_MARCH: x86-64-v3
+      # names it. The macOS runners are arm64, where the level means nothing:
+      # empty is unset, so the core builds for the runner's own CPU.
+      RAY_MARCH: ${{ startsWith(matrix.os, 'ubuntu') && 'x86-64-v3' || '' }}
     steps:
       # The C core and the rayforce-q client are submodules under
       # rayforce-sys/vendor/, so this one checkout brings the whole build.
@@ -105,6 +113,15 @@ jobs:
         if: matrix.core == 'release'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # docs.rs builds these docs after every release and reports a failure
+      # nowhere a maintainer looks. A broken intra-doc link is a warning by
+      # default, so warnings fail here.
+      - name: Docs
+        if: matrix.core == 'release' && runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --all-features
+
       # tests/ipc.rs spawns a real server to exercise TcpClient — the path
       # Runtime's poll teardown lives on. Without a binary it returns early and
       # reports as a pass, so that coverage was silently absent from CI.
@@ -143,7 +160,7 @@ jobs:
             echo "::error::cargo reported no rayforce-sys OUT_DIR holding core/librayforce.a"; exit 1
           fi
           field() { sed -n "s/^const $1: &str = \"\(.*\)\";\$/\1/p" rayforce-sys/build.rs; }
-          make -C "$CORE" -j"$(nproc)" release \
+          make -C "$CORE" -j"$(getconf _NPROCESSORS_ONLN)" release \
             WARNS="$(field CORE_WARNS)" \
             RAY_VERSION="$(field CORE_VERSION)" \
             GIT_HASH="$(field CORE_COMMIT)"
@@ -190,8 +207,70 @@ jobs:
           RUST_TEST_THREADS: 1
         run: cargo test --workspace
 
+      # `chrono` is the one feature and it is on by default, so nothing else
+      # compiles the crate without it. Once is enough: the feature gates
+      # conversions, not anything the core's flavour or the platform changes.
+      - name: Test without default features
+        if: matrix.core == 'release' && runner.os == 'Linux'
+        env:
+          RUST_TEST_THREADS: 1
+        run: cargo test --workspace --no-default-features
+
       - name: Check the packaged crate carries the vendored core
         run: ./scripts/check-packaged-crate.sh --allow-dirty
+
+  # The manifest's rust-version is a promise to users, and nothing else here
+  # compiles with anything but the newest stable. `check` on the library
+  # targets is what a dependent crate compiles; the tests and benches may use a
+  # newer Rust through their own dependencies.
+  msrv:
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    env:
+      RAY_MARCH: x86-64-v3
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: recursive
+
+      - name: Set up the native build
+        uses: ./.github/actions/setup-build
+
+      - name: Read rust-version from Cargo.toml
+        id: msrv
+        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust ${{ steps.msrv.outputs.version }}
+        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+
+      - name: Check with the minimum supported Rust
+        run: cargo check --workspace --all-features
+
+  # Compares each crate's public API with its newest release on crates.io and
+  # reports a change the version in Cargo.toml does not allow. Advisory: a
+  # failure shows on this check and leaves the run green, as a breaking change
+  # may be meant, and rayforce-sys's API is whatever bindgen makes of the core's
+  # header. The reviewer reads it; nothing merges or stops on it.
+  semver:
+    if: github.event_name == 'pull_request'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    env:
+      RAY_MARCH: x86-64-v3
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          submodules: recursive
+
+      - name: Set up the native build
+        uses: ./.github/actions/setup-build
+
+      - name: Check semver
+        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
 
   # cargo-deny over the dependency graph, configured in deny.toml: advisories,
   # licences, duplicate and wildcard dependencies, and sources. It resolves the
