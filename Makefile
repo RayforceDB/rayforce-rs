@@ -2,7 +2,7 @@
 # .github/workflows/ci.yml call these targets, so a local `make ci` is the same
 # check. `make` alone lists them.
 .DEFAULT_GOAL := help
-.PHONY: help setup check test coverage ci docs bump-core release tag
+.PHONY: help setup check test coverage ci docs bump-core release ship
 
 # The flavour of the core the tests link. `debug` compiles it with -DDEBUG and
 # arms its detector for a stale retain or release (DFD); see rayforce-sys/build.rs.
@@ -59,14 +59,14 @@ docs: ## Serve the docs site locally (pip install -r docs/requirements.txt)
 bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
 
-release: ## Open the release pull request: VERSION=X.Y.Z
+release: ## Step 1 of a release: open the pull request into dev that sets VERSION=X.Y.Z
 	./scripts/release-pr.sh "$(VERSION)"
 
-tag: ## Once the release pull request is merged: tag master's head with its version, push that one tag
-	git fetch --quiet origin master
-	@v="$$(git show origin/master:Cargo.toml | sed -n 's/^version = "\(.*\)"$$/\1/p' | head -1)"; \
-	if ! git show -s --format=%s origin/master | grep -q "^release: $$v\b"; then \
-	  echo "master's head is not the 'release: $$v' commit; merge the release pull request first" >&2; exit 1; \
+ship: ## Step 2, once dev carries the version: open the dev -> master pull request; its merge publishes
+	git fetch --quiet origin dev
+	@v="$$(git show origin/dev:Cargo.toml | sed -n 's/^version = "\(.*\)"$$/\1/p' | head -1)"; \
+	if git ls-remote --exit-code --tags origin "refs/tags/$$v" > /dev/null; then \
+	  echo "dev is at $$v, which is released; run 'make release VERSION=...' and merge its pull request first" >&2; exit 1; \
 	fi; \
-	git tag "$$v" origin/master && git push origin "refs/tags/$$v" && \
-	echo "pushed tag $$v: the Release workflow publishes it"
+	gh pr create --base master --head dev --title "$$v" \
+	  --body "Releases $$v: the merge publishes both crates to crates.io, tags the commit and creates the GitHub Release from the changelog section. Merge with a merge commit, not a squash."

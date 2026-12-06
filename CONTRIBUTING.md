@@ -20,6 +20,11 @@ The [README](README.md#working-on-the-bindings) covers pointing the build at you
 checkout of the core (`RAYFORCE_SRC`), choosing the CPU it is compiled for (`RAY_MARCH`),
 and moving the pinned core version.
 
+## Branches
+
+Pull requests go to `dev`, the default branch. `master` holds releases only: the one
+pull request it takes is `dev` → `master`, and merging it publishes a version.
+
 ## Before you open a pull request
 
 The Makefile is the one entry point; `make` alone lists its targets. CI runs the same
@@ -68,22 +73,28 @@ and `make docs` serves the documentation site locally.
 Every pull request needs an approval from a [code owner](.github/CODEOWNERS) and green CI.
 A new push drops earlier approvals, and review threads are resolved before the merge.
 Pull requests are squash-merged, so the pull request's title becomes the commit on
-`master`: write it as you would a commit message. Nobody pushes to `master` directly.
+`dev`: write it as you would a commit message. Nobody pushes to `dev` or `master` directly.
 
 ## Releases
 
-Maintainers release, in two commands:
+Maintainers release, with two pull requests:
 
 ```sh
-make release VERSION=X.Y.Z   # opens the pull request "release: X.Y.Z"
-make tag                     # after it is merged: tags master's head, pushes that one tag
+make release VERSION=X.Y.Z   # opens "release: X.Y.Z" into dev
+make ship                    # after it is merged: opens the dev -> master pull request "X.Y.Z"
 ```
 
 `make release` bumps the version in `Cargo.toml` and `Cargo.lock` and turns the
-changelog's `## Unreleased` heading into `## X.Y.Z - <date>`. The tag starts
-`.github/workflows/release.yml`, which checks the tag, runs the whole of CI again,
-publishes `rayforce-sys` and `rayforce` to crates.io and creates the GitHub Release from
-the changelog section. A published version cannot be replaced, and a tag is never moved.
+changelog's `## Unreleased` heading into `## X.Y.Z - <date>`. The `dev` → `master` pull
+request is checked for its title, the version and the changelog section, and is merged
+with a **merge commit**, never a squash: the merge commit's second parent is `dev`'s head,
+so the next release shows only what is new. A squash would leave `master` with a commit
+`dev` does not have, and the next release would show conflicts that are not real.
+
+The merge starts `.github/workflows/release.yml`, which runs the whole of CI again,
+publishes `rayforce-sys` and `rayforce` to crates.io, and creates the tag and the GitHub
+Release from the changelog section. Nobody pushes a tag. A published version cannot be
+replaced, and a tag is never moved.
 
 Versions follow [Semantic Versioning](https://semver.org). Both crates share one version.
 
