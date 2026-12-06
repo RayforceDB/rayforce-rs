@@ -27,7 +27,7 @@ jobs:
         run: |
           # Three dots: what the branch changed since it left the base, not what
           # the base gained meanwhile.
-          if git diff --quiet "$BASE...$HEAD" -- docs/docs/content/CHANGELOG.md; then
-            echo "::error::no entry under '## Unreleased' in docs/docs/content/CHANGELOG.md; add one, or label the pull request skip-changelog"
+          if git diff --quiet "$BASE...$HEAD" -- CHANGELOG.md; then
+            echo "::error::no entry under '## Unreleased' in CHANGELOG.md; add one, or label the pull request skip-changelog"
             exit 1
           fi

@@ -1,0 +1,1052 @@
+# Changelog
+
+All notable changes to `rayforce` are documented here. This project adheres to
+[Semantic Versioning](https://semver.org).
+
+## Unreleased
+
+### Fixed
+
+- **A `RAY_MARCH` change rebuilds the core rather than archiving objects
+  built for two CPUs.** The core compiles for `-march=$(RAY_MARCH)`, `native`
+  when unset, and the build script neither re-ran on `RAY_MARCH` nor stamped
+  it, so a change kept the objects built for the previous CPU, and a binary
+  could die with `SIGILL` on a machine without their instructions. It now
+  rides in the stamp beside the core flavour, so setting or changing it drops
+  the core's objects, in a `RAYFORCE_SRC` checkout too. An empty `RAY_MARCH`
+  now means unset; it used to pass a bare `-march=`, which clang rejects.
+
+- **The published crates carry the MIT licence text.** `rayforce` and
+  `rayforce-sys` named MIT in their manifests, but a crate unpacked from
+  crates.io held no `LICENSE` of its own, only the vendored core's and
+  rayforce-q's. Both packages now include the repository's `LICENSE`.
+
+## 1.8.0
+
+### Added
+
+- **`Value::frame_len` gives the length of the frame `serialize` would return,
+  without building it (#28).** The core's size pass plus its IPC header: the
+  same count as `serialize()?.len()`, for checking a byte budget before
+  serializing. When the size pass refuses a value (a graph handle, a shared
+  value past the size budget, an encoded column that fails to decode, `oom`
+  included), it fails with the code `serialize` gives for that refusal and a
+  message naming `frame_len`, and builds no frame; a lazy value is refused
+  rather than evaluated.
+
+### Changed
+
+- **Breaking: `ErrorCode` is `#[non_exhaustive]`, and gains `Reserved`,
+  `Version`, `FpEnv` and `Access` (#38).** They are the core's `ray_err_t`
+  codes after `RAY_ERR_LIMIT`, with the code strings `reserve`, `version`,
+  `fpenv` and `access`, so the enum mirrors `ray_err_t` again. A `match` on
+  `ErrorCode` outside this crate needs a `_` arm, and stops compiling until it
+  has one. That is the last time: a code the core adds later becomes a new
+  variant without breaking such a `match` again.
+
+- **`set_global`, `Value::set_null`, `TcpClient::send_async`, `bind_unary`
+  and `bind_vary` report the core's error code (#41).** They took the core's
+  `ray_err_t` and reported `ErrorCode::Other` with an empty `code_str`, the
+  number in the message. They now carry the core's code (`reserve`, `range`,
+  `type`, `io`, `oom` …), and the message names the call alone:
+  `set_global(".sys.x", …)` read `rayforce error: set_global(.sys.x) failed
+  (err 15)` and reads `reserve: set_global(.sys.x)`. A binder that fails to
+  build its function object also frees the core's error, which it leaked.
+
+- **A failed `push`, `set` or `list_push` reports the core's error code
+  (`type`, `oom`) where it reported `Other` (#41).** The message names the
+  call after the code: `Value::i64(5).push(1i64)` read `rayforce error: push:
+  type: vec_append: …` and reads `type: push: vec_append: …`. The binding's
+  own checks still report `Other`: a `push` or `set` of the wrong element
+  type, a `set` past the end, and a `list_push` onto a value that is not a
+  list. A builder's panic drops the doubled prefix: `rayforce: rayforce
+  error: Value::str_vec: range: …` reads `rayforce: Value::str_vec: range: …`.
+
+- **`rayforce-sys` no longer builds `prettyplease` (#44).** It took bindgen's
+  default features, which compile `prettyplease` for a formatter the build
+  script never selects: bindgen formats with `rustfmt` unless told otherwise.
+  It now asks for `logging` and `runtime` alone. The generated `bindings.rs`
+  is byte-identical.
+
+### Fixed
+
+- **`Value::set_null` no longer changes a clone's original or a global
+  (#42).** It wrote the null in place, through whatever block the `Value`
+  shared, so `a.clone().set_null(0, true)` nulled `a[0]` too, and a
+  `set_null` on a value from `get_global` changed the global. It now copies a
+  vector someone else holds before the write, as `push` and `set` do. It
+  also answers `type` for an atom or a list, which it handed to the core:
+  `Value::i64(-1).set_null(0, true)` answered `range`, and
+  `set_null(0, false)` on a quoted symbol answered `Ok` and cleared its
+  quoted attribute.
+
+- **A request refused in restricted mode ends as
+  `Failed(ErrorCode::Access)` (#38).** `ErrorCode` stopped at `Limit`, so the
+  core's last four codes all read as `Other`. A `RayError` still told them
+  apart by `code_str`, but `Poll::serve_ipc`'s `RequestEnd` carries the
+  `ErrorCode` alone, so a request restricted mode refused looked like any other
+  `Failed(ErrorCode::Other)`. A `RayError` from the core now carries `Reserved`,
+  `Version`, `FpEnv` or `Access` for those codes, and `Other` is left to the
+  errors the bindings raise themselves.
+
+- **A failed `push`, `set` or `list_push` keeps the value (#32).** Since core
+  #1862 a growing write that fails leaves its input untouched and still the
+  caller's. The bindings still set the `Value` to null on an error, so the
+  value lost its contents and the reference it held was never released:
+  `Value::i64(5).push(1i64)` failed with `type` and left a null, and every
+  such failure leaked one reference to the value. Now `self` keeps its value
+  and its reference. `q::decode_response_cols`, which builds a text column
+  with `ray_str_vec_append`, now releases the column when an append fails,
+  where it leaked it. Its error now names `str_vector` in the message and keeps
+  the core's code (`oom`, `range`), as before. The builders `Value::list`,
+  `Value::str_vec` and `Value::sym_vec` release what they built when an
+  append fails and they panic, naming the builder in the panic message.
+
+- **`Poll::serve_ipc`'s budget and hangup check now hold an expression
+  payload whose value is lazy (#24).** The guard evaluates a payload that is
+  not a string with `ray_eval`, which hands back a lazy chain unforced, where
+  `ray_eval_str` forces it. So the guard recorded such a request as `Answered`
+  and let it go, and the core forced the chain afterwards, past the budget and
+  a hangup, while every other client waited. The guard now forces the chain
+  while the request is still its own, so a request that runs past its budget
+  is `Cancelled(By::Budget)`, as it is when sent as source text. Its
+  `RequestEnd` now records what forcing gave: an error raised while forcing is
+  `Failed(code)` where it was `Answered`, a client's cancel then is
+  `Cancelled(By::Client)`, and `duration` includes the forcing.
+
+## 1.7.0
+
+### Added
+
+- **`Poll::set_restricted` turns on the core's restricted mode from safe
+  code.** It wraps `ray_poll_set_restricted`. On either wire, a connection the
+  poll makes from then on is refused the builtins the core registers
+  `RAY_FN_RESTRICTED`, `set` and `.sys.exec` among them, and `update`,
+  `delete`, `insert` and `upsert` on a named target. So a Rayforce IPC client
+  cannot rebind the hooks `Poll::serve_ipc` guards it with. The wires differ
+  in what a failed request's reply carries and what a bare string of source
+  text does, and the method's documentation has a table of them. Outbound
+  connections copy the flag too, which restricts what their server pushes. A
+  connection copies the flag when it is made, so call it before the
+  listener's first accept and before the first outbound connection. The
+  core's `ray_poll_auth_set` sets the same flag. On a handle that outlived its
+  runtime it returns an error, as `run_for` does.
+- **rayforce-q's `.q.*` verbs in every runtime.** `rayforce-sys` compiles
+  rayforce-q's `embed/rayforce_q.c`, and each runtime calls its
+  `q_env_register` when it starts, as rayforce-q's binary does. So `.q.on`
+  hooks, `.q.dispatch_sync`, `.q.handle`, `.q.post`, `.q.handles`,
+  `.q.readonly` and the client verbs exist in an embedding. A sync frame on a
+  connection with a sync hook used to fail with `name`, because rayforce-q
+  evaluates it as `(.q.dispatch_sync (quote <request>))`. The verbs that
+  connect, send, post, list connections or install a hook are registered
+  restricted, so a restricted peer gains none of them. `.q.dispatch_sync` is
+  not, so a restricted caller on either wire can hand a q sync hook a call
+  list, and `Poll::set_restricted`'s documentation says what that hook has to
+  check. The runtime releases a hook set before any poll existed when it is
+  dropped. `rayforce-sys` binds `q_env_register` and `q_hooks_release`.
+
+### Changed
+
+- **rayforce-q is 2.7.1 (`0c04dde`), from 2.7.0 (`8bab7ec`).** It closes three
+  ways a restricted q connection reached unrestricted evaluation: a request's
+  `let` no longer binds into a frame the embedder has open, a `.q.on` hook no
+  longer sees the frames of the request that reached it, and
+  `.q.dispatch_sync` refuses a string from a restricted caller with `access`.
+  A string nested in a call list still reaches a q sync hook, so a hook never
+  parses its argument. A hook that read its caller's locals no longer can.
+
+## 1.6.0
+
+### Changed
+
+- **The vendored core is v3.5.0 (`61a56d8`), from dev `e6deb32`.** A release
+  pin again: `CORE_VERSION` is `3.5.0` and `.sys.build` reports it. The core's
+  own notes list what changed in Rayfall, and several changes break source
+  passed to `eval`: `read-csv`/`write-csv` are `.csv.read`/`.csv.write`,
+  `stddev_pop` is `dev_pop`, and in a query `median`, `year`, `month`, `day`,
+  `hour`, `second` and `cond` are gone (`med`, `yyyy`, `mm`, `dd`, `hh`, `ss`,
+  nested `if`). rayforce-q stays at 2.7.0.
+- **`rayforce-sys` takes the `ray_ipc_connect` failure codes from the core's
+  header.** The core now publishes them, so the hand-kept `i64` constants are
+  gone and bindgen's `i32` ones replace them, three under the core's names:
+  `RAY_IPC_ERR_AUTH_REQUIRED` is `RAY_IPC_ERR_AUTH_NEEDED`,
+  `RAY_IPC_ERR_WIRE_VERSION` is `RAY_IPC_ERR_WIRE` and `RAY_IPC_ERR_OS` is
+  `RAY_IPC_ERR_SOCKET`. Code that names them needs the new name and a cast.
+- **`TcpClient::connect` names six more causes.** -1 was the core's catch-all
+  and is now only a refused connection; the rest have their own codes and
+  messages: `transport not available on this link`, `no poll attached`,
+  `handshake cut short`, `user:password too long`, `out of memory or
+  connections` and `transport upgrade failed`. A code this build does not know
+  reads `error <code>`, where it read `connection refused`.
+
+## 1.5.0
+
+### Added
+
+- **`QConnection::connect_opts` chooses the keepalive.** It takes
+  `ConnectOpts`: credentials, a timeout and a `Keepalive`, which is `Auto` (the
+  core's 60 s default), `Off`, or `Budget(Duration)`, roughly when a silent peer
+  counts as dead. `connect` and `connect_with` keep their signatures and get
+  `Auto`. A zero timeout or budget is refused rather than passed on, because the
+  C side reads 0 as no timeout or as the default keepalive, and so is either
+  past `i32::MAX` milliseconds. `rayforce-sys` binds `q_connect_opts` and the
+  `Q_KEEPALIVE_*` constants.
+- **Timespan values.** The core's `TIMESPAN` (type 16), a signed duration in
+  nanoseconds, is what subtracting two timestamps yields. `Value::timespan_nanos`
+  builds an atom and `as_timespan_nanos` reads one; `timespan_nanos_slice`
+  views a vector's `&[i64]`. With the `chrono` feature, `chrono::Duration`
+  converts both ways; past the ±~292 years an i64 of nanoseconds holds, it
+  saturates to that limit, never to `i64::MIN`, which is the null. A null
+  timespan atom is `None` as `Option<chrono::Duration>`.
+
+### Changed
+
+- **Native IPC speaks wire version 4 and refuses 3: upgrade both ends
+  together.** The core now sends a remote error's message across the wire
+  with its code (core #1107), so a `TcpClient` error reads as the server's
+  (`type: cannot add i64 and sym`, where it carried the code alone). The
+  handshake requires the same version on both sides, so a `TcpClient` built on
+  this release cannot connect to a v3.0.x or older server, failing with
+  `wire version mismatch`, and a client on an older core cannot connect to
+  `Poll::serve_ipc`. The Q wire is unaffected.
+
+- **The vendored core is dev `e6deb32`, from v3.0.1 (`0aa2d6a`).** The core
+  has released nothing since v3.0.2, so this pins a commit of its `dev` branch:
+  v3.0.2 plus 248 commits, 32 features, 54 performance changes and 176 fixes
+  past v3.0.1's sources. `CORE_VERSION` is `3.0.2`, the newest release the
+  commit contains, which is what the core's own Makefile stamps on it, so
+  `.sys.build` reports version 3.0.2.
+  `scripts/check-vendored-pin.sh` and CI accept such a pin, and still refuse a
+  `CORE_VERSION` the commit does not contain or one older than a release it
+  does. What reaches this crate besides the wire version:
+  - A native connection to a server on the same host moves from TCP to
+    shared-memory rings once the handshake agrees (core #1046), and across
+    hosts to RDMA where both sides have it. `TcpClient` connections do this by
+    default, as the suite now exercises; `rt.eval("(.ipc.transport 'tcp)")`
+    keeps this process on TCP. The RDMA transport is compiled in when `make
+    lib` finds the verbs headers (`libibverbs-dev`) and then `dlopen`s the
+    library, so `rayforce-sys` now links `-ldl` on Linux, as the core's own
+    Makefile does (glibc 2.34 and later have it in libc).
+  - `include/rayforce.h` grows: `RAY_ERR_ACCESS`, an evaluation refused in
+    restricted mode (`ErrorCode::Other`, code string `access`); the heap's
+    anon watermark (`ray_heap_set_anon_watermark`, `ray_heap_anon_watermark`,
+    `ray_heap_anon_peak`); one password for every listener on a poll
+    (`ray_poll_auth_set`, `ray_poll_auth_check`, `ray_poll_auth_restricted`,
+    `RAY_POLL_AUTH_API`); and `ray_error_msg_set`, `ray_error_usage` and
+    `ray_error_usage_set`. `rayforce-sys` binds them all; the safe crate wraps
+    none yet. Of the private layouts the bindings carry, `ray_selector` gains
+    three trailing transport fields and `ray_ipc_tx_info_t` a `transport` byte.
+    The nineteen `INTERNAL_FNS` signatures are unchanged.
+  - Rayfall changes a caller can see: `TIME - TIME` is a timespan; a builtin
+    called with the wrong arguments names the ones it expects; a `try` handler
+    gets `{code msg}` for an engine error, not 0; an explicit cast to I16,
+    I32, DATE or TIME that lands on the minimum is null.
+  - Engine highlights: `.json.parse`/`.json.get`/`.json.format`; `mmu`,
+    `inv`, `lsq` and `gram` on lists of numeric rows; parquet LZ4, UINT64 and
+    DECIMAL columns and multi-file `.parquet.parted`; `union-all` over parted
+    tables; timestamp partition keys and partition pruning by column
+    statistics; a GUID hash index; `.sys.profile` and `.sys.trust`; and
+    faster grouping, joins, finds and parquet imports.
+
+- **rayforce-q is 2.7.0 (`8bab7ec`), from 2.6.0 (`69b4210`).** What reaches
+  this crate:
+  - A q timespan decodes to a timespan, and a timespan encodes as q's. Before,
+    `q::decode_response` and `QConnection::execute` refused a message holding
+    one (`q: unsupported wire type`), and `q::encode` could not send one.
+  - **A table's text column decodes as a string vector** (`RAY_STR`, type 13)
+    where it was a list of string atoms (type 0). `get(i)` still yields string
+    atoms, but `is_list()` is now false, so **code that read a q text column as
+    a list needs updating**. A text column whose every cell is one character,
+    which q sends as one char vector, now decodes instead of failing.
+  - `q::decode_response_cols` returns text columns as `decode_response` does.
+    rayforce-q 2.7.0's `q_decode_cols` skips that conversion, so this crate
+    applies it to the projected table: plain, or a keyed table's value side.
+    One shape it cannot repair: a kept one-character text column still fails
+    inside rayforce-q (`domain: table add_col: column must be
+    list/vector-like`), though `decode_response` decodes it. A fix is on
+    rayforce-q branch `fix/decode-cols-text-columns`.
+  - A `Poll::serve_q` listener sends an error's text to the q client
+    (`'type: cannot add i64 and str`, and a raised value as raised), where only
+    the category went. An empty request is answered with `(::)` rather than a
+    parse error. A sync request is evaluated as data, with every list argument
+    quoted, so a list argument whose head names a function reaches the handler
+    as the list, where it used to be called. Replies are written directly, with
+    `TCP_NODELAY`, and a hard send failure closes the connection.
+  - `QConnection::connect_with` with an empty user and a password sends
+    `:password`, where it sent the anonymous handshake.
+  - rayforce-q's hooks, `.q.post`, `.q.readonly` and `q_serve_at` are not
+    exposed here.
+
+### Fixed
+
+- **A timespan vector is a vector.** `Value::is_vec` stopped at type 13 while
+  the core's `ray_is_vector_type` also counts 16, so a timespan vector reported
+  `len() == 0`, `get` refused it as "not a vector or list", and
+  `is_null_at` was always false. All three now treat it as the core does, and
+  an `i64::MIN` timespan atom is `is_atom_null`. Rayfall could already produce
+  one since core v3.0.1 (1.4.0); with rayforce-q 2.7.0 a q timespan decodes to
+  one too.
+
+## 1.4.0
+
+### Changed
+
+- **The vendored core is v3.0.1 (`0aa2d6a`), from v2.11.5 (`5d5f47c`).** One
+  squashed release commit of about 230 changes across 475 files.
+  `include/rayforce.h` grows: a `RAY_TIMESPAN` type (16) with `ray_timespan`,
+  and nanosecond timespan literals in Rayfall; `ray_error_msg` and
+  `ray_error_clear` made public, which this crate already bound as internal
+  functions; `ray_table_col` and `ray_table_col_idx`; `ray_is_vector_type`;
+  and the `RAY_ERR_VERSION` and `RAY_ERR_FPENV` error codes. No `Scalar` or
+  `Vector` variant maps type 16 yet. The nineteen `INTERNAL_FNS` signatures
+  are unchanged, and the private headers bindgen reads grow additively, for
+  compiled closures, heap bounds and the pool. Engine highlights: q-style F32
+  literals and `(times [i n] body...)`; generation-2 compressed columns read
+  by range, per-column FSST-compressed symbol files, and files rayforce wrote
+  read back without re-validation; bounded memory on small machines, wide
+  dense grouping and two-pass top-k grouping, the default pool sized from the
+  CPUs the process may run on; integer atom subtraction promotes both
+  operands; `alter` amends a dotted target in place. The suite passes
+  unchanged on both the release and the DFD-armed debug core.
+
+- **`rayforce-q` is 2.6.0 (`69b4210`), from 2.5.0 (`c7582d2`)**, pinned by its
+  tag again. Two changes reach this crate through the C client `QConnection`
+  is built on. Every connection now has kernel TCP keepalive at the core's
+  60 s default, so a publisher that vanishes without closing (a VPN tunnel
+  reaped, a NAT flow dropped) fails the connection and `Subscription::is_alive`
+  turns false within about a minute, where it used to wait forever; the other
+  side is that an idle connection whose network is down for over a minute is
+  closed where it used to resume, and this crate does not yet expose
+  rayforce-q's `Q_KEEPALIVE_OFF`. And a connection this process opened takes
+  frames up to 2 GiB, where every frame stopped at 256 MiB, so a publisher's
+  catch-up no longer loses its largest frames; a pushed frame a subscription
+  cannot decode now closes it, with the reason on stderr, instead of being
+  dropped with the connection left open. A port served with `serve_q` keeps
+  the 256 MiB limit. 2.6.0 needs core v2.11.0 or later, for
+  `ray_sock_set_keepalive`.
+
+- **bindgen is 0.73, from 0.70.** 0.73 parses C11 `_Atomic` in both of its
+  spellings, so the `_Atomic` to `__volatile` defines 1.3.1 added to
+  `rayforce-sys`'s build script for bindgen 0.70 are gone. The MSRV stays
+  1.74; bindgen 0.73 needs 1.71.
+
+## 1.3.2
+
+### Added
+
+- **`q::decode_response_cols`** decodes a complete Q response message keeping
+  only the named columns of a table, in the order named, as q's `` cols#t ``
+  does. The others are skipped by their serialized length: no string is built
+  for a cell of a string column and no symbol of a symbol column is interned,
+  so a caller that lands a few columns of a wide table no longer pays for all
+  of them. rayforce-q measured a 100 000-row, 142-column window kept to 23
+  columns at ~43 ms, against ~182 ms for the whole message. Skipping reads only
+  lengths, so a timespan column, which `q::decode_response` refuses, can be
+  dropped. A name the table lacks is an `Err` whose message names it
+  (`` q: column `x` not in table ``), and so are a name given twice and one
+  holding a NUL; every name is checked before any column is decoded. For a
+  keyed table the key table comes back whole and the names pick among the
+  value columns. A message that is not a table, or an empty name list, decodes
+  as `q::decode_response` decodes it, and a compressed message is still
+  decompressed whole. `rayforce-sys` declares the C function, `q_decode_cols`.
+
+### Changed
+
+- **`rayforce-q` is 2.5.0 (`c7582d2`)**, from 2.4.0 (`df8ced9`). The vendored
+  core stays at v2.11.5 (`5d5f47c`). 2.5.0 adds `q_decode_cols` to `q.h`. The
+  rest of `q.c`'s change is the fix below, and `q_decode` and the dict and
+  keyed-table construction moved into helpers both decoders share. rayforce-q
+  has pushed no 2.5.0 tag, so it is pinned by the merge of its pull request,
+  whose tree is the "Release 2.5.0" commit's. `rayforce-sys`'s build script
+  refuses a `RAYFORCE_Q_SRC` checkout whose `q.h` does not declare
+  `q_decode_cols`, naming 2.5.0, where a caller of `q::decode_response_cols`
+  would have failed to link.
+
+### Fixed
+
+- **A table decoded from the Q wire is no longer released twice when a column
+  cannot be added to it.** `ray_table_add_col` consumes the table on every
+  path, failure included, and rayforce-q's table builder released it again. A
+  table whose column is an atom reaches this from the wire on every decode
+  path, where the error object reusing the freed block masked it; on
+  `ray_table_add_col`'s out-of-memory paths the block was freed twice.
+
+- **`q::decode_response` passes its error buffer as `c_char`**, where it
+  spelled it `i8`, which does not type-check where `c_char` is unsigned, as on
+  aarch64 Linux.
+
+- **CI and the release workflow point bindgen at libclang itself.** They took
+  the first file under `/usr/lib` matching `libclang*.so*`, which also matches
+  LLVM's `libclang_rt` runtime. On the runners of 2026-10-20 that came first,
+  so bindgen found no libclang and the build script panicked. They now take the
+  libclang of the installed `clang`'s LLVM, or the newest other one, and load
+  it to check it exports `clang_createIndex` first. The README's Linux example
+  had the same search and is fixed the same way.
+
+## 1.3.1
+
+### Changed
+
+- **The vendored core is v2.11.5 (`5d5f47c`) and `rayforce-q` is 2.4.0
+  (`df8ced9`)**, from v2.11.0 and 2.3.0. `include/rayforce.h` is unchanged, and
+  the `bindings.rs` bindgen generates changes only in the opaque
+  `ray_runtime_s`, 48 to 560 bytes for the limiting cgroup's directory; at that
+  size bindgen no longer derives `Copy` / `Clone` for it, and the crate only
+  ever holds it by pointer. The nineteen `INTERNAL_FNS` signatures are
+  unchanged. Of the private headers bindgen reads, `src/lang/eval.h`,
+  `src/lang/env.h`, `src/core/runtime.h` and `src/ops/ops.h` grow for compiled
+  closures and for the row provenance of helpers called from a query, and
+  `src/lang/internal.h` gains `ray_null_class`; none is in `INTERNAL_FNS`. The
+  new sources `src/ops/select_merge.c`, `src/ops/symcmp.c`,
+  `src/table/symgrp.c` and `src/table/symimp.c` are picked up by the Makefile's
+  `src/*/*.c` wildcard and the packaged globs, and link against nothing new;
+  the Makefile changes only its fuzz targets. rayforce-q has pushed no 2.4.0
+  tag, so it is pinned by its "Release 2.4.0" commit. `q.c` is unchanged; 2.4.0
+  adds `(.q.handle)`, the connection whose pushed frame a handler is running
+  for, which `q_server.c` now records around each dispatch. The builtin is
+  registered by rayforce-q's `embed/rayforce_q.c`, which this crate does not
+  compile, and `q_conn_current` is not declared in `rayforce-sys`, so it does
+  not reach this crate yet.
+
+- **`rayforce-sys` erases both spellings of `_Atomic` for bindgen's parse.**
+  v2.11.5's `src/lang/env.h` declares `extern _Atomic uint64_t g_global_epoch`,
+  an atomic spelled as a qualifier at file scope, which bindgen 0.70 cannot
+  type and aborts on ("Couldn't resolve constant type"), and which the
+  function-like `-D_Atomic(T)=T` define could not reach. `_Atomic` is now
+  defined as `__volatile` and `__volatile` as a function-like macro, so
+  `_Atomic(T)` reads as `T` and `_Atomic T` as a volatile `T`. `rayforce-sys`
+  1.3.0 cannot generate its bindings against a v2.11.5 core given through
+  `RAYFORCE_SRC`. Only bindgen's parse is affected: no allowlisted item holds
+  an atomic, and the core is compiled by its own Makefile.
+
+- **The v2.11.5 engine deltas that reach this crate outside `eval`.**
+  `Table::insert_row` appends an empty string to a string column, which raised
+  `vec_append: str vectors use ray_str_vec_append`. `Table::upsert_columns` on
+  a table with mapped columns, such as one from `Table::load_splayed`, checks
+  each value column's length against the key's and fails with `length`, where
+  a shorter column was read past its end. `Table::save_splayed` keeps one copy
+  of a replaced table on disk instead of about three: only the selected
+  generation is kept, and the first publish removes the root column files of
+  the layout it retires. `Table::load_splayed` whose generation is removed
+  while it opens retries for as long as the table keeps changing (at least
+  eight times, for up to 60 seconds) and stops on an interrupt, where it
+  failed with an I/O error after eight attempts; `Table::load_parted` reuses
+  unchanged partitions across mounts. `Value::deserialize` refuses a lambda
+  whose closure is not a dict of symbol keys to a list of values with `type`.
+  Every block the core allocates outside its pools, the string arenas and hash
+  tables of the symbol table and column domains included, now counts toward
+  the spill watermark, and the default watermark sits a quarter below the RAM
+  the process may use (at least 3 GiB below, at most half of it) rather than
+  at all of it. Spill files are opened close-on-exec, so a `.sys.exec` child
+  no longer holds them.
+
+- **What changes through `eval` and the query builders.** Closures compile to
+  bytecode, their captures bound as locals, and `return` ends a lambda on its
+  first, interpreted call as it does once compiled. A lambda called from a
+  query reads the query's source columns, and a `by:` key the planner cannot
+  lower is evaluated once over the table and grouped on as a computed key.
+  `in` compares a string element of a collection as one value (it answered
+  per character), works over string columns inside a query (it raised `nyi`)
+  and answers an empty boolean vector for an empty left operand, so
+  `(where (in keys held))` no longer raises when `keys` is empty. Nulls of
+  different types are different values in `in`, `find`, `distinct` and join
+  keys, while numeric nulls still meet across widths, as `1` meets `1i`;
+  `not-in` excludes null symbols. A dict row given to `upsert` may leave out
+  non-key columns, and a row that leaves out a list column gets the null
+  object, where reading the cell aborted. Ordered symbol columns compare by
+  their text; a sort or take over a grouping with no outputs works on a
+  computed key; a multi-key `select` takes a distinct count beside an
+  expression aggregate; nested selects are composed before planning. Parquet
+  imports go column by column when memory is short, hash indexes store 32-bit
+  row ids and slots below 2^32 rows, scans read ahead on cold storage, and
+  `sys-mapped` counts file mappings in whole pages, where it drifted below
+  zero.
+
+## 1.3.0
+
+### Added
+
+- **Q subscriptions.** A `QConnection` can now be handed to the event loop with
+  [`attach`](https://rs.rayforcedb.com/content/documentation/ipc.html), turning it into a `Subscription` that
+  receives frames the peer pushes unsolicited — a tickerplant or a dict-form
+  publisher. The plain client could not do this: it is blocking
+  request/response, so a pushed frame would be read as the answer to the next
+  call.
+
+  New `Poll` (the runtime's event loop), `Subscription`
+  (`send` / `execute` / `is_alive`), and `env::bind_vary` / `env::bind_unary`
+  for binding a Rust handler under the name a publisher calls. A handler is a
+  type implementing `env::VaryFn` / `env::UnaryFn`; the generated trampoline
+  borrows the arguments and catches panics, so the whole surface is safe.
+  `Poll` and `Subscription` are `!Send` like every other engine-backed handle,
+  so `Runtime::scope` refuses to let them out.
+
+- **Q listener.** `Poll::serve_q(port)` registers the `rayforce-q` listener on
+  the runtime's event loop, returning a `QListener`. Peers are served while the
+  loop runs: a sync string is evaluated and answered, an async `(upd; payload)`
+  is dispatched to whatever `upd` names in the environment. A runtime that
+  defines `upd` in Rayfall and serves a port is what `rayforce -q` is, embedded.
+
+- **Guarded IPC.** `Poll::serve_ipc(port)` serves the native IPC from a runtime,
+  built with `budget` and `clock` and started with `start`, which returns an
+  `IpcServer`. A request that runs past the budget, or whose client closes its
+  connection, is cancelled through the core's interrupt; a client's own cancel
+  works as before. `IpcServer::drain` hands back each request's end: the whole
+  text, longer than the 256 characters the core's query log keeps, how long it
+  was evaluated, and whether it was answered, failed or cancelled, and by whom.
+  Nothing on the Q wire goes through the guard, so a writer there is never
+  cancelled. One per process, because the core's hooks are globals.
+
+- **`q::encode`** — the mirror of `q::decode_response`: turn a `Value` into a
+  complete Q wire message for a transport you own. Together they let you write
+  a Q *publisher*, not just a client.
+
+- **`Value::attrs`** — the attribute byte. Rarely needed, but it is the only
+  way to tell a keyed table (a 2-element list carrying `RAY_ATTR_DICT`) from a
+  plain list, which no type code distinguishes.
+
+### Changed
+
+- **`rayforce-q` is 2.3.0 (`f4378a4`).** The vendored core stays at v2.11.0
+  (`dc9b12a`). 2.3.0 is the hardening series: bounded nesting and
+  overflow-checked sizes on both codec walks, server responses queued through
+  the poll's writable events so a slow reader no longer parks the loop, large
+  frames received in 64 KiB chunks, the blocking client shutting its socket
+  down after a framing failure so a stale response cannot answer the next
+  request, and header-only or malformed frames closing the connection. Two
+  behaviour changes reach this crate: Q timespans now decode to an error
+  instead of a wrong timestamp, and a keyed table round-trips as a Q dict of
+  two tables.
+
+- **`rayforce-sys` compiles `rayforce-q`'s `q_server.c` alongside `q.c`.**
+  rayforce-q 2.1.0 is a floor rather than a preference — the `q_conn_*` API
+  does not exist in 2.0.0. The server-side changes 1.2.0 lists as not reaching
+  this crate — the deadline on poll-attached sync sends, `.q.*` registered as
+  restricted builtins — now do.
+
+## 1.2.0
+
+### Added
+
+- **`rayforce-sys` exports the four functions core v2.11.0 adds to
+  `include/rayforce.h`:** `ray_git_commit` (the commit the library was built
+  from — `CORE_COMMIT`, for the vendored build), `ray_sys_ram_limit` (the
+  smaller of physical RAM and the process's cgroup memory limit),
+  `ray_sym_bytes` (the global symbol table's string storage) and
+  `ray_ipc_send_timeout` (`ray_ipc_send` with a round-trip deadline, which
+  closes the connection on expiry). Of these, the safe crate wraps only
+  `ray_ipc_send_timeout`, below.
+
+- **`TcpClient::send_timeout` and `TcpClient::execute_timeout`** bound a
+  request with a `Duration` that covers the whole round trip, sending the
+  request included. On expiry the core cancels the query on the server, as
+  Ctrl-C does, closes the connection and answers an `io` error. The client
+  then stays closed: a reply carries no request id, so the connection cannot
+  be reused. The timeout is rounded up to whole milliseconds, and
+  `Duration::ZERO` is refused with a `binding` error, because the core reads
+  0 as no deadline.
+
+- **GUID vectors can be built and read in bulk.** `[u8; 16]` is now a
+  `VecElem` mapped to `RAY_GUID`, so `Value::vec` builds a GUID vector with
+  one copy, `as_slice::<[u8; 16]>()` borrows it without copying, and `push` /
+  `set` are type-checked against it. `Value::guid_vec` and `Value::guid_slice`
+  name the two bulk paths; an all-zero cell is the GUID null.
+
+### Changed
+
+- **`rayforce-sys` binds `ray_ipc_tx_info`** from the core's private
+  `src/core/ipc.h`, which is now one of the headers bindgen reads.
+  `TcpClient` uses it to tell whether a failed send closed its connection.
+  That header completes `struct ray_poll`, so `ray_poll` is now generated as
+  an opaque 320-byte blob instead of an incomplete type, the same treatment
+  `ray_runtime_s` gets. Only pointers to it cross the API. With it come
+  `ray_ipc_tx_info_t`, a plain six-field struct, and nothing else of the
+  poll's or its selectors' private layout.
+
+- **The vendored core is v2.11.0 and `rayforce-q` is 2.2.0 (`139e4fd`)** (from
+  v2.9.1 and `1eabaf4`). Apart from the four additions above, the binding layer
+  holds still. The opaque `ray_runtime_s` grows from 40 to 48 bytes by a
+  `ram_limit` field, which nothing here can see: the crate only ever holds the
+  runtime by pointer. The thirteen `INTERNAL_FNS` signatures are unchanged. Of
+  the private headers bindgen reads, `src/lang/internal.h` declares the
+  `.parquet.*` builtins and passes `ray_hsend_fn` an argument array,
+  `src/ops/ops.h` adds a shared-node result memo to `ray_graph_t`, and
+  `src/core/platform.h` adds `ray_os_cgroup_mem_limit` — none of them in
+  `INTERNAL_FNS`, and `ray_graph_t` is not in the public surface. The new
+  sources `src/core/crc32.c`, `src/io/parquet.c` and `src/store/stream.c` are
+  picked up by the Makefile's `src/*/*.c` wildcard and the packaged
+  `vendor/rayforce/src/**` globs, and link against nothing new. The Makefile
+  now also writes a `build/.git-hash` stamp each time it runs: under `OUT_DIR`
+  for the vendored build, inside the checkout for a `RAYFORCE_SRC` one.
+
+  `rayforce-q` 2.2.0 is a release commit on top of `cdbdecb` that touches only
+  its `VERSION` and changelog, so the q client built here is the one the two
+  entries below describe. Upstream has pushed no `2.2.0` tag, so the pin is a
+  commit, as before. Its server-side changes — a deadline on poll-attached sync
+  sends, `.q.*` registered as restricted builtins — do not reach this crate,
+  which builds only `q.c`.
+
+- **The v2.10.0 and v2.11.0 engine deltas that reach this crate outside
+  `eval`.** `TcpClient` connections run TCP keepalive after the handshake, so
+  a server that vanishes without closing (a suspended host, a NAT dropping the
+  flow) is detected in about 60 s, and a pending `TcpClient::execute` or
+  `send` fails with an `io` error instead of waiting forever.
+  `Value::serialize` refuses a value that holds a lazy query-graph handle at
+  any depth. `Table::save_splayed` publishes its replacement atomically, and a
+  failed first write removes the files it produced even when the directory was
+  there before it. In a container, the heap starts spilling to disk at the
+  cgroup's memory limit rather than at the host's physical RAM.
+
+- **What changes through `eval` and the query builders.** The language gains
+  native Parquet reads, scans and imports (`.parquet.read`, `.parquet.scan`,
+  `.parquet.meta`, `.parquet.splayed`, `.parquet.parted` and more) and an
+  optional deadline on `.ipc.send`. A zero of any numeric or temporal type is
+  now falsy; only `i64` and `f64` zeros were, so an `if` over an `i32` zero
+  took the then-branch. An integer `avg` divides the exact 128-bit sum, where
+  the grouped engines divided a wrapped 64-bit one. Comparing an integer
+  column with a computed float scalar, such as `(avg x)`, compared every row
+  with 0. A `select` of a bare aggregate beside scalar expressions over
+  aggregates answers one row instead of one per input row; grouping by a
+  computed key works beside distinct aggregates; SYM and temporal columns keep
+  their type through the eval fallback and a compiled `xbar`; `if` handles
+  vector conditions, mixed branch types and one-element conditions; and
+  `show` prints every column and row of a table. Storing a null into a narrow
+  SYM column no longer clears the cells after it or writes past the column's
+  end. A journal base takes one writer, and `.sys.gc` and `.log.*` reject
+  arguments. The rest is performance: radix grouping with per-worker work
+  stealing, fused top-k that prunes chunks by their zone extrema, parallel
+  splayed CSV loads and hash index builds, and a memo that runs a shared
+  query node once.
+
+- **q minute, second and month values decode by unit.** `QConnection::execute`
+  and `q::decode_response` re-tagged them without converting: a minute or
+  second count became that many milliseconds of `TIME`, and a month count that
+  many days of `DATE`, so `01:30` read back as `00:00:00.090` and `2024.03m` as
+  `2000.10.17`. They now come back as `01:30:00.000` and `2024.03.01` — the
+  month's first day, as q's `` `date$ `` gives it. A value the target cannot
+  hold, such as the `0W` infinities or a datetime past the `TIMESTAMP` range,
+  decodes to the typed null instead of wrapping into a plausible wrong value.
+
+- **The q decoder rejects more malformed responses, and reports them
+  differently.** A table frame without the `0 99` marker used to decode as a
+  table and is now refused; a login handshake answering a capability above 3
+  fails as `handshake/auth failed`; a compressed body declaring more than
+  256 MiB fails as `decompression failed`. A failure inside the body used to
+  surface as `Q: q: trailing bytes after object` whatever its cause. `q_decode`
+  now hands back the decoder's own error object, which arrives as an engine
+  `RayError` — but `rayforce-q` passes its reason as the error *code*, which
+  the core cuts to seven bytes, so it reads `q: buff` or `q: malf` with an
+  empty message. That wording is an upstream defect; do not match on the text
+  of these errors.
+
+### Fixed
+
+- **A `TcpClient` whose connection the core has closed no longer reaches the
+  next connection opened.** A handle is a slot in the runtime's poll, and the
+  next connection takes the lowest free one. When a server went away
+  mid-request, the core closed the connection and freed its slot, but the
+  client kept the handle. Its next `send` then went to whichever connection
+  had taken the slot since, and dropping it closed that connection. A failed
+  send now asks the core whether the handle is still live, and if not the
+  client forgets it: later calls fail without touching the network, and drop
+  closes nothing. An error the server answers with leaves the connection
+  open. The core's keepalive in v2.11.0 closes dead connections more often,
+  and every `send_timeout` expiry closes one, which is why this mattered now.
+
+- **`count()` of a `filter()` in a `select` aggregate counts the rows the
+  predicate keeps.** `col("size").filter(col("price").gt(150.0)).count()`
+  failed with `type: filter: vec and mask must be lists`, on v2.11.0 as on
+  v2.9.1; the query path now lowers it to a sum of `if pred 1 0`.
+
+- **`Value::len` is 0 for an atom**, and `is_empty` is true. It read the
+  object's length field, which an atom shares with its value, so
+  `Value::i64(42).len()` answered 42. Dicts answer their key count.
+
+- **`Fn::new` accepts whitespace inside the opening form**, such as
+  `( fn [x] (* x x))`, which the engine evaluates as a lambda but the source
+  check refused with a `binding` error.
+
+## 1.1.2
+
+### Changed
+
+- **The vendored core is v2.9.1 and `rayforce-q` is still `1eabaf4`** (from
+  v2.9.0). Nothing in the binding layer moves: `include/rayforce.h` is
+  unchanged, and the `bindings.rs` bindgen generates is byte-identical to
+  v2.9.0's. Of the private headers bindgen reads, `src/lang/eval.h` gains the
+  `while` / `times` forms, `src/lang/internal.h` gains `ray_fold_while_fn`, and
+  `src/ops/ops.h` grows `ray_graph_t` by the select-alias and `if`-arm fields
+  and adds `ray_active_query_literal` — none of them in `INTERNAL_FNS`, whose
+  thirteen signatures are unchanged, and `ray_graph_t` is not in the public
+  surface. No source file is added or removed, so `stage_core`, the packaged
+  include globs and the link libraries are untouched; the Makefile's new
+  Windows (MSYS2) branch is dormant on the platforms this crate builds on.
+
+- **The v2.9.1 engine deltas that reach this crate.** `Value::deserialize`
+  rejects a buffer whose payload runs past the object it encodes with a
+  `domain` error (`N trailing payload bytes`) instead of answering the object:
+  `ray_de` checked the header length but not that the object consumed all of
+  it. Everything else arrives through `eval`. The language gains `while`,
+  `times` and `fold-while`. In a `select`, a projection sees the projections
+  before it, so a computed column is usable by the next one in the same query.
+  Window, sort and limit queries release their input table on every path, and
+  a grouped top-N keeps at most N groups when keys tie. `like` and `in` over
+  text columns run their typed column kernels; a join skips per-cell null
+  tests on key columns proven null-free; the worker pool wakes only the
+  workers a dispatch can keep busy and hands each worker its freed blocks back
+  at the end of every dispatch. The `.sys.*` builtins validate their integer
+  arguments and report arity errors for extra arguments, and the server binary
+  rejects a flag given as another flag's value, and unknown options. The i64
+  formatting fix (a 32-bit `long` on the way out) and the Windows port — a
+  WSAPoll event loop, Winsock errno mapping, the platform layer — change
+  nothing on Linux or macOS.
+
+### Fixed
+
+- **`Table::head(n)` and `Table::tail(n)` use the magnitude of `n`**, as the
+  table transform page says and as `take` does with the sign. Both handed `n`
+  straight to the core's signed `take`, so `head(-2)` answered the last two
+  rows and `tail(-2)` the first two; `i64::MIN` is a `binding` error now
+  instead of an overflow.
+
+- **A zero-copy slice of an empty vector is `&[]` without reading the data
+  pointer.** `slice::from_raw_parts` requires a non-null, aligned pointer even
+  for a zero length, so the empty case answers before the core's data pointer
+  is consulted.
+
+- **`Value::get` refuses a value that is neither a vector nor a list** with a
+  `binding` error, and `Value::is_null_at` answers `false` for a non-vector or
+  an out-of-range index, so neither reaches `ray_list_get` / `ray_vec_is_null`
+  with an atom, a table or a dict.
+
+- **`q::decode_response` validates the frame header before the body**: a
+  big-endian frame, or a message type other than RESPONSE (2), is refused with
+  an explicit error, as the C client already does inside `q_send`.
+  `QConnection::execute` goes through that C path and was never affected.
+
+## 1.1.1
+
+### Changed
+
+- **The vendored core is v2.9.0 and `rayforce-q` is still `1eabaf4`** (from
+  v2.8.0). Nothing in the binding layer moves: `include/rayforce.h` changes by
+  a comment only, and the `bindings.rs` bindgen generates is byte-identical to
+  v2.8.0's. Of the private headers bindgen reads, only `src/lang/internal.h`
+  changes — `ray_system_fn` takes the argument-array form and
+  `ray_unsized_read_budget` is new — and neither is in `INTERNAL_FNS`. No
+  source file is added or removed, so `stage_core`, the packaged include globs
+  and the link libraries are untouched.
+
+- **The table accessors are total over `ray_t`.** Handed a value that is not a
+  `RAY_TABLE`, `ray_table_ncols` / `ray_table_nrows` answer 0,
+  `ray_table_col_name` answers -1, `ray_table_schema` and `ray_table_get_col*`
+  answer null, and the two setters do nothing, where v2.8.0 decoded the
+  argument's payload as table slots and could segfault. `ray_table_add_col`
+  answers a `type` error and releases its `tbl` argument — the consume-on-error
+  contract a bad column already had. `Table` only ever passes a table, and
+  `Table::new` already relied on that release, so this reaches raw
+  `rayforce-sys` callers only.
+
+- **The v2.8.1 and v2.9.0 engine deltas that reach this crate**, all through
+  `eval`. `.sys.exec` answers the exit code a shell would report — `3` for
+  `exit 3`, 128 + signum for a signal — rather than the raw `waitpid` status
+  (`768`), and a second argument `'out` answers `{code, out}` with stdout
+  captured; `.sys.info` gains `pid` and `hostname`. `guid` is seeded from the
+  OS per thread: it ran off `rand()`'s default seed before, so every process
+  drew the same GUID sequence, and two processes writing GUID row ids into one
+  table collided. `read` and `read-bytes` read to EOF, so `/proc` and `/sys`
+  files and FIFOs come back with their content instead of an empty string; an
+  unsized stream is bounded by the heap's headroom and fails with `io` past it.
+  A grouped `select` nested two levels under a `where` on a count is no longer
+  filtered by that outer threshold — count-of-count under `where (> n N)` came
+  back empty when the inner counts fell below `N`. Over a splayed or parted
+  table whose symbol column is backed by a symfile, `like`, `strlen`, an `if`
+  branch and a computed group key read the vocabulary off the mapping instead
+  of interning all of it into the global symbol table. Grouping scales with
+  cores, and a `take` on a grouped result selects its top N natively. The
+  core's fixes for IPC lifecycle hooks on threads with no VM do not reach
+  `TcpClient`, which is confined to the runtime's thread.
+
+## 1.1.0
+
+### Added
+
+- **CI runs the suite against a debug-flavour engine.** Set
+  `RAYFORCE_CORE_DEBUG=1` and `rayforce-sys` builds `librayforce.a` with
+  `-DDEBUG`, which compiles in the core's invariant checks and its stale
+  retain/release detector; arm it at runtime with `RAY_DFD=1`. This is the only
+  tool that sees a use-after-free inside the engine's `mmap`-backed pool
+  allocator — AddressSanitizer and Valgrind track `malloc`, which the engine
+  never calls, and Miri cannot execute the C library at all. The `test` job now
+  runs both flavours; the debug leg reproduces the `Value`-outliving-`Runtime`
+  crash below on the commit before its fix. Both legs then assert the archive
+  they built: `ray_dfd_check_live` must be present on the debug leg and absent on
+  the release one. Without that pair, a break in the `RAYFORCE_CORE_DEBUG`
+  plumbing would turn the debug leg into a second release run that stays green.
+
+- **The IPC tests run in CI.** `tests/ipc.rs` drives `TcpClient` against a
+  spawned server and was returning early for want of one — which reports as a
+  pass, so the gap was invisible. CI now builds the server binary, and
+  `RAYFORCE_REQUIRE_SERVER=1` turns a missing one into a failure rather than a
+  skip. `tests/q_real.rs` still opts out via `RAYFORCE_Q_ADDR`: it needs a real
+  `q` server, which cannot be provisioned on a runner.
+
+- **`rayforce-sys` binds the core's new public entry points.** v2.7.0 added
+  `ray_delete` — an in-place row removal on a named table that keeps its key
+  map — and `ray_shallow_bytes` / `ray_retained_bytes`, the native footprint of
+  a value in two well-defined senses, meant for charging a foreign runtime's
+  garbage collector for a wrapper that keeps a Rayforce value alive. All three
+  are declared in `include/rayforce.h`, so bindgen picks them up with no
+  hand-written declaration; the safe crate does not wrap them yet.
+
+### Changed
+
+- **The vendored core is v2.8.0 and `rayforce-q` is `1eabaf4`** (from v2.5.8 and
+  2.0.0). The core now recognises in-band nulls at construction, which changes
+  what a vector built from a raw buffer reports: `Value::vec(&[1i64, i64::MIN, 3])`
+  answers `is_null_at(1)` and `get(1)` returns the null singleton, where before
+  the sentinel was ordinary data until `set_null` marked it — the engine scans
+  the payload once and raises `HAS_NULLS`, so such values no longer aggregate as
+  data. The empty symbol and the empty string are now their types' nulls:
+  `is_null_at` reports them, but `get` returns the empty atom rather than the
+  null singleton, so `to_vec::<String>()` keeps working and
+  `to_vec::<Option<String>>()` yields `None` for them. `set_null(idx, false)` is
+  a no-op in the core; overwrite the element with `set` instead. The docs no
+  longer describe a "null bitmap": nulls are sentinels behind a `HAS_NULLS`
+  fast-path hint.
+
+- **A failed `TcpClient::connect` says why.** Every negative return from the
+  core collapsed into `connect to {host}:{port} failed`, which reads the same
+  whether nothing was listening, the password was wrong, or the peer speaks a
+  wire version this build would misparse every atom of. The core distinguishes
+  six causes — v2.6.1 added two of them — so the message now ends in
+  `connection refused`, `authentication failed`, `wire version mismatch`,
+  `timed out`, or the OS error text, the same shape `QConnection::connect_with`
+  has always used for its own three codes. Two of those read less plainly than
+  they look: `timed out` also covers a server that is alive but busy inside a
+  long evaluation, because the core folds `EAGAIN`/`EWOULDBLOCK` in with
+  `ETIMEDOUT`, and a host that fails to resolve surfaces as `No route to host`,
+  which is the `errno` the core stamps on that failure. `rayforce-sys` gained
+  `RAY_IPC_ERR_*` constants for the codes, mirroring the `Q_ERR_*` ones — the
+  public header declares no contract for them, so they are maintained by hand
+  against `connect_fail_code()` in the core, and an unrecognised code still
+  falls through to `connection refused`. One cause stays out of reach:
+  `server requires authentication` needs a null password, and an empty `&str`
+  arrives as a valid pointer to an empty string.
+
+- **`QConnection` no longer takes the process down when a q peer disappears.**
+  The `rayforce-q` pin moves off the 2.1.1 tag to `1eabaf4` — six fixes to
+  `q.c`, the one file of that repo this crate compiles, and no tag carries them
+  yet. Writing to a closed peer used to raise `SIGPIPE`, whose default
+  disposition kills the process: a library has no business doing that to its
+  host, and `q_send_all` now passes `MSG_NOSIGNAL` (`SO_NOSIGPIPE` on the BSDs).
+  A reply is accepted only when the frame says it is one, instead of any message
+  type being decoded as the answer to the request in flight. A q identity reply
+  (`::`, what an assignment answers) decodes to the null object rather than
+  failing the exchange with "unsupported wire type". A native `RAY_DICT` result
+  now encodes, where the serializer had no branch for it and gave up. And a
+  malformed reply whose decode left trailing bytes freed an error object through
+  `ray_release` rather than `ray_error_free`. `q.h` is untouched, so nothing in
+  this crate's FFI declarations moves.
+
+- **`count (distinct …)` counts a null as a value inside `by:` groups.** The
+  v2.6.1 core retires the per-group kernel's null-skipping arm: a grouped
+  `count distinct` over a null-bearing column now answers one more than it did,
+  matching what the ungrouped form has always returned. The old convention was
+  not even self-consistent — the serial, partitioned and per-group-buffer
+  kernels disagreed, so the answer moved with the row count, the group count and
+  the core count. Nothing in this crate's surface changes; the numbers coming
+  back from `Select::by(…)` do.
+
+- **The rest of the v2.6.1 engine deltas that reach this crate.** `.csv.read`
+  also accepts Rayfall's dotted temporal spellings (`2024.01.02`,
+  `2024.01.02D01:02:03`) alongside the ISO forms the CSV writer emits, so a file
+  written by `dump` round-trips. `if` with a null branch no longer writes an
+  ordinary huge number where a null belongs — a null atom stays null across
+  widths, and an `F64` past the `int64` range narrows to the integer null rather
+  than an undefined cast. A periodic timer that overruns its period re-arms at
+  the next deadline instead of replaying every fire it missed, and a failing
+  callback prints `timer <id>: error: <code>: <message>`. The engine binary now
+  exits 1 when `-p` cannot bind, rather than running the script and exiting 0
+  with no listener — relevant to `tests/ipc.rs`, which spawns one. `update
+  where:` and `upsert` write in place on a *named* flat table; the builders here
+  pass a table value rather than a quoted name, so they keep taking the copy
+  path and are unaffected.
+
+- **The v2.6.2 engine deltas that reach this crate.** A `Value::slice` of a
+  vector holding nulls inherits its parent's `HAS_NULLS` hint; before, every
+  gate that reads the bit took the window for null-free, so an aggregate over it
+  folded the sentinel in as a value. `is_null_at` on a slice already asked the
+  parent and is unchanged. `Table::save_splayed` derives the on-disk bit from
+  the payload rather than trusting the in-memory header, so a column holding a
+  sentinel reloads with its nulls. `nil?` (`Operation::NilQ`) is element-wise
+  outside queries as it always was inside them: over a vector or a list it
+  answers a `B8` vector, where it used to answer `false`. The parser rejects a
+  symbol, keyword, name or number glued to a quote, a colon or another name
+  character — `['a:1]` is a parse error rather than the two symbols `a` and `1`,
+  and so is `0Na` — so Rayfall text handed to `eval` must separate its tokens.
+  `Table::load_parted` no longer reads a calendar-impossible directory such as
+  `2024.02.31` as a date partition, which it used to normalise silently into
+  `2024.03.02`; a root holding one falls back to symbol partitions. `.log.write`
+  is refused inside an auto-journaled IPC evaluation. The rest lives in the
+  engine binary rather than this crate's surface: the per-connection transmit
+  backlog is configurable (`.ipc.txlimit`, 256 MiB by default — the old fixed
+  cap), `.mc.sub` no longer requires a filter argument, and a script or piped
+  session stays alive until its pending timers are spent.
+
+- **The v2.7.0 and v2.8.0 engine deltas that reach this crate.** A grouped
+  `select` that matches no row keeps every aggregate column and every literal
+  projection column, so an empty result has the same shape as a populated one
+  instead of losing columns. Every sort path keeps equal keys in source order,
+  and `pivot` emits its index rows and pivot columns in first-seen order.
+  Grouped `var` / `stddev` are computed numerically stably, and `pearson_corr`
+  answers null when either side has no variance rather than a division
+  artefact. `count (distinct …)` accepts a symbol-vector `by:`. Integer atoms
+  order as `i64` — the integer arms of range comparison no longer round-trip
+  through `f64`. `Table::load_parted` orders integer partitions by value and
+  rejects a directory name past `i64` as corrupt. The table key map that
+  `upsert` builds is now kept on the table and maintained across in-place
+  insert, non-key update and single-row upsert, so repeated keyed upserts stop
+  rebuilding it; copying a table drops it, and `delete` — new in v2.7.0, in
+  place on a named table like `update where:` — keeps it. `find`, `in` and dict
+  `at` consult a hash index when one is attached, admit `STR` needles, and
+  carry the index across `concat`. On the wire, `.ipc.open` takes an options
+  dict with a `compress` threshold, loopback and UNIX-domain links are never
+  compressed, `.ipc.on.close` fires for outbound connections too, and
+  `.ipc.handle` reports the direction; `TcpClient` itself is unchanged, since
+  `ray_ipc_connect` keeps its signature and the threshold variant is private to
+  the core. The core's legacy IPC server API (`ray_ipc_server_t`,
+  `ray_ipc_poll`) is gone; it was private and this crate never bound it. The
+  rest lives in the engine binary: `RAYFORCE_HOME` as the fallback root for
+  relative paths, datalog integer arithmetic checked to `0Nl` on overflow and
+  division by zero, journal archives preserved when rolls share a timestamp,
+  and a multicast framing failure that no longer drops subscribers.
+
+- **A core-flavour switch rebuilds a `RAYFORCE_SRC` checkout from scratch.**
+  Release and debug objects share every filename and `make` tracks headers but
+  not flags, so a flavour flip would otherwise archive a mixed library. The
+  build script now drops every object under the core's `src/` and the
+  `librayforce.a` beside them on the first build after the flags change, and
+  records them in an untracked `.stamp` file — in your own checkout as well as
+  under `OUT_DIR`, which previously had the only such check. Nothing tracked by
+  git is touched.
+
+- **Breaking: `Runtime::scope` replaces `Runtime::new`.** `Runtime::new` is
+  private; the only way to a runtime is
+  `Runtime::scope(|rt| { … })`, which creates it, hands the closure a
+  `&Runtime` you cannot drop or move out of, and tears it down when the closure
+  returns — on the error path and on unwind alike. A nested scope errors rather
+  than starting a second runtime. Migration is mechanical: delete
+  `let _rt = Runtime::new()?;`, wrap the body, end it with `Ok(())`.
+
+- **Nothing engine-backed leaves a scope.** `Runtime::scope` requires `Send` of
+  its return type and of the closure, and `Value`, `Table`, `Fn`, `TcpClient`
+  and `QConnection` are all `!Send` — so returning one, or assigning one into a
+  variable declared outside, is a compile error reading `required by a bound in
+  Runtime::scope`. The cost is that an unrelated `!Send` capture (an `Rc`, a
+  `RefCell` borrow) is refused too, with a diagnostic about threads when no
+  thread is involved; construct such values inside the closure, or move them in.
+
+- **Breaking: `is_live()` is now `on_runtime_thread()`**, and answers a
+  per-thread question rather than a per-process one. A live runtime is required
+  for everything except reading and dropping handles you already hold: `eval`,
+  `set_global`, `get_global`, the value constructors and the connection
+  constructors all answer to this one predicate, which is true only inside a
+  scope *and* only on the thread that entered it. A `false` result does not mean
+  a runtime can be created — one may be live on another thread, and
+  `Runtime::scope` says so.
+
+### Fixed
+
+- **Engine calls from another thread are refused instead of segfaulting.** The
+  liveness flag was a process-wide `AtomicBool`, but everything it guards is
+  thread-local: the core's VM (`__VM`) and heap (`ray_tl_heap`) both are. So
+  inside a scope, any other thread saw a live runtime and every guard passed —
+  `std::thread::spawn(|| rayforce::eval("(+ 1 1)"))` crashed in `ray_eval_str`,
+  which dereferences `__VM` with no null check, from safe code with no `unsafe`
+  anywhere. Constructors were quieter but not better: off-thread
+  `Value::sym("hello")` succeeded, allocating into a per-thread heap that no
+  `ray_runtime_destroy` would ever unmap. The guard is now a thread-local, so
+  those calls panic naming the thread; creating a runtime stays process-wide,
+  because the core's `__RUNTIME` is an unguarded global that a second
+  `ray_runtime_create` would overwrite in silence.
+
+- **A `Value` can no longer outlive its `Runtime`.** Dropping the runtime
+  unmaps the engine heap, so a handle still alive afterwards released into
+  memory that is no longer mapped. No check at the point of use could have
+  helped: `ray_t.rc` counts references to an *object*, while
+  `ray_runtime_destroy` munmaps every pool without consulting it, and by the
+  time a stale handle is used the thing to check is the pointer — which is what
+  became invalid. `Runtime::scope` removes the shape instead: the closure's
+  locals are dropped before the runtime is, and its `Send` bounds stop a value
+  leaving. `Value` stays one pointer wide, with no bookkeeping on clone or drop.
+
+- **The connection types are confined to their scope too.** `TcpClient` and
+  `QConnection` had no liveness tracking of any kind, so a client outliving its
+  `Runtime` called `ray_ipc_close` / `q_close` against an unmapped heap. Both
+  are now `!Send`/`!Sync` with `compile_fail` markers pinning it, which is what
+  the scope's bounds read, and both `Drop`s run before the runtime's.
+
+- **Building a value requires a live `Runtime`.** `Value::i64(1)` with no runtime
+  was safe Rust calling straight into the engine with no check at all. It did not
+  crash, which is why it went unnoticed: `ray_alloc` lazily maps a heap when none
+  exists, so the value landed in an orphan one. The sharp case was symbols, which
+  are runtime-scoped — `Value::sym("hello")` returned an *empty* symbol, dropping
+  the string with no error anywhere.
+
+- **The runtime tears down its event loop.** `TcpClient::connect` installs a
+  poll on first use and `ray_runtime_destroy` does not touch it, so it leaked.
+  `Runtime`'s `Drop` now takes it down first, while the heap it releases
+  selector state into is still there.
+
+- **`QConnection` is `!Send`/`!Sync`**, like every other handle in the crate.
+  It was a bare file descriptor, so it inferred both, while `execute` interns
+  symbols and builds engine objects that belong to the runtime's thread.
+
+- Building with `--no-default-features` (no `chrono`) is now warning-free.
+
+
+## 1.0.1
+
+### Added
+
+- **Decode Q wire messages from an external transport.** New
+  [`q::decode_response`](https://rs.rayforcedb.com/content/documentation/ipc.html) turns a complete Q IPC message
+  (8-byte wire header + body, compressed or not) into a `Value`. This lets
+  socket I/O live in a separate transport thread that owns a plain `TcpStream`
+  and just moves bytes, while deserialization into engine objects stays on the
+  thread that owns the `Runtime`. Q server-side errors surface as `Err`.
+
+
+## 1.0.0
+
+Initial release of the Rust bindings for RayforceDB v2.
+
+### Added
+
+- **Value model.** A single reference-counted [`Value`](https://rs.rayforcedb.com/content/documentation/data-types/values.html)
+  handle (`Clone` = retain, `Drop` = release) covering all atom types — bool,
+  `u8`, `i16`/`i32`/`i64`, `f32`/`f64`, symbol, string, date, time, timestamp,
+  and GUID — plus typed nulls.
+- **Containers.** Vectors with zero-copy `as_slice::<T>()` reads, lists, and
+  dictionaries.
+- **Tables.** [`Table::new`](https://rs.rayforcedb.com/content/documentation/table/overview.html) from typed columns, column/row
+  accessors, `head`/`tail`/`take`, and inner/left/asof joins.
+- **Query DSL.** A fluent builder over `select` and `update` with `col(..)`
+  expressions, arithmetic operator overloads, comparison and aggregation
+  methods, filtering, grouping (`by`), and ordering.
+- **CSV & splayed I/O.** `read_csv` / `write_csv`, plus `save_splayed`,
+  `load_splayed`, and `load_parted` for on-disk columnar data.
+- **Serialization.** [`Value::serialize`](https://rs.rayforcedb.com/content/documentation/serialization.html) /
+  `Value::deserialize` round-trips using RayforceDB's native wire format.
+- **Conversions.** `ToValue` / `FromValue` for native Rust types and an optional
+  `chrono` feature (default) for temporal interop.
+- **IPC client.** [`TcpClient`](https://rs.rayforcedb.com/content/documentation/ipc.html) to connect to a running RayforceDB
+  server, `execute` queries, and `send` / `send_async` values.
+
+### Notes
+
+- A single live `Runtime` per process; `Value`, `Table`, and `TcpClient` are
+  `!Send`/`!Sync`.
+- An embedded IPC server, window joins, pivots, and feature-gated
+  dataframe/SQL plugins are planned for future releases.

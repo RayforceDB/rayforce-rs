@@ -49,7 +49,7 @@ Three things about the tests are easy to miss:
 - **One purpose.** A fix, a feature, or a core bump, not several. Small pull requests are
   reviewed sooner.
 - **A test** for a change in behaviour. A bug fix comes with the test that fails without it.
-- **A changelog entry** under `## Unreleased` in `docs/docs/content/CHANGELOG.md`, in the
+- **A changelog entry** under `## Unreleased` in [`CHANGELOG.md`](CHANGELOG.md), in the
   `Added`, `Changed` or `Fixed` group. Follow the entries already there: a bold first
   sentence that says what changed for the user, then what it was before, what it is now,
   and the issue number. Say plainly when a change breaks existing code. A pull request

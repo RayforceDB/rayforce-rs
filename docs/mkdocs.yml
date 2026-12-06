@@ -74,7 +74,12 @@ markdown_extensions:
       custom_checkbox: true
   - toc:
       permalink: true
-  - pymdownx.snippets
+  # content/CHANGELOG.md includes the repository's CHANGELOG.md, so the path is
+  # the repository root whatever directory mkdocs is run from, and a missing
+  # file fails the build.
+  - pymdownx.snippets:
+      base_path: !relative $config_dir/..
+      check_paths: true
   - pymdownx.superfences
   - pymdownx.tilde
   - attr_list
