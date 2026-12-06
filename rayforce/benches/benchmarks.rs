@@ -8,8 +8,9 @@
 //! runs benchmark routines synchronously on one thread, so a single
 //! `Runtime::scope` brackets the whole run on that thread.
 
-use criterion::{black_box, criterion_group, Criterion, Throughput};
+use criterion::{criterion_group, Criterion, Throughput};
 use rayforce::{col, lit, sum, Runtime, Table, Value};
+use std::hint::black_box;
 
 const N: usize = 100_000;
 
