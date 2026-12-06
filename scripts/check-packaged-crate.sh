@@ -42,7 +42,8 @@ if [ -z "$core_sources" ]; then
   exit 1
 fi
 
-required="vendor/rayforce/Makefile
+required="LICENSE
+vendor/rayforce/Makefile
 $(sed 's|^|vendor/rayforce/|' <<<"$core_sources")
 vendor/rayforce-q/q.c
 vendor/rayforce-q/q.h

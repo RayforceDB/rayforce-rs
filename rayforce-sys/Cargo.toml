@@ -33,6 +33,7 @@ include = [
     "tests/**",
     "build.rs",
     "Cargo.toml",
+    "LICENSE",
     "vendor/rayforce/src/**/*.c",
     "vendor/rayforce/src/**/*.h",
     "vendor/rayforce/include/*.h",

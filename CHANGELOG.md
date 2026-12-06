@@ -16,6 +16,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the core's objects, in a `RAYFORCE_SRC` checkout too. An empty `RAY_MARCH`
   now means unset; it used to pass a bare `-march=`, which clang rejects.
 
+- **The published crates carry the MIT licence text.** `rayforce` and
+  `rayforce-sys` named MIT in their manifests, but a crate unpacked from
+  crates.io held no `LICENSE` of its own, only the vendored core's and
+  rayforce-q's. Both packages now include the repository's `LICENSE`.
+
 ## 1.8.0
 
 ### Added
