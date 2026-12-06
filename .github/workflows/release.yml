@@ -24,7 +24,7 @@ jobs:
       # Full history, no submodules: the ancestry check needs master's commits
       # and nothing here compiles.
       - name: Checkout bindings
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -77,7 +77,7 @@ jobs:
       # built and published here is exactly what a crates.io consumer gets —
       # no separate checkout to keep in step with build.rs.
       - name: Checkout bindings
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
@@ -152,7 +152,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout bindings
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
