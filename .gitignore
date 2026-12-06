@@ -2,9 +2,6 @@
 /target/
 **/*.rs.bk
 
-# Cargo.lock is not committed (this is primarily a library workspace)
-Cargo.lock
-
 # MkDocs build output
 /docs/site/
 
