@@ -159,6 +159,10 @@ jobs:
           if [ -z "$OUT" ] || [ ! -f "$CORE/librayforce.a" ]; then
             echo "::error::cargo reported no rayforce-sys OUT_DIR holding core/librayforce.a"; exit 1
           fi
+          # An empty RAY_MARCH means unset, as it does to build.rs: the core's
+          # Makefile would otherwise take it from the environment and pass a
+          # bare `-march=`, which is what the macOS leg sets.
+          [ -n "${RAY_MARCH:-}" ] || unset RAY_MARCH
           field() { sed -n "s/^const $1: &str = \"\(.*\)\";\$/\1/p" rayforce-sys/build.rs; }
           make -C "$CORE" -j"$(getconf _NPROCESSORS_ONLN)" release \
             WARNS="$(field CORE_WARNS)" \
