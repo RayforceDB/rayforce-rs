@@ -7,7 +7,7 @@ building, and nothing to install at runtime.
 
 ## :material-clipboard-check-outline: Prerequisites
 
-- A recent **Rust** toolchain (edition 2021, `rustc` 1.74 or newer). Install via
+- A recent **Rust** toolchain (edition 2021, `rustc` 1.83 or newer). Install via
   [rustup](https://rustup.rs).
 - A **C toolchain** — `make` and `clang` — to build the RayforceDB core.
 - **`libclang`**, required by [`bindgen`](https://github.com/rust-lang/rust-bindgen)

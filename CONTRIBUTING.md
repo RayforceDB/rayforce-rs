@@ -7,7 +7,7 @@ goes through [SECURITY.md](SECURITY.md), not a public issue.
 
 ## Setup
 
-You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`, and Rust 1.74 or later.
+You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`, and Rust 1.83 or later.
 The C core and the rayforce-q client are git submodules under `rayforce-sys/vendor/`:
 
 ```sh

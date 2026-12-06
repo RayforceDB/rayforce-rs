@@ -5,6 +5,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
+### Changed
+
+- **The minimum supported Rust is 1.83, where the manifests said 1.74.** The
+  crates have not built on 1.74 for some releases: `rayforce-sys` generates its
+  bindings with bindgen 0.73, whose output for the core's header has a
+  `const fn` taking `&mut self`, which rustc accepts from 1.83. So this states
+  what was already true and breaks no build that worked. `rust-version` in the
+  manifests, the README and the installation page now say 1.83, and CI
+  compiles the workspace with it on every pull request.
+
 ### Fixed
 
 - **A `RAY_MARCH` change rebuilds the core rather than archiving objects

@@ -13,7 +13,7 @@ documentation = "https://rs.rayforcedb.com"
 readme = "README.md"
 keywords = ["rayforce", "database", "columnar", "kdb", "timeseries"]
 categories = ["database", "api-bindings"]
-rust-version = "1.74"
+rust-version = "1.83"
 
 [workspace.dependencies]
 rayforce-sys = { path = "rayforce-sys", version = "1.8.0" }
