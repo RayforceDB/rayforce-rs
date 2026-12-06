@@ -52,5 +52,5 @@ curl --fail-with-body -sS -X POST https://rayforcedb.zulipchat.com/api/v1/messag
   -d type=stream \
   -d to=rayforce-rs-cargo-llvm-cov \
   -d topic=master \
-  --data-urlencode "content=${CONTENT}" > /dev/null
+  --data-urlencode "content=${CONTENT}"
 echo "Coverage posted to Zulip"
