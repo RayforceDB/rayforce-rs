@@ -1,0 +1,16 @@
+# Monthly pull requests for the actions the workflows use and for the crates the
+# workspace depends on. Both carry `skip-changelog`: .github/workflows/changelog.yml
+# would otherwise fail them, and a dependency bump that changes what users get is
+# given its entry by whoever reviews it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    labels: [dependencies, skip-changelog]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    labels: [dependencies, skip-changelog]
