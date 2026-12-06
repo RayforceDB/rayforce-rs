@@ -112,9 +112,11 @@ git clone --recurse-submodules https://github.com/RayforceDB/rayforce-rs
 # in an existing clone:
 git submodule update --init --recursive
 
-cargo build
-cargo test
+make test       # builds the core's server binary and runs the whole suite
+make            # lists the other targets
 ```
+
+[CONTRIBUTING.md](CONTRIBUTING.md) says what a pull request needs.
 
 ### Choosing the core version
 
@@ -123,24 +125,19 @@ Each release links one pinned core version. It lives in two places that must agr
 in `rayforce-sys/build.rs` that get stamped into `librayforce.a` (a crate unpacked from
 crates.io has no git history for the core's Makefile to read a version from).
 
-To move the pin, move both:
+`make bump-core` moves both, and runs `scripts/check-vendored-pin.sh`, which names the
+mismatch if they disagree:
 
 ```sh
-git -C rayforce-sys/vendor/rayforce fetch --tags
-git -C rayforce-sys/vendor/rayforce checkout v3.5.0
-git add rayforce-sys/vendor/rayforce
-
-git -C rayforce-sys/vendor/rayforce rev-parse --short=7 HEAD   # CORE_COMMIT
-$EDITOR rayforce-sys/build.rs                                  # CORE_VERSION, CORE_COMMIT
-
-./scripts/check-vendored-pin.sh    # names the mismatch if they disagree
-cargo test --workspace
+make bump-core REF=v3.5.0                    # a release tag
+make bump-core REF=38fd4be VERSION=3.5.0     # a dev commit, see below
+make test
 ```
 
 The pin may also be a commit of the core's `dev` branch, between releases. Then
 `CORE_VERSION` is the newest release that commit contains, what the core's own Makefile
 stamps on it (release tags sit on `master`, so `git describe` would name an older one), and
-the check asserts that it is.
+the check asserts that it is, so pass it as `VERSION`.
 
 `rayforce-sys/vendor/rayforce-q` works the same way, minus the constants — nothing is
 stamped from it. The build script needs rayforce-q 2.5.0 or later, the first with
