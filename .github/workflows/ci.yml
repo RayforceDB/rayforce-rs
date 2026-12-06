@@ -166,9 +166,8 @@ jobs:
         run: cargo check --workspace --all-features --locked
 
   # How much of the rayforce crate the tests run, as a table in this job's log.
-  # A report, not a gate: no threshold fails it. A push to master also posts
-  # it to Zulip. Not on a release tag or the weekly run, which would only
-  # repeat master's number.
+  # A report, not a gate: no threshold fails it. Not on a release tag or the
+  # weekly run, which would only repeat master's number.
   coverage:
     if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
@@ -196,14 +195,6 @@ jobs:
 
       - name: Coverage
         run: make coverage
-
-      # A pull request from a fork has no secrets, and its number is in the
-      # log above; the stream gets one message per commit on master.
-      - name: Post coverage to Zulip
-        if: github.event_name == 'push'
-        env:
-          ZULIP_BOT_API_KEY: ${{ secrets.ZULIP_RELEASES_BOT_TOKEN }}
-        run: ./scripts/announce-coverage.sh
 
   # Compares each crate's public API with its newest release on crates.io and
   # reports a change the version in Cargo.toml does not allow. Advisory: a
