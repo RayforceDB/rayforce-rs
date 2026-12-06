@@ -83,7 +83,7 @@ impl Args<'_> {
 ///
 /// Prefer this over [`UnaryFn`] for a q push handler. The two peer kinds
 /// disagree about arity: a dict-form publisher sends `` (`upd; dict) `` — one
-/// argument — while a kdb+ tickerplant sends `` (`upd;`trade; tbl) `` — two. A
+/// argument — while a q tickerplant sends `` (`upd;`trade; tbl) `` — two. A
 /// fixed arity does not error, it silently drops every frame from the other
 /// kind, so one variadic binding is what serves both.
 ///

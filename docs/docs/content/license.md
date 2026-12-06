@@ -6,7 +6,7 @@ You are free to use, copy, modify, merge, publish, distribute, sublicense, and
 sell copies of the software, subject to including the copyright and permission
 notice. The software is provided "as is", without warranty of any kind.
 
-The full text lives in the [`LICENCE`](https://github.com/RayforceDB/rayforce-rs/blob/master/LICENCE)
+The full text lives in the [`LICENSE`](https://github.com/RayforceDB/rayforce-rs/blob/master/LICENSE)
 file in the repository.
 
 ```text
