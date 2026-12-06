@@ -29,9 +29,6 @@ concurrency:
 
 jobs:
   test:
-    # weekly.yml's call is there for new advisories, so it runs the deny job
-    # alone.
-    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
       # Both legs must report: a debug-flavour failure is a real memory bug and
@@ -86,6 +83,13 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
+      # weekly.yml's run is for what a user's fresh resolve gets, so it moves
+      # every dependency to its newest allowed version first. Every other run
+      # builds what Cargo.lock names.
+      - name: Update dependencies
+        if: github.event_name == 'schedule'
+        run: cargo update
+
       - name: Cache cargo
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -93,7 +97,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ env.RAY_MARCH }}-${{ hashFiles('**/Cargo.toml') }}
+          key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ env.RAY_MARCH }}-${{ hashFiles('Cargo.lock') }}
 
       # A restored target/ keeps the times of the job that saved it, which may
       # have built after this job's checkout. Its outputs would then look newer
@@ -111,7 +115,7 @@ jobs:
 
       - name: Clippy
         if: matrix.core == 'release'
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       # docs.rs builds these docs after every release and reports a failure
       # nowhere a maintainer looks. A broken intra-doc link is a warning by
@@ -120,7 +124,7 @@ jobs:
         if: matrix.core == 'release' && runner.os == 'Linux'
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --no-deps --all-features
+        run: cargo doc --workspace --no-deps --all-features --locked
 
       # tests/ipc.rs spawns a real server to exercise TcpClient — the path
       # Runtime's poll teardown lives on. Without a binary it returns early and
@@ -150,7 +154,7 @@ jobs:
           # build/<pkg>-<hash>/out to build/<pkg>/<hash>/out, a layout cargo
           # documents as its own implementation detail. The JSON goes to a
           # file, not a pipe, so a failed build still fails this step.
-          cargo build --workspace --tests --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
+          cargo build --workspace --tests --locked --message-format=json-render-diagnostics > "$RUNNER_TEMP/build.jsonl"
           OUT=$(jq -r 'select(.reason == "build-script-executed" and (.package_id | contains("rayforce-sys"))) | .out_dir' "$RUNNER_TEMP/build.jsonl" | tail -1)
           # Absolute, as cargo reports it: cargo runs each test binary with the
           # cwd set to its own crate root, so a workspace-relative
@@ -209,7 +213,7 @@ jobs:
       - name: Test
         env:
           RUST_TEST_THREADS: 1
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       # `chrono` is the one feature and it is on by default, so nothing else
       # compiles the crate without it. Once is enough: the feature gates
@@ -218,7 +222,7 @@ jobs:
         if: matrix.core == 'release' && runner.os == 'Linux'
         env:
           RUST_TEST_THREADS: 1
-        run: cargo test --workspace --no-default-features
+        run: cargo test --workspace --no-default-features --locked
 
       - name: Check the packaged crate carries the vendored core
         run: ./scripts/check-packaged-crate.sh --allow-dirty
@@ -228,7 +232,6 @@ jobs:
   # targets is what a dependent crate compiles; the tests and benches may use a
   # newer Rust through their own dependencies.
   msrv:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     env:
       RAY_MARCH: x86-64-v3
@@ -250,8 +253,15 @@ jobs:
         with:
           toolchain: ${{ steps.msrv.outputs.version }}
 
+      # weekly.yml's run is for what a user's fresh resolve gets, so it moves
+      # every dependency to its newest allowed version first. Every other run
+      # builds what Cargo.lock names.
+      - name: Update dependencies
+        if: github.event_name == 'schedule'
+        run: cargo update
+
       - name: Check with the minimum supported Rust
-        run: cargo check --workspace --all-features
+        run: cargo check --workspace --all-features --locked
 
   # Compares each crate's public API with its newest release on crates.io and
   # reports a change the version in Cargo.toml does not allow. Advisory: a
@@ -289,17 +299,17 @@ jobs:
           - advisories
           - bans licenses sources
     # It runs on every pull request, every push to master, weekly.yml's call
-    # and release.yml's call before publishing. Cargo.lock is not committed,
-    # so every run resolves the graph fresh and reads the advisory database as
-    # it is that day. A new advisory is the likeliest thing to turn an
+    # and release.yml's call before publishing. It checks the graph Cargo.lock
+    # names (weekly.yml's run updates it first) against the advisory database
+    # as it is that day. A new advisory is the likeliest thing to turn an
     # unrelated pull request red, so on a pull request the advisories leg's
     # failure shows on its own check but leaves the run green. Everywhere else
     # it fails the run: a release stops until deny.toml decides on the
     # advisory, and weekly.yml's run exists to report it. GitHub notifies the
     # user it assigns weekly.yml's scheduled runs to (whoever last edited its
     # cron, or last enabled it) of a failed run, but not of a green run with
-    # one red job. The other leg always fails the run, though an upstream
-    # release can break it too, with a new licence.
+    # one red job. The other leg always fails the run; with Cargo.lock
+    # committed, only a pull request that changes it can bring a new licence.
     continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
     # The job runs a third-party image over the checkout. It writes nothing
     # back: the workflow's token is read-only, and no copy of it is left in
@@ -309,6 +319,13 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+
+      # weekly.yml's run is for what a user's fresh resolve gets, so it moves
+      # every dependency to its newest allowed version first. Every other run
+      # builds what Cargo.lock names.
+      - name: Update dependencies
+        if: github.event_name == 'schedule'
+        run: cargo update
 
       # Pinned to v2.1.5 rather than v2. Each action release bakes one
       # cargo-deny version into its image, 0.22.2 here, and deny.toml is

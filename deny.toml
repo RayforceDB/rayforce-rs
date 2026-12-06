@@ -4,10 +4,10 @@
 # than be found downstream, and a second copy of a crate is logged as a warning. The deny
 # job in .github/workflows/ci.yml runs it, and says when and which failures fail the run.
 #
-# Cargo.lock is not committed, so each CI run resolves the graph fresh: a dependency
-# release can change the result without a change in this repository. A local Cargo.lock
-# keeps the versions it was first resolved with, so run `cargo update` before
-# `cargo deny check`, from the workspace root, to see what CI sees. CI runs the
+# Cargo.lock is committed, so a run checks the graph it names, and only a new advisory
+# changes the result without a change in this repository. Users resolve their own
+# dependencies, so the weekly run does `cargo update` first, to check the newest versions
+# the manifests allow. Run `cargo deny check` from the workspace root. CI runs the
 # cargo-deny that the cargo-deny-action release pinned in ci.yml carries, named beside the
 # pin; releases before 0.21 reject the `expiry` key below.
 

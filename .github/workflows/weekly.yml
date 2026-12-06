@@ -1,8 +1,10 @@
 name: Weekly
 
 # Weekly, so an advisory published against a dependency shows without waiting
-# for a push. It calls ci.yml on master's head; ci.yml decides which of its
-# jobs run on `schedule`.
+# for a push, and so does a dependency release that breaks the build. Users
+# resolve their own dependencies, not this repository's Cargo.lock, so ci.yml
+# runs `cargo update` first when called from here: the whole of CI, on master's
+# head, with the newest versions the manifests allow.
 #
 # The schedule has a file of its own because GitHub disables a whole workflow,
 # not one trigger: in a public repository a workflow with a schedule is
