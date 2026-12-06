@@ -1,73 +1,31 @@
 #!/bin/bash
 
-# Usage: ./announce-release.sh VERSION [BOT_API_KEY] [DEBUG]
+# Usage: ZULIP_BOT_API_KEY=... ./announce-release.sh VERSION [DEBUG]
 #
-# Extracts the section for VERSION from the changelog and posts it to Zulip.
-# Pass DEBUG=1 as the third argument to print the message instead of sending it.
+# Posts VERSION's section of the changelog to Zulip. The bot's key is read from
+# the environment, not an argument: a process's arguments are visible to every
+# other process on the machine. Pass DEBUG=1 as the second argument to print the
+# message instead of sending it.
 
 VERSION=${1}
-BOT_API_KEY=${2}
-DEBUG=${3}
+DEBUG=${2}
+BOT_API_KEY=${ZULIP_BOT_API_KEY}
 
 if [ -z "$VERSION" ]; then
   echo "Error: VERSION is required"
-  echo "Usage: $0 VERSION [BOT_API_KEY]"
+  echo "Usage: ZULIP_BOT_API_KEY=... $0 VERSION [DEBUG]"
   exit 1
 fi
 
 if [ -z "$BOT_API_KEY" ] && [ "$DEBUG" != 1 ]; then
-  echo "Error: BOT_API_KEY is required"
-  echo "Usage: $0 VERSION BOT_API_KEY"
+  echo "Error: ZULIP_BOT_API_KEY is not set"
   exit 1
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-CHANGELOG="${PROJECT_ROOT}/docs/docs/content/CHANGELOG.md"
 
-if [ ! -f "${CHANGELOG}" ]; then
-  echo "Warning: CHANGELOG not found at ${CHANGELOG}"
-  CHANGELOG_CONTENT=""
-else
-  # Collect everything under `## VERSION` up to (but not including) the next
-  # `## ` heading. Headings look like `## 0.1.0`.
-  CHANGELOG_CONTENT=$(awk -v version="${VERSION}" '
-    BEGIN {
-      collecting=0
-      found_version=0
-      escaped_version = version
-      gsub(/\./, "\\.", escaped_version)
-    }
-    {
-      # Stop at the next version heading (check before collecting it).
-      if (collecting && $0 ~ /^## /) {
-        exit 0
-      }
-      # Start collecting at `## VERSION` (allow optional trailing text).
-      if ($0 ~ "^## " escaped_version "([^0-9].*)?$") {
-        collecting=1
-        found_version=1
-        print
-        next
-      }
-      if (collecting) {
-        print
-      }
-    }
-    END {
-      if (!found_version) {
-        exit 1
-      }
-    }
-  ' "${CHANGELOG}")
+CHANGELOG_CONTENT=$("${SCRIPT_DIR}/changelog-section.sh" "${VERSION}") || exit 1
 
-  if [ $? -ne 0 ] || [ -z "${CHANGELOG_CONTENT}" ]; then
-    echo "Exit: No changelog entry found for version ${VERSION}"
-    exit 1
-  fi
-fi
-
-# Pre-release label for SemVer alpha/beta/rc versions.
 LABEL=""
 case "${VERSION}" in
   *-alpha.*) LABEL="[ALPHA] " ;;
@@ -90,12 +48,18 @@ if [ "$DEBUG" == 1 ]; then
   exit 0
 fi
 
-curl -X POST https://rayforcedb.zulipchat.com/api/v1/messages \
-  -u releases-bot@rayforcedb.zulipchat.com:${BOT_API_KEY} \
+# The key goes to curl on stdin (-K -), so it is in no process's arguments. The
+# text is URL-encoded: sent with -d, an `&` or `+` in a changelog entry would cut
+# or change the message.
+curl -fsS -X POST https://rayforcedb.zulipchat.com/api/v1/messages \
+  -K - <<<"user = \"releases-bot@rayforcedb.zulipchat.com:${BOT_API_KEY}\"" \
   -d type=stream \
   -d "to=Announcements" \
   -d topic="Rayforce-Rs" \
-  -d "content=${CONTENT}"
+  --data-urlencode "content=${CONTENT}" || {
+    echo "Error: Zulip did not accept the announcement" >&2
+    exit 1
+  }
 
 echo ""
 echo "✅ Announcement sent to Zulip!"
