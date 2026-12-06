@@ -1,0 +1,40 @@
+name: Bug report
+description: Something in rayforce or rayforce-sys behaves wrongly, crashes or fails to build.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal reproduction
+      description: The smallest program that shows it, and the full error or panic message.
+      render: rust
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: rayforce version
+      description: The version in your Cargo.lock, or the commit when you depend on the git repository.
+      placeholder: "1.8.0"
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform and toolchain
+      description: The OS and CPU, and the output of `rustc --version` and `clang --version`.
+      placeholder: "Ubuntu 24.04 x86_64, rustc 1.98.1, clang 18.1.3"
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: "Build settings that may matter: RAY_MARCH, RAYFORCE_SRC, RAYFORCE_CORE_DEBUG, disabled features."
