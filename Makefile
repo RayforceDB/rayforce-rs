@@ -13,7 +13,13 @@
 #   cargo tools                     below; CI installs them via `make tool-spec`
 #   Docs Python packages            docs/requirements.txt, the full frozen set
 #   Docs Python                     docs/.python-version
-#   GitHub Actions                  their commit SHAs, bumped by Dependabot
+#   GitHub Actions                  their commit SHAs
+#
+# Dependabot bumps rust-toolchain.toml, docs/requirements.txt and the action
+# SHAs. The cargo tools and docs/.python-version are bumped by hand, and the
+# minimum supported Rust moves only by decision. The weekly run builds with the
+# newest stable, so a compiler release that breaks the build shows there;
+# nothing signals a new release of a cargo tool.
 #
 # Not pinned, on purpose: the runner labels (GitHub cannot share one label
 # across jobs, and a versioned image still changes weekly), and clang and
