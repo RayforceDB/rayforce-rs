@@ -11,7 +11,8 @@
 #   Rust compiler, rustfmt, clippy  rust-toolchain.toml
 #   Minimum supported Rust          rust-version in Cargo.toml
 #   cargo tools                     below; CI installs them via `make tool-spec`
-#   Docs theme                      docs/requirements.txt
+#   Docs Python packages            docs/requirements.txt, the full frozen set
+#   Docs Python                     docs/.python-version
 #   GitHub Actions                  their commit SHAs, bumped by Dependabot
 #
 # Not pinned, on purpose: the runner labels (GitHub cannot share one label
@@ -106,6 +107,9 @@ ci: check test msrv vendored-pin packaged-crate deny ## Everything CI requires o
 
 docs: ## Serve the docs site locally (pip install -r docs/requirements.txt)
 	mkdocs serve -f docs/mkdocs.yml
+
+docs-build: ## Build the docs site, failing on any warning, as CI does
+	mkdocs build --strict -f docs/mkdocs.yml
 
 bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
