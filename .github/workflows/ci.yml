@@ -5,10 +5,19 @@ on:
     branches: [dev]
   pull_request:
   # Two workflows call this one: release.yml on a push to master, before it
-  # publishes (which is why master is not among the branches above), and weekly.yml on its schedule. In a called run the
-  # github context is the caller's, so github.event_name is `push` or
-  # `schedule`, never `workflow_call`.
+  # publishes (which is why master is not among the branches above), and
+  # weekly.yml on its schedule or by hand. In a called run the github context
+  # is the caller's, so github.event_name is `push`, `schedule` or
+  # `workflow_dispatch`, never `workflow_call`.
   workflow_call:
+    inputs:
+      # weekly.yml passes true: the run tests what a user's fresh resolve gets.
+      # A flag rather than a test of the event name, so a scheduled run and a
+      # manual one behave the same. On any other event `inputs` is empty and
+      # the flag reads false.
+      fresh-resolve:
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -81,7 +90,7 @@ jobs:
       # every dependency to its newest allowed version first. Every other run
       # builds what Cargo.lock names.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
+        if: inputs.fresh-resolve
         run: cargo update
 
       - name: Cache cargo
@@ -159,7 +168,7 @@ jobs:
       # every dependency to its newest allowed version first. Every other run
       # builds what Cargo.lock names.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
+        if: inputs.fresh-resolve
         run: cargo update
 
       - name: Check with the minimum supported Rust
@@ -257,7 +266,7 @@ jobs:
       # every dependency to its newest allowed version first. Every other run
       # builds what Cargo.lock names.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
+        if: inputs.fresh-resolve
         run: cargo update
 
       # Pinned to v2.1.5 rather than v2. Each action release bakes one
