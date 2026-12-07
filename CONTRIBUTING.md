@@ -7,13 +7,18 @@ goes through [SECURITY.md](SECURITY.md), not a public issue.
 
 ## Setup
 
-You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`, and Rust 1.83 or later.
-The C core and the rayforce-q client are git submodules under `rayforce-sys/vendor/`:
+You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`, and
+[rustup](https://rustup.rs). In this repository rustup picks the compiler that
+`rust-toolchain.toml` names, so you install no Rust by hand; the crates themselves
+build with Rust 1.83 or later. The C core and the rayforce-q client are git submodules
+under `rayforce-sys/vendor/`:
 
 ```sh
 git clone --recurse-submodules https://github.com/RayforceDB/rayforce-rs
 # in an existing clone:
 git submodule update --init --recursive
+# then the cargo tools the gates run, at their pinned versions (`make setup` does both):
+make tools
 ```
 
 The [README](README.md#working-on-the-bindings) covers pointing the build at your own
@@ -33,7 +38,7 @@ ones, and a pull request merges only when they pass:
 ```sh
 make check    # rustfmt, clippy and rustdoc, warnings denied
 make test     # the whole suite, against a real server
-make ci       # both, plus the vendored-pin, packaging and cargo-deny checks
+make ci       # both, plus the MSRV, vendored-pin, packaging and cargo-deny checks
 ```
 
 Three things about the tests are worth knowing:
@@ -49,8 +54,19 @@ Three things about the tests are worth knowing:
   is most likely to introduce. Run `make test CORE=debug` when you touch ownership:
   `Value`, `raw.rs`, anything that calls `ray_retain` or `ray_release`.
 
-`make coverage` prints how much of the crate the tests run (it needs `cargo-llvm-cov`),
-and `make docs` serves the documentation site locally.
+`make coverage` prints how much of the crate the tests run, `make semver` compares the
+public API with the newest release (CI reports it on a pull request without blocking),
+`make docs` serves the documentation site locally, and `make docs-build` builds it with
+`--strict`, as CI does on every pull request.
+
+### One place per pin
+
+Every tool version is written once: in the tool's own file if it reads one
+(`rust-toolchain.toml`, `docs/requirements.txt`), otherwise in the Pins block at the
+top of the [Makefile](Makefile), which lists where each pin lives. CI reads versions
+from there and never carries its own copy, and a CI step that does real work calls a
+`make` target rather than spelling the command out. A new tool gets its pin the same
+way.
 
 ## What a pull request needs
 
