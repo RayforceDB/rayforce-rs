@@ -91,7 +91,7 @@ jobs:
         run: rustup toolchain install --profile minimal
 
       - name: Check the packaged crate carries the vendored core
-        run: ./scripts/check-packaged-crate.sh
+        run: make packaged-crate
 
       # Trusted Publishing: exchanges the job's OIDC identity for a short-lived
       # crates.io token. No CARGO_REGISTRY_TOKEN secret needed — but both

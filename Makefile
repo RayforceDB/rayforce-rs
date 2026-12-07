@@ -1,8 +1,30 @@
 # The one entry point for what a contributor runs and what CI runs: the jobs in
-# .github/workflows/ci.yml call these targets, so a local `make ci` is the same
+# .github/workflows/ call these targets, so a local `make ci` is the same
 # check. `make` alone lists them.
 .DEFAULT_GOAL := help
-.PHONY: help setup check test coverage ci docs bump-core release ship
+.PHONY: help setup tools tool-spec check test coverage msrv deny semver \
+	vendored-pin packaged-crate ci docs docs-build bump-core release ship
+
+# Pins. A tool's version is written once: in the tool's own file if it reads
+# one, otherwise here. Everything else, CI included, reads it from there.
+#
+#   Rust compiler, rustfmt, clippy  rust-toolchain.toml
+#   Minimum supported Rust          rust-version in Cargo.toml
+#   cargo tools                     below; CI installs them via `make tool-spec`
+#   Docs theme                      docs/requirements.txt
+#   GitHub Actions                  their commit SHAs, bumped by Dependabot
+#
+# Not pinned, on purpose: the runner labels (GitHub cannot share one label
+# across jobs, and a versioned image still changes weekly), and clang and
+# libclang from apt, which follow the runner image. An action's SHA repeats
+# once per use; Dependabot bumps every copy in one pull request.
+PIN_cargo-deny          := 0.22.2
+PIN_cargo-llvm-cov      := 0.9.3
+PIN_cargo-semver-checks := 0.52.0
+TOOLS := $(sort $(patsubst PIN_%,%,$(filter PIN_%,$(.VARIABLES))))
+
+# The minimum supported Rust, as the manifest states it.
+MSRV := $(shell sed -n 's/^rust-version = "\(.*\)"$$/\1/p' Cargo.toml)
 
 # The flavour of the core the tests link. `debug` compiles it with -DDEBUG and
 # arms its detector for a stale retain or release (DFD); see rayforce-sys/build.rs.
@@ -27,10 +49,17 @@ export RUST_TEST_THREADS := 1
 COV_IGNORE := --ignore-filename-regex '(rayforce-sys/|/out/bindings\.rs)'
 
 help: ## List the targets
-	@awk -F':.*## ' '/^[a-z-]+:.*## / { printf "  %-10s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
+	@awk -F':.*## ' '/^[a-z-]+:.*## / { printf "  %-14s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
-setup: ## Fetch the vendored C sources (git submodules)
+setup: ## Fetch the vendored C sources (git submodules) and install the pinned tools
 	git submodule update --init --recursive
+	$(MAKE) tools
+
+tools: ## Install the cargo tools the Pins block names, at their pinned versions
+	cargo install --locked $(foreach t,$(TOOLS),$(t)@$(PIN_$(t)))
+
+tool-spec: ## Print a pinned tool's install spec, name@version: TOOL=cargo-deny
+	@$(if $(PIN_$(TOOL)),echo '$(TOOL)@$(PIN_$(TOOL))',echo "TOOL is '$(TOOL)', expected one of: $(TOOLS)" >&2; exit 1)
 
 check: ## Formatting, clippy and rustdoc, with warnings denied
 	cargo fmt --all -- --check
@@ -42,16 +71,38 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
 	  cargo test --workspace --locked $(ARGS)
 
-coverage: ## Test coverage of the rayforce crate, printed as a table (needs cargo-llvm-cov)
+coverage: ## Test coverage of the rayforce crate, printed as a table
+	rustup component add llvm-tools-preview
 	core="$$(./scripts/core-server.sh)" && \
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
 	  cargo llvm-cov --workspace --locked --no-report
 	cargo llvm-cov report $(COV_IGNORE)
 
-ci: check test ## Everything CI requires of a pull request (needs cargo-deny)
+# `+version` outranks rust-toolchain.toml.
+msrv: ## Check the library with the minimum supported Rust (rust-version in Cargo.toml)
+	rustup run $(MSRV) rustc --version >/dev/null 2>&1 || \
+	  rustup toolchain install $(MSRV) --profile minimal
+	cargo +$(MSRV) check --workspace --all-features --locked
+
+# CI's deny job runs the groups as separate legs. --workspace without
+# --all-features, so deny.toml's [graph] decides the features.
+DENY_CHECKS ?= advisories bans licenses sources
+deny: ## cargo-deny over the dependency graph; DENY_CHECKS picks the groups
+	cargo deny --workspace check $(DENY_CHECKS)
+
+semver: ## Compare the public API with the newest release on crates.io (advisory in CI)
+	cargo semver-checks check-release
+
+vendored-pin: ## Check the vendored core submodule matches the pin in rayforce-sys/build.rs
 	./scripts/check-vendored-pin.sh
-	./scripts/check-packaged-crate.sh --allow-dirty
-	cargo deny check
+
+# ALLOW_DIRTY=1 checks a working tree. The release workflow leaves it unset,
+# so a release from a dirty tree fails before publishing.
+packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; ALLOW_DIRTY=1 for a working tree
+	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
+
+ci: ALLOW_DIRTY = 1
+ci: check test msrv vendored-pin packaged-crate deny ## Everything CI requires of a pull request
 
 docs: ## Serve the docs site locally (pip install -r docs/requirements.txt)
 	mkdocs serve -f docs/mkdocs.yml
