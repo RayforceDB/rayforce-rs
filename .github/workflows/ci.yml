@@ -21,6 +21,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Incremental artifacts only grow the cached target/ in a one-off build.
+  CARGO_INCREMENTAL: 0
 
 # No job writes to the repository. A job that needs more says so itself.
 permissions:
@@ -80,11 +82,22 @@ jobs:
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
+      # The compiler and components rust-toolchain.toml names. With no
+      # toolchain argument, rustup (1.28 and later) installs the file's; it is
+      # not left to cargo's first call, as whether that installs a missing
+      # toolchain has changed between rustup releases.
+      - name: Install the pinned Rust
+        if: ${{ !inputs.fresh-resolve }}
+        run: rustup toolchain install --profile minimal
+
+      # weekly.yml's run builds with the newest stable instead, as a user's
+      # fresh resolve would: a release that breaks the build shows there
+      # without waiting for the pin to move. RUSTUP_TOOLCHAIN outranks the file.
+      - name: Install the newest stable Rust
+        if: inputs.fresh-resolve
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
 
       # weekly.yml's run is for what a user's fresh resolve gets, so it moves
       # every dependency to its newest allowed version first. Every other run
@@ -139,9 +152,9 @@ jobs:
         run: ./scripts/check-packaged-crate.sh --allow-dirty
 
   # The manifest's rust-version is a promise to users, and nothing else here
-  # compiles with anything but the newest stable. `check` on the library
-  # targets is what a dependent crate compiles; the tests and benches may use a
-  # newer Rust through their own dependencies.
+  # compiles with an older Rust than rust-toolchain.toml's. `check` on the
+  # library targets is what a dependent crate compiles; the tests and benches
+  # may use a newer Rust through their own dependencies.
   msrv:
     runs-on: ubuntu-latest
     env:
@@ -167,12 +180,13 @@ jobs:
       # weekly.yml's run is for what a user's fresh resolve gets, so it moves
       # every dependency to its newest allowed version first. Every other run
       # builds what Cargo.lock names.
+      # `+version` outranks rust-toolchain.toml, which names a newer compiler.
       - name: Update dependencies
         if: inputs.fresh-resolve
-        run: cargo update
+        run: cargo +${{ steps.msrv.outputs.version }} update
 
       - name: Check with the minimum supported Rust
-        run: cargo check --workspace --all-features --locked
+        run: cargo +${{ steps.msrv.outputs.version }} check --workspace --all-features --locked
 
   # How much of the rayforce crate the tests run, as a table in this job's log.
   # A report, not a gate: no threshold fails it. Not on a release or the
@@ -191,11 +205,12 @@ jobs:
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
-        with:
-          toolchain: stable
-          components: llvm-tools-preview
+      # The compiler rust-toolchain.toml names, and the LLVM tools
+      # cargo-llvm-cov reads its profiles with.
+      - name: Install the pinned Rust
+        run: |
+          rustup toolchain install --profile minimal
+          rustup component add llvm-tools-preview
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
