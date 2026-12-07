@@ -62,8 +62,12 @@ setup: ## Fetch the vendored C sources (git submodules) and install the pinned t
 	git submodule update --init --recursive
 	$(MAKE) tools
 
+# `cargo install` compiles each tool, which takes minutes; CI downloads
+# prebuilt binaries of the same versions. With cargo-binstall installed,
+# CARGO_INSTALL='cargo binstall --no-confirm --locked' downloads them too.
+CARGO_INSTALL ?= cargo install --locked
 tools: ## Install the cargo tools the Pins block names, at their pinned versions
-	cargo install --locked $(foreach t,$(TOOLS),$(t)@$(PIN_$(t)))
+	$(CARGO_INSTALL) $(foreach t,$(TOOLS),$(t)@$(PIN_$(t)))
 
 tool-spec: ## Print a pinned tool's install spec, name@version: TOOL=cargo-deny
 	@$(if $(PIN_$(TOOL)),echo '$(TOOL)@$(PIN_$(TOOL))',echo "TOOL is '$(TOOL)', expected one of: $(TOOLS)" >&2; exit 1)

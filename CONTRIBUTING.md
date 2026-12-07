@@ -21,6 +21,11 @@ git submodule update --init --recursive
 make tools
 ```
 
+`make tools` compiles the three tools, which takes a few minutes. With
+[cargo-binstall](https://github.com/cargo-bins/cargo-binstall) installed,
+`make tools CARGO_INSTALL='cargo binstall --no-confirm --locked'` downloads prebuilt
+binaries of the same versions instead, as CI does.
+
 The [README](README.md#working-on-the-bindings) covers pointing the build at your own
 checkout of the core (`RAYFORCE_SRC`), choosing the CPU it is compiled for (`RAY_MARCH`),
 and moving the pinned core version.
