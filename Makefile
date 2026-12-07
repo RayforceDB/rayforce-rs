@@ -8,7 +8,7 @@
 # Pins. A tool's version is written once: in the tool's own file if it reads
 # one, otherwise here. Everything else, CI included, reads it from there.
 #
-#   Rust compiler, rustfmt, clippy  rust-toolchain.toml
+#   Rust compiler and components    rust-toolchain.toml
 #   Minimum supported Rust          rust-version in Cargo.toml
 #   cargo tools                     below; CI installs them via `make tool-spec`
 #   Docs Python packages            docs/requirements.txt, the full frozen set
@@ -73,7 +73,6 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	  cargo test --workspace --locked $(ARGS)
 
 coverage: ## Test coverage of the rayforce crate, printed as a table
-	rustup component add llvm-tools-preview
 	core="$$(./scripts/core-server.sh)" && \
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
 	  cargo llvm-cov --workspace --locked --no-report

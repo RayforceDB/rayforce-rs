@@ -199,8 +199,8 @@ jobs:
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      # The compiler rust-toolchain.toml names; `make coverage` adds the LLVM
-      # tools cargo-llvm-cov reads its profiles with.
+      # The compiler rust-toolchain.toml names, with the LLVM tools
+      # cargo-llvm-cov reads its profiles with among its components.
       - name: Install the pinned Rust
         run: rustup toolchain install --profile minimal
 
