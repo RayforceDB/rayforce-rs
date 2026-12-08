@@ -360,6 +360,52 @@ fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
     .unwrap();
 }
 
+/// The threads this process runs.
+fn thread_count() -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_dir("/proc/self/task")
+            .expect("procfs lists this process's threads")
+            .count()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: plain data, for which all zeroes is a valid value.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let pid = std::process::id() as libc::c_int;
+        // SAFETY: a pointer to a live `proc_taskinfo` and its size.
+        let n = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size)
+        };
+        assert_eq!(n, size, "proc_pidinfo describes this process");
+        usize::try_from(info.pti_threadnum).unwrap()
+    }
+}
+
+#[test]
+fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
+    in_child(
+        "a_forgotten_ipc_servers_watcher_ends_with_its_scope",
+        || {
+            let before = thread_count();
+            Runtime::scope(|_| {
+                let poll = Poll::install()?;
+                std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
+                Ok(())
+            })
+            .unwrap();
+            // The scope's own thread has been joined, but the OS may count it a
+            // moment longer.
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while thread_count() > before && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(thread_count(), before, "a thread outlived the scope");
+        },
+    );
+}
+
 thread_local! {
     static SUBSCRIPTION: RefCell<Option<Subscription<'static>>> = const { RefCell::new(None) };
 }
