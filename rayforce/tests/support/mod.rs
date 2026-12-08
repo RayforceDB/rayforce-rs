@@ -35,7 +35,8 @@ const CHILD_WAIT: Duration = Duration::from_secs(60);
 
 /// Run this test binary again with only `test` selected and `env` added. For
 /// a case that can segfault, abort or hang, so a failure fails its own test,
-/// not the whole binary.
+/// not the whole binary. The child runs `test` even when it is `#[ignore]`d,
+/// since the parent running it means it was asked for.
 ///
 /// What the child printed if it ran `test` and exited 0, else the failure:
 /// how it ended (killed if it was still running after `wait`) and its output.
@@ -48,7 +49,13 @@ const CHILD_WAIT: Duration = Duration::from_secs(60);
 pub fn run_child(test: &str, env: &[(&str, &str)], wait: Duration) -> Result<String, String> {
     let exe = std::env::current_exe().expect("the test binary's path");
     let mut child = Command::new(exe)
-        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .args([
+            test,
+            "--exact",
+            "--include-ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env_remove("RUST_MIN_STACK")
         .envs(env.iter().copied())
         .stdout(Stdio::piped())

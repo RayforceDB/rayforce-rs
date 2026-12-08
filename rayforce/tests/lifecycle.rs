@@ -637,11 +637,14 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS caps the hard stack limit at 64 MiB, so the soft one cannot be lifted"
+)]
 fn a_scope_runs_under_an_unlimited_stack_limit() {
     in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
         if let Err(why) = set_stack_limit(libc::RLIM_INFINITY) {
-            println!("skipped: the stack limit cannot be made unlimited: {why}");
-            return;
+            panic!("the stack limit cannot be made unlimited: {why}");
         }
         // Inside Rust's default 2 MiB thread stack.
         assert_scope_recurses(MIB / FRAME);
