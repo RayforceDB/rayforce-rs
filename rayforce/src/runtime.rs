@@ -51,6 +51,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::thread;
 
+// The supported targets are also listed in deny.toml's `targets`, README.md,
+// docs/docs/content/get-started/installation.md and this module's docs. A
+// target added here goes in each of them too.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 compile_error!(
     "rayforce builds for Linux and macOS only. A scope is sound only if its \
