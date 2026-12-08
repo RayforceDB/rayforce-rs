@@ -212,6 +212,17 @@ fn spawn_hangup_peer() -> u16 {
     handshake_peer(drop)
 }
 
+/// The handle of every connection open in the runtime's event loop. A test
+/// that the next connection does not reach a stale client compares these
+/// before and after, to know the next one took the stale client's slot.
+fn open_handles(rt: &Runtime) -> rayforce::Result<Vec<i64>> {
+    rt.eval("(at (.ipc.handles) 'handle)")?.to_vec()
+}
+
+/// The message for a next connection that landed in another slot than the
+/// stale client's, which leaves the test with nothing to test.
+const NOT_THE_SAME_SLOT: &str = "the next connection did not take the stale client's slot";
+
 #[test]
 fn a_failed_send_async_reports_the_cores_code() {
     Runtime::scope(|_rt| {
@@ -333,14 +344,16 @@ fn a_timed_out_client_does_not_reach_the_next_connection() {
     let port = free_port(IPC_PORTS);
     let _server = spawn_server(&bin, port);
 
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let silent = silent_peer();
         let stale = TcpClient::connect("127.0.0.1", silent, "", "").unwrap();
+        let slot = open_handles(rt)?;
         assert!(stale
             .execute_timeout("(+ 1 2)", Duration::from_millis(100))
             .is_err());
 
         let live = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
         assert!(stale.execute("(+ 1 2)").is_err());
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
@@ -352,21 +365,22 @@ fn a_timed_out_client_does_not_reach_the_next_connection() {
 #[test]
 fn a_client_whose_server_died_does_not_reach_the_next_connection() {
     // The same hazard without a deadline: when the peer is gone, the exchange
-    // reads its EOF and the core deregisters the connection, freeing the slot.
-    // (If the write fails first instead, the slot stays registered and still
-    // ours, and the drop below closes it — either way nothing crosses over.)
+    // reads its EOF, or its write fails, and either way the core deregisters
+    // the connection, freeing the slot.
     let bin = require_binary!();
     let second = free_port(IPC_PORTS);
     let _second = spawn_server(&bin, second);
 
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let first = free_port(IPC_PORTS);
         let server = spawn_server(&bin, first);
         let stale = TcpClient::connect("127.0.0.1", first, "", "").unwrap();
+        let slot = open_handles(rt)?;
         drop(server);
         assert!(stale.execute("(+ 1 2)").is_err());
 
         let live = TcpClient::connect("127.0.0.1", second, "", "").unwrap();
+        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
         let e = stale
             .execute("(+ 1 2)")
             .expect_err("the stale client reached the next connection");
@@ -388,12 +402,13 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
 
     Runtime::scope(|rt| {
         let stale = TcpClient::connect("127.0.0.1", spawn_hangup_peer(), "", "").unwrap();
+        let slot = open_handles(rt)?;
         let poll = Poll::install()?;
-        let open = || rt.eval("(count (.ipc.handles))").and_then(|n| n.as_i64());
-        pump_until(&poll, || (open().ok()? == 0).then_some(()))
+        pump_until(&poll, || open_handles(rt).ok()?.is_empty().then_some(()))
             .expect("the loop closes the connection its peer hung up");
 
         let live = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
         // Refused with the core's own code for a closed connection, as a send
         // that reached the core would have been.
         let e = stale
