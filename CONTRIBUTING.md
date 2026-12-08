@@ -69,9 +69,10 @@ public API with the newest release (CI reports it on a pull request without bloc
 Every tool version is written once: in the tool's own file if it reads one
 (`rust-toolchain.toml`, `docs/requirements.txt`), otherwise in the Pins block at the
 top of the [Makefile](Makefile), which lists where each pin lives. CI reads versions
-from there and never carries its own copy, and a CI step that does real work calls a
-`make` target rather than spelling the command out. A new tool gets its pin the same
-way.
+from there and never carries its own copy: a cargo tool's comes from
+`make -s tool-spec TOOL=<name>`. A CI step that does real work calls a `make` target
+rather than spelling the command out; setup steps (checkout, caches, toolchain and
+tool installs) stay inline. A new tool gets its pin the same way.
 
 ## What a pull request needs
 
