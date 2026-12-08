@@ -46,7 +46,7 @@ make test     # the whole suite, against a real server
 make ci       # both, plus the MSRV, vendored-pin, packaging and cargo-deny checks
 ```
 
-Three things about the tests are worth knowing:
+Four things about the tests are worth knowing:
 
 - **They run on one thread.** The runtime is a process-wide singleton, so the Makefile
   and `.cargo/config.toml` set `RUST_TEST_THREADS=1`. Do not override it.
