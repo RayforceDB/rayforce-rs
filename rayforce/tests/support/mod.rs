@@ -41,10 +41,15 @@ const CHILD_WAIT: Duration = Duration::from_secs(60);
 /// how it ended (killed if it was still running after `wait`) and its output.
 /// A name that selects no test runs nothing and exits 0 as well, so that is a
 /// failure too.
+///
+/// The child does not inherit `RUST_MIN_STACK`, which sizes every scope's
+/// stack, so a value the runner exports cannot change what a stack test
+/// measures. A test that needs it passes it in `env`.
 pub fn run_child(test: &str, env: &[(&str, &str)], wait: Duration) -> Result<String, String> {
     let exe = std::env::current_exe().expect("the test binary's path");
     let mut child = Command::new(exe)
         .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .env_remove("RUST_MIN_STACK")
         .envs(env.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
