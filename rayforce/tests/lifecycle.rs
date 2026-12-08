@@ -229,6 +229,11 @@ fn the_next_scope_starts_on_another_thread_as_soon_as_one_returns() {
 /// What [`LateLoop`]'s destructor saw, each line a check and whether it held.
 static LATE_CALLS: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
 
+/// Whether `result` is the refusal of a closed loop, naming `api`.
+fn refused_by<T>(result: rayforce::Result<T>, api: &str) -> bool {
+    result.is_err_and(|e| e.message.starts_with(api) && e.message.contains("event loop is closed"))
+}
+
 /// Event-loop handles kept past the closure, in a `thread_local!`.
 struct LateLoop {
     poll: Poll,
@@ -241,10 +246,27 @@ impl Drop for LateLoop {
         let client = self.client.take().unwrap();
         let seen = vec![
             ("the poll is not current", !self.poll.is_current()),
-            ("run_for fails", self.poll.run_for(1).is_err()),
             (
-                "set_restricted fails",
-                self.poll.set_restricted(true).is_err(),
+                "run_for fails, naming itself",
+                refused_by(self.poll.run_for(1), "Poll::run_for"),
+            ),
+            (
+                "set_restricted fails, naming itself",
+                refused_by(self.poll.set_restricted(true), "Poll::set_restricted"),
+            ),
+            (
+                "serve_q fails, naming itself",
+                refused_by(
+                    self.poll.serve_q(free_port(LIFECYCLE_PORTS)),
+                    "Poll::serve_q",
+                ),
+            ),
+            (
+                "ServeIpc::start fails, naming itself",
+                refused_by(
+                    self.poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start(),
+                    "ServeIpc::start",
+                ),
             ),
             ("Poll::install fails", Poll::install().is_err()),
             (
@@ -258,8 +280,11 @@ impl Drop for LateLoop {
                     .is_err_and(|e| e.message.contains("NUL")),
             ),
             (
-                "a send on the kept client fails",
-                client.execute_timeout("1", Duration::from_secs(1)).is_err(),
+                "a send on the kept client fails, naming it",
+                refused_by(
+                    client.execute_timeout("1", Duration::from_secs(1)),
+                    "TcpClient",
+                ),
             ),
             (
                 "eval still works",
@@ -296,10 +321,9 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 8, "the kept handles were dropped: {seen:?}");
-            for (check, held) in seen.iter() {
-                assert!(held, "{check}");
-            }
+            assert_eq!(seen.len(), 10, "the kept handles were dropped: {seen:?}");
+            let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
+            assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
         },
     );

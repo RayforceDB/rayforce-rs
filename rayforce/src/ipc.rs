@@ -255,11 +255,7 @@ impl TcpClient {
     /// connection, and a send from a close hook would free the selector the
     /// destroy is still walking.
     fn live_handle(&self) -> Result<i64> {
-        if !self.poll.is_current() {
-            return Err(RayError::binding(
-                "TcpClient: the runtime's event loop is closed",
-            ));
-        }
+        self.poll.check_current_for("TcpClient")?;
         if self.closed.get() || !self.holds_its_slot() {
             return Err(RayError::binding(
                 "TcpClient: the connection is closed (a send timed out, or the \

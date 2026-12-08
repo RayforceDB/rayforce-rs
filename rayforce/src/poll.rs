@@ -132,12 +132,17 @@ impl Poll {
         crate::runtime::loop_open()
     }
 
+    /// `Ok` while [`Poll::is_current`], else the one refusal every handle on
+    /// a closed loop gives, naming the public function `api`, as
+    /// [`Poll::install_for`] does.
     #[inline]
-    fn check_current(&self) -> Result<()> {
+    pub(crate) fn check_current_for(&self, api: &str) -> Result<()> {
         if self.is_current() {
             Ok(())
         } else {
-            Err(RayError::binding("this Poll outlived its event loop"))
+            Err(RayError::binding(format!(
+                "{api}: the runtime's event loop is closed"
+            )))
         }
     }
 
@@ -150,7 +155,7 @@ impl Poll {
     ///
     /// A negative timeout blocks until [`Poll::exit`] is called.
     pub fn run_for(&self, timeout_ms: i32) -> Result<i64> {
-        self.check_current()?;
+        self.check_current_for("Poll::run_for")?;
         let rc = unsafe { sys::ray_poll_run_for(self.ptr, timeout_ms) };
         if rc < 0 {
             return Err(RayError::binding("ray_poll_run_for failed"));
@@ -207,8 +212,8 @@ impl Poll {
     ///
     /// Fails, as [`Poll::run_for`] does, when this handle outlived its loop.
     pub fn set_restricted(&self, restricted: bool) -> Result<()> {
-        self.check_current()?;
-        // SAFETY: the poll is live, since `check_current` holds on this
+        self.check_current_for("Poll::set_restricted")?;
+        // SAFETY: the poll is live, since `check_current_for` holds on this
         // thread, and the header asks for the owning thread, which this is.
         unsafe { sys::ray_poll_set_restricted(self.ptr, restricted) };
         Ok(())
@@ -221,10 +226,10 @@ impl Poll {
         }
     }
 
-    /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error once
-    /// the loop is closed.
-    pub(crate) fn live_ptr(&self) -> Result<*mut sys::ray_poll_t> {
-        self.check_current()?;
+    /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error naming
+    /// `api` once the loop is closed.
+    pub(crate) fn live_ptr(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
+        self.check_current_for(api)?;
         Ok(self.ptr)
     }
 
