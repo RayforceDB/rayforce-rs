@@ -20,7 +20,8 @@
 //!   return or by capture;
 //! - every handle is `!Send`, so none reaches another thread;
 //! - a handle kept in a `thread_local!` belongs to the scope's thread, whose
-//!   thread-locals are dropped before its runtime is destroyed.
+//!   thread-locals are dropped before its runtime is destroyed. The teardown
+//!   order is on [`Runtime::scope`].
 //!
 //! So a `thread_local!` cache of a compiled [`crate::Fn`] works for the whole
 //! scope, and the next scope starts with it empty.
@@ -75,7 +76,8 @@ thread_local! {
     /// say where), those first touched while others are being dropped
     /// included, so this one is dropped last:
     /// every handle the closure kept in a `thread_local!` is released while
-    /// the runtime is still alive. Its `Drop` is phase 2 of teardown.
+    /// the runtime is still alive. Its `Drop` is step 3 of
+    /// [teardown](Runtime::scope).
     ///
     /// A thread spawn hook (`std::thread::add_spawn_hook`, behind the
     /// unstable `thread_spawn_hook`) runs before the closure, so a
@@ -107,23 +109,24 @@ enum Phase {
     Absent,
     /// The runtime is live and its event loop open.
     Open,
-    /// Phase 1 of teardown is destroying the loop, close hooks included.
+    /// Step 1 of [teardown](Runtime::scope) is destroying the loop, close
+    /// hooks included.
     Closing,
-    /// Phase 1 is done. The runtime is still live.
+    /// Step 1 is done. The runtime is still live.
     Closed,
-    /// Phase 2 destroyed the runtime. The thread is ending, and never hosts
+    /// Step 3 destroyed the runtime. The thread is ending, and never hosts
     /// another.
     Destroyed,
 }
 
 impl Phase {
-    /// Does the thread own a live runtime? From create until phase 2
-    /// destroys it.
+    /// Does the thread own a live runtime? From create until step 3 of
+    /// teardown destroys it.
     fn owns_runtime(self) -> bool {
         matches!(self, Phase::Open | Phase::Closing | Phase::Closed)
     }
 
-    /// Is the thread's event loop open? Only until phase 1 starts.
+    /// Is the thread's event loop open? Only until step 1 of teardown starts.
     fn loop_open(self) -> bool {
         self == Phase::Open
     }
@@ -296,7 +299,7 @@ impl Runtime {
                 RUNTIME.with(|slot| {
                     let rt = Runtime::new()?;
                     let rt = slot.get_or_init(|| rt);
-                    let _phase1 = CloseLoopOnExit(rt);
+                    let _close_loop = CloseLoopOnExit(rt);
                     f(rt)
                 })
             });
@@ -362,14 +365,12 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// Phase 1 of teardown: close the event loop, while everything is alive.
-    /// The runtime owns the poll, but `ray_runtime_destroy` leaves it be.
+    /// Step 1 of [teardown](Runtime::scope): close the event loop, close hooks
+    /// included. The runtime owns the poll, but `ray_runtime_destroy` leaves
+    /// it be.
     ///
-    /// Destroying the poll closes every connection and runs their close
-    /// hooks, which are the embedder's code. They run here, before any
-    /// thread-local is dropped, so a hook can evaluate, build values and keep
-    /// them in a `thread_local!`. The loop is marked closing first, so nothing
-    /// can install a new one from here on, and closed once it is destroyed.
+    /// The loop is marked closing first, so nothing can install a new one from
+    /// here on, and closed once it is destroyed.
     fn close_loop(&self) {
         PHASE.set(Phase::Closing);
         // The poll is detached before the destroy. Left attached, a native
@@ -391,7 +392,7 @@ impl Runtime {
     }
 }
 
-/// Runs phase 1 when the scope's closure returns or unwinds.
+/// Runs step 1 of teardown when the scope's closure returns or unwinds.
 struct CloseLoopOnExit<'rt>(&'rt Runtime);
 
 impl Drop for CloseLoopOnExit<'_> {
@@ -400,12 +401,12 @@ impl Drop for CloseLoopOnExit<'_> {
     }
 }
 
-// Phase 2 of teardown, when `RUNTIME` is dropped at the end of the scope's
+// Step 3 of teardown, when `RUNTIME` is dropped at the end of the scope's
 // thread: after every other thread-local, and running none of the embedder's
 // code.
 impl Drop for Runtime {
     fn drop(&mut self) {
-        // Phase 1 never finished: the process is exiting from inside the
+        // Step 1 never finished: the process is exiting from inside the
         // closure or a close hook (`process::exit`, which runs this thread's
         // thread-local destructors), maybe with the loop's destroy still on
         // the stack. The OS takes the heap back.
@@ -426,7 +427,7 @@ impl Drop for Runtime {
 }
 
 /// Is the runtime's event loop open on this thread? False off the runtime's
-/// thread, and from phase 1 of teardown on.
+/// thread, and from step 1 of teardown on.
 pub(crate) fn loop_open() -> bool {
     PHASE.get().loop_open()
 }

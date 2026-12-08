@@ -34,25 +34,23 @@ use crate::error::{RayError, Result};
 ///
 /// # Ownership and teardown
 ///
-/// The poll belongs to the [`crate::Runtime`], not to this handle: closing a
-/// selector releases engine objects held for it, so the loop has to be torn
-/// down while the heap is still alive, which the runtime's teardown does
-/// first.
-/// A `Poll` is therefore just a borrow of it, and any number of them may exist
-/// at once — [`crate::TcpClient`] installs one the same way.
+/// The poll belongs to the [`crate::Runtime`], not to this handle, and its
+/// [teardown](crate::Runtime::scope) closes the loop first, while the heap the
+/// connections hold objects on is alive. A `Poll` is therefore just a borrow
+/// of it, and any number of them may exist at once: [`crate::TcpClient`]
+/// installs one the same way.
 ///
 /// What keeps a `Poll` inside its runtime is that it is `!Send`, which is the
 /// bound [`crate::Runtime::scope`] reads: returning one from the closure, or
 /// assigning it into a variable declared outside, does not compile. One kept
 /// in a `thread_local!` stays on the scope's thread and is dropped with it.
 ///
-/// It can still outlive the loop by a little. The loop closes when the
-/// scope's closure returns or unwinds, before the thread's thread-locals are
-/// dropped. From then on [`Poll::is_current`] is false, every method returns
-/// an error, [`Poll::exit`] does nothing, and [`Poll::install`] refuses, so
-/// nothing starts a loop during teardown. The check is safe to trust because
-/// it happens before the pointer is dereferenced, and nothing on another
-/// thread can close the loop in between.
+/// It can still outlive the loop by a little, until the scope's thread drops
+/// its thread-locals. From step 1 of teardown on, [`Poll::is_current`] is
+/// false, every method returns an error, [`Poll::exit`] does nothing, and
+/// [`Poll::install`] refuses, so nothing starts a loop during teardown. The
+/// check is safe to trust because it happens before the pointer is
+/// dereferenced, and nothing on another thread can close the loop in between.
 ///
 /// # Safety
 ///
@@ -85,11 +83,12 @@ pub struct Poll {
 impl Poll {
     /// Return the runtime's poll, creating and installing one if it has none.
     ///
-    /// Requires a live [`crate::Runtime`] with its loop open: it refuses once
-    /// the scope's closure has returned. Calling it any number of times is
-    /// safe: every call after the first returns a handle to the same loop, so
-    /// it composes with [`crate::TcpClient`], whose `connect` installs one the
-    /// same way. Since the runtime owns the loop, no handle destroys it.
+    /// Requires a live [`crate::Runtime`] with its loop open: it refuses from
+    /// step 1 of [teardown](crate::Runtime::scope) on. Calling it any number
+    /// of times is safe: every call after the first returns a handle to the
+    /// same loop, so it composes with [`crate::TcpClient`], whose `connect`
+    /// installs one the same way. Since the runtime owns the loop, no handle
+    /// destroys it.
     pub fn install() -> Result<Poll> {
         Poll::install_for("Poll::install")
     }
@@ -126,9 +125,8 @@ impl Poll {
 
     /// Is the loop this points at still open, on this thread?
     ///
-    /// False once the scope's closure has returned or unwound, which is when
-    /// the loop closes, and false off the runtime's own thread, where the
-    /// loop exists but must not be touched.
+    /// False from step 1 of [teardown](crate::Runtime::scope) on, and off the
+    /// runtime's own thread, where the loop exists but must not be touched.
     #[inline]
     pub fn is_current(&self) -> bool {
         crate::runtime::loop_open()

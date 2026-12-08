@@ -56,9 +56,10 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 /// then. Being `!Send` is what keeps it inside — the bounds on `Runtime::scope`
 /// are spelled in terms of `Send`.
 ///
-/// Its connection lives in the runtime's event loop, which closes when the
-/// scope's closure returns. From then on a client kept in a `thread_local!`
-/// refuses every send, one from an `.ipc.on.close` hook included.
+/// Its connection lives in the runtime's event loop, which closes in step 1 of
+/// [teardown](crate::Runtime::scope). From then on a client kept in a
+/// `thread_local!` refuses every send, one from an `.ipc.on.close` hook
+/// included.
 ///
 /// # Safety
 ///
@@ -218,9 +219,10 @@ impl TcpClient {
     /// an exchange, or the loop read its hang-up. Its slot may hold another
     /// connection by then, which this client must never reach.
     ///
-    /// The loop is asked first. From phase 1 of teardown on, its destroy
-    /// closes every connection, and a send from a close hook would free the
-    /// selector the destroy is still walking.
+    /// The loop is asked first. From step 1 of
+    /// [teardown](crate::Runtime::scope) on, its destroy closes every
+    /// connection, and a send from a close hook would free the selector the
+    /// destroy is still walking.
     fn live_handle(&self) -> Result<i64> {
         if !self.poll.is_current() {
             return Err(RayError::binding(
