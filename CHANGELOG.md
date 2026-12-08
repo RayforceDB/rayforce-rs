@@ -53,12 +53,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and `ErrorCode::Io`, the code the core gives a send on a closed connection.
   A client whose send timed out, or whose server went away mid-exchange, now
   fails its later calls with that `io` error too, where it gave a `binding`
-  one (`ErrorCode::Other`). One case still passes: a client whose connection
-  only the event loop saw close, its peer hanging up while it was idle. On a
-  coarse wall clock, a connection opened in the freed slot within the clock
-  tick the stale one was opened in looks like it, so that client reaches it.
-  A connection id the core never reuses, requested upstream as
-  RayforceDB/rayforce#2380, will close that gap.
+  one (`ErrorCode::Other`). Once a client has found its connection gone, it
+  stays closed. Two cases still pass, both on a coarse wall clock: the event
+  loop closed the connection and nothing asked the client before the next
+  connection took the slot; or a frame the server pushed during an exchange
+  closed this connection and opened another in its slot. A connection opened
+  within the clock tick the stale one was opened in looks like it, so the
+  client reaches it. A connection id the core never reuses, requested
+  upstream as RayforceDB/rayforce#2380, will close both gaps.
 
 - **A handle kept in a `thread_local!` no longer outlives its runtime (#78).**
   The usual "compile it once" cache let a `Value`, `Fn`, `Poll` or
