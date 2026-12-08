@@ -196,10 +196,12 @@ impl Runtime {
     ///   instead. The first scope reads it, and later scopes keep that value.
     ///   When the limit is unlimited, the thread gets Rust's default, 2 MiB.
     ///   The calling thread's own stack size plays no part.
+    /// - A failed spawn is returned as an error. Under Linux's strict
+    ///   overcommit, a finite stack limit larger than the system will map can
+    ///   fail every scope this way; set the limit to unlimited or lower it.
     /// - A thread spawn hook (`std::thread::add_spawn_hook`, nightly only)
     ///   runs on the thread before `f`. If it touches a thread-local that `f`
     ///   then fills with a handle, that handle outlives the runtime.
-    /// - A spawn failure is returned as an error.
     ///
     /// # Teardown
     ///
@@ -294,6 +296,8 @@ impl Runtime {
             builder = builder.name(name.to_owned());
         }
         let builder = builder.stack_size(scope_stack());
+        // `Builder::no_hooks` would keep a spawn hook off this thread, but it
+        // is unstable; the hook is documented above instead.
         let joined = thread::scope(|s| {
             let scope_thread = builder.spawn_scoped(s, || {
                 RUNTIME.with(|slot| {

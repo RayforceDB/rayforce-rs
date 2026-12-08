@@ -102,27 +102,16 @@ an unrelated `!Send` capture, an `Rc` or a `RefCell` borrow, is refused too,
 since the closure runs on another thread; construct such values inside the
 closure, or move them in.
 
-The closure does not see the calling thread's thread-locals, and each scope
-costs one thread start, about 20 µs. A `thread_local!` cache inside the
-closure, a compiled `Fn` for instance, works for the whole scope and starts
-empty in the next one.
-
-Other things that belonged to the calling thread no longer apply either:
-
-- A reentrant lock the caller holds is not reentrant from the closure. Hold
-  `io::stdout().lock()` across `Runtime::scope` and `println!` inside, and
-  the closure waits for the lock while the caller waits for the closure, so
-  `scope` never returns. The same goes for an `io::stderr().lock()` with an
-  `eprintln!` or a custom panic hook that writes to stderr, and for a
-  `ReentrantMutex`. Release the lock before the call.
-- The thread's stack is the size the process stack limit gives the main
-  thread, up to 1 GiB. `RUST_MIN_STACK`, when set to a number, sizes it
-  instead. The first scope reads it, and later scopes keep that value. When
-  the limit is unlimited, the thread gets Rust's default, 2 MiB. The calling
-  thread's own stack size plays no part.
-- On nightly, a thread spawn hook (`std::thread::add_spawn_hook`) runs on the
-  scope's thread before the closure. A thread-local it touches is dropped
-  after the runtime, so a handle the closure later keeps there outlives it.
+A `thread_local!` cache inside the closure, a compiled `Fn` for instance,
+works for the whole scope and starts empty in the next one. The thread
+changes a few other things: the closure does not see the calling thread's
+thread-locals, a reentrant lock the caller holds, such as
+`io::stdout().lock()`, hangs the scope once the closure takes it, and the
+thread's stack comes from the process stack limit, up to 1 GiB, or from
+`RUST_MIN_STACK`. The full list is under
+*What the thread changes* in the
+[`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope),
+and the teardown order under *Teardown* beside it.
 
 Calling `eval` or a constructor with no scope open panics rather than working
 against a runtime nobody owns, and a nested `Runtime::scope` returns an error
