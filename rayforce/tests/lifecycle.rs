@@ -584,19 +584,32 @@ fn stack_rlimit() -> libc::rlimit {
     limit
 }
 
-/// Set the soft stack limit, within the hard one, for the scopes this
-/// process starts from here on. macOS caps the hard limit at 64 MiB, so there
-/// a soft limit past that, unlimited included, fails.
-fn set_stack_limit(soft: libc::rlim_t) -> std::io::Result<()> {
+/// Raise the soft stack limit, within the hard one, for the scopes this
+/// process starts from here on, and say whether it did. macOS caps the hard
+/// limit at 64 MiB, so there a soft limit past that, unlimited included,
+/// fails and the test skips. On Linux under GitHub Actions a failure fails
+/// the test instead, so CI cannot pass without running every test that calls
+/// it.
+fn raise_stack_limit(soft: libc::rlim_t) -> bool {
     let limit = libc::rlimit {
         rlim_cur: soft,
         ..stack_rlimit()
     };
     // SAFETY: a valid resource and a pointer to a live `rlimit`.
-    if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
-        return Err(std::io::Error::last_os_error());
+    if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } == 0 {
+        return true;
     }
-    Ok(())
+    let why = std::io::Error::last_os_error();
+    let hard = match limit.rlim_max {
+        libc::RLIM_INFINITY => String::new(),
+        max => format!(", its hard limit is {max} bytes"),
+    };
+    assert!(
+        !(cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some()),
+        "the runner's hard stack limit must be unlimited for this test to run{hard}: {why}"
+    );
+    println!("skipped: the stack limit cannot be raised{hard}: {why}");
+    false
 }
 
 const FRAME: usize = 16 * 1024;
@@ -654,12 +667,8 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
 )]
 fn a_scope_runs_under_an_unlimited_stack_limit() {
     in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
-        if let Err(why) = set_stack_limit(libc::RLIM_INFINITY) {
-            let hard = match stack_rlimit().rlim_max {
-                libc::RLIM_INFINITY => String::new(),
-                max => format!(", its hard limit is {max} bytes"),
-            };
-            panic!("the stack limit cannot be made unlimited{hard}: {why}");
+        if !raise_stack_limit(libc::RLIM_INFINITY) {
+            return;
         }
         // Inside Rust's default 2 MiB thread stack.
         assert_scope_recurses(MIB / FRAME);
@@ -673,14 +682,7 @@ fn a_scope_runs_under_a_stack_limit_past_the_address_space() {
         || {
             // 256 TiB, more than a 64-bit process can map, so a thread asking
             // for that stack would not start.
-            if let Err(why) = set_stack_limit(1 << 48) {
-                // The only test of the scope stack's cap, so CI must run it.
-                assert!(
-                    !(cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some()),
-                    "the runner's hard stack limit must be unlimited for the \
-                     scope stack cap's test to run: {why}"
-                );
-                println!("skipped: the stack limit cannot be raised: {why}");
+            if !raise_stack_limit(1 << 48) {
                 return;
             }
             assert_scope_recurses(MIB / FRAME);
