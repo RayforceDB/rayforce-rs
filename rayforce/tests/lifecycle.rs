@@ -13,9 +13,7 @@
 
 mod support;
 
-use std::any::Any;
 use std::cell::RefCell;
-use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -25,27 +23,9 @@ use std::time::Duration;
 use rayforce::env::{bind_unary, UnaryFn};
 use rayforce::{col, eval, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
 use rayforce::{TcpClient, Value};
-use support::ipc::{self, Reply};
-use support::{free_port, in_child, with_client, LIFECYCLE_PORTS};
-
-/// A Rayforce IPC peer that completes the handshake and then never answers.
-fn silent_peer() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        while let Ok((mut sock, _)) = listener.accept() {
-            thread::spawn(move || {
-                let mut handshake = [0u8; 2];
-                if sock.read_exact(&mut handshake).is_ok()
-                    && sock.write_all(&[handshake[0], 0]).is_ok()
-                {
-                    let _ = std::io::copy(&mut sock, &mut std::io::sink());
-                }
-            });
-        }
-    });
-    port
-}
+use support::ipc::{self, silent_peer, Reply};
+use support::wire::q_login;
+use support::{free_port, in_child, panic_message, with_client, LIFECYCLE_PORTS};
 
 /// A q peer that logs the client in and then never answers.
 fn silent_q_peer() -> u16 {
@@ -55,9 +35,7 @@ fn silent_q_peer() -> u16 {
         let Ok((mut sock, _)) = listener.accept() else {
             return;
         };
-        let mut byte = [0u8; 1];
-        while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
-        let _ = sock.write_all(&[3u8]);
+        q_login(&mut sock);
         let _ = std::io::copy(&mut sock, &mut std::io::sink());
     });
     port
@@ -112,15 +90,6 @@ fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<TcpClient> {
     bind_unary::<OnClose>("onclose")?;
     rt.eval("(set .ipc.on.close (fn [h] (onclose (til 1000))))")?;
     TcpClient::connect("127.0.0.1", port, "", "")
-}
-
-/// The text a panic carried.
-fn panic_message(payload: &(dyn Any + Send)) -> &str {
-    payload
-        .downcast_ref::<String>()
-        .map(String::as_str)
-        .or_else(|| payload.downcast_ref::<&str>().copied())
-        .unwrap_or("")
 }
 
 thread_local! {

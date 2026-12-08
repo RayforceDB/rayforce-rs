@@ -4,9 +4,10 @@
 //! Every lifecycle bug `lifecycle.rs` pins down was an ordering: teardown
 //! against thread-local destruction, close hooks, a hand-off between threads.
 //! This test looks for the orderings nobody wrote down. A failure is a crash,
-//! a report from the debug core's double-free detector, or a value that does
-//! not read back what was stored. Each case runs in a child process, this
-//! test binary again, so a crash fails its case and still shrinks.
+//! a hang, a report from the debug core's double-free detector, or a value
+//! that does not read back what was stored. Each case runs in a child process,
+//! this test binary again, so a crash or a hang fails its case and still
+//! shrinks.
 //!
 //! A pull request runs [`PR_CASES`] cases. `PROPTEST_CASES` sets another count:
 //! `make fuzz` runs the weekly 20,000. Save a shrunk failure as a plain test in
@@ -14,24 +15,35 @@
 //! `RAYFORCE_FUZZ_CASE=<text> cargo test --test lifecycle_fuzz fuzz_case`
 //! replays it alone.
 
+mod support;
+
 use std::cell::RefCell;
 use std::fmt;
-use std::io::{Read, Write};
-use std::net::TcpListener;
 use std::panic::{self, AssertUnwindSafe};
-use std::process::Command;
 use std::str::FromStr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::thread;
+use std::time::Duration;
 
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::{bind_unary, UnaryFn};
 use rayforce::{Runtime, TcpClient, Value};
+use support::ipc::silent_peer;
+use support::{panic_message, run_child};
 
 /// Cases a pull request runs. Sized to finish within 10 s on the debug core.
 const PR_CASES: u32 = 256;
+
+/// How long a case's child may run. A case takes tens of milliseconds, and a
+/// hang costs this much again for every step of its shrinking, which has to
+/// end well inside the weekly job's 30 minutes.
+const CASE_WAIT: Duration = Duration::from_secs(10);
+
+/// How long proptest may shrink a failure, in milliseconds, before it reports
+/// the smallest case found so far.
+const MAX_SHRINK_MS: u32 = 10 * 60 * 1000;
 
 /// Names the case a child runs, as [`Case`] text.
 const CASE: &str = "RAYFORCE_FUZZ_CASE";
@@ -117,27 +129,10 @@ fn op() -> impl Strategy<Value = Op> {
     ]
 }
 
-/// A Rayforce IPC peer that completes the handshake and then never answers,
-/// one per process.
+/// A [`silent_peer`], one per process.
 fn peer() -> u16 {
     static PEER: OnceLock<u16> = OnceLock::new();
-    *PEER.get_or_init(|| {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        thread::spawn(move || {
-            while let Ok((mut sock, _)) = listener.accept() {
-                thread::spawn(move || {
-                    let mut handshake = [0u8; 2];
-                    if sock.read_exact(&mut handshake).is_ok()
-                        && sock.write_all(&[handshake[0], 0]).is_ok()
-                    {
-                        let _ = std::io::copy(&mut sock, &mut std::io::sink());
-                    }
-                });
-            }
-        });
-        port
-    })
+    *PEER.get_or_init(silent_peer)
 }
 
 /// A value this test built, and the index of its group in [`Model::groups`].
@@ -282,14 +277,9 @@ fn run(scope: Scope, may_be_refused: bool) -> End {
             End::Refused
         }
         Ok(Err(e)) => panic!("the scope failed: {e}"),
-        Err(payload) if is_deliberate(&*payload) => End::Ran,
+        Err(payload) if panic_message(&*payload) == DELIBERATE => End::Ran,
         Err(payload) => panic::resume_unwind(payload),
     }
-}
-
-fn is_deliberate(payload: &(dyn std::any::Any + Send)) -> bool {
-    payload.downcast_ref::<String>().map(String::as_str) == Some(DELIBERATE)
-        || payload.downcast_ref::<&str>() == Some(&DELIBERATE)
 }
 
 fn play_case(case: Case) {
@@ -321,11 +311,13 @@ fn play_case(case: Case) {
     );
 }
 
-/// [`PR_CASES`] unless `PROPTEST_CASES` says otherwise, and no regression
-/// file: a shrunk failure becomes a test in `lifecycle.rs` by hand.
+/// [`PR_CASES`] unless `PROPTEST_CASES` says otherwise, shrinking for at most
+/// [`MAX_SHRINK_MS`], and no regression file: a shrunk failure becomes a test
+/// in `lifecycle.rs` by hand.
 fn config() -> Config {
     let mut config = Config {
         failure_persistence: None,
+        max_shrink_time: MAX_SHRINK_MS,
         ..Config::default()
     };
     if std::env::var_os("PROPTEST_CASES").is_none() {
@@ -340,30 +332,11 @@ fn quiet_deliberate_panics() {
     ONCE.get_or_init(|| {
         let report = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
-            if !is_deliberate(info.payload()) {
+            if panic_message(info.payload()) != DELIBERATE {
                 report(info);
             }
         }));
     });
-}
-
-/// Run `case` in a child: this test binary, running [`fuzz_case`]. What the
-/// child printed, when it did not exit 0.
-fn in_child(case: &Case) -> Option<String> {
-    let exe = std::env::current_exe().expect("the test binary's path");
-    let out = Command::new(exe)
-        .args(["fuzz_case", "--exact", "--nocapture", "--test-threads=1"])
-        .env(CASE, case.to_string())
-        .output()
-        .expect("the test binary runs again");
-    (!out.status.success()).then(|| {
-        format!(
-            "the child ended with {}\n--- stdout\n{}\n--- stderr\n{}",
-            out.status,
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        )
-    })
 }
 
 proptest! {
@@ -371,7 +344,9 @@ proptest! {
 
     #[test]
     fn every_ordering_keeps_handles_with_their_runtime(case in case()) {
-        if let Some(failure) = in_child(&case) {
+        // A child that crashes, hangs or runs no test fails the case, so
+        // it shrinks.
+        if let Err(failure) = run_child("fuzz_case", &[(CASE, &case.to_string())], CASE_WAIT) {
             prop_assert!(false, "case {case}: {failure}");
         }
     }

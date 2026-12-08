@@ -30,8 +30,11 @@ jobs:
   # about 20,000 cases, where a pull request runs a few hundred. On the debug
   # core, whose detector reports a stale retain or release. Built from
   # Cargo.lock with the pinned Rust: the ci job above covers a fresh resolve.
+  # A case's child is killed after a minute, but a hang elsewhere would hold
+  # the runner for GitHub's six-hour default, hence the job's own limit.
   lifecycle-fuzz:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
     env:

@@ -2,11 +2,12 @@
 //! handshake, then each request a SYNC frame holding one serialized object, a
 //! string atom for source text. Raw sockets on helper threads, because a
 //! `TcpClient` needs a runtime on its thread and the one runtime a process may
-//! hold is the server's.
+//! hold is the server's. Also raw peers for a `TcpClient` to connect to.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
+use std::thread;
 
 const PREFIX: u32 = 0xCEFA_DEFA;
 /// The size of a frame's header: prefix, version, flags, byte order, message
@@ -94,4 +95,37 @@ pub fn cancel(sock: &TcpStream) {
     let byte = b'!';
     let sent = unsafe { libc::send(sock.as_raw_fd(), (&raw const byte).cast(), 1, libc::MSG_OOB) };
     assert_eq!(sent, 1, "the urgent byte is sent");
+}
+
+/// Bind a listener that completes the handshake as a server without
+/// authentication does, then hands each connection to `then` on a thread of
+/// its own. Returns the port.
+///
+/// The reply echoes the client's wire version, the one byte a server of that
+/// version answers with (`RAY_SERDE_WIRE_VERSION`, 4 since core #1107, was 3),
+/// so a later bump does not turn this into a version-mismatch peer. Its second
+/// byte is 0x00: no auth required and no transport capability shared, so the
+/// connection stays on TCP however the client's capabilities read.
+pub fn handshake_peer(then: fn(TcpStream)) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        while let Ok((mut sock, _)) = listener.accept() {
+            thread::spawn(move || {
+                let mut hs = [0u8; 2];
+                if sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x00]).is_ok() {
+                    then(sock);
+                }
+            });
+        }
+    });
+    port
+}
+
+/// A handshake peer that swallows every request without answering, until the
+/// client hangs up.
+pub fn silent_peer() -> u16 {
+    handshake_peer(|mut sock| {
+        let _ = std::io::copy(&mut sock, &mut std::io::sink());
+    })
 }

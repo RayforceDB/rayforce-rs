@@ -3,12 +3,15 @@
 //! Mirrors the Python suite: spawn the `rayforce` binary in server-only mode on
 //! a free port, connect, and exchange queries. Skips if no binary is available.
 
+mod support;
+
 use rayforce::{ErrorCode, Runtime, TcpClient};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
+use support::ipc::{handshake_peer, silent_peer};
 
 fn binary_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("RAYFORCE_BINARY") {
@@ -214,39 +217,9 @@ fn a_client_is_closed_before_its_scope_ends() {
     Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap();
 }
 
-/// Bind a listener that completes the handshake as a server without
-/// authentication does, then hands the connection to `then`. Returns the port.
-///
-/// The reply echoes the client's wire version, the one byte a server of that
-/// version answers with (`RAY_SERDE_WIRE_VERSION`, 4 since core #1107, was 3),
-/// so a later bump does not turn this into a version-mismatch peer. Its second
-/// byte is 0x00: no auth required and no transport capability shared, so the
-/// connection stays on TCP however the client's capabilities read.
-fn spawn_handshake_peer(then: fn(TcpStream)) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        if let Ok((mut sock, _)) = listener.accept() {
-            let mut hs = [0u8; 2];
-            if sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x00]).is_ok() {
-                then(sock);
-            }
-        }
-    });
-    port
-}
-
-/// A handshake peer that swallows every request without answering, until the
-/// client hangs up.
-fn spawn_silent_peer() -> u16 {
-    spawn_handshake_peer(|mut sock| {
-        let _ = std::io::copy(&mut sock, &mut std::io::sink());
-    })
-}
-
 /// A handshake peer that hangs up straight after the handshake.
 fn spawn_hangup_peer() -> u16 {
-    spawn_handshake_peer(drop)
+    handshake_peer(drop)
 }
 
 #[test]
@@ -292,7 +265,7 @@ fn send_timeout_answers_within_its_budget() {
 #[test]
 fn send_timeout_expires_and_closes_the_client() {
     Runtime::scope(|_rt| {
-        let port = spawn_silent_peer();
+        let port = silent_peer();
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
 
         let budget = Duration::from_millis(200);
@@ -325,7 +298,7 @@ fn a_zero_send_timeout_is_refused() {
     // The core reads a 0 ms timeout as no deadline, so passing it through would
     // turn "give up at once" into "wait forever" — against this peer, a hang.
     Runtime::scope(|_rt| {
-        let port = spawn_silent_peer();
+        let port = silent_peer();
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
         let e = client
             .execute_timeout("(+ 1 2)", Duration::ZERO)
@@ -366,7 +339,7 @@ fn a_timed_out_client_does_not_reach_the_next_connection() {
     let _server = spawn_server(&bin, port);
 
     Runtime::scope(|_rt| {
-        let silent = spawn_silent_peer();
+        let silent = silent_peer();
         let stale = TcpClient::connect("127.0.0.1", silent, "", "").unwrap();
         assert!(stale
             .execute_timeout("(+ 1 2)", Duration::from_millis(100))

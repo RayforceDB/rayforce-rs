@@ -18,8 +18,8 @@ use std::time::Duration;
 use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
-    char_vec, dict, drain_one, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec,
-    ASYNC, RESPONSE, SYNC,
+    char_vec, dict, drain_one, frame, list, long_atom, long_vec, q_login, read_frame, sym_atom,
+    sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
     free_port, install_recording_sync_hook, pump_until, refusal, with_client, CREATE_SEEN,
@@ -64,11 +64,7 @@ fn spawn_publisher(
 /// subscribe) with `ack`. `None` if it hung up before asking.
 fn accept_subscriber(listener: &TcpListener, ack: &[u8]) -> Option<TcpStream> {
     let (mut sock, _) = listener.accept().ok()?;
-    // Handshake: the client sends "user:pass" + capability + NUL (just
-    // {0x03, 0x00} when anonymous); the server replies with one byte.
-    let mut byte = [0u8; 1];
-    while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
-    let _ = sock.write_all(&[3u8]);
+    q_login(&mut sock);
     if !drain_one(&mut sock) {
         return None;
     }
