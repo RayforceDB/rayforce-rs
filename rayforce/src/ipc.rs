@@ -11,27 +11,26 @@ use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::borrow::Cow;
-use std::cell::Cell;
 use std::ffi::CString;
 use std::mem::MaybeUninit;
 use std::time::Duration;
 
-/// Whether `handle` names a live connection in the runtime's poll.
+/// When the connection in slot `handle` of the runtime's poll was opened, in
+/// the core's nanoseconds, or `None` when the slot holds no connection.
 ///
-/// A handle is a slot in the poll's selector table, and a slot is reused: the
-/// next connection opened takes the lowest free one. So this answers whether
-/// *a* connection sits there, not whether it is the one the handle was issued
-/// for. Asked right after a send on `handle` returns, the two agree, unless the
-/// exchange itself opened a connection — a frame the server pushed meanwhile,
-/// evaluated here, calling `.ipc.open`.
-unsafe fn is_live(handle: i64) -> bool {
+/// A slot is reused: the next connection opened takes the lowest free one. So
+/// the slot alone does not say which connection sits there, but the slot and
+/// this time together do. A later connection in the same slot was opened after
+/// this one closed, on a clock that reads in whole microseconds at worst.
+fn opened_ns(handle: i64) -> Option<i64> {
     let mut info = MaybeUninit::<sys::ray_ipc_tx_info_t>::uninit();
-    sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) == sys::ray_err_t_RAY_OK
+    // SAFETY: `info` is a valid place for the core to write, and it is read
+    // only when the core says it wrote it.
+    unsafe {
+        (sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) == sys::ray_err_t_RAY_OK)
+            .then(|| info.assume_init().opened_ns)
+    }
 }
-
-/// What [`TcpClient`] holds once the core has closed its connection. Never a
-/// handle: those are slot indices, from 0.
-const CLOSED: i64 = -1;
 
 /// The core adds the timeout to its monotonic millisecond clock to get a
 /// deadline, so the cap leaves that sum room to never overflow.
@@ -84,9 +83,12 @@ pub struct TcpClient {
     /// The loop the connection lives in. Every use of the connection is
     /// gated on it being open.
     poll: Poll,
-    /// [`CLOSED`] once the core has closed the connection under us; see
-    /// [`TcpClient::round_trip`].
-    handle: Cell<i64>,
+    /// The connection's slot in the loop, which another connection takes
+    /// once this one closes.
+    handle: i64,
+    /// When the connection was opened: with `handle`, its identity. See
+    /// [`opened_ns`].
+    opened_ns: i64,
 }
 
 impl TcpClient {
@@ -149,9 +151,15 @@ impl TcpClient {
                     "connect to {host}:{port} failed: {reason}"
                 )));
             }
+            let Some(opened_ns) = opened_ns(handle) else {
+                return Err(RayError::binding(format!(
+                    "connect to {host}:{port} failed: the new connection did not resolve"
+                )));
+            };
             Ok(TcpClient {
                 poll,
-                handle: Cell::new(handle),
+                handle,
+                opened_ns,
             })
         }
     }
@@ -201,39 +209,31 @@ impl TcpClient {
             if r.is_null() {
                 return Err(RayError::binding("ipc send failed"));
             }
-            let r = check(r);
-            // An error is either the server's answer, with the connection
-            // intact, or the core's own, some of which close it: an expired
-            // deadline, or a peer gone mid-exchange. Only the slot tells them
-            // apart — the text cannot, as a server can answer with any error.
-            // A closed connection's slot goes to the next one opened, so from
-            // here on the handle would send to, and drop would close, a
-            // connection that is not ours.
-            if r.is_err() && !is_live(handle) {
-                self.handle.set(CLOSED);
-            }
-            Ok(Value::from_owned(materialize(r?)?))
+            Ok(Value::from_owned(materialize(check(r)?)?))
         }
     }
 
-    /// The handle, unless the core has closed the connection or the loop it
-    /// lives in is closed. From phase 1 of teardown on, the loop's destroy
-    /// closes every connection, so the handle's slot may be another's, or
-    /// gone: a send from a close hook would free the selector the destroy is
-    /// still walking.
+    /// The handle, unless the loop it lives in is closed or the core has
+    /// closed the connection: a send timed out, the server went away during
+    /// an exchange, or the loop read its hang-up. Its slot may hold another
+    /// connection by then, which this client must never reach.
+    ///
+    /// The loop is asked first. From phase 1 of teardown on, its destroy
+    /// closes every connection, and a send from a close hook would free the
+    /// selector the destroy is still walking.
     fn live_handle(&self) -> Result<i64> {
         if !self.poll.is_current() {
             return Err(RayError::binding(
                 "TcpClient: the runtime's event loop is closed",
             ));
         }
-        match self.handle.get() {
-            CLOSED => Err(RayError::binding(
+        if opened_ns(self.handle) != Some(self.opened_ns) {
+            return Err(RayError::binding(
                 "TcpClient: the connection is closed (a send timed out, or the \
                  server went away)",
-            )),
-            handle => Ok(handle),
+            ));
         }
+        Ok(self.handle)
     }
 
     /// Fire-and-forget send (no response).

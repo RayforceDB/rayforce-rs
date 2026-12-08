@@ -5,13 +5,14 @@
 
 mod support;
 
-use rayforce::{ErrorCode, Runtime, TcpClient};
+use rayforce::{ErrorCode, Poll, Runtime, TcpClient};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use support::ipc::{handshake_peer, silent_peer};
+use support::pump_until;
 
 fn binary_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("RAYFORCE_BINARY") {
@@ -373,6 +374,31 @@ fn a_client_whose_server_died_does_not_reach_the_next_connection() {
 
         let live = TcpClient::connect("127.0.0.1", second, "", "").unwrap();
         assert!(stale.execute("(+ 1 2)").is_err());
+        drop(stale);
+        assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
+    // The client never sends after its peer hangs up: the loop reads the EOF
+    // and closes the connection, so nothing on the client's side saw it go.
+    let bin = require_binary!();
+    let port = free_port();
+    let _server = spawn_server(&bin, port);
+
+    Runtime::scope(|rt| {
+        let stale = TcpClient::connect("127.0.0.1", spawn_hangup_peer(), "", "").unwrap();
+        let poll = Poll::install()?;
+        let open = || rt.eval("(count (.ipc.handles))").and_then(|n| n.as_i64());
+        pump_until(&poll, || (open().ok()? == 0).then_some(()))
+            .expect("the loop closes the connection its peer hung up");
+
+        let live = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+        let sent = stale.execute("(+ 1 2)");
+        assert!(sent.is_err(), "the stale client reached {sent:?}");
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
         Ok(())

@@ -42,6 +42,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **A `TcpClient` whose connection the event loop closed no longer reaches a
+  later connection (#86).** A connection's handle is its slot in the loop, and
+  the next connection opened takes a free slot. When the loop read a peer's
+  hang-up and closed the connection, the client never heard of it, so its
+  next send went to, and its drop closed, whichever connection took the slot
+  next. The client now remembers when its connection was opened and checks
+  that before each use, so a stale one fails with "the connection is closed".
+
 - **A handle kept in a `thread_local!` no longer outlives its runtime (#78).**
   The usual "compile it once" cache let a `Value`, `Fn`, `Poll` or
   `TcpClient` survive its scope. The core unmaps the heap at teardown whatever
