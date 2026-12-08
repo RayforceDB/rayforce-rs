@@ -45,6 +45,7 @@ use std::ffi::CString;
 use std::marker::PhantomData;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::thread;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -182,9 +183,10 @@ impl Runtime {
     ///   Batch work into fewer scopes where that matters.
     /// - The thread's stack is the size the process stack limit gives the main
     ///   thread, up to 1 GiB, so recursion in `f` reaches the depth it would on
-    ///   the main thread. `RUST_MIN_STACK`, when set, sizes it instead. When
-    ///   the limit is unlimited, the thread gets Rust's default, 2 MiB. The
-    ///   calling thread's own stack size plays no part.
+    ///   the main thread. `RUST_MIN_STACK`, when set to a number, sizes it
+    ///   instead. The first scope reads it, and later scopes keep that value.
+    ///   When the limit is unlimited, the thread gets Rust's default, 2 MiB.
+    ///   The calling thread's own stack size plays no part.
     /// - A thread spawn hook (`std::thread::add_spawn_hook`, nightly only)
     ///   runs on the thread before `f`. If it touches a thread-local that `f`
     ///   then fills with a handle, that handle outlives the runtime.
@@ -282,9 +284,7 @@ impl Runtime {
         if let Some(name) = caller.name() {
             builder = builder.name(name.to_owned());
         }
-        if let Some(size) = scope_stack() {
-            builder = builder.stack_size(size);
-        }
+        let builder = builder.stack_size(scope_stack());
         let joined = thread::scope(|s| {
             let scope_thread = builder.spawn_scoped(s, || {
                 RUNTIME.with(|slot| {
@@ -430,14 +430,25 @@ pub(crate) fn loop_open() -> bool {
 /// to start its thread.
 const MAX_SCOPE_STACK: usize = 1 << 30;
 
-/// The scope thread's stack size: what the process stack limit gives the main
-/// thread, up to [`MAX_SCOPE_STACK`]. `None` leaves the size to `std`, which
-/// takes `RUST_MIN_STACK` when it is set and 2 MiB when the limit is
-/// unlimited. Any size is safe, as the core's recursion guard reads the real
-/// stack bounds.
-fn scope_stack() -> Option<usize> {
-    if std::env::var_os("RUST_MIN_STACK").is_some() {
-        return None;
+/// A scope thread's stack when the process stack limit is unlimited: Rust's
+/// default.
+const UNLIMITED_SCOPE_STACK: usize = 2 << 20;
+
+/// The scope thread's stack size. `RUST_MIN_STACK`, when set to a number,
+/// gives it. Otherwise it is what the process stack limit gives the main
+/// thread, up to [`MAX_SCOPE_STACK`], or [`UNLIMITED_SCOPE_STACK`] when the
+/// limit is unlimited. Any size is safe, as the core's recursion guard reads
+/// the real stack bounds.
+///
+/// `RUST_MIN_STACK` is read once, at the first scope, before its thread
+/// starts and so before any runtime exists. A runtime's `.os.setenv` writes
+/// the environment outside `std`'s lock, so a later read could race it.
+fn scope_stack() -> usize {
+    static RUST_MIN_STACK: OnceLock<Option<usize>> = OnceLock::new();
+    let min_stack =
+        RUST_MIN_STACK.get_or_init(|| std::env::var_os("RUST_MIN_STACK")?.to_str()?.parse().ok());
+    if let Some(size) = *min_stack {
+        return size;
     }
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -446,10 +457,10 @@ fn scope_stack() -> Option<usize> {
     // SAFETY: a valid resource, and a pointer to a live `rlimit`.
     let rc = unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) };
     if rc != 0 || limit.rlim_cur == libc::RLIM_INFINITY {
-        return None;
+        return UNLIMITED_SCOPE_STACK;
     }
     let limit = usize::try_from(limit.rlim_cur).unwrap_or(usize::MAX);
-    Some(limit.min(MAX_SCOPE_STACK))
+    limit.min(MAX_SCOPE_STACK)
 }
 
 /// Is this the thread that owns the live runtime?

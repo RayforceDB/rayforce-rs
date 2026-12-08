@@ -116,8 +116,9 @@ Other things that belonged to the calling thread no longer apply either:
   `eprintln!` or a custom panic hook that writes to stderr, and for a
   `ReentrantMutex`. Release the lock before the call.
 - The thread's stack is the size the process stack limit gives the main
-  thread, up to 1 GiB. `RUST_MIN_STACK`, when set, sizes it instead. When the
-  limit is unlimited, the thread gets Rust's default, 2 MiB. The calling
+  thread, up to 1 GiB. `RUST_MIN_STACK`, when set to a number, sizes it
+  instead. The first scope reads it, and later scopes keep that value. When
+  the limit is unlimited, the thread gets Rust's default, 2 MiB. The calling
   thread's own stack size plays no part.
 - On nightly, a thread spawn hook (`std::thread::add_spawn_hook`) runs on the
   scope's thread before the closure. A thread-local it touches is dropped

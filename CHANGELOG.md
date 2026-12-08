@@ -15,13 +15,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the closure. Hold `io::stdout().lock()` across the call and `println!`
   inside, and the scope hangs. Each scope costs one thread start, about
   20 µs. The thread's stack is the size the process stack limit gives the
-  main thread, up to 1 GiB. `RUST_MIN_STACK`, when set, sizes it instead, and
-  an unlimited limit gives Rust's default, 2 MiB. Teardown closes the event loop first, when the closure returns or
-  unwinds, so `.ipc.on.close` hooks run with everything alive; then drops the
-  thread's thread-locals; then destroys the runtime. From the moment the loop
-  closes, `Poll`'s methods return errors, `Poll::install` and
-  `TcpClient::connect` refuse, a kept `TcpClient` refuses to send, a close
-  hook's send included, and dropping one leaves the connections alone.
+  main thread, up to 1 GiB. `RUST_MIN_STACK`, when set to a number, sizes it
+  instead, and an unlimited limit gives Rust's default, 2 MiB. Teardown
+  closes the event loop first, when the closure returns or unwinds, so
+  `.ipc.on.close` hooks run with everything alive; then drops the thread's
+  thread-locals; then destroys the runtime. From the moment the loop closes,
+  `Poll`'s methods return errors, `Poll::install` and `TcpClient::connect`
+  refuse, a kept `TcpClient` refuses to send, a close hook's send included,
+  and dropping one leaves the connections alone.
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals

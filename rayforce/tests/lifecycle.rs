@@ -660,6 +660,41 @@ fn rust_min_stack_sizes_a_scope_past_the_stack_limit() {
     );
 }
 
+#[test]
+fn a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit() {
+    let Some(limit) = stack_limit() else {
+        return;
+    };
+    in_child_with_env(
+        "a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit",
+        &[("RUST_MIN_STACK", "8M")],
+        || {
+            let depth = limit.min(1024 * MIB) / 2 / FRAME;
+            assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+        },
+    );
+}
+
+#[test]
+fn rust_min_stack_set_after_a_thread_has_started_sizes_the_scope() {
+    let limit = stack_limit().unwrap_or(8 * MIB);
+    if limit > 64 * MIB {
+        println!("skipped: a stack limit of {limit} bytes is too deep to recurse past");
+        return;
+    }
+    in_child(
+        "rust_min_stack_set_after_a_thread_has_started_sizes_the_scope",
+        || {
+            // std reads RUST_MIN_STACK at its first default-size spawn and
+            // keeps that value for the life of the process.
+            thread::spawn(|| {}).join().unwrap();
+            std::env::set_var("RUST_MIN_STACK", (2 * limit).to_string());
+            let depth = limit / 2 * 3 / FRAME;
+            assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+        },
+    );
+}
+
 thread_local! {
     /// The client [`SendOnClose`] sends on, its own connection's.
     static HOOK_CLIENT: RefCell<Option<TcpClient>> = const { RefCell::new(None) };
