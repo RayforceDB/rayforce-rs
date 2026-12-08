@@ -29,7 +29,7 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::{bind_unary, UnaryFn};
-use rayforce::{Runtime, TcpClient, Value};
+use rayforce::{Poll, Runtime, TcpClient, Value};
 use support::ipc::silent_peer;
 use support::{panic_message, run_child};
 
@@ -66,6 +66,9 @@ enum Step {
     Check,
     /// Set `.ipc.on.close` to a hook that keeps `(til n)` in a thread-local.
     CloseHook(u16),
+    /// Set `.ipc.on.close` to a hook that, while the loop closes, sends
+    /// through every client in [`CLIENTS`] and expects each send refused.
+    CloseHookSends,
     /// Connect a client and hold it.
     Connect,
     /// Connect a client and forget it, so teardown closes the connection.
@@ -107,6 +110,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => any::<u16>().prop_map(Step::Cache),
         2 => Just(Step::Check),
         1 => (1u16..2000).prop_map(Step::CloseHook),
+        1 => Just(Step::CloseHookSends),
         1 => Just(Step::Connect),
         1 => Just(Step::ConnectAndForget),
         1 => Just(Step::ConnectAndCache),
@@ -180,6 +184,33 @@ struct Keep;
 impl UnaryFn for Keep {
     fn call(arg: Value) -> Value {
         KEPT.with(|k| k.borrow_mut().0.push(arg));
+        Value::null()
+    }
+}
+
+/// Sends from [`SendKept`] that were not refused for the closed loop.
+static SENT_WRONG: AtomicUsize = AtomicUsize::new(0);
+
+struct SendKept;
+
+impl UnaryFn for SendKept {
+    fn call(_: Value) -> Value {
+        // With the loop open the hook runs for a client the closure dropped,
+        // and a send is allowed: it would wait out its timeout on the silent
+        // peer. The refusal is teardown's, so the hook sends only then.
+        if Poll::install().is_ok() {
+            return Value::null();
+        }
+        let _ = CLIENTS.try_with(|clients| {
+            for client in clients.borrow().iter() {
+                match client.execute_timeout("1", Duration::from_millis(50)) {
+                    Err(e) if e.message.contains("event loop is closed") => {}
+                    _ => {
+                        SENT_WRONG.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            }
+        });
         Value::null()
     }
 }
@@ -296,6 +327,10 @@ impl Scope {
                     bind_unary::<Keep>("keep")?;
                     rt.eval(&format!("(set .ipc.on.close (fn [h] (keep (til {n}))))"))?;
                 }
+                Step::CloseHookSends => {
+                    bind_unary::<SendKept>("sendkept")?;
+                    rt.eval("(set .ipc.on.close (fn [h] (sendkept h)))")?;
+                }
                 Step::Connect => clients.push(TcpClient::connect("127.0.0.1", peer(), "", "")?),
                 Step::ConnectAndForget => {
                     std::mem::forget(TcpClient::connect("127.0.0.1", peer(), "", "")?);
@@ -333,8 +368,8 @@ impl Op {
 }
 
 impl Case {
-    /// Play every op in order, then check what the close hooks kept and that
-    /// a runtime still starts.
+    /// Play every op in order, then check what the close hooks kept and sent,
+    /// and that a runtime still starts.
     fn play(self) {
         for op in self.0 {
             op.play();
@@ -343,6 +378,11 @@ impl Case {
             KEPT_WRONG.load(Ordering::SeqCst),
             0,
             "a close hook's value read back wrong"
+        );
+        assert_eq!(
+            SENT_WRONG.load(Ordering::SeqCst),
+            0,
+            "a close hook's send was not refused while the loop closed"
         );
         assert_eq!(
             Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64()).unwrap(),
@@ -418,6 +458,7 @@ impl fmt::Display for Step {
             Step::Cache(i) => write!(f, "c{i}"),
             Step::Check => f.write_str("k"),
             Step::CloseHook(n) => write!(f, "o{n}"),
+            Step::CloseHookSends => f.write_str("e"),
             Step::Connect => f.write_str("n"),
             Step::ConnectAndForget => f.write_str("g"),
             Step::ConnectAndCache => f.write_str("q"),
@@ -440,6 +481,7 @@ impl FromStr for Step {
             "c" => Step::Cache(small()?),
             "k" => Step::Check,
             "o" => Step::CloseHook(small()?),
+            "e" => Step::CloseHookSends,
             "n" => Step::Connect,
             "g" => Step::ConnectAndForget,
             "q" => Step::ConnectAndCache,
