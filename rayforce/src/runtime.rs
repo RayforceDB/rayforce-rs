@@ -60,21 +60,50 @@ thread_local! {
     /// it. A handle the closure later puts there outlives the runtime.
     static RUNTIME: OnceCell<Runtime> = const { OnceCell::new() };
 
-    /// Where this thread's event loop is in its life. No destructor, like
-    /// [`OWNS_RUNTIME`], so both stay readable while other thread-locals are
-    /// being dropped.
-    static LOOP: Cell<Loop> = const { Cell::new(Loop::Absent) };
-
-    /// Does *this* thread own the runtime?
+    /// Where this thread is in its runtime's life: whether it owns the
+    /// runtime ([`on_runtime_thread`]) and whether its event loop is open
+    /// ([`loop_open`]) are both read from it. No destructor, so it stays
+    /// readable while other thread-locals are being dropped.
     ///
-    /// A separate question from [`LIVE`], and the one every engine call has to
-    /// ask. The core's VM and heap are both thread-local — `__VM`
-    /// (`src/core/runtime.c`) and `ray_tl_heap` (`src/mem/heap.c`) — so a call
-    /// from any other thread finds them null. `ray_eval_str` dereferences `__VM`
-    /// with no check, and `ray_alloc` quietly maps a fresh per-thread heap that
-    /// no `ray_runtime_destroy` will ever unmap. Neither is caught by a
-    /// process-wide flag, because by then the process *does* have a runtime.
-    static OWNS_RUNTIME: Cell<bool> = const { Cell::new(false) };
+    /// Owning the runtime is a separate question from [`LIVE`], and the one
+    /// every engine call has to ask. The core's VM and heap are both
+    /// thread-local — `__VM` (`src/core/runtime.c`) and `ray_tl_heap`
+    /// (`src/mem/heap.c`) — so a call from any other thread finds them null.
+    /// `ray_eval_str` dereferences `__VM` with no check, and `ray_alloc`
+    /// quietly maps a fresh per-thread heap that no `ray_runtime_destroy` will
+    /// ever unmap. Neither is caught by a process-wide flag, because by then
+    /// the process *does* have a runtime.
+    static PHASE: Cell<Phase> = const { Cell::new(Phase::Absent) };
+}
+
+/// Where a thread is in its runtime's life. One value, so an open loop always
+/// means the thread owns the runtime.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// No runtime on this thread.
+    Absent,
+    /// The runtime is live and its event loop open.
+    Open,
+    /// Phase 1 of teardown is destroying the loop, close hooks included.
+    Closing,
+    /// Phase 1 is done. The runtime is still live.
+    Closed,
+    /// Phase 2 destroyed the runtime. The thread is ending, and never hosts
+    /// another.
+    Destroyed,
+}
+
+impl Phase {
+    /// Does the thread own a live runtime? From create until phase 2
+    /// destroys it.
+    fn owns_runtime(self) -> bool {
+        matches!(self, Phase::Open | Phase::Closing | Phase::Closed)
+    }
+
+    /// Is the thread's event loop open? Only until phase 1 starts.
+    fn loop_open(self) -> bool {
+        self == Phase::Open
+    }
 }
 
 /// A live RayforceDB runtime. Obtained only from [`Runtime::scope`], and only as
@@ -283,8 +312,7 @@ impl Runtime {
         // also forgets the hooks an earlier runtime left behind.
         unsafe { sys::q_env_register() };
         // `ray_runtime_create` bound `__VM` to this thread and nowhere else.
-        OWNS_RUNTIME.set(true);
-        LOOP.set(Loop::Open);
+        PHASE.set(Phase::Open);
         Ok(Runtime {
             rt,
             _not_send: PhantomData,
@@ -318,7 +346,7 @@ impl Runtime {
     /// them in a `thread_local!`. The loop is marked closing first, so nothing
     /// can install a new one from here on, and closed once it is destroyed.
     fn close_loop(&self) {
-        LOOP.set(Loop::Closing);
+        PHASE.set(Phase::Closing);
         // The poll is detached before the destroy. Left attached, a native
         // `.ipc.on.close` hook that calls `.q.on` during the destroy would
         // register a new `.q.on` anchor in a slot the loop has already passed,
@@ -334,7 +362,7 @@ impl Runtime {
                 sys::ray_poll_destroy(poll.cast());
             }
         }
-        LOOP.set(Loop::Closed);
+        PHASE.set(Phase::Closed);
     }
 }
 
@@ -356,7 +384,7 @@ impl Drop for Runtime {
         // closure or a close hook (`process::exit`, which runs this thread's
         // thread-local destructors), maybe with the loop's destroy still on
         // the stack. The OS takes the heap back.
-        if LOOP.get() != Loop::Closed {
+        if PHASE.get() != Phase::Closed {
             return;
         }
         unsafe {
@@ -365,7 +393,7 @@ impl Drop for Runtime {
             sys::q_hooks_release();
             sys::ray_runtime_destroy(self.rt);
         }
-        OWNS_RUNTIME.set(false);
+        PHASE.set(Phase::Destroyed);
         crate::serve::stop_installed();
         // Last, so the next scope's create cannot overlap this teardown.
         LIVE.store(false, Ordering::SeqCst);
@@ -375,19 +403,7 @@ impl Drop for Runtime {
 /// Is the runtime's event loop open on this thread? False off the runtime's
 /// thread, and from phase 1 of teardown on.
 pub(crate) fn loop_open() -> bool {
-    LOOP.get() == Loop::Open
-}
-
-/// The life of a scope thread's event loop.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Loop {
-    /// No runtime on this thread.
-    Absent,
-    Open,
-    /// Phase 1 is destroying the loop, close hooks included.
-    Closing,
-    /// Phase 1 is done.
-    Closed,
+    PHASE.get().loop_open()
 }
 
 /// The stack size the main thread gets: the process stack limit. `None` when
@@ -421,7 +437,7 @@ fn main_thread_stack() -> Option<usize> {
 /// A `false` result does **not** mean a runtime can be created here — one may be
 /// live on another thread, in which case [`Runtime::scope`] refuses.
 pub fn on_runtime_thread() -> bool {
-    OWNS_RUNTIME.get()
+    PHASE.get().owns_runtime()
 }
 
 /// Panic unless this thread owns the runtime.
