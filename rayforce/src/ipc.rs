@@ -6,6 +6,7 @@
 //! the crate.
 
 use crate::error::{check, materialize, RayError, Result};
+use crate::poll::Poll;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -15,17 +16,6 @@ use std::ffi::CString;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::time::Duration;
-
-/// Ensure the runtime has a poll object (required before connecting).
-unsafe fn ensure_poll() {
-    if sys::ray_runtime_get_poll().is_null() {
-        // Since core v2.5.8 the public header types `ray_poll_create` as
-        // `ray_poll_t*`, while `ray_runtime_set_poll` still takes `void*` —
-        // so the handle needs an explicit cast on the way through.
-        let p = sys::ray_poll_create();
-        sys::ray_runtime_set_poll(p.cast());
-    }
-}
 
 /// Whether `handle` names a live connection in the runtime's poll.
 ///
@@ -119,17 +109,14 @@ impl TcpClient {
     /// rejects as a bad credential instead.
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<TcpClient> {
         assert_on_runtime_thread("TcpClient::connect");
-        if !crate::runtime::loop_open() {
-            return Err(RayError::binding(
-                "TcpClient::connect: the runtime's event loop is closed",
-            ));
-        }
+        // The connection lives in the loop. The runtime owns the loop, so the
+        // handle is not needed.
+        Poll::install()?;
         let host_c = CString::new(host).map_err(|_| RayError::binding("host contains NUL"))?;
         let user_c = CString::new(user).map_err(|_| RayError::binding("user contains NUL"))?;
         let pass_c =
             CString::new(password).map_err(|_| RayError::binding("password contains NUL"))?;
         unsafe {
-            ensure_poll();
             // engine added a 5th arg (timeout_ms) after commit a7294066; 0 = block.
             let handle =
                 sys::ray_ipc_connect(host_c.as_ptr(), port, user_c.as_ptr(), pass_c.as_ptr(), 0);
