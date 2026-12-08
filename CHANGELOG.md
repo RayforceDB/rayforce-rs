@@ -7,17 +7,22 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Changed
 
-- **`Runtime::scope` runs its closure on a thread of its own, and returns
-  once that thread and its runtime are gone (#78).** The signature is the
-  same. The closure no longer sees the calling thread's thread-locals, a
-  tracing span for one, and each scope costs one thread start, about 20 µs.
-  The thread's stack is the size the process stack limit gives the main
-  thread, or Rust's default 2 MiB when that is unlimited. Teardown closes the
-  event loop first, when the closure returns or unwinds, so `.ipc.on.close`
-  hooks run with everything alive; then drops the thread's thread-locals;
-  then destroys the runtime. From the moment the loop closes, `Poll`'s
-  methods return errors, `Poll::install` and `TcpClient::connect` refuse, and
-  dropping a `TcpClient` leaves the connections alone.
+- **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
+  returns once that thread and its runtime are gone (#78).** The signature is
+  the same, but code that leaned on the calling thread breaks two ways. The
+  closure no longer sees the calling thread's thread-locals, a tracing span
+  for one. And a reentrant lock the caller holds is no longer reentrant from
+  the closure. Hold `io::stdout().lock()` across the call and `println!`
+  inside, and the scope hangs. Each scope costs one thread start, about
+  20 µs. The thread's stack is the size the process stack limit gives the
+  main thread, whatever `RUST_MIN_STACK` says. Only when that limit is
+  unlimited does the thread get Rust's default, `RUST_MIN_STACK` if set, else
+  2 MiB. Teardown closes the event loop first, when the closure returns or
+  unwinds, so `.ipc.on.close` hooks run with everything alive; then drops the
+  thread's thread-locals; then destroys the runtime. From the moment the loop
+  closes, `Poll`'s methods return errors, `Poll::install` and
+  `TcpClient::connect` refuse, a kept `TcpClient` refuses to send, a close
+  hook's send included, and dropping one leaves the connections alone.
 
 - **The minimum supported Rust is 1.83, where the manifests said 1.74.** The
   crates have not built on 1.74 for some releases: `rayforce-sys` generates its

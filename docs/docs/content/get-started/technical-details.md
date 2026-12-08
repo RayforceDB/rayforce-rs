@@ -107,6 +107,22 @@ costs one thread start, about 20 µs. A `thread_local!` cache inside the
 closure, a compiled `Fn` for instance, works for the whole scope and starts
 empty in the next one.
 
+Other things that belonged to the calling thread no longer apply either:
+
+- A reentrant lock the caller holds is not reentrant from the closure. Hold
+  `io::stdout().lock()` across `Runtime::scope` and `println!` inside, and
+  the closure waits for the lock while the caller waits for the closure, so
+  `scope` never returns. The same goes for an `io::stderr().lock()` with an
+  `eprintln!` or a custom panic hook that writes to stderr, and for a
+  `ReentrantMutex`. Release the lock before the call.
+- The thread's stack is the size the process stack limit gives the main
+  thread. `RUST_MIN_STACK` and the calling thread's own stack size play no
+  part. Only when that limit is unlimited does the thread get Rust's default
+  stack, `RUST_MIN_STACK` if set, else 2 MiB.
+- On nightly, a thread spawn hook (`std::thread::add_spawn_hook`) runs on the
+  scope's thread before the closure. A thread-local it touches is dropped
+  after the runtime, so a handle the closure later keeps there outlives it.
+
 Calling `eval` or a constructor with no scope open panics rather than working
 against a runtime nobody owns, and a nested `Runtime::scope` returns an error
 rather than starting a second runtime.

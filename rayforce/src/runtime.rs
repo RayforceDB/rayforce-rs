@@ -53,6 +53,11 @@ thread_local! {
     /// while others are being dropped included, so this one is dropped last:
     /// every handle the closure kept in a `thread_local!` is released while
     /// the runtime is still alive. Its `Drop` is phase 2 of teardown.
+    ///
+    /// A thread spawn hook (`std::thread::add_spawn_hook`, behind the
+    /// unstable `thread_spawn_hook`) runs before the closure, so a
+    /// thread-local it touches comes before this one and is dropped after
+    /// it. A handle the closure later puts there outlives the runtime.
     static RUNTIME: OnceCell<Runtime> = const { OnceCell::new() };
 
     /// Where this thread's event loop is in its life. No destructor, like
@@ -122,11 +127,22 @@ impl Runtime {
     ///
     /// - `f` does not see the calling thread's thread-locals, a tracing span
     ///   for one. Set up such context inside `f`.
+    /// - A reentrant lock the caller holds is not reentrant from `f`. `f`
+    ///   waits for the lock, the caller waits for `f`, and `scope` never
+    ///   returns. An `io::stdout().lock()` held across the call is enough once
+    ///   `f` prints, as is an `io::stderr().lock()` once `f` or a custom panic
+    ///   hook writes to stderr, or a `ReentrantMutex` `f` takes. Release such
+    ///   a lock before calling `scope`.
     /// - Each scope costs one thread start and join, about 20 µs.
     ///   Batch work into fewer scopes where that matters.
     /// - The thread's stack is the size the process stack limit gives the main
-    ///   thread (Rust's default, 2 MiB, when that is unlimited), so recursion
-    ///   in `f` reaches the depth it would on the main thread.
+    ///   thread, so recursion in `f` reaches the depth it would on the main
+    ///   thread. `RUST_MIN_STACK` and the calling thread's own stack size play
+    ///   no part. Only when that limit is unlimited does the thread get Rust's
+    ///   default stack, `RUST_MIN_STACK` if set, else 2 MiB.
+    /// - A thread spawn hook (`std::thread::add_spawn_hook`, nightly only)
+    ///   runs on the thread before `f`. If it touches a thread-local that `f`
+    ///   then fills with a handle, that handle outlives the runtime.
     /// - A spawn failure is returned as an error.
     ///
     /// # Teardown
@@ -136,8 +152,8 @@ impl Runtime {
     /// 1. When `f` returns or unwinds, the event loop closes. That closes every
     ///    connection and runs its `.ipc.on.close` hook while everything is
     ///    alive, so a hook can evaluate, build values and keep them in a
-    ///    `thread_local!`. It cannot send: the loop is already closing, so a
-    ///    [`crate::TcpClient`] it reaches refuses.
+    ///    `thread_local!`. It cannot send through a [`crate::TcpClient`], which
+    ///    refuses once the loop is closing.
     /// 2. The thread's thread-locals are dropped, your caches included, with
     ///    the runtime still alive. A [`crate::Poll`] or [`crate::TcpClient`]
     ///    met here sees its loop closed.
