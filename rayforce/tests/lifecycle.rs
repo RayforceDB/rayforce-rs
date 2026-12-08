@@ -340,6 +340,36 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
     );
 }
 
+/// The panic `f` raised on a thread with no runtime.
+fn refusal_off_the_runtime<T: Send + 'static>(f: fn() -> T) -> String {
+    let payload = thread::spawn(f)
+        .join()
+        .err()
+        .expect("refused rather than run");
+    panic_message(&*payload).to_owned()
+}
+
+#[test]
+fn format_serialize_and_frame_len_need_the_runtimes_thread() {
+    assert!(!rayforce::on_runtime_thread());
+    for (what, refusal) in [
+        ("format", refusal_off_the_runtime(|| Value::null().format())),
+        (
+            "serialize",
+            refusal_off_the_runtime(|| Value::null().serialize().map(drop).ok()),
+        ),
+        (
+            "frame_len",
+            refusal_off_the_runtime(|| Value::null().frame_len().ok()),
+        ),
+    ] {
+        assert!(
+            refusal.contains(what) && refusal.contains("requires a live Runtime"),
+            "{what}: {refusal}"
+        );
+    }
+}
+
 #[test]
 fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
     Runtime::scope(|_| {

@@ -8,6 +8,7 @@
 
 use crate::error::{self, Result};
 use crate::raw::{self, Raw};
+use crate::runtime::assert_on_runtime_thread;
 use rayforce_sys as sys;
 use std::ffi::{CStr, CString};
 use std::fmt;
@@ -177,6 +178,9 @@ impl Value {
 
     /// Pretty-print via the core formatter (`ray_fmt`).
     pub fn format(&self) -> String {
+        // It allocates, and off the runtime's thread the core would map a
+        // heap for this thread that nothing destroys.
+        assert_on_runtime_thread("Value::format");
         unsafe {
             let s = sys::ray_fmt(self.as_ptr(), 1);
             if s.is_null() {
@@ -210,6 +214,7 @@ impl Value {
     /// evaluated: [`get_global`](crate::get_global), for example, can return one, and sizing
     /// it must not run its query. A total past `usize` fails with `Other` too.
     pub fn frame_len(&self) -> Result<usize> {
+        assert_on_runtime_thread("Value::frame_len");
         // SAFETY: a live object, on the runtime's thread.
         if unsafe { raw::is_lazy(self.as_ptr()) } {
             return Err(error::RayError::binding(
@@ -268,6 +273,7 @@ impl Value {
 
     /// Serialize to a byte vector (core wire format with IPC header).
     pub fn serialize(&self) -> Result<Vec<u8>> {
+        assert_on_runtime_thread("Value::serialize");
         unsafe {
             let ser = error::check(sys::ray_ser(self.as_ptr()))?;
             if ser.is_null() {
