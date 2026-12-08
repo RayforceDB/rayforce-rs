@@ -568,7 +568,8 @@ fn stack_rlimit() -> libc::rlimit {
 }
 
 /// Set the soft stack limit, within the hard one, for the scopes this
-/// process starts from here on.
+/// process starts from here on. macOS caps the hard limit at 64 MiB, so there
+/// a soft limit past that, unlimited included, fails.
 fn set_stack_limit(soft: libc::rlim_t) -> std::io::Result<()> {
     let limit = libc::rlimit {
         rlim_cur: soft,
@@ -584,6 +585,11 @@ fn set_stack_limit(soft: libc::rlim_t) -> std::io::Result<()> {
 const FRAME: usize = 16 * 1024;
 const MIB: usize = 1024 * 1024;
 
+/// The most stack a scope's thread takes from the stack limit: the value of
+/// `runtime::MAX_SCOPE_STACK`, which is private. A test recursing as deep as
+/// the scope's stack allows stays under it, or it overflows and aborts.
+const MAX_SCOPE_STACK: usize = 1024 * MIB;
+
 /// Recurse `depth` frames of at least [`FRAME`] bytes each.
 #[inline(never)]
 fn recurse(depth: usize) -> usize {
@@ -595,6 +601,23 @@ fn recurse(depth: usize) -> usize {
     recurse(depth - 1) + 1 + usize::from(frame[depth % FRAME])
 }
 
+/// Recurse `depth` frames on a scope's thread, and assert it got to the end.
+fn assert_scope_recurses(depth: usize) {
+    assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+}
+
+/// The stack limit a test recurses past, with `RUST_MIN_STACK` at twice it.
+/// Unlimited, 8 MiB stands in for it, since `RUST_MIN_STACK` sizes the
+/// scope's thread there too. `None`, and the test skipped, past 64 MiB.
+fn stack_limit_to_recurse_past() -> Option<usize> {
+    let limit = stack_limit().unwrap_or(8 * MIB);
+    if limit > 64 * MIB {
+        println!("skipped: a stack limit of {limit} bytes is too deep to recurse past");
+        return None;
+    }
+    Some(limit)
+}
+
 #[test]
 fn a_scope_recurses_as_deep_as_the_main_thread() {
     // Unlimited, the scope's thread gets Rust's default stack, so there is no
@@ -603,8 +626,7 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
         return;
     };
     in_child("a_scope_recurses_as_deep_as_the_main_thread", || {
-        let depth = limit.min(1024 * MIB) / 2 / FRAME;
-        assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+        assert_scope_recurses(limit.min(MAX_SCOPE_STACK) / 2 / FRAME);
     });
 }
 
@@ -612,14 +634,11 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
 fn a_scope_runs_under_an_unlimited_stack_limit() {
     in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
         if let Err(why) = set_stack_limit(libc::RLIM_INFINITY) {
-            // macOS caps the hard limit at 64 MiB, so the soft one cannot be
-            // lifted there.
             println!("skipped: the stack limit cannot be made unlimited: {why}");
             return;
         }
         // Inside Rust's default 2 MiB thread stack.
-        let depth = MIB / FRAME;
-        assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+        assert_scope_recurses(MIB / FRAME);
     });
 }
 
@@ -631,33 +650,31 @@ fn a_scope_runs_under_a_stack_limit_past_the_address_space() {
             // 256 TiB, more than a 64-bit process can map, so a thread asking
             // for that stack would not start.
             if let Err(why) = set_stack_limit(1 << 48) {
-                // macOS caps the hard limit at 64 MiB.
+                // The only test of the scope stack's cap, so CI must run it.
+                assert!(
+                    !(cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some()),
+                    "the runner's hard stack limit must be unlimited for the \
+                     scope stack cap's test to run: {why}"
+                );
                 println!("skipped: the stack limit cannot be raised: {why}");
                 return;
             }
-            let depth = MIB / FRAME;
-            assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+            assert_scope_recurses(MIB / FRAME);
         },
     );
 }
 
 #[test]
 fn rust_min_stack_sizes_a_scope_past_the_stack_limit() {
-    // The child inherits this limit. Unlimited, 8 MiB stands in for it: the
-    // thread took RUST_MIN_STACK there before this change too.
-    let limit = stack_limit().unwrap_or(8 * MIB);
-    if limit > 64 * MIB {
-        println!("skipped: a stack limit of {limit} bytes is too deep to recurse past");
+    // The child inherits this limit.
+    let Some(limit) = stack_limit_to_recurse_past() else {
         return;
-    }
+    };
     let min_stack = (2 * limit).to_string();
     in_child_with_env(
         "rust_min_stack_sizes_a_scope_past_the_stack_limit",
         &[("RUST_MIN_STACK", &min_stack)],
-        || {
-            let depth = limit / 2 * 3 / FRAME;
-            assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
-        },
+        || assert_scope_recurses(limit / 2 * 3 / FRAME),
     );
 }
 
@@ -669,20 +686,15 @@ fn a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit() {
     in_child_with_env(
         "a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit",
         &[("RUST_MIN_STACK", "8M")],
-        || {
-            let depth = limit.min(1024 * MIB) / 2 / FRAME;
-            assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
-        },
+        || assert_scope_recurses(limit.min(MAX_SCOPE_STACK) / 2 / FRAME),
     );
 }
 
 #[test]
 fn rust_min_stack_set_after_a_thread_has_started_sizes_the_scope() {
-    let limit = stack_limit().unwrap_or(8 * MIB);
-    if limit > 64 * MIB {
-        println!("skipped: a stack limit of {limit} bytes is too deep to recurse past");
+    let Some(limit) = stack_limit_to_recurse_past() else {
         return;
-    }
+    };
     in_child(
         "rust_min_stack_set_after_a_thread_has_started_sizes_the_scope",
         || {
@@ -690,8 +702,7 @@ fn rust_min_stack_set_after_a_thread_has_started_sizes_the_scope() {
             // keeps that value for the life of the process.
             thread::spawn(|| {}).join().unwrap();
             std::env::set_var("RUST_MIN_STACK", (2 * limit).to_string());
-            let depth = limit / 2 * 3 / FRAME;
-            assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+            assert_scope_recurses(limit / 2 * 3 / FRAME);
         },
     );
 }
