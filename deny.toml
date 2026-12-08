@@ -7,9 +7,9 @@
 # Cargo.lock is committed, so a run checks the graph it names, and only a new advisory
 # changes the result without a change in this repository. Users resolve their own
 # dependencies, so the weekly run does `cargo update` first, to check the newest versions
-# the manifests allow. Run `cargo deny check` from the workspace root. CI runs the
-# cargo-deny that the cargo-deny-action release pinned in ci.yml carries, named beside the
-# pin; releases before 0.21 reject the `expiry` key below.
+# the manifests allow. Run `make deny`, which CI runs too, with the cargo-deny pinned in
+# the Makefile (`make tools` installs it); releases before 0.21 reject the `expiry` key
+# below.
 
 [graph]
 # The platforms the crate builds on: Linux and macOS, on x86_64 and aarch64. rayforce-sys

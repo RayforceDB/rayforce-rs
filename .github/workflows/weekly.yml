@@ -3,8 +3,10 @@ name: Weekly
 # Weekly, so an advisory published against a dependency shows without waiting
 # for a push, and so does a dependency release that breaks the build. Users
 # resolve their own dependencies, not this repository's Cargo.lock, so ci.yml
-# runs `cargo update` first when called from here: the whole of CI, on dev's
-# head (a schedule runs on the default branch), with the newest versions the manifests allow.
+# runs `cargo update` first when called from here with fresh-resolve: the whole
+# of CI, on dev's head (a schedule runs on the default branch), with the newest
+# versions the manifests allow. The manual trigger runs the same thing on
+# demand, on dev or on another branch.
 #
 # The schedule has a file of its own because GitHub disables a whole workflow,
 # not one trigger: in a public repository a workflow with a schedule is
@@ -14,9 +16,12 @@ name: Weekly
 on:
   schedule:
     - cron: '17 6 * * 1'
+  workflow_dispatch:
 
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      fresh-resolve: true
     permissions:
       contents: read

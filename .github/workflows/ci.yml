@@ -5,13 +5,24 @@ on:
     branches: [dev]
   pull_request:
   # Two workflows call this one: release.yml on a push to master, before it
-  # publishes (which is why master is not among the branches above), and weekly.yml on its schedule. In a called run the
-  # github context is the caller's, so github.event_name is `push` or
-  # `schedule`, never `workflow_call`.
+  # publishes (which is why master is not among the branches above), and
+  # weekly.yml on its schedule or by hand. In a called run the github context
+  # is the caller's, so github.event_name is `push`, `schedule` or
+  # `workflow_dispatch`, never `workflow_call`.
   workflow_call:
+    inputs:
+      # weekly.yml passes true: the run tests what a user's fresh resolve gets.
+      # A flag rather than a test of the event name, so a scheduled run and a
+      # manual one behave the same. On any other event `inputs` is empty and
+      # the flag reads false.
+      fresh-resolve:
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
+  # Incremental artifacts only grow the cached target/ in a one-off build.
+  CARGO_INCREMENTAL: 0
 
 # No job writes to the repository. A job that needs more says so itself.
 permissions:
@@ -66,22 +77,33 @@ jobs:
           submodules: recursive
 
       - name: Check vendored core pin
-        run: ./scripts/check-vendored-pin.sh
+        run: make vendored-pin
 
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
+      # The compiler and components rust-toolchain.toml names. With no
+      # toolchain argument, rustup (1.28 and later) installs the file's; it is
+      # not left to cargo's first call, as whether that installs a missing
+      # toolchain has changed between rustup releases.
+      - name: Install the pinned Rust
+        if: ${{ !inputs.fresh-resolve }}
+        run: rustup toolchain install --profile minimal
+
+      # weekly.yml's run builds with the newest stable instead, as a user's
+      # fresh resolve would: a release that breaks the build shows there
+      # without waiting for the pin to move. RUSTUP_TOOLCHAIN outranks the file.
+      - name: Install the newest stable Rust
+        if: inputs.fresh-resolve
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
 
       # weekly.yml's run is for what a user's fresh resolve gets, so it moves
       # every dependency to its newest allowed version first. Every other run
       # builds what Cargo.lock names.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
+        if: inputs.fresh-resolve
         run: cargo update
 
       - name: Cache cargo
@@ -127,12 +149,12 @@ jobs:
         run: make test ARGS=--no-default-features
 
       - name: Check the packaged crate carries the vendored core
-        run: ./scripts/check-packaged-crate.sh --allow-dirty
+        run: make packaged-crate ALLOW_DIRTY=1
 
   # The manifest's rust-version is a promise to users, and nothing else here
-  # compiles with anything but the newest stable. `check` on the library
-  # targets is what a dependent crate compiles; the tests and benches may use a
-  # newer Rust through their own dependencies.
+  # compiles with an older Rust than rust-toolchain.toml's. `check` on the
+  # library targets is what a dependent crate compiles; the tests and benches
+  # may use a newer Rust through their own dependencies.
   msrv:
     runs-on: ubuntu-latest
     env:
@@ -146,24 +168,19 @@ jobs:
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      - name: Read rust-version from Cargo.toml
-        id: msrv
-        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
-
-      - name: Install Rust ${{ steps.msrv.outputs.version }}
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
-        with:
-          toolchain: ${{ steps.msrv.outputs.version }}
-
       # weekly.yml's run is for what a user's fresh resolve gets, so it moves
       # every dependency to its newest allowed version first. Every other run
-      # builds what Cargo.lock names.
+      # builds what Cargo.lock names. A bare `cargo` here is
+      # rust-toolchain.toml's, which only this step needs.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
-        run: cargo update
+        if: inputs.fresh-resolve
+        run: |
+          rustup toolchain install --profile minimal
+          cargo update
 
+      # Installs the minimum toolchain if the runner lacks it.
       - name: Check with the minimum supported Rust
-        run: cargo check --workspace --all-features --locked
+        run: make msrv
 
   # How much of the rayforce crate the tests run, as a table in this job's log.
   # A report, not a gate: no threshold fails it. Not on a release or the
@@ -182,16 +199,23 @@ jobs:
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
-        with:
-          toolchain: stable
-          components: llvm-tools-preview
+      # The compiler rust-toolchain.toml names, with the LLVM tools
+      # cargo-llvm-cov reads its profiles with among its components.
+      - name: Install the pinned Rust
+        run: rustup toolchain install --profile minimal
+
+      # The version is the Makefile's pin, installed as a prebuilt binary
+      # whose checksum install-action verifies.
+      - name: Read the pinned cargo-llvm-cov
+        id: pin
+        run: |
+          spec="$(make -s tool-spec TOOL=cargo-llvm-cov)"
+          echo "spec=$spec" >> "$GITHUB_OUTPUT"
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
-          tool: cargo-llvm-cov
+          tool: ${{ steps.pin.outputs.spec }}
 
       - name: Coverage
         run: make coverage
@@ -216,13 +240,28 @@ jobs:
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
+      - name: Install the pinned Rust
+        run: rustup toolchain install --profile minimal
+
+      - name: Read the pinned cargo-semver-checks
+        id: pin
+        run: |
+          spec="$(make -s tool-spec TOOL=cargo-semver-checks)"
+          echo "spec=$spec" >> "$GITHUB_OUTPUT"
+
+      - name: Install cargo-semver-checks
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: ${{ steps.pin.outputs.spec }}
+
       - name: Check semver
-        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
+        run: make semver
 
   # cargo-deny over the dependency graph, configured in deny.toml: advisories,
   # licences, duplicate and wildcard dependencies, and sources. It resolves the
   # graph through cargo metadata, which fetches the dependencies but compiles
-  # nothing: no build script runs, so no submodules, toolchain deps or libclang.
+  # nothing: no build script runs, so no submodules, C toolchain or libclang.
+  # It still needs cargo, and cargo in this checkout is rust-toolchain.toml's.
   deny:
     runs-on: ubuntu-latest
     strategy:
@@ -244,7 +283,7 @@ jobs:
     # one red job. The other leg always fails the run; with Cargo.lock
     # committed, only a pull request that changes it can bring a new licence.
     continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
-    # The job runs a third-party image over the checkout. It writes nothing
+    # The job runs a downloaded binary over the checkout. It writes nothing
     # back: the workflow's token is read-only, and no copy of it is left in
     # .git/config.
     steps:
@@ -253,21 +292,30 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the pinned Rust
+        run: rustup toolchain install --profile minimal
+
       # weekly.yml's run is for what a user's fresh resolve gets, so it moves
       # every dependency to its newest allowed version first. Every other run
       # builds what Cargo.lock names.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
+        if: inputs.fresh-resolve
         run: cargo update
 
-      # Pinned to v2.1.5 rather than v2. Each action release bakes one
-      # cargo-deny version into its image, 0.22.2 here, and deny.toml is
-      # written against it; a floating tag would swap the checker silently.
-      - name: Check dependencies
-        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      # deny.toml is written against the Makefile's cargo-deny, so a new
+      # checker arrives only with a bump there.
+      - name: Read the pinned cargo-deny
+        id: pin
+        run: |
+          spec="$(make -s tool-spec TOOL=cargo-deny)"
+          echo "spec=$spec" >> "$GITHUB_OUTPUT"
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
-          command: check ${{ matrix.checks }}
-          # Without `arguments` the action adds --all-features. --workspace is
-          # what a virtual manifest implies anyway, so deny.toml's [graph] alone
-          # decides the features.
-          arguments: --workspace
+          tool: ${{ steps.pin.outputs.spec }}
+
+      - name: Check dependencies
+        env:
+          DENY_CHECKS: ${{ matrix.checks }}
+        run: make deny

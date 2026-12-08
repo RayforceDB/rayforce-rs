@@ -1,10 +1,18 @@
 # Monthly pull requests for the actions the workflows use, the crates the workspace
-# depends on and the docs site's theme. All carry `skip-changelog`: .github/workflows/changelog.yml
+# depends on, the compiler rust-toolchain.toml pins and the docs site's Python packages. All carry `skip-changelog`: .github/workflows/changelog.yml
 # would otherwise fail them, and a dependency bump that changes what users get is
 # given its entry by whoever reviews it.
 version: 2
 updates:
   - package-ecosystem: github-actions
+    directory: /
+    target-branch: dev
+    schedule:
+      interval: monthly
+    labels: [dependencies, skip-changelog]
+  # A bump's pull request runs CI on the new compiler, so its new lints show
+  # there and not on an unrelated pull request.
+  - package-ecosystem: rust-toolchain
     directory: /
     target-branch: dev
     schedule:
