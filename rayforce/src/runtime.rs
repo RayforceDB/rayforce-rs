@@ -136,7 +136,8 @@ impl Runtime {
     /// 1. When `f` returns or unwinds, the event loop closes. That closes every
     ///    connection and runs its `.ipc.on.close` hook while everything is
     ///    alive, so a hook can evaluate, build values and keep them in a
-    ///    `thread_local!`.
+    ///    `thread_local!`. It cannot send: the loop is already closing, so a
+    ///    [`crate::TcpClient`] it reaches refuses.
     /// 2. The thread's thread-locals are dropped, your caches included, with
     ///    the runtime still alive. A [`crate::Poll`] or [`crate::TcpClient`]
     ///    met here sees its loop closed.

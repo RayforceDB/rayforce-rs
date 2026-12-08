@@ -58,6 +58,10 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 /// then. Being `!Send` is what keeps it inside — the bounds on `Runtime::scope`
 /// are spelled in terms of `Send`.
 ///
+/// Its connection lives in the runtime's event loop, which closes when the
+/// scope's closure returns. From then on a client kept in a `thread_local!`
+/// refuses every send, one from an `.ipc.on.close` hook included.
+///
 /// # Safety
 ///
 /// `!Send`/`!Sync`, and must stay so, twice over: it builds engine objects,
@@ -212,8 +216,17 @@ impl TcpClient {
         }
     }
 
-    /// The handle, unless the core has closed the connection.
+    /// The handle, unless the core has closed the connection or the loop it
+    /// lives in is closed. From phase 1 of teardown on, the loop's destroy
+    /// closes every connection, so the handle's slot may be another's, or
+    /// gone: a send from a close hook would free the selector the destroy is
+    /// still walking.
     fn live_handle(&self) -> Result<i64> {
+        if !crate::runtime::loop_open() {
+            return Err(RayError::binding(
+                "TcpClient: the runtime's event loop is closed",
+            ));
+        }
         match self.handle.get() {
             CLOSED => Err(RayError::binding(
                 "TcpClient: the connection is closed (a send timed out, or the \
@@ -241,10 +254,8 @@ impl Drop for TcpClient {
         // Closing a connection releases engine objects held for it, so this
         // has to run while the heap is still mapped. It does: a client cannot
         // leave its scope's thread, which drops it before the runtime. Once
-        // the loop is closed, the loop's teardown has closed the connection,
-        // and its slot may be another's.
-        let handle = self.handle.get();
-        if handle != CLOSED && crate::runtime::loop_open() {
+        // the loop is closed, the loop's teardown closes the connection.
+        if let Ok(handle) = self.live_handle() {
             unsafe { sys::ray_ipc_close(handle) }
         }
     }

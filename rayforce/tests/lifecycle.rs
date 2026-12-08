@@ -588,3 +588,53 @@ fn a_scope_runs_under_an_unlimited_stack_limit() {
         assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
     });
 }
+
+thread_local! {
+    /// The client [`SendOnClose`] sends on, its own connection's.
+    static HOOK_CLIENT: RefCell<Option<TcpClient>> = const { RefCell::new(None) };
+}
+
+/// What the send from [`SendOnClose`] returned, once it ran.
+static HOOK_SEND: Mutex<Option<Result<(), String>>> = Mutex::new(None);
+
+/// A close hook that sends on the kept client whose connection is closing,
+/// as a hook saying goodbye to the server might.
+struct SendOnClose;
+
+impl UnaryFn for SendOnClose {
+    fn call(_: Value) -> Value {
+        let sent = HOOK_CLIENT.with(|c| {
+            let c = c.borrow();
+            let client = c.as_ref().expect("the client is kept");
+            client.execute_timeout("1", Duration::from_millis(50))
+        });
+        *HOOK_SEND.lock().unwrap() = Some(sent.map(drop).map_err(|e| e.to_string()));
+        Value::null()
+    }
+}
+
+#[test]
+fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
+    in_child(
+        "a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes",
+        || {
+            let peer = silent_peer();
+            Runtime::scope(|rt| {
+                bind_unary::<SendOnClose>("sendonclose")?;
+                rt.eval("(set .ipc.on.close (fn [h] (sendonclose h)))")?;
+                let client = TcpClient::connect("127.0.0.1", peer, "", "")?;
+                HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));
+                Ok(())
+            })
+            .unwrap();
+            let sent = HOOK_SEND
+                .lock()
+                .unwrap()
+                .take()
+                .expect("the close hook ran");
+            let refusal = sent.expect_err("the send was refused");
+            assert!(refusal.contains("event loop is closed"), "{refusal}");
+            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
+        },
+    );
+}
