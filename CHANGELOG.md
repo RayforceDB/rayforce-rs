@@ -15,9 +15,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the closure. Hold `io::stdout().lock()` across the call and `println!`
   inside, and the scope hangs. Each scope costs one thread start, about
   20 µs. The thread's stack is the size the process stack limit gives the
-  main thread, whatever `RUST_MIN_STACK` says. Only when that limit is
-  unlimited does the thread get Rust's default, `RUST_MIN_STACK` if set, else
-  2 MiB. Teardown closes the event loop first, when the closure returns or
+  main thread, up to 1 GiB. `RUST_MIN_STACK`, when set, sizes it instead, and
+  an unlimited limit gives Rust's default, 2 MiB. Teardown closes the event loop first, when the closure returns or
   unwinds, so `.ipc.on.close` hooks run with everything alive; then drops the
   thread's thread-locals; then destroys the runtime. From the moment the loop
   closes, `Poll`'s methods return errors, `Poll::install` and

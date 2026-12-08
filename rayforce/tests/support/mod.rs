@@ -97,13 +97,21 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<String> {
 /// it printed. In the child, runs `body` and returns `None`, so the test
 /// returns at once.
 pub fn in_child(test: &str, body: impl FnOnce()) -> Option<String> {
+    in_child_with_env(test, &[], body)
+}
+
+/// [`in_child`], with `env` added to the child's environment, for a variable
+/// that must be set before the child starts.
+pub fn in_child_with_env(test: &str, env: &[(&str, &str)], body: impl FnOnce()) -> Option<String> {
     if std::env::var(CHILD).is_ok_and(|child| child == test) {
         body();
         return None;
     }
-    Some(
-        run_child(test, &[(CHILD, test)], CHILD_WAIT).unwrap_or_else(|failure| panic!("{failure}")),
-    )
+    let env: Vec<_> = [(CHILD, test)]
+        .into_iter()
+        .chain(env.iter().copied())
+        .collect();
+    Some(run_child(test, &env, CHILD_WAIT).unwrap_or_else(|failure| panic!("{failure}")))
 }
 
 /// The text a panic carried, empty when it carried neither a `String` nor a

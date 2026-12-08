@@ -25,7 +25,9 @@ use rayforce::{col, eval, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subsc
 use rayforce::{TcpClient, Value};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::q_login;
-use support::{free_port, in_child, panic_message, with_client, LIFECYCLE_PORTS};
+use support::{
+    free_port, in_child, in_child_with_env, panic_message, with_client, LIFECYCLE_PORTS,
+};
 
 /// A q peer that logs the client in and then never answers.
 fn silent_q_peer() -> u16 {
@@ -544,19 +546,42 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
 /// The process stack limit, the one that sizes the main thread, unless it is
 /// unlimited.
 fn stack_limit() -> Option<usize> {
-    let mut limit = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: a valid resource and a pointer to a live `rlimit`.
-    let rc = unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) };
-    if rc != 0 || limit.rlim_cur == libc::RLIM_INFINITY {
+    let limit = stack_rlimit();
+    if limit.rlim_cur == libc::RLIM_INFINITY {
         return None;
     }
     usize::try_from(limit.rlim_cur).ok()
 }
 
+fn stack_rlimit() -> libc::rlimit {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: a valid resource and a pointer to a live `rlimit`.
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) },
+        0
+    );
+    limit
+}
+
+/// Set the soft stack limit, within the hard one, for the scopes this
+/// process starts from here on.
+fn set_stack_limit(soft: libc::rlim_t) -> std::io::Result<()> {
+    let limit = libc::rlimit {
+        rlim_cur: soft,
+        ..stack_rlimit()
+    };
+    // SAFETY: a valid resource and a pointer to a live `rlimit`.
+    if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 const FRAME: usize = 16 * 1024;
+const MIB: usize = 1024 * 1024;
 
 /// Recurse `depth` frames of at least [`FRAME`] bytes each.
 #[inline(never)]
@@ -577,7 +602,7 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
         return;
     };
     in_child("a_scope_recurses_as_deep_as_the_main_thread", || {
-        let depth = limit / 2 / FRAME;
+        let depth = limit.min(1024 * MIB) / 2 / FRAME;
         assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
     });
 }
@@ -585,28 +610,54 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
 #[test]
 fn a_scope_runs_under_an_unlimited_stack_limit() {
     in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
-        let mut limit = libc::rlimit {
-            rlim_cur: 0,
-            rlim_max: 0,
-        };
-        // SAFETY: a valid resource and a pointer to a live `rlimit`.
-        assert_eq!(
-            unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) },
-            0
-        );
-        limit.rlim_cur = libc::RLIM_INFINITY;
-        // SAFETY: as above. Only the soft limit moves, within the hard one.
-        if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
+        if let Err(why) = set_stack_limit(libc::RLIM_INFINITY) {
             // macOS caps the hard limit at 64 MiB, so the soft one cannot be
             // lifted there.
-            let why = std::io::Error::last_os_error();
             println!("skipped: the stack limit cannot be made unlimited: {why}");
             return;
         }
-        // 1 MiB, inside Rust's default 2 MiB thread stack.
-        let depth = 1024 * 1024 / FRAME;
+        // Inside Rust's default 2 MiB thread stack.
+        let depth = MIB / FRAME;
         assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
     });
+}
+
+#[test]
+fn a_scope_runs_under_a_stack_limit_past_the_address_space() {
+    in_child(
+        "a_scope_runs_under_a_stack_limit_past_the_address_space",
+        || {
+            // 256 TiB, more than a 64-bit process can map, so a thread asking
+            // for that stack would not start.
+            if let Err(why) = set_stack_limit(1 << 48) {
+                // macOS caps the hard limit at 64 MiB.
+                println!("skipped: the stack limit cannot be raised: {why}");
+                return;
+            }
+            let depth = MIB / FRAME;
+            assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+        },
+    );
+}
+
+#[test]
+fn rust_min_stack_sizes_a_scope_past_the_stack_limit() {
+    // The child inherits this limit. Unlimited, 8 MiB stands in for it: the
+    // thread took RUST_MIN_STACK there before this change too.
+    let limit = stack_limit().unwrap_or(8 * MIB);
+    if limit > 64 * MIB {
+        println!("skipped: a stack limit of {limit} bytes is too deep to recurse past");
+        return;
+    }
+    let min_stack = (2 * limit).to_string();
+    in_child_with_env(
+        "rust_min_stack_sizes_a_scope_past_the_stack_limit",
+        &[("RUST_MIN_STACK", &min_stack)],
+        || {
+            let depth = limit / 2 * 3 / FRAME;
+            assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+        },
+    );
 }
 
 thread_local! {
