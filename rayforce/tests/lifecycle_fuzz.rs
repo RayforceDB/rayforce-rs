@@ -135,8 +135,18 @@ fn peer() -> u16 {
     *PEER.get_or_init(silent_peer)
 }
 
-/// A value this test built, and the index of its group in [`Model::groups`].
-type Held = (Value, usize);
+/// A value this test built.
+struct Held {
+    value: Value,
+    /// The index of its group in [`Model::groups`].
+    group: usize,
+}
+
+/// Handles to one value: what they read back and how many are live.
+struct Group {
+    contents: [i64; 3],
+    handles: u32,
+}
 
 thread_local! {
     /// The scope thread's cache of values.
@@ -178,8 +188,7 @@ impl UnaryFn for Keep {
 #[derive(Default)]
 struct Model {
     held: Vec<Held>,
-    /// Per group, the contents and the number of live handles.
-    groups: Vec<([i64; 3], u32)>,
+    groups: Vec<Group>,
 }
 
 impl Model {
@@ -189,13 +198,22 @@ impl Model {
 
     fn check(&self) {
         CACHE.with(|cache| {
-            for (v, g) in self.held.iter().chain(cache.borrow().iter()) {
-                let (contents, handles) = self.groups[*g];
-                assert_eq!(v.as_slice::<i64>().unwrap(), &contents, "contents");
-                assert_eq!(v.ref_count(), handles, "refcount of {contents:?}");
+            for held in self.held.iter().chain(cache.borrow().iter()) {
+                let Group { contents, handles } = &self.groups[held.group];
+                let value = &held.value;
+                assert_eq!(value.as_slice::<i64>().unwrap(), contents, "contents");
+                assert_eq!(value.ref_count(), *handles, "refcount of {contents:?}");
             }
         });
     }
+}
+
+/// Whether another scope may hold the runtime while this one starts.
+#[derive(Clone, Copy)]
+enum Overlap {
+    Never,
+    /// Started beside another scope, so it may be refused.
+    Possible,
 }
 
 /// How a scope ended, once its own deliberate panic is accounted for.
@@ -207,9 +225,9 @@ enum End {
 
 impl Scope {
     /// Run this scope from its caller. Fails the case on anything but a clean
-    /// run, the deliberate panic, or, when `may_be_refused`, a refusal because
-    /// another runtime is live.
-    fn run(self, may_be_refused: bool) -> End {
+    /// run, the deliberate panic, or, when an [`Overlap`] is possible, a
+    /// refusal because another runtime is live.
+    fn run(self, overlap: Overlap) -> End {
         let caller = self.caller;
         let body =
             move || panic::catch_unwind(AssertUnwindSafe(|| Runtime::scope(|rt| self.play(rt))));
@@ -220,7 +238,8 @@ impl Scope {
         match ended {
             Ok(Ok(())) => End::Ran,
             Ok(Err(e))
-                if may_be_refused && e.message.contains("already live on another thread") =>
+                if matches!(overlap, Overlap::Possible)
+                    && e.message.contains("already live on another thread") =>
             {
                 End::Refused
             }
@@ -240,23 +259,30 @@ impl Scope {
             match step {
                 Step::Make(n) => {
                     let contents = [*n, n + 1, n + 2];
-                    model.groups.push((contents, 1));
-                    model
-                        .held
-                        .push((Value::vec(&contents), model.groups.len() - 1));
+                    model.held.push(Held {
+                        value: Value::vec(&contents),
+                        group: model.groups.len(),
+                    });
+                    model.groups.push(Group {
+                        contents,
+                        handles: 1,
+                    });
                 }
                 Step::Share(i) => {
                     if let Some(i) = model.pick(*i) {
-                        let (v, g) = &model.held[i];
-                        let clone = (v.clone(), *g);
-                        model.groups[clone.1].1 += 1;
+                        let Held { value, group } = &model.held[i];
+                        let clone = Held {
+                            value: value.clone(),
+                            group: *group,
+                        };
+                        model.groups[clone.group].handles += 1;
                         model.held.push(clone);
                     }
                 }
                 Step::Release(i) => {
                     if let Some(i) = model.pick(*i) {
-                        let (_, g) = model.held.swap_remove(i);
-                        model.groups[g].1 -= 1;
+                        let gone = model.held.swap_remove(i);
+                        model.groups[gone.group].handles -= 1;
                     }
                 }
                 Step::Cache(i) => {
@@ -290,11 +316,11 @@ impl Op {
     fn play(self) {
         match self {
             Op::Scope(scope) => {
-                scope.run(false);
+                scope.run(Overlap::Never);
             }
             Op::Together(a, b) => {
-                let a = thread::spawn(move || a.run(true));
-                let b = thread::spawn(move || b.run(true));
+                let a = thread::spawn(move || a.run(Overlap::Possible));
+                let b = thread::spawn(move || b.run(Overlap::Possible));
                 let ran = [a.join(), b.join()]
                     .into_iter()
                     .map(|end| end.unwrap_or_else(|p| panic::resume_unwind(p)))
