@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use support::ipc::{handshake_peer, silent_peer};
-use support::pump_until;
+use support::{free_port, pump_until, IPC_PORTS};
 
 fn binary_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("RAYFORCE_BINARY") {
@@ -24,14 +24,6 @@ fn binary_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     let pb = PathBuf::from(home).join("rayforce/rayforce");
     pb.is_file().then_some(pb)
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 struct Server(Child);
@@ -96,7 +88,7 @@ macro_rules! require_binary {
 fn client_executes_arithmetic() {
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -111,7 +103,7 @@ fn client_executes_arithmetic() {
 fn client_roundtrips_vector() {
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -126,7 +118,7 @@ fn client_roundtrips_vector() {
 fn client_reports_server_error() {
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -139,10 +131,10 @@ fn client_reports_server_error() {
 #[test]
 fn connect_failure_names_its_cause() {
     Runtime::scope(|_rt| {
-        // free_port() hands back a port it has already released, so nothing is
+        // free_port hands back a port it could bind and let go, so nothing is
         // listening and the kernel answers ECONNREFUSED — the one connect
         // failure reachable without a peer to misbehave for us.
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let e = TcpClient::connect("127.0.0.1", port, "", "")
             .err()
             .expect("connect should have failed");
@@ -204,7 +196,7 @@ fn a_client_is_closed_before_its_scope_ends() {
     // before it returns, and only then is the runtime torn down. Left implicit
     // on purpose — an explicit `drop(client)` would not test the ordering.
     let bin = require_binary!();
-    let port = free_port();
+    let port = free_port(IPC_PORTS);
     let _server = spawn_server(&bin, port);
 
     Runtime::scope(|_rt| {
@@ -250,7 +242,7 @@ fn a_failed_send_async_reports_the_cores_code() {
 fn send_timeout_answers_within_its_budget() {
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -316,7 +308,7 @@ fn a_server_error_leaves_the_connection_open() {
     // An error the server answers with is not that, whatever it says.
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -336,7 +328,7 @@ fn a_timed_out_client_does_not_reach_the_next_connection() {
     // it would deliver to the wrong server, and dropping it would close a
     // connection someone else holds.
     let bin = require_binary!();
-    let port = free_port();
+    let port = free_port(IPC_PORTS);
     let _server = spawn_server(&bin, port);
 
     Runtime::scope(|_rt| {
@@ -362,11 +354,11 @@ fn a_client_whose_server_died_does_not_reach_the_next_connection() {
     // (If the write fails first instead, the slot stays registered and still
     // ours, and the drop below closes it — either way nothing crosses over.)
     let bin = require_binary!();
-    let second = free_port();
+    let second = free_port(IPC_PORTS);
     let _second = spawn_server(&bin, second);
 
     Runtime::scope(|_rt| {
-        let first = free_port();
+        let first = free_port(IPC_PORTS);
         let server = spawn_server(&bin, first);
         let stale = TcpClient::connect("127.0.0.1", first, "", "").unwrap();
         drop(server);
@@ -386,7 +378,7 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
     // The client never sends after its peer hangs up: the loop reads the EOF
     // and closes the connection, so nothing on the client's side saw it go.
     let bin = require_binary!();
-    let port = free_port();
+    let port = free_port(IPC_PORTS);
     let _server = spawn_server(&bin, port);
 
     Runtime::scope(|rt| {

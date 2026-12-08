@@ -22,6 +22,7 @@ use wire::{frame, RESPONSE};
 /// every ephemeral range. Each file is its own process with its own counter,
 /// so the ranges keep two files that run at once off each other's ports.
 pub const Q_SERVE_PORTS: u16 = 21000;
+pub const IPC_PORTS: u16 = 22000;
 pub const IPC_SERVE_PORTS: u16 = 23000;
 pub const Q_SUBSCRIBE_PORTS: u16 = 24000;
 pub const LIFECYCLE_PORTS: u16 = 25000;
