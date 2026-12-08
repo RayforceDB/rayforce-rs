@@ -25,6 +25,9 @@ libc = "0.2"
 criterion = "0.8"
 # The IPC tests send TCP urgent data, the core's cancel, which std cannot.
 libc = "0.2"
+# tests/lifecycle_fuzz.rs. It runs each case in a child of its own, so it
+# needs none of proptest's fork machinery.
+proptest = { version = "1", default-features = false, features = ["std"] }
 
 [features]
 default = ["chrono"]

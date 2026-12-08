@@ -58,6 +58,11 @@ Three things about the tests are worth knowing:
   build arms the core's detector for a stale retain or release, the bug class a binding
   is most likely to introduce. Run `make test CORE=debug` when you touch ownership:
   `Value`, `raw.rs`, anything that calls `ray_retain` or `ray_release`.
+- **A property test shuffles the runtime's lifecycle.** `rayforce/tests/lifecycle_fuzz.rs`
+  runs random orderings of scopes, caches, close hooks, connections, panics and threads,
+  each case in a child process, a few hundred of them in `make test`. The weekly run takes
+  20,000 with `make fuzz CORE=debug`. A failure prints its shrunk case; save it as a plain
+  test in `rayforce/tests/lifecycle.rs`.
 
 `make coverage` prints how much of the crate the tests run, `make semver` compares the
 public API with the newest release (CI reports it on a pull request without blocking),
