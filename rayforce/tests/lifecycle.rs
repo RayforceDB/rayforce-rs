@@ -19,13 +19,14 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use rayforce::env::{bind_unary, UnaryFn};
+use rayforce::env::UnaryFn;
 use rayforce::{col, eval, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
 use rayforce::{TcpClient, Value};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
-    free_port, in_child, in_child_with_env, panic_message, with_client, LIFECYCLE_PORTS,
+    free_port, in_child, in_child_with_env, panic_message, set_close_hook, with_client,
+    LIFECYCLE_PORTS,
 };
 
 /// Calls of [`OnClose`].
@@ -76,8 +77,7 @@ const HOOK_ARG_SUM: i64 = 499_500;
 
 /// A client of `port` whose connection runs a close hook when it goes away.
 fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<TcpClient> {
-    bind_unary::<OnClose>("onclose")?;
-    rt.eval("(set .ipc.on.close (fn [h] (onclose (til 1000))))")?;
+    set_close_hook::<OnClose>(rt, "onclose", "(til 1000)")?;
     TcpClient::connect("127.0.0.1", port, "", "")
 }
 
@@ -514,8 +514,7 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
             let peer = silent_peer();
             let _ = Runtime::scope(|rt| {
                 CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
-                bind_unary::<ExitOnClose>("exitonclose")?;
-                rt.eval("(set .ipc.on.close (fn [h] (exitonclose h)))")?;
+                set_close_hook::<ExitOnClose>(rt, "exitonclose", "h")?;
                 // Closed by teardown, so the hook runs while the loop is
                 // being destroyed.
                 std::mem::forget(TcpClient::connect("127.0.0.1", peer, "", "")?);
@@ -735,8 +734,7 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
         || {
             let peer = silent_peer();
             Runtime::scope(|rt| {
-                bind_unary::<SendOnClose>("sendonclose")?;
-                rt.eval("(set .ipc.on.close (fn [h] (sendonclose h)))")?;
+                set_close_hook::<SendOnClose>(rt, "sendonclose", "h")?;
                 let client = TcpClient::connect("127.0.0.1", peer, "", "")?;
                 HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));
                 Ok(())

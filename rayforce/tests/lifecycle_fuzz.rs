@@ -28,10 +28,10 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use proptest::test_runner::Config;
-use rayforce::env::{bind_unary, UnaryFn};
+use rayforce::env::UnaryFn;
 use rayforce::{Poll, Runtime, TcpClient, Value};
 use support::ipc::silent_peer;
-use support::{panic_message, run_child};
+use support::{panic_message, run_child, set_close_hook};
 
 /// Cases a pull request runs. Sized to finish within 10 s on the debug core.
 const PR_CASES: u32 = 256;
@@ -324,12 +324,10 @@ impl Scope {
                 }
                 Step::Check => model.check(),
                 Step::CloseHook(n) => {
-                    bind_unary::<Keep>("keep")?;
-                    rt.eval(&format!("(set .ipc.on.close (fn [h] (keep (til {n}))))"))?;
+                    set_close_hook::<Keep>(rt, "keep", &format!("(til {n})"))?;
                 }
                 Step::CloseHookSends => {
-                    bind_unary::<SendKept>("sendkept")?;
-                    rt.eval("(set .ipc.on.close (fn [h] (sendkept h)))")?;
+                    set_close_hook::<SendKept>(rt, "sendkept", "h")?;
                 }
                 Step::Connect => clients.push(TcpClient::connect("127.0.0.1", peer(), "", "")?),
                 Step::ConnectAndForget => {

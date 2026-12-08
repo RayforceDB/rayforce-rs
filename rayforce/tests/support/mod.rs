@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rayforce::env::{bind_unary, UnaryFn};
 use rayforce::{q, Poll, Runtime};
 
 use wire::{frame, RESPONSE};
@@ -172,6 +173,14 @@ pub fn install_recording_sync_hook(rt: &Runtime) -> rayforce::Result<()> {
         "(.q.on 'sync (fn [r] (do ({RECORDING_HOOK} r) 42)))"
     ))
     .map(drop)
+}
+
+/// Bind `H` as the native function `name`, and set `.ipc.on.close` to a hook
+/// that calls it with `arg`, Rayfall in which `h` is the closing handle.
+pub fn set_close_hook<H: UnaryFn>(rt: &Runtime, name: &str, arg: &str) -> rayforce::Result<()> {
+    bind_unary::<H>(name)?;
+    rt.eval(&format!("(set .ipc.on.close (fn [h] ({name} {arg})))"))
+        .map(drop)
 }
 
 /// Pump the loop until `f` yields or the budget runs out.
