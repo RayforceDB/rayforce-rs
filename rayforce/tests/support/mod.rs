@@ -22,6 +22,7 @@ use wire::{frame, RESPONSE};
 pub const Q_SERVE_PORTS: u16 = 21000;
 pub const IPC_SERVE_PORTS: u16 = 23000;
 pub const Q_SUBSCRIBE_PORTS: u16 = 24000;
+pub const LIFECYCLE_PORTS: u16 = 25000;
 
 /// Names the test a re-run of this test binary is the child for.
 const CHILD: &str = "RAYFORCE_TEST_CHILD";

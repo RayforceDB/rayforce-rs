@@ -24,7 +24,8 @@ use std::time::Duration;
 
 use rayforce::env::{bind_unary, UnaryFn};
 use rayforce::{eval, Fn, Poll, Runtime, TcpClient, Value};
-use support::in_child;
+use support::ipc::{self, Reply};
+use support::{free_port, in_child, with_client, LIFECYCLE_PORTS};
 
 /// A Rayforce IPC peer that completes the handshake and then never answers.
 fn silent_peer() -> u16 {
@@ -321,6 +322,25 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
         },
     );
+}
+
+#[test]
+fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
+    Runtime::scope(|_| {
+        let poll = Poll::install()?;
+        std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
+        Ok(())
+    })
+    .unwrap();
+    Runtime::scope(|_| {
+        let poll = Poll::install()?;
+        let port = free_port(LIFECYCLE_PORTS);
+        let _server = poll.serve_ipc(port).start()?;
+        let answer = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
+        assert_eq!(answer, Reply::Long(3));
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]

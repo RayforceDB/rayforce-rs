@@ -309,6 +309,7 @@ impl Drop for Runtime {
             sys::ray_runtime_destroy(self.rt);
         }
         OWNS_RUNTIME.set(false);
+        crate::serve::stop_installed();
         // Last, so the next scope's create cannot overlap this teardown.
         LIVE.store(false, Ordering::SeqCst);
     }

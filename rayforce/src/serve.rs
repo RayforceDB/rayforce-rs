@@ -63,7 +63,36 @@ const TICK: Duration = Duration::from_millis(10);
 
 /// The guard serving IPC in this process, if any. One, because the core's hooks
 /// are globals and the native function they call cannot carry state of its own.
-static INSTALLED: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
+/// Here rather than in [`IpcServer`], so the runtime's teardown can stop a
+/// guard whose `IpcServer` was forgotten.
+static INSTALLED: Mutex<Option<Installed>> = Mutex::new(None);
+
+/// What [`INSTALLED`] holds: the guard, and its watcher once started.
+struct Installed {
+    shared: Arc<Shared>,
+    watcher: Option<JoinHandle<()>>,
+}
+
+impl Installed {
+    /// Stop the watcher and wait for it to end.
+    fn stop(self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        if let Some(watcher) = self.watcher {
+            let _ = watcher.join();
+        }
+    }
+}
+
+/// Stop the process's guard, if one is installed. The runtime's teardown
+/// calls it, so a forgotten [`IpcServer`] neither blocks the next runtime's
+/// `serve_ipc` nor leaves a watcher that could interrupt its requests.
+pub(crate) fn stop_installed() {
+    // Taken out first: the join must not hold the lock.
+    let installed = lock(&INSTALLED).take();
+    if let Some(installed) = installed {
+        installed.stop();
+    }
+}
 
 /// A lock that a panic elsewhere does not poison: everything behind these is
 /// replaced whole, so there is no half-written state to protect.
@@ -209,7 +238,10 @@ impl<'p> ServeIpc<'p> {
                     "IPC: this process already serves IPC through serve_ipc",
                 ));
             }
-            *installed = Some(Arc::clone(&shared));
+            *installed = Some(Installed {
+                shared: Arc::clone(&shared),
+                watcher: None,
+            });
         }
         if let Err(error) = install_hooks().and_then(|()| listen(self.port)) {
             uninstall_hooks();
@@ -219,19 +251,22 @@ impl<'p> ServeIpc<'p> {
         let watcher = thread::Builder::new()
             .name("rayforce-ipc-guard".into())
             .spawn(move || watched.watch());
-        let watcher = match watcher {
-            Ok(watcher) => watcher,
+        match watcher {
+            Ok(watcher) => {
+                if let Some(installed) = lock(&INSTALLED).as_mut() {
+                    installed.watcher = Some(watcher);
+                }
+            }
             Err(error) => {
                 uninstall_hooks();
                 return Err(RayError::binding(format!(
                     "IPC: no watcher thread: {error}"
                 )));
             }
-        };
+        }
         Ok(IpcServer {
             port: self.port,
             shared,
-            watcher: Some(watcher),
             _poll: PhantomData,
             _not_send: PhantomData,
         })
@@ -266,7 +301,7 @@ fn uninstall_hooks() {
             let _ = eval(&format!("(del {hook})"));
         }
     }
-    *lock(&INSTALLED) = None;
+    stop_installed();
 }
 
 /// Rayforce's IPC, served and guarded. See [`Poll::serve_ipc`].
@@ -279,7 +314,6 @@ fn uninstall_hooks() {
 pub struct IpcServer<'p> {
     port: u16,
     shared: Arc<Shared>,
-    watcher: Option<JoinHandle<()>>,
     _poll: PhantomData<&'p Poll>,
     _not_send: PhantomData<*mut ()>,
 }
@@ -298,10 +332,6 @@ impl IpcServer<'_> {
 
 impl Drop for IpcServer<'_> {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::SeqCst);
-        if let Some(watcher) = self.watcher.take() {
-            let _ = watcher.join();
-        }
         uninstall_hooks();
     }
 }
@@ -430,7 +460,7 @@ struct Guard;
 
 impl UnaryFn for Guard {
     fn call(payload: Value) -> Value {
-        let installed = lock(&INSTALLED).clone();
+        let installed = lock(&INSTALLED).as_ref().map(|i| Arc::clone(&i.shared));
         let Some(shared) = installed else {
             return evaluate(&payload);
         };
