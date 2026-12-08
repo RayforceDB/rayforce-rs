@@ -269,14 +269,20 @@ fn claim_selector(id: i64) -> u64 {
     token
 }
 
+/// False once [`ATTACHED`] is destroyed at thread exit, which happens before a
+/// `Subscription` kept in a thread-local touched earlier is dropped. By then
+/// the loop that held the selector is gone too.
 fn selector_is_claimed_by(id: i64, token: u64) -> bool {
-    ATTACHED.with(|a| a.borrow().get(&id) == Some(&token))
+    ATTACHED
+        .try_with(|a| a.borrow().get(&id) == Some(&token))
+        .unwrap_or(false)
 }
 
 /// Give up this handle's claim, so the map does not grow with each reconnect.
 /// Only clears the entry if it is still ours — a successor may already own it.
+/// Nothing to release once [`ATTACHED`] is destroyed at thread exit.
 fn release_selector(id: i64, token: u64) {
-    ATTACHED.with(|a| {
+    let _ = ATTACHED.try_with(|a| {
         let mut a = a.borrow_mut();
         if a.get(&id) == Some(&token) {
             a.remove(&id);

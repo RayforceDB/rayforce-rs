@@ -23,7 +23,7 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::{bind_unary, UnaryFn};
-use rayforce::{eval, Fn, Poll, Runtime, TcpClient, Value};
+use rayforce::{eval, Fn, Poll, QConnection, Runtime, Subscription, TcpClient, Value};
 use support::ipc::{self, Reply};
 use support::{free_port, in_child, with_client, LIFECYCLE_PORTS};
 
@@ -42,6 +42,22 @@ fn silent_peer() -> u16 {
                 }
             });
         }
+    });
+    port
+}
+
+/// A q peer that logs the client in and then never answers.
+fn silent_q_peer() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let Ok((mut sock, _)) = listener.accept() else {
+            return;
+        };
+        let mut byte = [0u8; 1];
+        while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
+        let _ = sock.write_all(&[3u8]);
+        let _ = std::io::copy(&mut sock, &mut std::io::sink());
     });
     port
 }
@@ -341,6 +357,38 @@ fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
         Ok(())
     })
     .unwrap();
+}
+
+thread_local! {
+    static SUBSCRIPTION: RefCell<Option<Subscription<'static>>> = const { RefCell::new(None) };
+}
+
+#[test]
+fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
+    in_child(
+        "a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit",
+        || {
+            let peer = silent_q_peer();
+            thread::spawn(move || {
+                Runtime::scope(|_| {
+                    // Touched before the attach, so its destructor runs after
+                    // those of anything the attach touches first.
+                    SUBSCRIPTION.with(|s| assert!(s.borrow().is_none()));
+                    // A `Subscription` borrows its poll, so a kept one needs a
+                    // poll that lives forever.
+                    let poll: &'static Poll = Box::leak(Box::new(Poll::install()?));
+                    let sub = QConnection::connect("127.0.0.1", peer)?.attach(poll)?;
+                    assert!(sub.is_alive());
+                    SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(sub));
+                    Ok(())
+                })
+                .unwrap();
+            })
+            .join()
+            .unwrap();
+            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
+        },
+    );
 }
 
 #[test]
