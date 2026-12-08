@@ -196,9 +196,10 @@ impl Runtime {
     ///   instead. The first scope reads it, and later scopes keep that value.
     ///   When the limit is unlimited, the thread gets Rust's default, 2 MiB.
     ///   The calling thread's own stack size plays no part.
-    /// - A failed spawn is returned as an error. Under Linux's strict
-    ///   overcommit, a finite stack limit larger than the system will map can
-    ///   fail every scope this way; set the limit to unlimited or lower it.
+    /// - A failed spawn is returned as an error. On Linux, unless
+    ///   `vm.overcommit_memory` is 1 (always overcommit), a finite stack limit
+    ///   larger than RAM plus swap fails every scope this way; set the limit to
+    ///   unlimited or lower it.
     /// - A thread spawn hook (`std::thread::add_spawn_hook`, nightly only)
     ///   runs on the thread before `f`. If it touches a thread-local that `f`
     ///   then fills with a handle, that handle outlives the runtime.
