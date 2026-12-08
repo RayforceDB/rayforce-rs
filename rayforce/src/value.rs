@@ -19,15 +19,19 @@ use std::marker::PhantomData;
 /// # Confined to its scope
 ///
 /// A `Value` points into the engine heap, and tearing the runtime down unmaps
-/// that heap — `ray_runtime_destroy` munmaps every pool without consulting any
+/// that heap. `ray_runtime_destroy` munmaps every pool without consulting any
 /// object's reference count, so a surviving handle would point at unmapped
-/// address space, not at freed bytes. There is no check that could make such a
-/// handle safe to read; only never producing one can.
+/// address space, or at the next runtime's objects once its heap lands at the
+/// same addresses. There is no check that could make such a handle safe to
+/// read; only never producing one can.
 ///
-/// [`crate::Runtime::scope`] is what never produces one. The closure is handed a
-/// `&Runtime` it cannot drop, and its `Send` bounds reject a `Value` leaving by
-/// return or by capture — so every `Value` is dropped before the heap it lives
-/// in goes away.
+/// [`crate::Runtime::scope`] is what never produces one. Its `Send` bounds
+/// reject a `Value` leaving the closure by return or by capture, and a `Value`
+/// kept in a `thread_local!` belongs to the scope's thread, which drops it
+/// before the runtime is destroyed. So every `Value` is dropped while its heap
+/// is alive, and reads and drops need no check.
+///
+/// A `Value` is one pointer wide, and stays so: it carries no runtime tag.
 ///
 /// # Safety
 ///

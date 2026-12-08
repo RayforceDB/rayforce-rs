@@ -36,29 +36,31 @@ use crate::error::{RayError, Result};
 ///
 /// The poll belongs to the [`crate::Runtime`], not to this handle: closing a
 /// selector releases engine objects held for it, so the loop has to be torn
-/// down while the heap is still alive, which is what `Runtime`'s `Drop` does.
+/// down while the heap is still alive, which the runtime's teardown does
+/// first.
 /// A `Poll` is therefore just a borrow of it, and any number of them may exist
 /// at once — [`crate::TcpClient`] installs one the same way.
 ///
 /// What keeps a `Poll` inside its runtime is that it is `!Send`, which is the
 /// bound [`crate::Runtime::scope`] reads: returning one from the closure, or
-/// assigning it into a variable declared outside, does not compile. So the
-/// ordinary way to get one past its runtime does not exist.
+/// assigning it into a variable declared outside, does not compile. One kept
+/// in a `thread_local!` stays on the scope's thread and is dropped with it.
 ///
-/// The `on_runtime_thread()` check on every call is for the way that does — a
-/// `thread_local!` stash, which captures nothing and so satisfies the bound.
-/// A `Poll` that gets out that way is inert rather than dangerous: every method
-/// returns an error instead of touching a destroyed loop. The check is safe to
-/// trust because it happens before the pointer is dereferenced and nothing can
-/// drop the runtime in between — this is all one thread.
+/// It can still outlive the loop by a little. The loop closes when the
+/// scope's closure returns or unwinds, before the thread's thread-locals are
+/// dropped. From then on [`Poll::is_current`] is false, every method returns
+/// an error, [`Poll::exit`] does nothing, and [`Poll::install`] refuses, so
+/// nothing starts a loop during teardown. The check is safe to trust because
+/// it happens before the pointer is dereferenced, and nothing on another
+/// thread can close the loop in between.
 ///
 /// # Safety
 ///
 /// `!Send`/`!Sync`, and must stay so, for two reasons that have to hold at
 /// once. Every frame this loop reads is decoded into engine objects, which
-/// belong to the thread that owns the runtime — and the liveness check above is
-/// only trustworthy while nothing else can tear the runtime down between it and
-/// the dereference. On top of that, `!Send` is now what confines a `Poll` to
+/// belong to the thread that owns the runtime, and the loop check above is only
+/// trustworthy while nothing else can close the loop between it and the
+/// dereference. On top of that, `!Send` is now what confines a `Poll` to
 /// its scope: make this type `Send` and `Runtime::scope` would happily let one
 /// out, with no error until the first call on a destroyed loop.
 ///
@@ -83,7 +85,8 @@ pub struct Poll {
 impl Poll {
     /// Return the runtime's poll, creating and installing one if it has none.
     ///
-    /// Requires a live [`crate::Runtime`]. Calling it any number of times is
+    /// Requires a live [`crate::Runtime`] with its loop open: it refuses once
+    /// the scope's closure has returned. Calling it any number of times is
     /// safe: every call after the first returns a handle to the same loop, so
     /// it composes with [`crate::TcpClient`], whose `connect` installs one the
     /// same way. Since the runtime owns the loop, no handle destroys it.
@@ -116,11 +119,11 @@ impl Poll {
         }
     }
 
-    /// Is this handle still bound to a live runtime, on this thread?
+    /// Is the loop this points at still open, on this thread?
     ///
-    /// False as soon as the [`crate::Runtime`] guard is dropped, which is when
-    /// the loop this points at is torn down — and false off the runtime's own
-    /// thread, where the loop exists but must not be touched.
+    /// False once the scope's closure has returned or unwound, which is when
+    /// the loop closes, and false off the runtime's own thread, where the
+    /// loop exists but must not be touched.
     #[inline]
     pub fn is_current(&self) -> bool {
         crate::runtime::loop_open()
@@ -199,8 +202,7 @@ impl Poll {
     /// restricted mode)" and "Errors with the server's frames". rayforce-q's
     /// README has the q one, in "Restricted connections".
     ///
-    /// Fails, as [`Poll::run_for`] does, when this handle outlived its
-    /// runtime.
+    /// Fails, as [`Poll::run_for`] does, when this handle outlived its loop.
     pub fn set_restricted(&self, restricted: bool) -> Result<()> {
         self.check_current()?;
         // SAFETY: the poll is live, since `check_current` holds on this

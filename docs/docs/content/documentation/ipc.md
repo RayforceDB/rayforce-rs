@@ -273,12 +273,12 @@ fn main() -> rayforce::Result<()> {
     must die before the event loop it runs on. `Subscription` borrows its
     `Poll`, so the compiler enforces that half for you.
 
-    The other half the scope enforces. The loop belongs to the `Runtime` and is
-    torn down with it, and both `Poll` and `Subscription` are `!Send` — so
-    `Runtime::scope`'s bound refuses to let either leave the closure. The
-    `is_current()` check on every `Poll` method is for the one route the type
-    system cannot see, a `thread_local!` stash: a handle that gets out that way
-    stops working rather than touching a destroyed loop.
+    The other half the scope enforces. The loop belongs to the `Runtime`, and
+    both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
+    refuses to let either leave the closure. One kept in a `thread_local!`
+    stays on the scope's thread. The loop closes when the closure returns,
+    before that thread's thread-locals are dropped, and from then on every
+    `Poll` method returns an error rather than touch the closed loop.
 
 ## :material-arrow-right: See also
 

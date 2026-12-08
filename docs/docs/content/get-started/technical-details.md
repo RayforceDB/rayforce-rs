@@ -54,10 +54,11 @@ such a handle is never produced; see below.
 The RayforceDB core runs on a single thread with a thread-local VM and permits
 **one live `Runtime` per process**. To make this safe in Rust:
 
-- `Runtime::scope(|rt| …)` is the only way in. It creates the runtime, hands
-  your closure a `&Runtime` — which you cannot drop or move out of — and tears
-  it down when the closure returns, on the error path and on unwind alike.
-  Values built inside are dropped first, because the closure's locals go first.
+- `Runtime::scope(|rt| …)` is the only way in. It starts a thread, creates
+  the runtime on it, and runs your closure there with a `&Runtime`, which you
+  cannot drop or move out of. It returns once that thread has ended and taken
+  the runtime with it, on the error path and on unwind alike. Everything built
+  inside, values kept in a `thread_local!` included, is dropped first.
 - `Value`, `Table`, `TcpClient` and `QConnection` are **`!Send`** and
   **`!Sync`**. They cannot be moved or shared across threads, which statically
   prevents you from touching the engine from a thread other than the one that
@@ -97,9 +98,14 @@ assert_eq!(sum, 2);
 ```
 
 Both rejections read `required by a bound in Runtime::scope`. The cost is that
-an unrelated `!Send` capture — an `Rc`, a `RefCell` borrow — is refused too,
-with a diagnostic about threads when no thread is involved; construct such
-values inside the closure, or move them in.
+an unrelated `!Send` capture, an `Rc` or a `RefCell` borrow, is refused too,
+since the closure runs on another thread; construct such values inside the
+closure, or move them in.
+
+The closure does not see the calling thread's thread-locals, and each scope
+costs one thread start, about 20 µs. A `thread_local!` cache inside the
+closure, a compiled `Fn` for instance, works for the whole scope and starts
+empty in the next one.
 
 Calling `eval` or a constructor with no scope open panics rather than working
 against a runtime nobody owns, and a nested `Runtime::scope` returns an error

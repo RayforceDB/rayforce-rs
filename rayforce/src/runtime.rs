@@ -2,19 +2,32 @@
 //!
 //! The core permits exactly one live runtime per process and pins it to the
 //! creating thread (thread-local VM). [`Runtime::scope`] is the only way to get
-//! one: it creates the runtime, hands your closure a `&Runtime`, and tears it
-//! down when the closure returns.
+//! one.
+//!
+//! # A runtime lives on its scope's thread and dies with it
+//!
+//! `Runtime::scope` starts a thread, creates the runtime on it, runs your
+//! closure there, and returns once that thread has ended and taken the runtime
+//! with it. A thread never hosts a second runtime.
 //!
 //! That shape is what keeps the crate sound. `ray_runtime_destroy` unmaps the
 //! engine heap without consulting any object's reference count, so a [`Value`]
-//! that outlived its runtime would point into unmapped address space. Inside a
-//! scope it cannot: the caller never owns the guard, so cannot drop it early,
-//! and the bounds on [`Runtime::scope`] stop values leaving the closure.
+//! that outlived its runtime would point into unmapped address space, or, once
+//! the next runtime's heap lands at the same addresses, at that runtime's
+//! objects. No handle outlives its runtime:
 //!
-//! Those bounds bound a value's *lifetime*, not the *thread* a call runs on — a
-//! closure spawned inside the scope captures nothing and so is `Send`. The
-//! second half of the invariant is therefore a runtime check:
-//! [`on_runtime_thread`], asserted at every entry point that reaches the
+//! - the bounds on [`Runtime::scope`] stop a handle leaving the closure by
+//!   return or by capture;
+//! - every handle is `!Send`, so none reaches another thread;
+//! - a handle kept in a `thread_local!` belongs to the scope's thread, whose
+//!   thread-locals are dropped before its runtime is destroyed.
+//!
+//! So a `thread_local!` cache of a compiled [`crate::Fn`] works for the whole
+//! scope, and the next scope starts with it empty.
+//!
+//! A thread spawned inside the scope captures nothing engine-backed, so it is
+//! `Send`, but it has no runtime. Calls from it are refused at run time:
+//! [`on_runtime_thread`] is asserted at every entry point that reaches the
 //! engine.
 
 use crate::error::{check, materialize, RayError, Result};
@@ -98,9 +111,39 @@ impl Runtime {
     /// # Ok::<(), rayforce::RayError>(())
     /// ```
     ///
-    /// The runtime is torn down when `f` returns, on the error path and on
-    /// unwind alike. Scopes may run back to back, but never nested — the core
-    /// permits one live runtime at a time.
+    /// `f` runs on a thread this call starts, and this call returns once that
+    /// thread has ended. The runtime is torn down on the way, on the error
+    /// path and on unwind alike, so the next scope can start at once, from any
+    /// thread. A panic in `f` is raised again here. Scopes may run back to
+    /// back, but never nested, nor two at a time: the core permits one live
+    /// runtime per process, and a second `scope` returns an error.
+    ///
+    /// # What the thread changes
+    ///
+    /// - `f` does not see the calling thread's thread-locals, a tracing span
+    ///   for one. Set up such context inside `f`.
+    /// - Each scope costs one thread start and join, about 20 µs on a laptop.
+    ///   Batch work into fewer scopes where that matters.
+    /// - The thread's stack is the size the process stack limit gives the main
+    ///   thread (Rust's default, 2 MiB, when that is unlimited), so recursion
+    ///   in `f` reaches the depth it would on the main thread.
+    /// - A spawn failure is returned as an error.
+    ///
+    /// # Teardown
+    ///
+    /// In this order:
+    ///
+    /// 1. When `f` returns or unwinds, the event loop closes. That closes every
+    ///    connection and runs its `.ipc.on.close` hook while everything is
+    ///    alive, so a hook can evaluate, build values and keep them in a
+    ///    `thread_local!`.
+    /// 2. The thread's thread-locals are dropped, your caches included, with
+    ///    the runtime still alive. A [`crate::Poll`] or [`crate::TcpClient`]
+    ///    met here sees its loop closed.
+    /// 3. The runtime is destroyed.
+    ///
+    /// A `process::exit` inside `f` skips teardown and leaves the heap to the
+    /// OS.
     ///
     /// # Why the `Send` bounds
     ///
@@ -141,9 +184,9 @@ impl Runtime {
     /// # Ok::<(), rayforce::RayError>(())
     /// ```
     ///
-    /// The cost is that an unrelated `!Send` capture — an `Rc`, a `RefCell`
-    /// borrow — is refused too, with a diagnostic about threads when no thread
-    /// is involved. Move such values into the closure, or construct them inside.
+    /// The cost is that an unrelated `!Send` capture, an `Rc` or a `RefCell`
+    /// borrow, is refused too, since the closure runs on another thread. Move
+    /// such values into the closure, or construct them inside.
     ///
     /// # What the bounds do not cover
     ///
@@ -151,18 +194,13 @@ impl Runtime {
     /// about a thread spawned *inside* it. Such a closure captures nothing, so
     /// it is `Send`, and it can call [`eval`] or a constructor directly. The
     /// engine's VM and heap are thread-local, so that call has no runtime to
-    /// reach. It is refused at the boundary — see [`on_runtime_thread`] — with a
-    /// panic rather than a compile error: a runtime check, because the type
-    /// system is not tracking which thread a call happens on.
+    /// reach. It is refused at the boundary (see [`on_runtime_thread`]) with a
+    /// panic rather than a compile error, because the type system does not
+    /// track which thread a call happens on.
     ///
-    /// One route stays open. A closure that stashes a value into a
-    /// `thread_local!` captures nothing, so it satisfies `F: Send`, and the
-    /// assignment compiles. Nothing catches it afterwards either: the value's
-    /// `Drop` runs at thread exit, against a heap that was unmapped when the
-    /// scope ended. A plain `static` cannot do this — `Value` is `!Sync` — and
-    /// the bounds cover every other route, so this is the single remaining way
-    /// to build a dangling handle from safe code. It takes deliberate effort;
-    /// don't.
+    /// A closure that keeps a value in a `thread_local!` captures nothing
+    /// either, so it compiles. That is safe: the thread-local is the scope
+    /// thread's, and it is dropped before the runtime is destroyed.
     pub fn scope<F, R>(f: F) -> Result<R>
     where
         F: Send + FnOnce(&Runtime) -> Result<R>,
@@ -346,8 +384,8 @@ fn main_thread_stack() -> Option<usize> {
 /// Is this the thread that owns the live runtime?
 ///
 /// The engine's VM (`__VM`) and heap (`ray_tl_heap`) are thread-local, so only
-/// this thread may call in. True only inside a [`Runtime::scope`] body, and only
-/// on the thread that entered it.
+/// this thread may call in. True only on the thread a [`Runtime::scope`] runs
+/// its closure on, until the runtime is destroyed.
 ///
 /// A `false` result does **not** mean a runtime can be created here — one may be
 /// live on another thread, in which case [`Runtime::scope`] refuses.
