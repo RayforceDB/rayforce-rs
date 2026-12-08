@@ -276,10 +276,9 @@ fn main() -> rayforce::Result<()> {
 
     The other half the scope enforces. The loop belongs to the `Runtime`, and
     both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
-    refuses to let either leave the closure. One kept in a `thread_local!`
-    stays on the scope's thread. The loop closes when the closure returns,
-    before that thread's thread-locals are dropped, and from then on every
-    `Poll` method returns an error rather than touch the closed loop.
+    refuses to let either leave the closure. What closes when, and what a
+    `Poll` does once its loop is closed, is under *Teardown* in the
+    [`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope).
 
 ## :material-arrow-right: See also
 
