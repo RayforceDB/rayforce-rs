@@ -119,6 +119,11 @@ impl TcpClient {
     /// rejects as a bad credential instead.
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<TcpClient> {
         assert_on_runtime_thread("TcpClient::connect");
+        if !crate::runtime::loop_open() {
+            return Err(RayError::binding(
+                "TcpClient::connect: the runtime's event loop is closed",
+            ));
+        }
         let host_c = CString::new(host).map_err(|_| RayError::binding("host contains NUL"))?;
         let user_c = CString::new(user).map_err(|_| RayError::binding("user contains NUL"))?;
         let pass_c =
@@ -248,9 +253,11 @@ impl Drop for TcpClient {
     fn drop(&mut self) {
         // Closing a connection releases engine objects held for it, so this
         // has to run while the heap is still mapped. It does: a client cannot
-        // leave the scope that owns the heap.
+        // leave its scope's thread, which drops it before the runtime. Once
+        // the loop is closed, the loop's teardown has closed the connection,
+        // and its slot may be another's.
         let handle = self.handle.get();
-        if handle != CLOSED {
+        if handle != CLOSED && crate::runtime::loop_open() {
             unsafe { sys::ray_ipc_close(handle) }
         }
     }

@@ -7,6 +7,7 @@ pub mod ipc;
 pub mod wire;
 
 use std::net::TcpListener;
+use std::process::Command;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +22,41 @@ use wire::{frame, RESPONSE};
 pub const Q_SERVE_PORTS: u16 = 21000;
 pub const IPC_SERVE_PORTS: u16 = 23000;
 pub const Q_SUBSCRIBE_PORTS: u16 = 24000;
+
+/// Names the test a re-run of this test binary is the child for.
+const CHILD: &str = "RAYFORCE_TEST_CHILD";
+
+/// Run `body` in a child process: this test binary again, with only `test`
+/// selected and [`CHILD`] naming it. For a case that can segfault or abort,
+/// so a failure fails its own test, not the whole binary.
+///
+/// In the parent, asserts the child exited 0 and returns what it printed. In
+/// the child, runs `body` and returns `None`, so the test returns at once.
+pub fn in_child(test: &str, body: impl FnOnce()) -> Option<String> {
+    if std::env::var(CHILD).is_ok_and(|child| child == test) {
+        body();
+        return None;
+    }
+    let exe = std::env::current_exe().expect("the test binary's path");
+    let out = Command::new(exe)
+        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .env(CHILD, test)
+        .output()
+        .expect("the test binary runs again");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        out.status.success(),
+        "the child running `{test}` ended with {}\n--- stdout\n{stdout}\n--- stderr\n{}",
+        out.status,
+        String::from_utf8_lossy(&out.stderr),
+    );
+    // A name that selects nothing runs no test and exits 0 as well.
+    assert!(
+        stdout.contains("running 1 test"),
+        "`{test}` selected no test:\n{stdout}"
+    );
+    Some(stdout)
+}
 
 /// A port for a listener, counted up from `base`, one of the ranges above.
 /// `serve_q` refuses 0, so the number is chosen here: no two calls in this

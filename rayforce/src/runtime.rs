@@ -20,11 +20,12 @@
 use crate::error::{check, materialize, RayError, Result};
 use crate::value::Value;
 use rayforce_sys as sys;
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::ffi::CString;
 use std::marker::PhantomData;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 
 /// Does a runtime exist anywhere in this process? The core permits exactly one,
 /// and does nothing to enforce it: `__RUNTIME` (core `src/core/runtime.c`) is a
@@ -34,6 +35,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static LIVE: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
+    /// The runtime of this scope thread. The first thread-local the thread
+    /// touches, and Rust drops thread-locals newest first, those first touched
+    /// while others are being dropped included, so this one is dropped last:
+    /// every handle the closure kept in a `thread_local!` is released while
+    /// the runtime is still alive. Its `Drop` is phase 2 of teardown.
+    static RUNTIME: OnceCell<Runtime> = const { OnceCell::new() };
+
+    /// Is the runtime's event loop open on this thread? Set at create, cleared
+    /// by phase 1 of teardown. No destructor, like [`OWNS_RUNTIME`], so both
+    /// stay readable while other thread-locals are being dropped.
+    static LOOP_OPEN: Cell<bool> = const { Cell::new(false) };
+
     /// Does *this* thread own the runtime?
     ///
     /// A separate question from [`LIVE`], and the one every engine call has to
@@ -155,8 +168,42 @@ impl Runtime {
         F: Send + FnOnce(&Runtime) -> Result<R>,
         R: Send,
     {
-        let rt = Runtime::new()?;
-        f(&rt)
+        if on_runtime_thread() {
+            return Err(RayError::binding(
+                "a rayforce runtime is already live on this thread — \
+                 Runtime::scope cannot be nested",
+            ));
+        }
+        let caller = thread::current();
+        let mut builder = thread::Builder::new();
+        if let Some(name) = caller.name() {
+            builder = builder.name(name.to_owned());
+        }
+        if let Some(size) = main_thread_stack() {
+            builder = builder.stack_size(size);
+        }
+        let joined = thread::scope(|s| {
+            let scope_thread = builder.spawn_scoped(s, || {
+                RUNTIME.with(|slot| {
+                    let rt = Runtime::new()?;
+                    let rt = slot.get_or_init(|| rt);
+                    let _phase1 = CloseLoopOnExit(rt);
+                    f(rt)
+                })
+            });
+            // Joined here, not by `thread::scope`, so a panic comes back as a
+            // value to re-raise rather than as the scope's own panic. The join
+            // returns once the thread's thread-locals, the runtime last, are
+            // gone.
+            scope_thread.map(|t| t.join())
+        });
+        match joined {
+            Ok(Ok(result)) => result,
+            Ok(Err(panic)) => std::panic::resume_unwind(panic),
+            Err(spawn) => Err(RayError::binding(format!(
+                "could not start the runtime's thread: {spawn}"
+            ))),
+        }
     }
 
     /// Create the process runtime. Private: [`Runtime::scope`] is the entry
@@ -166,16 +213,10 @@ impl Runtime {
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
-            // Two ways to arrive here, and they are different mistakes: a
-            // nested scope is a local bug, whereas a runtime on another thread
-            // means this thread cannot have one at all until that scope ends.
-            return Err(RayError::binding(if OWNS_RUNTIME.get() {
-                "a rayforce runtime is already live on this thread — \
-                 Runtime::scope cannot be nested"
-            } else {
+            return Err(RayError::binding(
                 "a rayforce runtime is already live on another thread — \
-                 the core permits one per process"
-            }));
+                 the core permits one per process",
+            ));
         }
         let rt = unsafe { sys::ray_runtime_create(0, ptr::null_mut()) };
         if rt.is_null() {
@@ -188,6 +229,7 @@ impl Runtime {
         unsafe { sys::q_env_register() };
         // `ray_runtime_create` bound `__VM` to this thread and nowhere else.
         OWNS_RUNTIME.set(true);
+        LOOP_OPEN.set(true);
         Ok(Runtime {
             rt,
             _not_send: PhantomData,
@@ -211,38 +253,93 @@ impl Runtime {
     }
 }
 
-impl Drop for Runtime {
-    fn drop(&mut self) {
+impl Runtime {
+    /// Phase 1 of teardown: close the event loop, while everything is alive.
+    /// The runtime owns the poll, but `ray_runtime_destroy` leaves it be.
+    ///
+    /// Destroying the poll closes every connection and runs their close
+    /// hooks, which are the embedder's code. They run here, before any
+    /// thread-local is dropped, so a hook can evaluate, build values and keep
+    /// them in a `thread_local!`. The loop is marked closed first, so nothing
+    /// can install a new one from here on.
+    fn close_loop(&self) {
+        LOOP_OPEN.set(false);
+        // The poll is detached before the destroy. Left attached, a native
+        // `.ipc.on.close` hook that calls `.q.on` during the destroy would
+        // register a new `.q.on` anchor in a slot the loop has already passed,
+        // leaking a pipe and a selector each teardown. In exchange a `.q.on
+        // 'close` hook run here sees `(.q.handle)` as -1 and cannot
+        // `.q.post`, so it has only its argument. The core's binary destroys
+        // the poll still attached (`src/app/main.c`), the order to take if an
+        // embedder needs `.q.handle` in that hook.
         unsafe {
-            // The poll belongs to the runtime, and closing a selector releases
-            // engine objects held for it — so it has to go down first, while
-            // the heap is still there. `ray_runtime_destroy` does not do this
-            // itself, so a process that only ever used a `TcpClient` leaked it.
-            //
-            // It is detached before the destroy. Left attached, a native
-            // `.ipc.on.close` hook that calls `.q.on` during the destroy would
-            // register a new `.q.on` anchor in a slot the loop has already passed,
-            // leaking a pipe and a selector each teardown. In exchange a
-            // `.q.on 'close` hook run here sees `(.q.handle)` as -1 and cannot
-            // `.q.post`, so it has only its argument. The core's binary
-            // destroys the poll still attached (`src/app/main.c`), the order
-            // to take if an embedder needs `.q.handle` in that hook.
             let poll = sys::ray_runtime_get_poll();
             if !poll.is_null() {
                 sys::ray_runtime_set_poll(ptr::null_mut());
                 sys::ray_poll_destroy(poll.cast());
             }
-            // A `.q.on` hook lives on this heap. The poll released it above
-            // if the hook reached one; one set before any poll existed is
-            // released here, while the heap is still there (q_server.h).
+        }
+    }
+}
+
+/// Runs phase 1 when the scope's closure returns or unwinds.
+struct CloseLoopOnExit<'rt>(&'rt Runtime);
+
+impl Drop for CloseLoopOnExit<'_> {
+    fn drop(&mut self) {
+        self.0.close_loop();
+    }
+}
+
+// Phase 2 of teardown, when `RUNTIME` is dropped at the end of the scope's
+// thread: after every other thread-local, and running none of the embedder's
+// code.
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        // Phase 1 never ran, so the closure neither returned nor unwound: the
+        // process is exiting from inside it (`process::exit`). The OS takes
+        // the heap back.
+        if LOOP_OPEN.get() {
+            return;
+        }
+        unsafe {
+            // A `.q.on` hook lives on this heap, and a thread-local's
+            // destructor may have set one after the loop closed (q_server.h).
             sys::q_hooks_release();
             sys::ray_runtime_destroy(self.rt);
         }
-        // `Runtime` is `!Send` and never leaves `scope`, so this runs on the
-        // same thread that set it — the pair cannot drift.
         OWNS_RUNTIME.set(false);
+        // Last, so the next scope's create cannot overlap this teardown.
         LIVE.store(false, Ordering::SeqCst);
     }
+}
+
+/// Is the runtime's event loop open on this thread? False off the runtime's
+/// thread, and from phase 1 of teardown on.
+pub(crate) fn loop_open() -> bool {
+    LOOP_OPEN.get()
+}
+
+/// The stack size the main thread gets: the process stack limit. `None` when
+/// that is unlimited, for Rust's default thread stack. Any size is safe, as
+/// the core's recursion guard reads the real stack bounds.
+#[cfg(unix)]
+fn main_thread_stack() -> Option<usize> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: a valid resource, and a pointer to a live `rlimit`.
+    let rc = unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) };
+    if rc != 0 || limit.rlim_cur == libc::RLIM_INFINITY {
+        return None;
+    }
+    usize::try_from(limit.rlim_cur).ok()
+}
+
+#[cfg(not(unix))]
+fn main_thread_stack() -> Option<usize> {
+    None
 }
 
 /// Is this the thread that owns the live runtime?

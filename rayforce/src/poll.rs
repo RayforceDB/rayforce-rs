@@ -88,9 +88,10 @@ impl Poll {
     /// it composes with [`crate::TcpClient`], whose `connect` installs one the
     /// same way. Since the runtime owns the loop, no handle destroys it.
     pub fn install() -> Result<Poll> {
-        if !crate::runtime::on_runtime_thread() {
+        if !crate::runtime::loop_open() {
             return Err(RayError::binding(
-                "Poll::install requires a live rayforce runtime on this thread",
+                "Poll::install requires a live rayforce runtime on this thread, \
+                 its event loop still open",
             ));
         }
         unsafe {
@@ -122,7 +123,7 @@ impl Poll {
     /// thread, where the loop exists but must not be touched.
     #[inline]
     pub fn is_current(&self) -> bool {
-        crate::runtime::on_runtime_thread()
+        crate::runtime::loop_open()
     }
 
     #[inline]
@@ -130,9 +131,7 @@ impl Poll {
         if self.is_current() {
             Ok(())
         } else {
-            Err(RayError::binding(
-                "this Poll outlived the Runtime that installed it",
-            ))
+            Err(RayError::binding("this Poll outlived its event loop"))
         }
     }
 
@@ -218,12 +217,9 @@ impl Poll {
     }
 
     /// Raw handle, for the `q_conn_*` calls in [`crate::q`].
-    pub(crate) fn as_ptr(&self) -> *mut sys::ray_poll_t {
-        debug_assert!(
-            self.is_current(),
-            "rayforce: this Poll outlived the Runtime that installed it"
-        );
-        self.ptr
+    pub(crate) fn as_ptr(&self) -> Result<*mut sys::ray_poll_t> {
+        self.check_current()?;
+        Ok(self.ptr)
     }
 
     /// Does selector `id` still resolve, and is it still *the same connection*?

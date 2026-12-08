@@ -150,33 +150,29 @@ fn a_second_install_survives_the_first_being_dropped() {
 }
 
 thread_local! {
-    /// The one way a handle gets out of a scope. A closure that stashes into a
-    /// `thread_local!` captures nothing, so it still satisfies
-    /// `Runtime::scope`'s `Send` bound — the hole documented on `scope` itself.
-    static ESCAPED: RefCell<Option<Poll>> = const { RefCell::new(None) };
+    /// A `thread_local!` stash captures nothing, so it satisfies
+    /// `Runtime::scope`'s `Send` bound. What keeps the poll in it from
+    /// outliving its loop is that the stash is the scope thread's own.
+    static STASHED: RefCell<Option<Poll>> = const { RefCell::new(None) };
 }
 
 #[test]
-fn a_poll_smuggled_out_of_its_scope_is_inert() {
-    // Returning a `Poll` from the closure does not compile — that is the
-    // `compile_fail` doctest on `Poll`. This is the case the type system cannot
-    // see, so it is the one `is_current()` exists for: the handle survives, and
-    // every method on it must refuse rather than touch a destroyed loop.
+fn a_poll_stashed_in_a_thread_local_stays_on_its_scope_thread() {
+    // Returning a `Poll` from the closure does not compile: that is the
+    // `compile_fail` doctest on `Poll`. A `thread_local!` is the route the type
+    // system cannot see, and it ends with the scope's thread.
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
-        ESCAPED.with(|e| *e.borrow_mut() = Some(poll));
+        STASHED.with(|s| *s.borrow_mut() = Some(poll));
         Ok(())
     })
     .unwrap();
-
-    ESCAPED.with(|e| {
-        let e = e.borrow();
-        let poll = e.as_ref().expect("stashed while the scope was open");
-        assert!(!poll.is_current());
-        assert!(poll.run_for(1).is_err());
-        assert!(poll.set_restricted(true).is_err());
-        poll.exit(0); // must not touch the freed loop
-    });
+    STASHED.with(|s| assert!(s.borrow().is_none(), "the poll left its scope"));
+    Runtime::scope(|_rt| {
+        STASHED.with(|s| assert!(s.borrow().is_none(), "the poll reached the next scope"));
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
