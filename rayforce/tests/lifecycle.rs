@@ -263,8 +263,14 @@ impl Drop for LateLoop {
             ),
             ("Poll::install fails", Poll::install().is_err()),
             (
-                "TcpClient::connect fails",
-                TcpClient::connect("127.0.0.1", self.peer, "", "").is_err(),
+                "TcpClient::connect fails, naming itself",
+                TcpClient::connect("127.0.0.1", self.peer, "", "")
+                    .is_err_and(|e| e.message.starts_with("TcpClient::connect")),
+            ),
+            (
+                "TcpClient::connect checks its arguments first",
+                TcpClient::connect("127.0.0.1\0", self.peer, "", "")
+                    .is_err_and(|e| e.message.contains("NUL")),
             ),
             (
                 "a send on the kept client fails",
@@ -305,7 +311,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
+            assert_eq!(seen.len(), 8, "the kept handles were dropped: {seen:?}");
             for (check, held) in seen.iter() {
                 assert!(held, "{check}");
             }

@@ -114,12 +114,12 @@ impl TcpClient {
     /// rejects as a bad credential instead.
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<TcpClient> {
         assert_on_runtime_thread("TcpClient::connect");
-        // The connection lives in the loop, which the runtime owns.
-        let poll = Poll::install()?;
         let host_c = CString::new(host).map_err(|_| RayError::binding("host contains NUL"))?;
         let user_c = CString::new(user).map_err(|_| RayError::binding("user contains NUL"))?;
         let pass_c =
             CString::new(password).map_err(|_| RayError::binding("password contains NUL"))?;
+        // The connection lives in the loop, which the runtime owns.
+        let poll = Poll::install_for("TcpClient::connect")?;
         unsafe {
             // engine added a 5th arg (timeout_ms) after commit a7294066; 0 = block.
             let handle =

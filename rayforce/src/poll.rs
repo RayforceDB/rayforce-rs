@@ -91,11 +91,16 @@ impl Poll {
     /// it composes with [`crate::TcpClient`], whose `connect` installs one the
     /// same way. Since the runtime owns the loop, no handle destroys it.
     pub fn install() -> Result<Poll> {
+        Poll::install_for("Poll::install")
+    }
+
+    /// [`Poll::install`] for the public function `api`, which a refusal names.
+    pub(crate) fn install_for(api: &str) -> Result<Poll> {
         if !crate::runtime::loop_open() {
-            return Err(RayError::binding(
-                "Poll::install requires a live rayforce runtime on this thread, \
-                 its event loop still open",
-            ));
+            return Err(RayError::binding(format!(
+                "{api} requires a live rayforce runtime on this thread, \
+                 its event loop still open"
+            )));
         }
         unsafe {
             let existing = sys::ray_runtime_get_poll();
