@@ -204,8 +204,11 @@ impl Runtime {
     ///    met here sees its loop closed.
     /// 3. The runtime is destroyed.
     ///
-    /// A `process::exit` inside `f` skips teardown and leaves the heap to the
-    /// OS.
+    /// Teardown stops partway only through `process::exit` or an abort, in `f`
+    /// or in a close hook, and the process can start no scope after that. A
+    /// panic cannot stop it: a handler bound through [`crate::env`] runs under
+    /// `catch_unwind`, so no panic unwinds out of a close hook into step 1. A
+    /// `process::exit` leaves the heap to the OS.
     ///
     /// # Why the `Send` bounds
     ///
