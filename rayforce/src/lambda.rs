@@ -70,6 +70,7 @@
 //! Mirrors `rayforce-py`'s `Fn` type.
 
 use std::cell::RefCell;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayforce_sys as sys;
 
@@ -79,12 +80,11 @@ use crate::ops::Operation;
 use crate::runtime::{eval, eval_value, get_global, set_global};
 use crate::value::Value;
 
-thread_local! {
-    /// Per-thread counter for the generated `__rustfn_*` env names bound by
-    /// [`Fn::apply`]. Thread-local because the core VM (and thus its env) is
-    /// pinned to a single thread.
-    static BIND_COUNTER: RefCell<u64> = const { RefCell::new(1) };
-}
+/// Counter for the generated `__rustfn_*` env names bound by [`Fn::apply`].
+/// Process-wide, so a name never repeats across runtimes: one copied out of
+/// its scope as a `String` is undefined in the next, rather than another
+/// lambda.
+static BIND_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 /// A compiled RayforceDB lambda function.
 ///
@@ -168,12 +168,7 @@ impl Fn {
         if let Some(name) = self.bound_name.borrow().as_ref() {
             return Ok(name.clone());
         }
-        let n = BIND_COUNTER.with(|c| {
-            let mut c = c.borrow_mut();
-            let n = *c;
-            *c += 1;
-            n
-        });
+        let n = BIND_COUNTER.fetch_add(1, Ordering::Relaxed);
         let name = format!("__rustfn_{n:x}");
         set_global(&name, &self.value)?;
         *self.bound_name.borrow_mut() = Some(name.clone());

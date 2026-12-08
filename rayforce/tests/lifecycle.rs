@@ -23,7 +23,8 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::{bind_unary, UnaryFn};
-use rayforce::{eval, Fn, Poll, QConnection, Runtime, Subscription, TcpClient, Value};
+use rayforce::{col, eval, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
+use rayforce::{TcpClient, Value};
 use support::ipc::{self, Reply};
 use support::{free_port, in_child, with_client, LIFECYCLE_PORTS};
 
@@ -419,6 +420,33 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
             assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
         },
     );
+}
+
+/// The global name `f.apply` binds `f` under.
+fn bound_name(f: &Fn) -> rayforce::Result<String> {
+    match f.apply([col("x")])? {
+        Expr::Call(name, _) => Ok(name),
+        _ => panic!("apply builds a call by name"),
+    }
+}
+
+#[test]
+fn a_lambda_name_from_one_scope_is_undefined_in_another() {
+    let escaped =
+        thread::spawn(|| Runtime::scope(|_| bound_name(&Fn::new("(fn [x] (* x x))")?)).unwrap())
+            .join()
+            .unwrap();
+    let reused = thread::spawn(move || {
+        Runtime::scope(|rt| {
+            bound_name(&Fn::new("(fn [x] (- 0 x))")?)?;
+            Ok(rt.eval(&format!("({escaped} 3)")).map(|v| v.format()))
+        })
+        .unwrap()
+    })
+    .join()
+    .unwrap();
+    let err = reused.expect_err("the name escaped its runtime");
+    assert_eq!(err.code, ErrorCode::Name, "{err}");
 }
 
 #[test]
