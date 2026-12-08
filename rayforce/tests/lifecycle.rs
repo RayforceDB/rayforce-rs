@@ -66,7 +66,8 @@ impl Drop for Kept {
 
 thread_local! {
     /// First touched by the close hook, so while the runtime is being torn
-    /// down: a destructor registered that late runs after every earlier one.
+    /// down. Rust drops thread-locals newest first, so a destructor registered
+    /// that late runs before every earlier one, the runtime's included.
     static KEPT: RefCell<Kept> = const { RefCell::new(Kept(Vec::new())) };
 }
 
