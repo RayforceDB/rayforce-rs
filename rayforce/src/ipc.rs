@@ -206,10 +206,10 @@ impl TcpClient {
     /// The deadline covers the whole round trip, the request write included.
     /// On expiry the core sends the server the same cancel as Ctrl-C, closes
     /// the connection, and this returns an `io` error. The client stays closed:
-    /// every later call on it fails without touching the network, so connect
-    /// again to carry on. Closing is the core's call, and a forced one — a
-    /// response carries no request id, so a late one would be taken as the
-    /// answer to the next request.
+    /// every later call on it fails with an `io` error too, without touching
+    /// the network, so connect again to carry on. Closing is the core's call,
+    /// and a forced one — a response carries no request id, so a late one
+    /// would be taken as the answer to the next request.
     ///
     /// `timeout` is rounded up to whole milliseconds. Zero is refused with a
     /// `binding` error before anything is sent.
@@ -257,7 +257,7 @@ impl TcpClient {
     fn live_handle(&self) -> Result<i64> {
         self.poll.check_current_for("TcpClient")?;
         if self.closed.get() || !self.holds_its_slot() {
-            return Err(RayError::binding(
+            return Err(RayError::io(
                 "TcpClient: the connection is closed (a send timed out, or the \
                  server went away)",
             ));

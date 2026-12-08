@@ -139,8 +139,9 @@ Runtime::scope(|_rt| {
 When the deadline passes, the server is asked to cancel the query, as with
 Ctrl-C, and **the connection is closed**. A reply carries no request id, so a
 late one would otherwise be read as the answer to your next request. Every later
-call on that client fails straight away; connect again to carry on. The same
-goes for a server that goes away, whether a request or the event loop notices.
+call on that client fails straight away with the same `ErrorCode::Io`; connect
+again to carry on. The same goes for a server that goes away, whether a request
+or the event loop notices.
 An error the server *answers* with, such as an unknown symbol, leaves the
 connection open.
 

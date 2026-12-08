@@ -274,10 +274,15 @@ fn send_timeout_expires_and_closes_the_client() {
         );
         assert!(waited < Duration::from_secs(5), "overran, {waited:?}");
 
-        // Closed for good: no second exchange, and no wait for one.
+        // Closed for good: no second exchange, and no wait for one, and the
+        // refusal carries the same code as the expiry.
         let started = Instant::now();
-        assert!(client.execute("(+ 1 2)").is_err());
+        let e = client
+            .execute("(+ 1 2)")
+            .expect_err("a timed-out client should stay closed");
         assert!(started.elapsed() < budget);
+        assert_eq!(e.code, ErrorCode::Io, "{e}");
+        assert_eq!(e.code_str, "io");
         Ok(())
     })
     .unwrap();
@@ -362,7 +367,10 @@ fn a_client_whose_server_died_does_not_reach_the_next_connection() {
         assert!(stale.execute("(+ 1 2)").is_err());
 
         let live = TcpClient::connect("127.0.0.1", second, "", "").unwrap();
-        assert!(stale.execute("(+ 1 2)").is_err());
+        let e = stale
+            .execute("(+ 1 2)")
+            .expect_err("the stale client reached the next connection");
+        assert_eq!(e.code, ErrorCode::Io, "{e}");
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
         Ok(())
@@ -386,8 +394,13 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
             .expect("the loop closes the connection its peer hung up");
 
         let live = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
-        let sent = stale.execute("(+ 1 2)");
-        assert!(sent.is_err(), "the stale client reached {sent:?}");
+        // Refused with the core's own code for a closed connection, as a send
+        // that reached the core would have been.
+        let e = stale
+            .execute("(+ 1 2)")
+            .expect_err("the stale client reached the next connection");
+        assert_eq!(e.code, ErrorCode::Io, "{e}");
+        assert_eq!(e.code_str, "io");
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
         Ok(())
