@@ -369,7 +369,9 @@ fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
     .unwrap();
 }
 
-/// The threads this process runs.
+/// The threads this process runs. Only Linux and macOS say, so the test that
+/// counts them is built there alone.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn thread_count() -> usize {
     #[cfg(target_os = "linux")]
     {
@@ -393,6 +395,7 @@ fn thread_count() -> usize {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
     in_child(
         "a_forgotten_ipc_servers_watcher_ends_with_its_scope",
