@@ -490,9 +490,23 @@ struct ExitOnClose;
 
 impl UnaryFn for ExitOnClose {
     fn call(_: Value) -> Value {
+        // SAFETY: registers a plain `extern "C" fn` that takes nothing.
+        unsafe { libc::atexit(report_runtime_at_exit) };
         println!("exiting from a close hook");
         std::process::exit(0);
     }
+}
+
+/// Runs inside `exit`, after the exiting thread's thread-locals are dropped,
+/// so it sees whether dropping the runtime tore it down. Written with
+/// `write(2)`, as `exit` is already under way.
+extern "C" fn report_runtime_at_exit() {
+    let line = format!(
+        "runtime still live at exit: {}\n",
+        rayforce::on_runtime_thread()
+    );
+    // SAFETY: a valid buffer and its length.
+    unsafe { libc::write(1, line.as_ptr().cast(), line.len()) };
 }
 
 #[test]
@@ -518,6 +532,12 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
     assert!(
         !out.contains("test result"),
         "the test ran to its end:\n{out}"
+    );
+    // The hook ran inside the loop's destroy, so the runtime must not be
+    // torn down under it.
+    assert!(
+        out.contains("runtime still live at exit: true"),
+        "the runtime was torn down inside exit:\n{out}"
     );
 }
 
