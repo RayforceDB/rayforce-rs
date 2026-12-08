@@ -631,7 +631,11 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
 fn a_scope_runs_under_an_unlimited_stack_limit() {
     in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
         if let Err(why) = set_stack_limit(libc::RLIM_INFINITY) {
-            panic!("the stack limit cannot be made unlimited: {why}");
+            let hard = match stack_rlimit().rlim_max {
+                libc::RLIM_INFINITY => String::new(),
+                max => format!(", its hard limit is {max} bytes"),
+            };
+            panic!("the stack limit cannot be made unlimited{hard}: {why}");
         }
         // Inside Rust's default 2 MiB thread stack.
         assert_scope_recurses(MIB / FRAME);
