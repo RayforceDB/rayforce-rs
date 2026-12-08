@@ -584,23 +584,31 @@ fn stack_rlimit() -> libc::rlimit {
     limit
 }
 
-/// Raise the soft stack limit, within the hard one, for the scopes this
-/// process starts from here on, and say whether it did. macOS caps the hard
-/// limit at 64 MiB, so there a soft limit past that, unlimited included,
-/// fails and the test skips. On Linux under GitHub Actions a failure fails
-/// the test instead, so CI cannot pass without running every test that calls
-/// it.
-fn raise_stack_limit(soft: libc::rlim_t) -> bool {
+/// Set the soft stack limit, within the hard one, for the scopes this
+/// process starts from here on. macOS caps the hard limit at 64 MiB, so there
+/// a soft limit past that, unlimited included, fails.
+fn set_stack_limit(soft: libc::rlim_t) -> std::io::Result<()> {
     let limit = libc::rlimit {
         rlim_cur: soft,
         ..stack_rlimit()
     };
     // SAFETY: a valid resource and a pointer to a live `rlimit`.
-    if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } == 0 {
-        return true;
+    if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
     }
-    let why = std::io::Error::last_os_error();
-    let hard = match limit.rlim_max {
+    Ok(())
+}
+
+/// Raise the soft stack limit, within the hard one, for the scopes this
+/// process starts from here on, and say whether it did. A refused raise fails
+/// the test on Linux under GitHub Actions. Elsewhere it prints "skipped" and
+/// the test passes. Both callers are ignored on macOS, whose hard limit of
+/// 64 MiB refuses the raises they ask for.
+fn raise_stack_limit(soft: libc::rlim_t) -> bool {
+    let Err(why) = set_stack_limit(soft) else {
+        return true;
+    };
+    let hard = match stack_rlimit().rlim_max {
         libc::RLIM_INFINITY => String::new(),
         max => format!(", its hard limit is {max} bytes"),
     };
@@ -676,6 +684,10 @@ fn a_scope_runs_under_an_unlimited_stack_limit() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS caps the hard stack limit at 64 MiB, so the soft one cannot be lifted"
+)]
 fn a_scope_runs_under_a_stack_limit_past_the_address_space() {
     in_child(
         "a_scope_runs_under_a_stack_limit_past_the_address_space",
@@ -730,24 +742,33 @@ fn thread_stack_size() -> usize {
 
 #[test]
 fn rust_min_stack_sizes_a_scope_below_the_stack_limit() {
-    // Unlimited, the scope's thread gets Rust's default stack, not a size the
-    // limit gives.
-    let Some(limit) = stack_limit() else {
-        return;
-    };
-    let from_limit = limit.min(MAX_SCOPE_STACK);
-    let min_stack = from_limit / 8;
+    const LIMIT: usize = 8 * MIB;
+    // glibc gives a smaller request a larger stack, 230080 bytes for 64 KiB
+    // on aarch64, so the size stays above that floor.
+    const MIN_STACK: usize = MIB;
     in_child_with_env(
         "rust_min_stack_sizes_a_scope_below_the_stack_limit",
-        &[("RUST_MIN_STACK", &min_stack.to_string())],
+        &[("RUST_MIN_STACK", &MIN_STACK.to_string())],
         || {
+            // A limit of at least LIMIT, so the stack it gives is far from
+            // RUST_MIN_STACK's. An unlimited or smaller one is set to LIMIT; a
+            // larger one stays, as macOS refuses to lower it. Every scope
+            // reads the limit afresh.
+            let limit = match stack_limit() {
+                Some(limit) if limit >= LIMIT => limit,
+                _ => {
+                    if let Err(why) = set_stack_limit(LIMIT.try_into().unwrap()) {
+                        panic!("cannot set the stack limit to {LIMIT} bytes: {why}");
+                    }
+                    LIMIT
+                }
+            };
             let size = Runtime::scope(|_| Ok(thread_stack_size())).unwrap();
-            // Within a few pages of RUST_MIN_STACK, an eighth of the stack
-            // the limit gives.
+            // glibc gives the size asked for, macOS 12 to 14 KiB more.
             assert!(
-                (min_stack / 2..2 * min_stack).contains(&size),
+                (MIN_STACK..MIN_STACK + 64 * 1024).contains(&size),
                 "the scope's stack is {size} bytes, not RUST_MIN_STACK's \
-                 {min_stack}; the stack limit gives {from_limit}"
+                 {MIN_STACK}; the stack limit is {limit}"
             );
         },
     );
