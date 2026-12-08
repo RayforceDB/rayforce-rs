@@ -561,3 +561,30 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
         assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
     });
 }
+
+#[test]
+fn a_scope_runs_under_an_unlimited_stack_limit() {
+    in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: a valid resource and a pointer to a live `rlimit`.
+        assert_eq!(
+            unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) },
+            0
+        );
+        limit.rlim_cur = libc::RLIM_INFINITY;
+        // SAFETY: as above. Only the soft limit moves, within the hard one.
+        if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
+            // macOS caps the hard limit at 64 MiB, so the soft one cannot be
+            // lifted there.
+            let why = std::io::Error::last_os_error();
+            println!("skipped: the stack limit cannot be made unlimited: {why}");
+            return;
+        }
+        // 1 MiB, inside Rust's default 2 MiB thread stack.
+        let depth = 1024 * 1024 / FRAME;
+        assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+    });
+}
