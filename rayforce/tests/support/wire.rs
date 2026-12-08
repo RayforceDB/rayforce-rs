@@ -3,11 +3,9 @@
 //! the client a `QListener` serves. No `q` binary and no `rayforce -q` needed.
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
-use std::thread;
+use std::net::TcpStream;
 
-use super::linger;
+use super::{linger, peer};
 
 pub const ASYNC: u8 = 0;
 pub const SYNC: u8 = 1;
@@ -87,29 +85,24 @@ pub fn frame(msgtype: u8, body: &[u8]) -> Vec<u8> {
 
 /// The server's side of the q handshake: read the client's
 /// "user:pass" + capability + NUL (just {0x03, 0x00} when anonymous) and
-/// accept it with capability 3.
-pub fn q_login(sock: &mut TcpStream) {
+/// accept it with capability 3. False if the client hung up first or the
+/// answer could not be written.
+pub fn q_login(sock: &mut TcpStream) -> bool {
     let mut byte = [0u8; 1];
-    while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
-    let _ = sock.write_all(&[3u8]);
+    loop {
+        if sock.read_exact(&mut byte).is_err() {
+            return false;
+        }
+        if byte[0] == 0 {
+            return sock.write_all(&[3u8]).is_ok();
+        }
+    }
 }
 
-/// Bind a listener that logs each q client in ([`q_login`]), then hands it
-/// to `then` on a thread of its own. Returns the port.
+/// A [`peer`] that logs each q client in ([`q_login`]), then hands it to
+/// `then`. Returns the port.
 pub fn q_peer(then: impl Fn(TcpStream) + Send + Sync + 'static) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let then = Arc::new(then);
-    thread::spawn(move || {
-        while let Ok((mut sock, _)) = listener.accept() {
-            let then = Arc::clone(&then);
-            thread::spawn(move || {
-                q_login(&mut sock);
-                then(sock);
-            });
-        }
-    });
-    port
+    peer(q_login, then)
 }
 
 /// A q peer that logs each client in and then never answers.
@@ -131,4 +124,11 @@ pub fn read_frame(sock: &mut TcpStream) -> Option<(u8, Vec<u8>)> {
 /// Read one complete wire message and discard it. False if the peer hung up.
 pub fn drain_one(sock: &mut TcpStream) -> bool {
     read_frame(sock).is_some()
+}
+
+/// Read the client's first request and answer it with `reply`, a whole wire
+/// message. False if the client hung up before asking or the answer could not
+/// be written.
+pub fn answer_first(sock: &mut TcpStream, reply: &[u8]) -> bool {
+    drain_one(sock) && sock.write_all(reply).is_ok()
 }

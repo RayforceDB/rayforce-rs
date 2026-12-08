@@ -5,9 +5,8 @@
 //! hold is the server's. Also raw peers for a `TcpClient` to connect to.
 
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::os::fd::AsRawFd;
-use std::thread;
 
 const PREFIX: u32 = 0xCEFA_DEFA;
 /// The size of a frame's header: prefix, version, flags, byte order, message
@@ -97,29 +96,24 @@ pub fn cancel(sock: &TcpStream) {
     assert_eq!(sent, 1, "the urgent byte is sent");
 }
 
-/// Bind a listener that completes the handshake as a server without
-/// authentication does, then hands each connection to `then` on a thread of
-/// its own. Returns the port.
+/// The server's side of the handshake, as a server without authentication
+/// answers it. False if the client hung up first or the answer could not be
+/// written.
 ///
 /// The reply echoes the client's wire version, the one byte a server of that
 /// version answers with (`RAY_SERDE_WIRE_VERSION`, 4 since core #1107, was 3),
 /// so a later bump does not turn this into a version-mismatch peer. Its second
 /// byte is 0x00: no auth required and no transport capability shared, so the
 /// connection stays on TCP however the client's capabilities read.
-pub fn handshake_peer(then: fn(TcpStream)) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        while let Ok((mut sock, _)) = listener.accept() {
-            thread::spawn(move || {
-                let mut hs = [0u8; 2];
-                if sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x00]).is_ok() {
-                    then(sock);
-                }
-            });
-        }
-    });
-    port
+pub fn accept_handshake(sock: &mut TcpStream) -> bool {
+    let mut hs = [0u8; 2];
+    sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x00]).is_ok()
+}
+
+/// A [`super::peer`] that completes each client's handshake
+/// ([`accept_handshake`]), then hands it to `then`. Returns the port.
+pub fn handshake_peer(then: impl Fn(TcpStream) + Send + Sync + 'static) -> u16 {
+    super::peer(accept_handshake, then)
 }
 
 /// A handshake peer that swallows every request without answering, until the

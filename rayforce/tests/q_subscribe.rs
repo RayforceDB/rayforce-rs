@@ -8,7 +8,6 @@ mod support;
 
 use std::cell::RefCell;
 use std::io::Write;
-use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
@@ -18,12 +17,12 @@ use std::time::Duration;
 use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
-    char_vec, dict, drain_one, frame, list, long_atom, long_vec, q_login, read_frame, sym_atom,
+    answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame, sym_atom,
     sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
-    free_port, install_recording_sync_hook, linger, pump_until, refusal, with_client, CREATE_SEEN,
-    Q_SUBSCRIBE_PORTS, RECORDING_HOOK,
+    free_port, install_recording_sync_hook, linger, one_client_peer, pump_until, refusal,
+    with_client, CREATE_SEEN, Q_SUBSCRIBE_PORTS, RECORDING_HOOK,
 };
 
 /// A publisher: handshake, answer one sync request, then push `pushes`.
@@ -40,12 +39,11 @@ fn spawn_publisher(
     pushes: Vec<Vec<u8>>,
     close_after: Option<std::time::Duration>,
 ) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        let Some(mut sock) = accept_subscriber(&listener, &ack) else {
+    let ack = frame(RESPONSE, &ack);
+    one_client_peer(q_login, move |mut sock| {
+        if !answer_first(&mut sock, &ack) {
             return;
-        };
+        }
         for p in &pushes {
             if sock.write_all(&frame(ASYNC, p)).is_err() {
                 return;
@@ -56,20 +54,7 @@ fn spawn_publisher(
             // Until the client hangs up, so the publisher never closes first.
             None => linger(sock),
         }
-    });
-    port
-}
-
-/// Accept one client, log it in and answer its one sync request (the
-/// subscribe) with `ack`. `None` if it hung up before asking.
-fn accept_subscriber(listener: &TcpListener, ack: &[u8]) -> Option<TcpStream> {
-    let (mut sock, _) = listener.accept().ok()?;
-    q_login(&mut sock);
-    if !drain_one(&mut sock) {
-        return None;
-    }
-    let _ = sock.write_all(&frame(RESPONSE, ack));
-    Some(sock)
+    })
 }
 
 // --- Handlers -------------------------------------------------------------
@@ -429,14 +414,11 @@ fn spawn_sync_publisher(
     cue: Option<Receiver<()>>,
     push_after: Option<Vec<u8>>,
 ) -> (u16, Receiver<(u8, Vec<u8>)>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
     let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let Some(mut sock) = accept_subscriber(&listener, &long_vec(&[])) else {
-            return;
-        };
-        if cue.is_some_and(|cue| cue.recv().is_err())
+    let ack = frame(RESPONSE, &long_vec(&[]));
+    let port = one_client_peer(q_login, move |mut sock| {
+        if !answer_first(&mut sock, &ack)
+            || cue.is_some_and(|cue| cue.recv().is_err())
             || sock.write_all(&frame(SYNC, &request)).is_err()
         {
             return;

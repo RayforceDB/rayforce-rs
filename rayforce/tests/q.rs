@@ -3,14 +3,15 @@
 
 mod support;
 
-use std::io::Write;
 use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q::{ConnectOpts, Keepalive};
 use rayforce::{q, q::QConnection, Runtime, Table, Value};
-use support::wire::{char_vec, dict, drain_one, frame, long_vec, q_peer, sym_vec, RESPONSE};
+use support::wire::{
+    answer_first, char_vec, dict, frame, list, long_vec, q_peer, sym_vec, RESPONSE,
+};
 
 // --- Q wire-format builders (server side) ---------------------------------
 //
@@ -40,26 +41,14 @@ fn timespan_vec(vals: &[i64]) -> Vec<u8> {
 
 /// String column: a general list (type 0) of char vectors (type 10).
 fn string_col(vals: &[&str]) -> Vec<u8> {
-    let mut b = vec![0u8, 0u8];
-    b.extend_from_slice(&(vals.len() as i32).to_le_bytes());
-    for v in vals {
-        b.extend_from_slice(&[10u8, 0u8]);
-        b.extend_from_slice(&(v.len() as i32).to_le_bytes());
-        b.extend_from_slice(v.as_bytes());
-    }
-    b
+    list(&vals.iter().map(|v| char_vec(v)).collect::<Vec<_>>())
 }
 
-/// Table: type 98, attrs(0), dict-marker(99), KS-keys, general-list of columns.
+/// Table: type 98, attrs, then a dict from the column names to a general list
+/// of the columns.
 fn table(names: &[&str], cols: &[Vec<u8>]) -> Vec<u8> {
-    let mut b = vec![98u8, 0u8, 99u8];
-    b.extend(sym_vec(names));
-    b.push(0u8); // general list
-    b.push(0u8); // attrs
-    b.extend_from_slice(&(cols.len() as i32).to_le_bytes());
-    for c in cols {
-        b.extend_from_slice(c);
-    }
+    let mut b = vec![98u8, 0u8];
+    b.extend(dict(sym_vec(names), list(cols)));
     b
 }
 
@@ -80,9 +69,7 @@ fn msg_big_endian(body: &[u8]) -> Vec<u8> {
 /// `response`; returns the port.
 fn spawn_mock(response: Vec<u8>) -> u16 {
     q_peer(move |mut sock| {
-        if drain_one(&mut sock) {
-            let _ = sock.write_all(&response);
-        }
+        answer_first(&mut sock, &response);
     })
 }
 

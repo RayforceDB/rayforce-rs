@@ -7,7 +7,7 @@ mod support;
 
 use rayforce::{ErrorCode, Poll, Runtime, TcpClient};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -152,20 +152,17 @@ fn connect_failure_names_its_cause() {
     .unwrap();
 }
 
-/// Bind a listener that completes the TCP accept, reads the client's two-byte
-/// handshake, and answers with a wire version the core cannot speak. Returns
-/// the port. `RAY_SERDE_WIRE_VERSION` is 4, so 0xFF is reliably wrong.
+/// A [`support::peer`] that reads the client's two-byte handshake and answers
+/// with a wire version the core cannot speak. Returns the port.
+/// `RAY_SERDE_WIRE_VERSION` is 4, so 0xFF is reliably wrong.
 fn spawn_wrong_version_peer() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        if let Ok((mut sock, _)) = listener.accept() {
+    support::peer(
+        |sock| {
             let mut hs = [0u8; 2];
-            let _ = sock.read_exact(&mut hs);
-            let _ = sock.write_all(&[0xFFu8, 0x00]);
-        }
-    });
-    port
+            sock.read_exact(&mut hs).is_ok() && sock.write_all(&[0xFFu8, 0x00]).is_ok()
+        },
+        drop,
+    )
 }
 
 #[test]

@@ -11,6 +11,7 @@ use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -131,6 +132,45 @@ pub fn in_child_with_env(test: &str, env: &[(&str, &str)], body: impl FnOnce()) 
 /// Swallow what the peer sends until it hangs up, then close.
 pub fn linger(mut sock: TcpStream) {
     let _ = std::io::copy(&mut sock, &mut std::io::sink());
+}
+
+/// Bind a listener and serve each client on a thread of its own: `handshake`
+/// answers the client's handshake as a server does and says whether it
+/// completed, and only a client whose handshake completed goes on to `then`.
+/// Returns the port.
+pub fn peer(
+    handshake: fn(&mut TcpStream) -> bool,
+    then: impl Fn(TcpStream) + Send + Sync + 'static,
+) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let then = Arc::new(then);
+    thread::spawn(move || {
+        while let Ok((mut sock, _)) = listener.accept() {
+            let then = Arc::clone(&then);
+            thread::spawn(move || {
+                if handshake(&mut sock) {
+                    then(sock);
+                }
+            });
+        }
+    });
+    port
+}
+
+/// A [`peer`] whose `then` serves the first client whose handshake completes.
+/// A later one is dropped once its handshake completes.
+pub fn one_client_peer(
+    handshake: fn(&mut TcpStream) -> bool,
+    then: impl FnOnce(TcpStream) + Send + 'static,
+) -> u16 {
+    let then = Mutex::new(Some(then));
+    peer(handshake, move |sock| {
+        let first = then.lock().unwrap().take();
+        if let Some(then) = first {
+            then(sock);
+        }
+    })
 }
 
 /// The text a panic carried, empty when it carried neither a `String` nor a
