@@ -25,6 +25,13 @@
 //! So a `thread_local!` cache of a compiled [`crate::Fn`] works for the whole
 //! scope, and the next scope starts with it empty.
 //!
+//! The last point holds on Linux and macOS only. It rests on a thread's
+//! thread-locals being dropped newest first, which `std` leaves unspecified:
+//! the order is the platform's, glibc's `__cxa_thread_atexit_impl` (or `std`'s
+//! own list where the libc has none, as on musl) and macOS's `_tlv_atexit`.
+//! The crate does not compile for any other target, so adding one starts with
+//! checking that order there.
+//!
 //! A thread spawned inside the scope captures nothing engine-backed, so it is
 //! `Send`, but it has no runtime. Calls from it are refused at run time:
 //! [`on_runtime_thread`] is asserted at every entry point that reaches the
@@ -40,6 +47,14 @@ use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+compile_error!(
+    "rayforce builds for Linux and macOS only. A scope is sound only if its \
+     thread's thread-locals are dropped newest first, an order std leaves \
+     unspecified and these two targets are known to keep (see the `runtime` \
+     module docs)"
+);
+
 /// Does a runtime exist anywhere in this process? The core permits exactly one,
 /// and does nothing to enforce it: `__RUNTIME` (core `src/core/runtime.c`) is a
 /// plain global that a second `ray_runtime_create` would overwrite in silence.
@@ -49,8 +64,9 @@ static LIVE: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The runtime of this scope thread. The first thread-local the thread
-    /// touches, and Rust drops thread-locals newest first, those first touched
-    /// while others are being dropped included, so this one is dropped last:
+    /// touches, and thread-locals are dropped newest first (the module docs
+    /// say where), those first touched while others are being dropped
+    /// included, so this one is dropped last:
     /// every handle the closure kept in a `thread_local!` is released while
     /// the runtime is still alive. Its `Drop` is phase 2 of teardown.
     ///
@@ -409,7 +425,6 @@ pub(crate) fn loop_open() -> bool {
 /// The stack size the main thread gets: the process stack limit. `None` when
 /// that is unlimited, for Rust's default thread stack. Any size is safe, as
 /// the core's recursion guard reads the real stack bounds.
-#[cfg(unix)]
 fn main_thread_stack() -> Option<usize> {
     let mut limit = libc::rlimit {
         rlim_cur: 0,
@@ -421,11 +436,6 @@ fn main_thread_stack() -> Option<usize> {
         return None;
     }
     usize::try_from(limit.rlim_cur).ok()
-}
-
-#[cfg(not(unix))]
-fn main_thread_stack() -> Option<usize> {
-    None
 }
 
 /// Is this the thread that owns the live runtime?

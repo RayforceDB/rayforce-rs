@@ -16,9 +16,7 @@ rust-version.workspace = true
 [dependencies]
 rayforce-sys = { workspace = true }
 chrono = { version = "0.4", optional = true }
-
 # The stack limit that sizes a scope's thread (getrlimit), which std does not read.
-[target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
 [dev-dependencies]
