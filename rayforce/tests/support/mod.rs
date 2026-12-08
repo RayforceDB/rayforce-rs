@@ -8,7 +8,7 @@ pub mod wire;
 
 use std::any::Any;
 use std::io::Read;
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
@@ -124,6 +124,11 @@ pub fn in_child_with_env(test: &str, env: &[(&str, &str)], body: impl FnOnce()) 
         .chain(env.iter().copied())
         .collect();
     Some(run_child(test, &env, CHILD_WAIT).unwrap_or_else(|failure| panic!("{failure}")))
+}
+
+/// Swallow what the peer sends until it hangs up, then close.
+pub fn linger(mut sock: TcpStream) {
+    let _ = std::io::copy(&mut sock, &mut std::io::sink());
 }
 
 /// The text a panic carried, empty when it carried neither a `String` nor a

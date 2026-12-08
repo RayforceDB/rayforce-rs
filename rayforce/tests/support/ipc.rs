@@ -125,7 +125,5 @@ pub fn handshake_peer(then: fn(TcpStream)) -> u16 {
 /// A handshake peer that swallows every request without answering, until the
 /// client hangs up.
 pub fn silent_peer() -> u16 {
-    handshake_peer(|mut sock| {
-        let _ = std::io::copy(&mut sock, &mut std::io::sink());
-    })
+    handshake_peer(super::linger)
 }

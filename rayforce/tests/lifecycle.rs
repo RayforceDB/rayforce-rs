@@ -14,7 +14,6 @@
 mod support;
 
 use std::cell::RefCell;
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -24,24 +23,10 @@ use rayforce::env::{bind_unary, UnaryFn};
 use rayforce::{col, eval, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
 use rayforce::{TcpClient, Value};
 use support::ipc::{self, silent_peer, Reply};
-use support::wire::q_login;
+use support::wire::silent_q_peer;
 use support::{
     free_port, in_child, in_child_with_env, panic_message, with_client, LIFECYCLE_PORTS,
 };
-
-/// A q peer that logs the client in and then never answers.
-fn silent_q_peer() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        let Ok((mut sock, _)) = listener.accept() else {
-            return;
-        };
-        q_login(&mut sock);
-        let _ = std::io::copy(&mut sock, &mut std::io::sink());
-    });
-    port
-}
 
 /// Calls of [`OnClose`].
 static CLOSES: AtomicUsize = AtomicUsize::new(0);

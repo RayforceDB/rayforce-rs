@@ -3,7 +3,11 @@
 //! the client a `QListener` serves. No `q` binary and no `rayforce -q` needed.
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
+use std::thread;
+
+use super::linger;
 
 pub const ASYNC: u8 = 0;
 pub const SYNC: u8 = 1;
@@ -88,6 +92,29 @@ pub fn q_login(sock: &mut TcpStream) {
     let mut byte = [0u8; 1];
     while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
     let _ = sock.write_all(&[3u8]);
+}
+
+/// Bind a listener that logs each q client in ([`q_login`]), then hands it
+/// to `then` on a thread of its own. Returns the port.
+pub fn q_peer(then: impl Fn(TcpStream) + Send + Sync + 'static) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let then = Arc::new(then);
+    thread::spawn(move || {
+        while let Ok((mut sock, _)) = listener.accept() {
+            let then = Arc::clone(&then);
+            thread::spawn(move || {
+                q_login(&mut sock);
+                then(sock);
+            });
+        }
+    });
+    port
+}
+
+/// A q peer that logs each client in and then never answers.
+pub fn silent_q_peer() -> u16 {
+    q_peer(linger)
 }
 
 /// Read one complete wire message and return its type byte and body, or

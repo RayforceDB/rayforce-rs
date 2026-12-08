@@ -7,7 +7,7 @@
 mod support;
 
 use std::cell::RefCell;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -22,7 +22,7 @@ use support::wire::{
     sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
-    free_port, install_recording_sync_hook, pump_until, refusal, with_client, CREATE_SEEN,
+    free_port, install_recording_sync_hook, linger, pump_until, refusal, with_client, CREATE_SEEN,
     Q_SUBSCRIBE_PORTS, RECORDING_HOOK,
 };
 
@@ -53,9 +53,9 @@ fn spawn_publisher(
         }
         match close_after {
             Some(d) => thread::sleep(d),
-            None => linger(&mut sock),
+            // Until the client hangs up, so the publisher never closes first.
+            None => linger(sock),
         }
-        // Drop `sock`, closing the connection.
     });
     port
 }
@@ -70,12 +70,6 @@ fn accept_subscriber(listener: &TcpListener, ack: &[u8]) -> Option<TcpStream> {
     }
     let _ = sock.write_all(&frame(RESPONSE, ack));
     Some(sock)
-}
-
-/// Block until the client goes away, so the publisher never closes first.
-fn linger(sock: &mut TcpStream) {
-    let mut sink = [0u8; 64];
-    while matches!(sock.read(&mut sink), Ok(n) if n > 0) {}
 }
 
 // --- Handlers -------------------------------------------------------------
@@ -453,7 +447,7 @@ fn spawn_sync_publisher(
         if push_after.is_some_and(|push| sock.write_all(&frame(ASYNC, &push)).is_err()) {
             return;
         }
-        linger(&mut sock);
+        linger(sock);
     });
     (port, rx)
 }
