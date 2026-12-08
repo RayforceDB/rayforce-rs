@@ -9,9 +9,9 @@
 //! this test binary again, so a crash or a hang fails its case and still
 //! shrinks.
 //!
-//! A pull request runs [`PR_CASES`] cases. `PROPTEST_CASES` sets another count:
-//! `make fuzz` runs the weekly 20,000. Save a shrunk failure as a plain test in
-//! `lifecycle.rs`. The failure prints the case as text too, and
+//! A pull request runs [`PR_CASES`] cases. `PROPTEST_CASES` sets another count,
+//! as `make fuzz` does for the weekly run. Save a shrunk failure as a plain test
+//! in `lifecycle.rs`. The failure prints the case as text too, and
 //! `RAYFORCE_FUZZ_CASE=<text> cargo test --test lifecycle_fuzz fuzz_case`
 //! replays it alone.
 
@@ -38,7 +38,7 @@ const PR_CASES: u32 = 256;
 
 /// How long a case's child may run. A case takes tens of milliseconds, and a
 /// hang costs this much again for every step of its shrinking, which has to
-/// end well inside the weekly job's 30 minutes.
+/// end well inside the weekly job's time limit.
 const CASE_WAIT: Duration = Duration::from_secs(10);
 
 /// How long proptest may shrink a failure, in milliseconds, before it reports

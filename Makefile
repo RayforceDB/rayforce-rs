@@ -87,7 +87,7 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 # and core-archive.sh checks the archive is that flavour. The fuzz starts no
 # server, so it builds none.
 CASES ?= 20000
-fuzz: ## The property-based lifecycle test at CASES cases, 20000 by default
+fuzz: ## The property-based lifecycle test at CASES cases, the weekly run's count by default
 	./scripts/core-archive.sh >/dev/null && \
 	PROPTEST_CASES=$(CASES) cargo test -p rayforce --test lifecycle_fuzz --locked
 
