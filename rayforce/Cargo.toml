@@ -16,13 +16,14 @@ rust-version.workspace = true
 [dependencies]
 rayforce-sys = { workspace = true }
 chrono = { version = "0.4", optional = true }
-# The stack limit that sizes a scope's thread (getrlimit), which std does not read.
+# The stack limit that sizes a scope's thread (getrlimit), which std does not
+# read. The tests use it too: the IPC tests send TCP urgent data, the core's
+# cancel, which std cannot, and the lifecycle tests read and set the stack
+# limit.
 libc = "0.2"
 
 [dev-dependencies]
 criterion = "0.8"
-# The IPC tests send TCP urgent data, the core's cancel, which std cannot.
-libc = "0.2"
 # tests/lifecycle_fuzz.rs. It runs each case in a child of its own, so it
 # needs none of proptest's fork machinery.
 proptest = { version = "1", default-features = false, features = ["std"] }
