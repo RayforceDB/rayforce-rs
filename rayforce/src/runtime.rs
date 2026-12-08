@@ -26,9 +26,12 @@
 //! scope, and the next scope starts with it empty.
 //!
 //! The last point holds on Linux and macOS only. It rests on a thread's
-//! thread-locals being dropped newest first, which `std` leaves unspecified:
-//! the order is the platform's, glibc's `__cxa_thread_atexit_impl` (or `std`'s
-//! own list where the libc has none, as on musl) and macOS's `_tlv_atexit`.
+//! thread-locals being dropped newest first, which `std` leaves unspecified.
+//! With glibc, `std` registers each destructor through glibc's
+//! `__cxa_thread_atexit_impl`, which runs them newest first. On musl and
+//! macOS, `std` keeps its own destructor list and runs it from the end, so
+//! there the order rests on `std`'s implementation, not on anything it
+//! promises.
 //! The crate does not compile for any other target, so adding one starts with
 //! checking that order there.
 //!
@@ -206,9 +209,9 @@ impl Runtime {
     ///    met here sees its loop closed.
     /// 3. The runtime is destroyed.
     ///
-    /// Teardown stops partway only through `process::exit` or an abort, in `f`
-    /// or in a close hook, and the process can start no scope after that. A
-    /// panic cannot stop it: a handler bound through [`crate::env`] runs under
+    /// Teardown stops partway only through `process::exit` or an abort, and
+    /// the process can start no scope after that. A panic in `f` or in a close
+    /// hook cannot stop it: a handler bound through [`crate::env`] runs under
     /// `catch_unwind`, so no panic unwinds out of a close hook into step 1. A
     /// `process::exit` leaves the heap to the OS.
     ///

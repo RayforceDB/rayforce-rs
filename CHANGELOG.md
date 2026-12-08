@@ -26,9 +26,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals
-  newest first, the runtime last. `std` leaves that order unspecified; glibc,
-  musl (through `std`'s own list) and macOS keep it. Any other target fails
-  to compile, with an error that names the assumption.
+  newest first, the runtime last. `std` leaves that order unspecified. glibc
+  keeps it, and on musl and macOS `std`'s own destructor list does. Any other
+  target fails to compile, with an error that names the assumption.
 
 - **The minimum supported Rust is 1.83, where the manifests said 1.74.** The
   crates have not built on 1.74 for some releases: `rayforce-sys` generates its
