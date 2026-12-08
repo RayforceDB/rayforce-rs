@@ -13,7 +13,6 @@ use rayforce_sys as sys;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::ffi::CString;
-use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::time::Duration;
 
@@ -65,8 +64,8 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 /// # Safety
 ///
 /// `!Send`/`!Sync`, and must stay so, twice over: it builds engine objects,
-/// which belong to the runtime thread; and that marker is also what confines it
-/// to its scope.
+/// which belong to the runtime thread; and `!Send` is also what confines it to
+/// its scope. It has both from the [`Poll`] it holds.
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
@@ -82,10 +81,12 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 /// assert_exists::<rayforce::TcpClient>();
 /// ```
 pub struct TcpClient {
+    /// The loop the connection lives in. Every use of the connection is
+    /// gated on it being open.
+    poll: Poll,
     /// [`CLOSED`] once the core has closed the connection under us; see
     /// [`TcpClient::round_trip`].
     handle: Cell<i64>,
-    _not_send: PhantomData<*mut ()>,
 }
 
 impl TcpClient {
@@ -113,9 +114,8 @@ impl TcpClient {
     /// rejects as a bad credential instead.
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<TcpClient> {
         assert_on_runtime_thread("TcpClient::connect");
-        // The connection lives in the loop. The runtime owns the loop, so the
-        // handle is not needed.
-        Poll::install()?;
+        // The connection lives in the loop, which the runtime owns.
+        let poll = Poll::install()?;
         let host_c = CString::new(host).map_err(|_| RayError::binding("host contains NUL"))?;
         let user_c = CString::new(user).map_err(|_| RayError::binding("user contains NUL"))?;
         let pass_c =
@@ -150,8 +150,8 @@ impl TcpClient {
                 )));
             }
             Ok(TcpClient {
+                poll,
                 handle: Cell::new(handle),
-                _not_send: PhantomData,
             })
         }
     }
@@ -222,7 +222,7 @@ impl TcpClient {
     /// gone: a send from a close hook would free the selector the destroy is
     /// still walking.
     fn live_handle(&self) -> Result<i64> {
-        if !crate::runtime::loop_open() {
+        if !self.poll.is_current() {
             return Err(RayError::binding(
                 "TcpClient: the runtime's event loop is closed",
             ));
