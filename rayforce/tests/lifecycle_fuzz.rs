@@ -198,61 +198,6 @@ impl Model {
     }
 }
 
-/// The closure of one scope.
-fn play(rt: &Runtime, steps: &[Step]) -> rayforce::Result<()> {
-    CACHE.with(|c| assert!(c.borrow().is_empty(), "a scope's cache starts empty"));
-    CLIENTS.with(|c| assert!(c.borrow().is_empty(), "a scope's clients start empty"));
-    let mut model = Model::default();
-    let mut clients = Vec::new();
-    for step in steps {
-        match step {
-            Step::Make(n) => {
-                let contents = [*n, n + 1, n + 2];
-                model.groups.push((contents, 1));
-                model
-                    .held
-                    .push((Value::vec(&contents), model.groups.len() - 1));
-            }
-            Step::Share(i) => {
-                if let Some(i) = model.pick(*i) {
-                    let (v, g) = &model.held[i];
-                    let clone = (v.clone(), *g);
-                    model.groups[clone.1].1 += 1;
-                    model.held.push(clone);
-                }
-            }
-            Step::Release(i) => {
-                if let Some(i) = model.pick(*i) {
-                    let (_, g) = model.held.swap_remove(i);
-                    model.groups[g].1 -= 1;
-                }
-            }
-            Step::Cache(i) => {
-                if let Some(i) = model.pick(*i) {
-                    let held = model.held.swap_remove(i);
-                    CACHE.with(|c| c.borrow_mut().push(held));
-                }
-            }
-            Step::Check => model.check(),
-            Step::CloseHook(n) => {
-                bind_unary::<Keep>("keep")?;
-                rt.eval(&format!("(set .ipc.on.close (fn [h] (keep (til {n}))))"))?;
-            }
-            Step::Connect => clients.push(TcpClient::connect("127.0.0.1", peer(), "", "")?),
-            Step::ConnectAndForget => {
-                std::mem::forget(TcpClient::connect("127.0.0.1", peer(), "", "")?);
-            }
-            Step::ConnectAndCache => {
-                let client = TcpClient::connect("127.0.0.1", peer(), "", "")?;
-                CLIENTS.with(|c| c.borrow_mut().push(client));
-            }
-            Step::Panic => panic::panic_any(DELIBERATE),
-        }
-    }
-    model.check();
-    Ok(())
-}
-
 /// How a scope ended, once its own deliberate panic is accounted for.
 enum End {
     Ran,
@@ -260,37 +205,96 @@ enum End {
     Refused,
 }
 
-/// Run `scope` from its caller. Fails the case on anything but a clean run,
-/// the deliberate panic, or, when `may_be_refused`, a refusal because another
-/// runtime is live.
-fn run(scope: Scope, may_be_refused: bool) -> End {
-    let Scope { caller, steps } = scope;
-    let body =
-        move || panic::catch_unwind(AssertUnwindSafe(|| Runtime::scope(|rt| play(rt, &steps))));
-    let ended = match caller {
-        Caller::Here => body(),
-        Caller::Fresh => thread::spawn(body).join().expect("catch_unwind returned"),
-    };
-    match ended {
-        Ok(Ok(())) => End::Ran,
-        Ok(Err(e)) if may_be_refused && e.message.contains("already live on another thread") => {
-            End::Refused
+impl Scope {
+    /// Run this scope from its caller. Fails the case on anything but a clean
+    /// run, the deliberate panic, or, when `may_be_refused`, a refusal because
+    /// another runtime is live.
+    fn run(self, may_be_refused: bool) -> End {
+        let caller = self.caller;
+        let body =
+            move || panic::catch_unwind(AssertUnwindSafe(|| Runtime::scope(|rt| self.play(rt))));
+        let ended = match caller {
+            Caller::Here => body(),
+            Caller::Fresh => thread::spawn(body).join().expect("catch_unwind returned"),
+        };
+        match ended {
+            Ok(Ok(())) => End::Ran,
+            Ok(Err(e))
+                if may_be_refused && e.message.contains("already live on another thread") =>
+            {
+                End::Refused
+            }
+            Ok(Err(e)) => panic!("the scope failed: {e}"),
+            Err(payload) if panic_message(&*payload) == DELIBERATE => End::Ran,
+            Err(payload) => panic::resume_unwind(payload),
         }
-        Ok(Err(e)) => panic!("the scope failed: {e}"),
-        Err(payload) if panic_message(&*payload) == DELIBERATE => End::Ran,
-        Err(payload) => panic::resume_unwind(payload),
+    }
+
+    /// The closure of this scope.
+    fn play(&self, rt: &Runtime) -> rayforce::Result<()> {
+        CACHE.with(|c| assert!(c.borrow().is_empty(), "a scope's cache starts empty"));
+        CLIENTS.with(|c| assert!(c.borrow().is_empty(), "a scope's clients start empty"));
+        let mut model = Model::default();
+        let mut clients = Vec::new();
+        for step in &self.steps {
+            match step {
+                Step::Make(n) => {
+                    let contents = [*n, n + 1, n + 2];
+                    model.groups.push((contents, 1));
+                    model
+                        .held
+                        .push((Value::vec(&contents), model.groups.len() - 1));
+                }
+                Step::Share(i) => {
+                    if let Some(i) = model.pick(*i) {
+                        let (v, g) = &model.held[i];
+                        let clone = (v.clone(), *g);
+                        model.groups[clone.1].1 += 1;
+                        model.held.push(clone);
+                    }
+                }
+                Step::Release(i) => {
+                    if let Some(i) = model.pick(*i) {
+                        let (_, g) = model.held.swap_remove(i);
+                        model.groups[g].1 -= 1;
+                    }
+                }
+                Step::Cache(i) => {
+                    if let Some(i) = model.pick(*i) {
+                        let held = model.held.swap_remove(i);
+                        CACHE.with(|c| c.borrow_mut().push(held));
+                    }
+                }
+                Step::Check => model.check(),
+                Step::CloseHook(n) => {
+                    bind_unary::<Keep>("keep")?;
+                    rt.eval(&format!("(set .ipc.on.close (fn [h] (keep (til {n}))))"))?;
+                }
+                Step::Connect => clients.push(TcpClient::connect("127.0.0.1", peer(), "", "")?),
+                Step::ConnectAndForget => {
+                    std::mem::forget(TcpClient::connect("127.0.0.1", peer(), "", "")?);
+                }
+                Step::ConnectAndCache => {
+                    let client = TcpClient::connect("127.0.0.1", peer(), "", "")?;
+                    CLIENTS.with(|c| c.borrow_mut().push(client));
+                }
+                Step::Panic => panic::panic_any(DELIBERATE),
+            }
+        }
+        model.check();
+        Ok(())
     }
 }
 
-fn play_case(case: Case) {
-    for op in case.0 {
-        match op {
+impl Op {
+    fn play(self) {
+        match self {
             Op::Scope(scope) => {
-                run(scope, false);
+                scope.run(false);
             }
             Op::Together(a, b) => {
-                let a = thread::spawn(move || run(a, true));
-                let b = thread::spawn(move || run(b, true));
+                let a = thread::spawn(move || a.run(true));
+                let b = thread::spawn(move || b.run(true));
                 let ran = [a.join(), b.join()]
                     .into_iter()
                     .map(|end| end.unwrap_or_else(|p| panic::resume_unwind(p)))
@@ -300,15 +304,25 @@ fn play_case(case: Case) {
             }
         }
     }
-    assert_eq!(
-        KEPT_WRONG.load(Ordering::SeqCst),
-        0,
-        "a close hook's value read back wrong"
-    );
-    assert_eq!(
-        Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64()).unwrap(),
-        2
-    );
+}
+
+impl Case {
+    /// Play every op in order, then check what the close hooks kept and that
+    /// a runtime still starts.
+    fn play(self) {
+        for op in self.0 {
+            op.play();
+        }
+        assert_eq!(
+            KEPT_WRONG.load(Ordering::SeqCst),
+            0,
+            "a close hook's value read back wrong"
+        );
+        assert_eq!(
+            Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64()).unwrap(),
+            2
+        );
+    }
 }
 
 /// [`PR_CASES`] unless `PROPTEST_CASES` says otherwise, shrinking for at most
@@ -359,9 +373,9 @@ fn fuzz_case() {
     let Ok(text) = std::env::var(CASE) else {
         return;
     };
-    let case = text.parse().expect("a case written by Case's Display");
+    let case: Case = text.parse().expect("a case written by Case's Display");
     quiet_deliberate_panics();
-    play_case(case);
+    case.play();
 }
 
 // The text form of a case, so a child can be handed one: a step is a letter
