@@ -704,6 +704,55 @@ fn rust_min_stack_sizes_a_scope_past_the_stack_limit() {
     );
 }
 
+/// The stack size the calling thread was started with.
+fn thread_stack_size() -> usize {
+    #[cfg(target_os = "macos")]
+    // SAFETY: the calling thread's own handle.
+    let size = unsafe { libc::pthread_get_stacksize_np(libc::pthread_self()) };
+    #[cfg(target_os = "linux")]
+    let size = {
+        let mut attr = std::mem::MaybeUninit::uninit();
+        let mut size = 0;
+        // SAFETY: `pthread_getattr_np` initialises `attr` before it is read,
+        // and it is destroyed once, after the last read.
+        unsafe {
+            assert_eq!(
+                libc::pthread_getattr_np(libc::pthread_self(), attr.as_mut_ptr()),
+                0
+            );
+            assert_eq!(libc::pthread_attr_getstacksize(attr.as_ptr(), &mut size), 0);
+            libc::pthread_attr_destroy(attr.as_mut_ptr());
+        }
+        size
+    };
+    size
+}
+
+#[test]
+fn rust_min_stack_sizes_a_scope_below_the_stack_limit() {
+    // Unlimited, the scope's thread gets Rust's default stack, not a size the
+    // limit gives.
+    let Some(limit) = stack_limit() else {
+        return;
+    };
+    let from_limit = limit.min(MAX_SCOPE_STACK);
+    let min_stack = from_limit / 8;
+    in_child_with_env(
+        "rust_min_stack_sizes_a_scope_below_the_stack_limit",
+        &[("RUST_MIN_STACK", &min_stack.to_string())],
+        || {
+            let size = Runtime::scope(|_| Ok(thread_stack_size())).unwrap();
+            // Within a few pages of RUST_MIN_STACK, an eighth of the stack
+            // the limit gives.
+            assert!(
+                (min_stack / 2..2 * min_stack).contains(&size),
+                "the scope's stack is {size} bytes, not RUST_MIN_STACK's \
+                 {min_stack}; the stack limit gives {from_limit}"
+            );
+        },
+    );
+}
+
 #[test]
 fn a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit() {
     let Some(limit) = stack_limit() else {
