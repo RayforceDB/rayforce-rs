@@ -298,7 +298,7 @@ impl QConnection {
     pub fn attach(self, poll: &Poll) -> Result<Subscription<'_>> {
         assert_on_runtime_thread("QConnection::attach");
         // Before the fd is handed over: refused here, `self` still closes it.
-        let poll_ptr = poll.as_ptr()?;
+        let poll_ptr = poll.live_ptr()?;
         let fd = self.fd;
         // The poll takes the fd on success; suppress our `q_close`.
         std::mem::forget(self);
@@ -364,7 +364,7 @@ impl Poll {
     /// ```
     pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
         assert_on_runtime_thread("Poll::serve_q");
-        let id = unsafe { sys::q_serve(self.as_ptr()?, i32::from(port)) };
+        let id = unsafe { sys::q_serve(self.live_ptr()?, i32::from(port)) };
         if id < 0 {
             return Err(RayError::binding(format!(
                 "Q: could not listen on port {port}"
@@ -524,7 +524,7 @@ impl Subscription<'_> {
         if !self.is_alive() {
             return Err(RayError::binding("Q: subscription is closed"));
         }
-        let res = unsafe { sys::q_conn_send(self.poll.as_ptr()?, self.id, msg.as_ptr()) };
+        let res = unsafe { sys::q_conn_send(self.poll.live_ptr()?, self.id, msg.as_ptr()) };
         if res.is_null() {
             return Err(RayError::binding(
                 "Q: send on the attached connection failed",
@@ -565,8 +565,10 @@ impl Drop for Subscription<'_> {
         // `is_alive` checks the selector's identity, not just its slot, so this
         // cannot deregister a connection that inherited our id after the peer
         // went away — nor touch a poll whose runtime is already gone.
-        if let (true, Ok(poll)) = (self.is_alive(), self.poll.as_ptr()) {
-            unsafe { sys::q_conn_close(poll, self.id) };
+        if self.is_alive() {
+            if let Ok(poll) = self.poll.live_ptr() {
+                unsafe { sys::q_conn_close(poll, self.id) };
+            }
         }
         release_selector(self.id, self.token);
     }

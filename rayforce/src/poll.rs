@@ -218,8 +218,9 @@ impl Poll {
         }
     }
 
-    /// Raw handle, for the `q_conn_*` calls in [`crate::q`].
-    pub(crate) fn as_ptr(&self) -> Result<*mut sys::ray_poll_t> {
+    /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error once
+    /// the loop is closed.
+    pub(crate) fn live_ptr(&self) -> Result<*mut sys::ray_poll_t> {
         self.check_current()?;
         Ok(self.ptr)
     }

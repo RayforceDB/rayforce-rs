@@ -469,6 +469,42 @@ fn process_exit_inside_a_scope_exits_without_teardown() {
     );
 }
 
+/// A close hook that ends the process, as a fatal-error handler might.
+struct ExitOnClose;
+
+impl UnaryFn for ExitOnClose {
+    fn call(_: Value) -> Value {
+        println!("exiting from a close hook");
+        std::process::exit(0);
+    }
+}
+
+#[test]
+fn process_exit_from_a_close_hook_exits_without_teardown() {
+    let Some(out) = in_child(
+        "process_exit_from_a_close_hook_exits_without_teardown",
+        || {
+            let peer = silent_peer();
+            let _ = Runtime::scope(|rt| {
+                CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
+                bind_unary::<ExitOnClose>("exitonclose")?;
+                rt.eval("(set .ipc.on.close (fn [h] (exitonclose h)))")?;
+                // Closed by teardown, so the hook runs while the loop is
+                // being destroyed.
+                std::mem::forget(TcpClient::connect("127.0.0.1", peer, "", "")?);
+                Ok(())
+            });
+        },
+    ) else {
+        return;
+    };
+    assert!(out.contains("exiting from a close hook"), "{out}");
+    assert!(
+        !out.contains("test result"),
+        "the test ran to its end:\n{out}"
+    );
+}
+
 /// The process stack limit, the one that sizes the main thread, unless it is
 /// unlimited.
 fn stack_limit() -> Option<usize> {

@@ -67,19 +67,17 @@ const TICK: Duration = Duration::from_millis(10);
 /// guard whose `IpcServer` was forgotten.
 static INSTALLED: Mutex<Option<Installed>> = Mutex::new(None);
 
-/// What [`INSTALLED`] holds: the guard, and its watcher once started.
+/// What [`INSTALLED`] holds: the guard, and its watcher.
 struct Installed {
     shared: Arc<Shared>,
-    watcher: Option<JoinHandle<()>>,
+    watcher: JoinHandle<()>,
 }
 
 impl Installed {
     /// Stop the watcher and wait for it to end.
     fn stop(self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        if let Some(watcher) = self.watcher {
-            let _ = watcher.join();
-        }
+        let _ = self.watcher.join();
     }
 }
 
@@ -231,38 +229,29 @@ impl<'p> ServeIpc<'p> {
             ends: Mutex::new(Vec::new()),
             stop: AtomicBool::new(false),
         });
+        let watched = Arc::clone(&shared);
+        let watcher = thread::Builder::new()
+            .name("rayforce-ipc-guard".into())
+            .spawn(move || watched.watch())
+            .map_err(|error| RayError::binding(format!("IPC: no watcher thread: {error}")))?;
+        let ours = Installed {
+            shared: Arc::clone(&shared),
+            watcher,
+        };
         {
             let mut installed = lock(&INSTALLED);
             if installed.is_some() {
+                drop(installed);
+                ours.stop();
                 return Err(RayError::binding(
                     "IPC: this process already serves IPC through serve_ipc",
                 ));
             }
-            *installed = Some(Installed {
-                shared: Arc::clone(&shared),
-                watcher: None,
-            });
+            *installed = Some(ours);
         }
         if let Err(error) = install_hooks().and_then(|()| listen(self.port)) {
             uninstall_hooks();
             return Err(error);
-        }
-        let watched = Arc::clone(&shared);
-        let watcher = thread::Builder::new()
-            .name("rayforce-ipc-guard".into())
-            .spawn(move || watched.watch());
-        match watcher {
-            Ok(watcher) => {
-                if let Some(installed) = lock(&INSTALLED).as_mut() {
-                    installed.watcher = Some(watcher);
-                }
-            }
-            Err(error) => {
-                uninstall_hooks();
-                return Err(RayError::binding(format!(
-                    "IPC: no watcher thread: {error}"
-                )));
-            }
         }
         Ok(IpcServer {
             port: self.port,

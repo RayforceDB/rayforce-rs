@@ -55,10 +55,10 @@ thread_local! {
     /// the runtime is still alive. Its `Drop` is phase 2 of teardown.
     static RUNTIME: OnceCell<Runtime> = const { OnceCell::new() };
 
-    /// Is the runtime's event loop open on this thread? Set at create, cleared
-    /// by phase 1 of teardown. No destructor, like [`OWNS_RUNTIME`], so both
-    /// stay readable while other thread-locals are being dropped.
-    static LOOP_OPEN: Cell<bool> = const { Cell::new(false) };
+    /// Where this thread's event loop is in its life. No destructor, like
+    /// [`OWNS_RUNTIME`], so both stay readable while other thread-locals are
+    /// being dropped.
+    static LOOP: Cell<Loop> = const { Cell::new(Loop::Absent) };
 
     /// Does *this* thread own the runtime?
     ///
@@ -122,7 +122,7 @@ impl Runtime {
     ///
     /// - `f` does not see the calling thread's thread-locals, a tracing span
     ///   for one. Set up such context inside `f`.
-    /// - Each scope costs one thread start and join, about 20 µs on a laptop.
+    /// - Each scope costs one thread start and join, about 20 µs.
     ///   Batch work into fewer scopes where that matters.
     /// - The thread's stack is the size the process stack limit gives the main
     ///   thread (Rust's default, 2 MiB, when that is unlimited), so recursion
@@ -267,7 +267,7 @@ impl Runtime {
         unsafe { sys::q_env_register() };
         // `ray_runtime_create` bound `__VM` to this thread and nowhere else.
         OWNS_RUNTIME.set(true);
-        LOOP_OPEN.set(true);
+        LOOP.set(Loop::Open);
         Ok(Runtime {
             rt,
             _not_send: PhantomData,
@@ -298,10 +298,10 @@ impl Runtime {
     /// Destroying the poll closes every connection and runs their close
     /// hooks, which are the embedder's code. They run here, before any
     /// thread-local is dropped, so a hook can evaluate, build values and keep
-    /// them in a `thread_local!`. The loop is marked closed first, so nothing
-    /// can install a new one from here on.
+    /// them in a `thread_local!`. The loop is marked closing first, so nothing
+    /// can install a new one from here on, and closed once it is destroyed.
     fn close_loop(&self) {
-        LOOP_OPEN.set(false);
+        LOOP.set(Loop::Closing);
         // The poll is detached before the destroy. Left attached, a native
         // `.ipc.on.close` hook that calls `.q.on` during the destroy would
         // register a new `.q.on` anchor in a slot the loop has already passed,
@@ -317,6 +317,7 @@ impl Runtime {
                 sys::ray_poll_destroy(poll.cast());
             }
         }
+        LOOP.set(Loop::Closed);
     }
 }
 
@@ -334,10 +335,11 @@ impl Drop for CloseLoopOnExit<'_> {
 // code.
 impl Drop for Runtime {
     fn drop(&mut self) {
-        // Phase 1 never ran, so the closure neither returned nor unwound: the
-        // process is exiting from inside it (`process::exit`). The OS takes
-        // the heap back.
-        if LOOP_OPEN.get() {
+        // Phase 1 never finished: the process is exiting from inside the
+        // closure or a close hook (`process::exit`, which runs this thread's
+        // thread-local destructors), maybe with the loop's destroy still on
+        // the stack. The OS takes the heap back.
+        if LOOP.get() != Loop::Closed {
             return;
         }
         unsafe {
@@ -356,7 +358,19 @@ impl Drop for Runtime {
 /// Is the runtime's event loop open on this thread? False off the runtime's
 /// thread, and from phase 1 of teardown on.
 pub(crate) fn loop_open() -> bool {
-    LOOP_OPEN.get()
+    LOOP.get() == Loop::Open
+}
+
+/// The life of a scope thread's event loop.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Loop {
+    /// No runtime on this thread.
+    Absent,
+    Open,
+    /// Phase 1 is destroying the loop, close hooks included.
+    Closing,
+    /// Phase 1 is done.
+    Closed,
 }
 
 /// The stack size the main thread gets: the process stack limit. `None` when

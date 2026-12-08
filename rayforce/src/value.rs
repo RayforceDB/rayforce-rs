@@ -25,11 +25,8 @@ use std::marker::PhantomData;
 /// same addresses. There is no check that could make such a handle safe to
 /// read; only never producing one can.
 ///
-/// [`crate::Runtime::scope`] is what never produces one. Its `Send` bounds
-/// reject a `Value` leaving the closure by return or by capture, and a `Value`
-/// kept in a `thread_local!` belongs to the scope's thread, which drops it
-/// before the runtime is destroyed. So every `Value` is dropped while its heap
-/// is alive, and reads and drops need no check.
+/// [`crate::Runtime::scope`] is what never produces one: every `Value` is
+/// dropped while its heap is alive, so reads and drops need no check.
 ///
 /// A `Value` is one pointer wide, and stays so: it carries no runtime tag.
 ///
