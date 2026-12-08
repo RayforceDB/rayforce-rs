@@ -83,9 +83,11 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	  cargo test --workspace --locked $(ARGS)
 
 # A pull request's `make test` runs the property-based lifecycle test at a few
-# hundred cases; this is the weekly run's count. CORE=debug arms the detector.
+# hundred cases; this is the weekly run's count. CORE=debug arms the detector,
+# and core-server.sh checks the archive is that flavour, as it does for `test`.
 CASES ?= 20000
 fuzz: ## The property-based lifecycle test at CASES cases, 20000 by default
+	./scripts/core-server.sh >/dev/null && \
 	PROPTEST_CASES=$(CASES) cargo test -p rayforce --test lifecycle_fuzz --locked
 
 coverage: ## Test coverage of the rayforce crate, printed as a table
