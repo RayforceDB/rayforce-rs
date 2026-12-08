@@ -197,9 +197,11 @@ impl Runtime {
     ///   When the limit is unlimited, the thread gets Rust's default, 2 MiB.
     ///   The calling thread's own stack size plays no part.
     /// - A failed spawn is returned as an error. On Linux, unless
-    ///   `vm.overcommit_memory` is 1 (always overcommit), a finite stack limit
-    ///   larger than RAM plus swap fails every scope this way; set the limit to
-    ///   unlimited or lower it.
+    ///   `vm.overcommit_memory` is 1, which always overcommits, a stack size
+    ///   the kernel will not commit fails every scope this way. That size is
+    ///   `RUST_MIN_STACK` when set to a number, else min(limit, 1 GiB). Lower
+    ///   or unset `RUST_MIN_STACK`. Without it, set the limit to unlimited or
+    ///   lower it.
     /// - A thread spawn hook (`std::thread::add_spawn_hook`, nightly only)
     ///   runs on the thread before `f`. If it touches a thread-local that `f`
     ///   then fills with a handle, that handle outlives the runtime.
