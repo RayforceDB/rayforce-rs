@@ -278,10 +278,12 @@ impl QConnection {
             let msg = c_reason(&err, "q_exchange failed");
             return Err(RayError::io(format!("Q: {msg}")));
         }
-        let res = unsafe { sys::q_decode(resp, resp_len, compressed, err.as_mut_ptr(), err.len()) };
-        // The body is malloc'd by C, and the decoded value owns none of it.
+        // On success the body is malloc'd by C, non-null and non-empty, and the
+        // decoded value owns none of it.
+        let body = unsafe { std::slice::from_raw_parts(resp, resp_len as usize) };
+        let res = decode_body(body, compressed);
         unsafe { libc_free(resp.cast()) };
-        unsafe { decoded(res, &err, "q_decode failed") }
+        res
     }
 }
 
@@ -727,17 +729,7 @@ unsafe fn libc_free(p: *mut std::ffi::c_void) {
 pub fn decode_response(msg: &[u8]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response");
     let (body, compressed) = response_body(msg)?;
-    let mut err = [0 as c_char; 256];
-    let res = unsafe {
-        sys::q_decode(
-            body.as_ptr() as *mut u8,
-            body.len() as i64,
-            compressed,
-            err.as_mut_ptr(),
-            err.len(),
-        )
-    };
-    unsafe { decoded(res, &err, "q_decode failed") }
+    decode_body(body, compressed)
 }
 
 /// [`decode_response`], keeping only the named columns of a table.
@@ -949,6 +941,22 @@ fn response_body(msg: &[u8]) -> Result<(&[u8], c_int)> {
         return Err(RayError::binding("Q: empty response body"));
     }
     Ok((body, compressed))
+}
+
+/// Decode a response body with `q_decode`, `compressed` as its wire header
+/// says.
+fn decode_body(body: &[u8], compressed: c_int) -> Result<Value> {
+    let mut err = [0 as c_char; 256];
+    let res = unsafe {
+        sys::q_decode(
+            body.as_ptr() as *mut u8,
+            body.len() as i64,
+            compressed,
+            err.as_mut_ptr(),
+            err.len(),
+        )
+    };
+    unsafe { decoded(res, &err, "q_decode failed") }
 }
 
 /// Turn what a decoder returned into a [`Value`]. Null is a decode failure
