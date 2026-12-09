@@ -108,26 +108,31 @@ impl Poll {
                  its event loop still open"
             )));
         }
-        unsafe {
-            let existing = sys::ray_runtime_get_poll();
-            if !existing.is_null() {
-                return Ok(Self {
-                    ptr: existing.cast(),
-                    _not_send: PhantomData,
-                });
-            }
-            let ptr = sys::ray_poll_create();
-            if ptr.is_null() {
-                return Err(RayError::binding("ray_poll_create failed"));
-            }
-            // The public header types `ray_poll_create` as `ray_poll_t*` while
-            // `ray_runtime_set_poll` still takes `void*`, hence the cast.
-            sys::ray_runtime_set_poll(ptr.cast());
-            Ok(Self {
-                ptr,
+        // SAFETY: the loop is open, so this is the runtime's thread with a
+        // live runtime; the call reads the poll this runtime has attached.
+        let existing = unsafe { sys::ray_runtime_get_poll() };
+        if !existing.is_null() {
+            return Ok(Self {
+                ptr: existing.cast(),
                 _not_send: PhantomData,
-            })
+            });
         }
+        // SAFETY: on the runtime's thread (the loop is open); answers an owned
+        // poll or NULL.
+        let ptr = unsafe { sys::ray_poll_create() };
+        if ptr.is_null() {
+            return Err(RayError::binding("ray_poll_create failed"));
+        }
+        // The public header types `ray_poll_create` as `ray_poll_t*` while
+        // `ray_runtime_set_poll` still takes `void*`, hence the cast.
+        // SAFETY: `ptr` is the live poll just made, and the runtime borrows it
+        // from here: its teardown detaches and destroys it (runtime.rs), so
+        // the runtime owns it from now on.
+        unsafe { sys::ray_runtime_set_poll(ptr.cast()) };
+        Ok(Self {
+            ptr,
+            _not_send: PhantomData,
+        })
     }
 
     /// Is the loop this points at still open, on this thread?
@@ -163,6 +168,9 @@ impl Poll {
     /// A negative timeout blocks until [`Poll::exit`] is called.
     pub fn run_for(&self, timeout_ms: i32) -> Result<i64> {
         self.check_current_for("Poll::run_for")?;
+        // SAFETY: `check_current_for` held: the loop is open on this thread,
+        // so `self.ptr` is the runtime's live poll, which only this thread's
+        // teardown destroys.
         let rc = unsafe { sys::ray_poll_run_for(self.ptr, timeout_ms) };
         if rc < 0 {
             return Err(RayError::binding("ray_poll_run_for failed"));
@@ -229,6 +237,8 @@ impl Poll {
     /// Stop a blocking [`Poll::run_for`]. A no-op on a retired handle.
     pub fn exit(&self, code: i64) {
         if self.is_current() {
+            // SAFETY: the loop is open on this thread, so `self.ptr` is the
+            // runtime's live poll, which only this thread's teardown destroys.
             unsafe { sys::ray_poll_exit(self.ptr, code) };
         }
     }
@@ -252,7 +262,11 @@ impl Poll {
         if !self.is_current() {
             return false;
         }
+        // SAFETY: the loop is open on this thread, so `self.ptr` is the
+        // runtime's live poll; an `id` out of range answers NULL.
         let sel = unsafe { sys::ray_poll_get(self.ptr, id) };
+        // SAFETY: a non-null selector is registered in the live poll, which
+        // owns it until a deregister, and none runs during this read.
         !sel.is_null() && unsafe { (*sel).data } == data
     }
 
@@ -263,10 +277,14 @@ impl Poll {
         if !self.is_current() {
             return None;
         }
+        // SAFETY: the loop is open on this thread, so `self.ptr` is the
+        // runtime's live poll; an `id` out of range answers NULL.
         let sel = unsafe { sys::ray_poll_get(self.ptr, id) };
         if sel.is_null() {
             None
         } else {
+            // SAFETY: a non-null selector is registered in the live poll,
+            // which owns it until a deregister, and none runs during this read.
             Some(unsafe { (*sel).data })
         }
     }
@@ -278,10 +296,14 @@ impl Poll {
         if !self.is_current() {
             return None;
         }
+        // SAFETY: the loop is open on this thread, so `self.ptr` is the
+        // runtime's live poll; an `id` out of range answers NULL.
         let sel = unsafe { sys::ray_poll_get(self.ptr, id) };
         if sel.is_null() {
             return None;
         }
+        // SAFETY: a non-null selector is registered in the live poll, which
+        // owns it until a deregister, and none runs during this read.
         RawFd::try_from(unsafe { (*sel).fd })
             .ok()
             .filter(|fd| *fd >= 0)
