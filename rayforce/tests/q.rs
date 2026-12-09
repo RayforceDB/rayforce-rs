@@ -3,6 +3,7 @@
 
 mod support;
 
+use std::io::Write;
 use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,8 +11,7 @@ use std::time::{Duration, Instant};
 use rayforce::q::{ConnectOpts, Keepalive};
 use rayforce::{q, q::QConnection, ErrorCode, Runtime, Table, Value};
 use support::wire::{
-    answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, silent_q_peer, sym_vec,
-    RESPONSE,
+    answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, sym_vec, RESPONSE,
 };
 
 // --- Q wire-format builders (server side) ---------------------------------
@@ -155,8 +155,7 @@ fn execute_fails_with_io_when_the_q_server_goes_away() {
         let err = conn.execute("1+1").unwrap_err();
         assert_eq!(err.code, ErrorCode::Io, "{err}");
 
-        // The failed exchange shut the socket, so the next call fails the same
-        // way rather than reading a stale reply.
+        // The connection is shut, so the next call fails with `Io` too.
         let err = conn.execute("1+1").unwrap_err();
         assert_eq!(err.code, ErrorCode::Io, "{err}");
         Ok(())
@@ -164,16 +163,31 @@ fn execute_fails_with_io_when_the_q_server_goes_away() {
     .unwrap();
 }
 
+/// The reply comes after the timeout ran out. The failed exchange shut the
+/// connection, so the next call fails rather than taking that late reply as
+/// its own.
 #[test]
 fn execute_fails_with_io_when_its_timeout_runs_out() {
     Runtime::scope(|_rt| {
+        let (late, next) = (msg(&long_vec(&[1])), msg(&long_vec(&[2])));
+        let port = q_peer(move |mut sock| {
+            if drain_one(&mut sock) {
+                thread::sleep(Duration::from_millis(400));
+                let _ = sock.write_all(&late).is_ok() && answer_first(&mut sock, &next);
+            }
+        });
         let opts = ConnectOpts {
             timeout: Some(Duration::from_millis(200)),
             ..ConnectOpts::default()
         };
-        let conn = QConnection::connect_opts("127.0.0.1", silent_q_peer(), &opts).unwrap();
+        let conn = QConnection::connect_opts("127.0.0.1", port, &opts).unwrap();
 
-        let err = conn.execute("1+1").unwrap_err();
+        let err = conn.execute("1").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Io, "{err}");
+
+        // Past the late reply's arrival, so an open connection would read it.
+        thread::sleep(Duration::from_millis(400));
+        let err = conn.execute("2").unwrap_err();
         assert_eq!(err.code, ErrorCode::Io, "{err}");
         Ok(())
     })
