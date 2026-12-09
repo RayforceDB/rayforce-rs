@@ -774,7 +774,10 @@ fn thread_stack_size() -> usize {
                 libc::pthread_getattr_np(libc::pthread_self(), attr.as_mut_ptr()),
                 0
             );
-            assert_eq!(libc::pthread_attr_getstacksize(attr.as_ptr(), &mut size), 0);
+            assert_eq!(
+                libc::pthread_attr_getstacksize(attr.as_ptr(), &raw mut size),
+                0
+            );
             libc::pthread_attr_destroy(attr.as_mut_ptr());
         }
         size
