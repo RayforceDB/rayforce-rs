@@ -27,11 +27,12 @@ jobs:
       contents: read
 
   # The property-based lifecycle test (rayforce/tests/lifecycle_fuzz.rs) at
-  # about 20,000 cases, where a pull request runs a few hundred. On the debug
-  # core, whose detector reports a stale retain or release. Built from
-  # Cargo.lock with the pinned Rust: the ci job above covers a fresh resolve.
-  # A case's child is killed after a minute, but a hang elsewhere would hold
-  # the runner for GitHub's six-hour default, hence the job's own limit.
+  # the case count `make fuzz` sets, where a pull request runs a few hundred.
+  # On the debug core, whose detector reports a stale retain or release.
+  # Built from Cargo.lock with the pinned Rust: the ci job above covers a
+  # fresh resolve. The fuzz kills a case's child that hangs, but a hang
+  # elsewhere would hold the runner for GitHub's six-hour default, hence the
+  # job's own limit.
   lifecycle-fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 30

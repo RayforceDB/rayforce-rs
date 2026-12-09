@@ -8,12 +8,14 @@ pub mod wire;
 
 use std::any::Any;
 use std::io::Read;
-use std::net::TcpListener;
+use std::net::{TcpListener, TcpStream};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rayforce::env::{bind_unary, UnaryFn};
 use rayforce::{q, Poll, Runtime};
 
 use wire::{frame, RESPONSE};
@@ -22,6 +24,7 @@ use wire::{frame, RESPONSE};
 /// every ephemeral range. Each file is its own process with its own counter,
 /// so the ranges keep two files that run at once off each other's ports.
 pub const Q_SERVE_PORTS: u16 = 21000;
+pub const IPC_PORTS: u16 = 22000;
 pub const IPC_SERVE_PORTS: u16 = 23000;
 pub const Q_SUBSCRIBE_PORTS: u16 = 24000;
 pub const LIFECYCLE_PORTS: u16 = 25000;
@@ -35,7 +38,8 @@ const CHILD_WAIT: Duration = Duration::from_secs(60);
 
 /// Run this test binary again with only `test` selected and `env` added. For
 /// a case that can segfault, abort or hang, so a failure fails its own test,
-/// not the whole binary.
+/// not the whole binary. The child runs `test` even when it is `#[ignore]`d,
+/// since the parent running it means it was asked for.
 ///
 /// What the child printed if it ran `test` and exited 0, else the failure:
 /// how it ended (killed if it was still running after `wait`) and its output.
@@ -48,7 +52,13 @@ const CHILD_WAIT: Duration = Duration::from_secs(60);
 pub fn run_child(test: &str, env: &[(&str, &str)], wait: Duration) -> Result<String, String> {
     let exe = std::env::current_exe().expect("the test binary's path");
     let mut child = Command::new(exe)
-        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .args([
+            test,
+            "--exact",
+            "--include-ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
         .env_remove("RUST_MIN_STACK")
         .envs(env.iter().copied())
         .stdout(Stdio::piped())
@@ -119,6 +129,50 @@ pub fn in_child_with_env(test: &str, env: &[(&str, &str)], body: impl FnOnce()) 
     Some(run_child(test, &env, CHILD_WAIT).unwrap_or_else(|failure| panic!("{failure}")))
 }
 
+/// Swallow what the peer sends until it hangs up, then close.
+pub fn linger(mut sock: TcpStream) {
+    let _ = std::io::copy(&mut sock, &mut std::io::sink());
+}
+
+/// Bind a listener and serve each client on a thread of its own: `handshake`
+/// answers the client's handshake as a server does and says whether it
+/// completed, and only a client whose handshake completed goes on to `then`.
+/// Returns the port.
+pub fn peer(
+    handshake: fn(&mut TcpStream) -> bool,
+    then: impl Fn(TcpStream) + Send + Sync + 'static,
+) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let then = Arc::new(then);
+    thread::spawn(move || {
+        while let Ok((mut sock, _)) = listener.accept() {
+            let then = Arc::clone(&then);
+            thread::spawn(move || {
+                if handshake(&mut sock) {
+                    then(sock);
+                }
+            });
+        }
+    });
+    port
+}
+
+/// A [`peer`] whose `then` serves the first client whose handshake completes.
+/// A later one is dropped once its handshake completes.
+pub fn one_client_peer(
+    handshake: fn(&mut TcpStream) -> bool,
+    then: impl FnOnce(TcpStream) + Send + 'static,
+) -> u16 {
+    let then = Mutex::new(Some(then));
+    peer(handshake, move |sock| {
+        let first = then.lock().unwrap().take();
+        if let Some(then) = first {
+            then(sock);
+        }
+    })
+}
+
 /// The text a panic carried, empty when it carried neither a `String` nor a
 /// `&str`.
 pub fn panic_message(payload: &(dyn Any + Send)) -> &str {
@@ -159,6 +213,14 @@ pub fn install_recording_sync_hook(rt: &Runtime) -> rayforce::Result<()> {
         "(.q.on 'sync (fn [r] (do ({RECORDING_HOOK} r) 42)))"
     ))
     .map(drop)
+}
+
+/// Bind `H` as the native function `name`, and set `.ipc.on.close` to a hook
+/// that calls it with `arg`, Rayfall in which `h` is the closing handle.
+pub fn set_close_hook<H: UnaryFn>(rt: &Runtime, name: &str, arg: &str) -> rayforce::Result<()> {
+    bind_unary::<H>(name)?;
+    rt.eval(&format!("(set .ipc.on.close (fn [h] ({name} {arg})))"))
+        .map(drop)
 }
 
 /// Pump the loop until `f` yields or the budget runs out.

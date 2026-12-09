@@ -9,9 +9,9 @@
 //! this test binary again, so a crash or a hang fails its case and still
 //! shrinks.
 //!
-//! A pull request runs [`PR_CASES`] cases. `PROPTEST_CASES` sets another count:
-//! `make fuzz` runs the weekly 20,000. Save a shrunk failure as a plain test in
-//! `lifecycle.rs`. The failure prints the case as text too, and
+//! A pull request runs [`PR_CASES`] cases. `PROPTEST_CASES` sets another count,
+//! as `make fuzz` does for the weekly run. Save a shrunk failure as a plain test
+//! in `lifecycle.rs`. The failure prints the case as text too, and
 //! `RAYFORCE_FUZZ_CASE=<text> cargo test --test lifecycle_fuzz fuzz_case`
 //! replays it alone.
 
@@ -28,17 +28,17 @@ use std::time::Duration;
 
 use proptest::prelude::*;
 use proptest::test_runner::Config;
-use rayforce::env::{bind_unary, UnaryFn};
-use rayforce::{Runtime, TcpClient, Value};
+use rayforce::env::UnaryFn;
+use rayforce::{Poll, Runtime, TcpClient, Value};
 use support::ipc::silent_peer;
-use support::{panic_message, run_child};
+use support::{panic_message, run_child, set_close_hook};
 
 /// Cases a pull request runs. Sized to finish within 10 s on the debug core.
 const PR_CASES: u32 = 256;
 
 /// How long a case's child may run. A case takes tens of milliseconds, and a
 /// hang costs this much again for every step of its shrinking, which has to
-/// end well inside the weekly job's 30 minutes.
+/// end well inside the weekly job's time limit.
 const CASE_WAIT: Duration = Duration::from_secs(10);
 
 /// How long proptest may shrink a failure, in milliseconds, before it reports
@@ -66,6 +66,9 @@ enum Step {
     Check,
     /// Set `.ipc.on.close` to a hook that keeps `(til n)` in a thread-local.
     CloseHook(u16),
+    /// Set `.ipc.on.close` to a hook that, while the loop closes, sends
+    /// through every client in [`CLIENTS`] and expects each send refused.
+    CloseHookSends,
     /// Connect a client and hold it.
     Connect,
     /// Connect a client and forget it, so teardown closes the connection.
@@ -107,6 +110,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => any::<u16>().prop_map(Step::Cache),
         2 => Just(Step::Check),
         1 => (1u16..2000).prop_map(Step::CloseHook),
+        1 => Just(Step::CloseHookSends),
         1 => Just(Step::Connect),
         1 => Just(Step::ConnectAndForget),
         1 => Just(Step::ConnectAndCache),
@@ -135,8 +139,18 @@ fn peer() -> u16 {
     *PEER.get_or_init(silent_peer)
 }
 
-/// A value this test built, and the index of its group in [`Model::groups`].
-type Held = (Value, usize);
+/// A value this test built.
+struct Held {
+    value: Value,
+    /// The index of its group in [`Model::groups`].
+    group: usize,
+}
+
+/// Handles to one value: what they read back and how many are live.
+struct Group {
+    contents: [i64; 3],
+    handles: u32,
+}
 
 thread_local! {
     /// The scope thread's cache of values.
@@ -174,12 +188,38 @@ impl UnaryFn for Keep {
     }
 }
 
+/// Sends from [`SendKept`] that were not refused for the closed loop.
+static SENT_WRONG: AtomicUsize = AtomicUsize::new(0);
+
+struct SendKept;
+
+impl UnaryFn for SendKept {
+    fn call(_: Value) -> Value {
+        // With the loop open the hook runs for a client the closure dropped,
+        // and a send is allowed: it would wait out its timeout on the silent
+        // peer. The refusal is teardown's, so the hook sends only then.
+        if Poll::install().is_ok() {
+            return Value::null();
+        }
+        let _ = CLIENTS.try_with(|clients| {
+            for client in clients.borrow().iter() {
+                match client.execute_timeout("1", Duration::from_millis(50)) {
+                    Err(e) if e.message.contains("event loop is closed") => {}
+                    _ => {
+                        SENT_WRONG.fetch_add(1, Ordering::SeqCst);
+                    }
+                }
+            }
+        });
+        Value::null()
+    }
+}
+
 /// What every handle the closure built should read back.
 #[derive(Default)]
 struct Model {
     held: Vec<Held>,
-    /// Per group, the contents and the number of live handles.
-    groups: Vec<([i64; 3], u32)>,
+    groups: Vec<Group>,
 }
 
 impl Model {
@@ -189,13 +229,22 @@ impl Model {
 
     fn check(&self) {
         CACHE.with(|cache| {
-            for (v, g) in self.held.iter().chain(cache.borrow().iter()) {
-                let (contents, handles) = self.groups[*g];
-                assert_eq!(v.as_slice::<i64>().unwrap(), &contents, "contents");
-                assert_eq!(v.ref_count(), handles, "refcount of {contents:?}");
+            for held in self.held.iter().chain(cache.borrow().iter()) {
+                let Group { contents, handles } = &self.groups[held.group];
+                let value = &held.value;
+                assert_eq!(value.as_slice::<i64>().unwrap(), contents, "contents");
+                assert_eq!(value.ref_count(), *handles, "refcount of {contents:?}");
             }
         });
     }
+}
+
+/// Whether another scope may hold the runtime while this one starts.
+#[derive(Clone, Copy)]
+enum Overlap {
+    Never,
+    /// Started beside another scope, so it may be refused.
+    Possible,
 }
 
 /// How a scope ended, once its own deliberate panic is accounted for.
@@ -207,9 +256,9 @@ enum End {
 
 impl Scope {
     /// Run this scope from its caller. Fails the case on anything but a clean
-    /// run, the deliberate panic, or, when `may_be_refused`, a refusal because
-    /// another runtime is live.
-    fn run(self, may_be_refused: bool) -> End {
+    /// run, the deliberate panic, or, when an [`Overlap`] is possible, a
+    /// refusal because another runtime is live.
+    fn run(self, overlap: Overlap) -> End {
         let caller = self.caller;
         let body =
             move || panic::catch_unwind(AssertUnwindSafe(|| Runtime::scope(|rt| self.play(rt))));
@@ -220,7 +269,8 @@ impl Scope {
         match ended {
             Ok(Ok(())) => End::Ran,
             Ok(Err(e))
-                if may_be_refused && e.message.contains("already live on another thread") =>
+                if matches!(overlap, Overlap::Possible)
+                    && e.message.contains("already live on another thread") =>
             {
                 End::Refused
             }
@@ -240,23 +290,30 @@ impl Scope {
             match step {
                 Step::Make(n) => {
                     let contents = [*n, n + 1, n + 2];
-                    model.groups.push((contents, 1));
-                    model
-                        .held
-                        .push((Value::vec(&contents), model.groups.len() - 1));
+                    model.held.push(Held {
+                        value: Value::vec(&contents),
+                        group: model.groups.len(),
+                    });
+                    model.groups.push(Group {
+                        contents,
+                        handles: 1,
+                    });
                 }
                 Step::Share(i) => {
                     if let Some(i) = model.pick(*i) {
-                        let (v, g) = &model.held[i];
-                        let clone = (v.clone(), *g);
-                        model.groups[clone.1].1 += 1;
+                        let Held { value, group } = &model.held[i];
+                        let clone = Held {
+                            value: value.clone(),
+                            group: *group,
+                        };
+                        model.groups[clone.group].handles += 1;
                         model.held.push(clone);
                     }
                 }
                 Step::Release(i) => {
                     if let Some(i) = model.pick(*i) {
-                        let (_, g) = model.held.swap_remove(i);
-                        model.groups[g].1 -= 1;
+                        let gone = model.held.swap_remove(i);
+                        model.groups[gone.group].handles -= 1;
                     }
                 }
                 Step::Cache(i) => {
@@ -267,8 +324,10 @@ impl Scope {
                 }
                 Step::Check => model.check(),
                 Step::CloseHook(n) => {
-                    bind_unary::<Keep>("keep")?;
-                    rt.eval(&format!("(set .ipc.on.close (fn [h] (keep (til {n}))))"))?;
+                    set_close_hook::<Keep>(rt, "keep", &format!("(til {n})"))?;
+                }
+                Step::CloseHookSends => {
+                    set_close_hook::<SendKept>(rt, "sendkept", "h")?;
                 }
                 Step::Connect => clients.push(TcpClient::connect("127.0.0.1", peer(), "", "")?),
                 Step::ConnectAndForget => {
@@ -290,11 +349,11 @@ impl Op {
     fn play(self) {
         match self {
             Op::Scope(scope) => {
-                scope.run(false);
+                scope.run(Overlap::Never);
             }
             Op::Together(a, b) => {
-                let a = thread::spawn(move || a.run(true));
-                let b = thread::spawn(move || b.run(true));
+                let a = thread::spawn(move || a.run(Overlap::Possible));
+                let b = thread::spawn(move || b.run(Overlap::Possible));
                 let ran = [a.join(), b.join()]
                     .into_iter()
                     .map(|end| end.unwrap_or_else(|p| panic::resume_unwind(p)))
@@ -307,8 +366,8 @@ impl Op {
 }
 
 impl Case {
-    /// Play every op in order, then check what the close hooks kept and that
-    /// a runtime still starts.
+    /// Play every op in order, then check what the close hooks kept and sent,
+    /// and that a runtime still starts.
     fn play(self) {
         for op in self.0 {
             op.play();
@@ -317,6 +376,11 @@ impl Case {
             KEPT_WRONG.load(Ordering::SeqCst),
             0,
             "a close hook's value read back wrong"
+        );
+        assert_eq!(
+            SENT_WRONG.load(Ordering::SeqCst),
+            0,
+            "a close hook's send was not refused while the loop closed"
         );
         assert_eq!(
             Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64()).unwrap(),
@@ -392,6 +456,7 @@ impl fmt::Display for Step {
             Step::Cache(i) => write!(f, "c{i}"),
             Step::Check => f.write_str("k"),
             Step::CloseHook(n) => write!(f, "o{n}"),
+            Step::CloseHookSends => f.write_str("e"),
             Step::Connect => f.write_str("n"),
             Step::ConnectAndForget => f.write_str("g"),
             Step::ConnectAndCache => f.write_str("q"),
@@ -414,6 +479,7 @@ impl FromStr for Step {
             "c" => Step::Cache(small()?),
             "k" => Step::Check,
             "o" => Step::CloseHook(small()?),
+            "e" => Step::CloseHookSends,
             "n" => Step::Connect,
             "g" => Step::ConnectAndForget,
             "q" => Step::ConnectAndCache,

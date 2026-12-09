@@ -134,10 +134,11 @@ jobs:
         if: matrix.core == 'release'
         run: make check
 
-      # `make test` first builds the core's server binary and checks the
-      # archive is the flavour asked for (scripts/core-server.sh says why each
-      # matters), then runs the suite with RAYFORCE_REQUIRE_SERVER=1, so an
-      # IPC test with no server fails instead of returning early.
+      # `make test` first checks the archive is the flavour asked for and
+      # builds the core's server binary (scripts/core-archive.sh and
+      # scripts/core-server.sh say why each matters), then runs the suite
+      # with RAYFORCE_REQUIRE_SERVER=1, so an IPC test with no server fails
+      # instead of returning early.
       - name: Test
         run: make test CORE=${{ matrix.core }}
 

@@ -22,7 +22,25 @@ All notable changes to `rayforce` are documented here. This project adheres to
   thread-locals; then destroys the runtime. From the moment the loop closes,
   `Poll`'s methods return errors, `Poll::install` and `TcpClient::connect`
   refuse, a kept `TcpClient` refuses to send, a close hook's send included,
-  and dropping one leaves the connections alone.
+  and dropping one leaves the connections alone. Each refusal names the API
+  that refused.
+
+- **Breaking: a `TcpClient` or `Subscription` whose connection is gone fails
+  with `ErrorCode::Io`, where it failed with `ErrorCode::Other` or
+  `ErrorCode::Domain` (#86).** After a send timed out, or the server went away
+  mid-exchange, every later call on a `TcpClient` gave a `binding` error, and
+  so did `Subscription::send` once its q peer hung up. A `Subscription::send`
+  that timed out gave `Domain`, with the code string `timeout`. All now give
+  the `io` error the core gives a send on a closed connection. Match on
+  `ErrorCode::Io` where you matched `Other` or `Domain` for a send timeout and
+  a server going away. A closed event loop still refuses with `Other`, and
+  `Subscription::send` and `Subscription::execute` now each name themselves
+  there, where they said the subscription was closed. The blocking
+  `QConnection::execute` still fails with `Other` when its send or receive
+  times out, or its q server goes away: rayforce-q's `q_send` returns the same
+  null for those as for a message it cannot encode or a reply it cannot
+  decode, and tells them apart only in its error text, which the binding does
+  not parse.
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals
@@ -41,6 +59,23 @@ All notable changes to `rayforce` are documented here. This project adheres to
   compiles the workspace with it on every pull request.
 
 ### Fixed
+
+- **A `TcpClient` whose connection the event loop closed no longer reaches a
+  later connection (#86).** A connection's handle is its slot in the loop, and
+  the next connection opened takes a free slot. When the loop read a peer's
+  hang-up and closed the connection, the client never heard of it, so its
+  next send went to, and its drop closed, whichever connection took the slot
+  next. The client now remembers when its connection was opened and checks
+  that before each use, so a stale one fails with "the connection is closed"
+  and `ErrorCode::Io`, the code the core gives a send on a closed connection.
+  Once a client has found its connection gone, it stays closed. Two cases
+  still pass, both on a coarse wall clock: the event loop closed the
+  connection and nothing asked the client before the next connection took
+  the slot; or a frame the server pushed during an exchange
+  closed this connection and opened another in its slot. A connection opened
+  within the clock tick the stale one was opened in looks like it, so the
+  client reaches it. A connection id the core never reuses, requested
+  upstream as RayforceDB/rayforce#2380, will close both gaps.
 
 - **A handle kept in a `thread_local!` no longer outlives its runtime (#78).**
   The usual "compile it once" cache let a `Value`, `Fn`, `Poll` or

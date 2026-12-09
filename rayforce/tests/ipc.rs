@@ -5,13 +5,14 @@
 
 mod support;
 
-use rayforce::{ErrorCode, Runtime, TcpClient};
+use rayforce::{ErrorCode, Poll, Runtime, TcpClient};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 use support::ipc::{handshake_peer, silent_peer};
+use support::{free_port, pump_until, IPC_PORTS};
 
 fn binary_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("RAYFORCE_BINARY") {
@@ -23,14 +24,6 @@ fn binary_path() -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     let pb = PathBuf::from(home).join("rayforce/rayforce");
     pb.is_file().then_some(pb)
-}
-
-fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
 }
 
 struct Server(Child);
@@ -95,7 +88,7 @@ macro_rules! require_binary {
 fn client_executes_arithmetic() {
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -110,7 +103,7 @@ fn client_executes_arithmetic() {
 fn client_roundtrips_vector() {
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -125,7 +118,7 @@ fn client_roundtrips_vector() {
 fn client_reports_server_error() {
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -138,10 +131,10 @@ fn client_reports_server_error() {
 #[test]
 fn connect_failure_names_its_cause() {
     Runtime::scope(|_rt| {
-        // free_port() hands back a port it has already released, so nothing is
+        // free_port hands back a port it could bind and let go, so nothing is
         // listening and the kernel answers ECONNREFUSED — the one connect
         // failure reachable without a peer to misbehave for us.
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let e = TcpClient::connect("127.0.0.1", port, "", "")
             .err()
             .expect("connect should have failed");
@@ -159,20 +152,17 @@ fn connect_failure_names_its_cause() {
     .unwrap();
 }
 
-/// Bind a listener that completes the TCP accept, reads the client's two-byte
-/// handshake, and answers with a wire version the core cannot speak. Returns
-/// the port. `RAY_SERDE_WIRE_VERSION` is 4, so 0xFF is reliably wrong.
+/// A [`support::peer`] that reads the client's two-byte handshake and answers
+/// with a wire version the core cannot speak. Returns the port.
+/// `RAY_SERDE_WIRE_VERSION` is 4, so 0xFF is reliably wrong.
 fn spawn_wrong_version_peer() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    std::thread::spawn(move || {
-        if let Ok((mut sock, _)) = listener.accept() {
+    support::peer(
+        |sock| {
             let mut hs = [0u8; 2];
-            let _ = sock.read_exact(&mut hs);
-            let _ = sock.write_all(&[0xFFu8, 0x00]);
-        }
-    });
-    port
+            sock.read_exact(&mut hs).is_ok() && sock.write_all(&[0xFFu8, 0x00]).is_ok()
+        },
+        drop,
+    )
 }
 
 #[test]
@@ -203,7 +193,7 @@ fn a_client_is_closed_before_its_scope_ends() {
     // before it returns, and only then is the runtime torn down. Left implicit
     // on purpose — an explicit `drop(client)` would not test the ordering.
     let bin = require_binary!();
-    let port = free_port();
+    let port = free_port(IPC_PORTS);
     let _server = spawn_server(&bin, port);
 
     Runtime::scope(|_rt| {
@@ -221,6 +211,17 @@ fn a_client_is_closed_before_its_scope_ends() {
 fn spawn_hangup_peer() -> u16 {
     handshake_peer(drop)
 }
+
+/// The handle of every connection open in the runtime's event loop. A test
+/// that the next connection does not reach a stale client compares these
+/// before and after, to know the next one took the stale client's slot.
+fn open_handles(rt: &Runtime) -> rayforce::Result<Vec<i64>> {
+    rt.eval("(at (.ipc.handles) 'handle)")?.to_vec()
+}
+
+/// The message for a next connection that landed in another slot than the
+/// stale client's, which leaves the test with nothing to test.
+const NOT_THE_SAME_SLOT: &str = "the next connection did not take the stale client's slot";
 
 #[test]
 fn a_failed_send_async_reports_the_cores_code() {
@@ -249,7 +250,7 @@ fn a_failed_send_async_reports_the_cores_code() {
 fn send_timeout_answers_within_its_budget() {
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -284,10 +285,15 @@ fn send_timeout_expires_and_closes_the_client() {
         );
         assert!(waited < Duration::from_secs(5), "overran, {waited:?}");
 
-        // Closed for good: no second exchange, and no wait for one.
+        // Closed for good: no second exchange, and no wait for one, and the
+        // refusal carries the same code as the expiry.
         let started = Instant::now();
-        assert!(client.execute("(+ 1 2)").is_err());
+        let e = client
+            .execute("(+ 1 2)")
+            .expect_err("a timed-out client should stay closed");
         assert!(started.elapsed() < budget);
+        assert_eq!(e.code, ErrorCode::Io, "{e}");
+        assert_eq!(e.code_str, "io");
         Ok(())
     })
     .unwrap();
@@ -315,7 +321,7 @@ fn a_server_error_leaves_the_connection_open() {
     // An error the server answers with is not that, whatever it says.
     let bin = require_binary!();
     Runtime::scope(|_rt| {
-        let port = free_port();
+        let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
@@ -335,17 +341,19 @@ fn a_timed_out_client_does_not_reach_the_next_connection() {
     // it would deliver to the wrong server, and dropping it would close a
     // connection someone else holds.
     let bin = require_binary!();
-    let port = free_port();
+    let port = free_port(IPC_PORTS);
     let _server = spawn_server(&bin, port);
 
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let silent = silent_peer();
         let stale = TcpClient::connect("127.0.0.1", silent, "", "").unwrap();
+        let slot = open_handles(rt)?;
         assert!(stale
             .execute_timeout("(+ 1 2)", Duration::from_millis(100))
             .is_err());
 
         let live = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
         assert!(stale.execute("(+ 1 2)").is_err());
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
@@ -357,22 +365,57 @@ fn a_timed_out_client_does_not_reach_the_next_connection() {
 #[test]
 fn a_client_whose_server_died_does_not_reach_the_next_connection() {
     // The same hazard without a deadline: when the peer is gone, the exchange
-    // reads its EOF and the core deregisters the connection, freeing the slot.
-    // (If the write fails first instead, the slot stays registered and still
-    // ours, and the drop below closes it — either way nothing crosses over.)
+    // reads its EOF, or its write fails, and either way the core deregisters
+    // the connection, freeing the slot.
     let bin = require_binary!();
-    let second = free_port();
+    let second = free_port(IPC_PORTS);
     let _second = spawn_server(&bin, second);
 
-    Runtime::scope(|_rt| {
-        let first = free_port();
+    Runtime::scope(|rt| {
+        let first = free_port(IPC_PORTS);
         let server = spawn_server(&bin, first);
         let stale = TcpClient::connect("127.0.0.1", first, "", "").unwrap();
+        let slot = open_handles(rt)?;
         drop(server);
         assert!(stale.execute("(+ 1 2)").is_err());
 
         let live = TcpClient::connect("127.0.0.1", second, "", "").unwrap();
-        assert!(stale.execute("(+ 1 2)").is_err());
+        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
+        let e = stale
+            .execute("(+ 1 2)")
+            .expect_err("the stale client reached the next connection");
+        assert_eq!(e.code, ErrorCode::Io, "{e}");
+        drop(stale);
+        assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
+    // The client never sends after its peer hangs up: the loop reads the EOF
+    // and closes the connection, so nothing on the client's side saw it go.
+    let bin = require_binary!();
+    let port = free_port(IPC_PORTS);
+    let _server = spawn_server(&bin, port);
+
+    Runtime::scope(|rt| {
+        let stale = TcpClient::connect("127.0.0.1", spawn_hangup_peer(), "", "").unwrap();
+        let slot = open_handles(rt)?;
+        let poll = Poll::install()?;
+        pump_until(&poll, || open_handles(rt).ok()?.is_empty().then_some(()))
+            .expect("the loop closes the connection its peer hung up");
+
+        let live = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
+        // Refused with the core's own code for a closed connection, as a send
+        // that reached the core would have been.
+        let e = stale
+            .execute("(+ 1 2)")
+            .expect_err("the stale client reached the next connection");
+        assert_eq!(e.code, ErrorCode::Io, "{e}");
+        assert_eq!(e.code_str, "io");
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
         Ok(())

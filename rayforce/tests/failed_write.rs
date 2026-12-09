@@ -9,7 +9,10 @@
 //! `u32::MAX` bytes, so they are the ones these tests drive; the others are an
 //! `oom`.
 
+mod support;
+
 use rayforce::{eval, ErrorCode, Runtime, Value};
+use support::panic_message;
 
 #[test]
 fn a_failed_push_keeps_the_value() {
@@ -65,7 +68,7 @@ fn a_builder_that_panics_releases_what_it_built() {
         let before = bytes_allocated();
         let built = std::panic::catch_unwind(|| Value::str_vec(&items));
         let panic = built.expect_err("the append past u32::MAX did not fail");
-        let msg = panic.downcast_ref::<String>().expect("a formatted panic");
+        let msg = panic_message(&*panic);
         assert!(msg.starts_with("rayforce: Value::str_vec: range"), "{msg}");
         assert_eq!(bytes_allocated(), before, "the half-built vector leaked");
         Ok(())

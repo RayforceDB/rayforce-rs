@@ -97,18 +97,29 @@ impl RayError {
         }
     }
 
+    /// An `io` error the bindings raise for a connection the core has already
+    /// closed, with the code the core gives a send on one.
+    pub(crate) fn io(message: impl Into<String>) -> Self {
+        Self::with_code(sys::ray_err_t_RAY_ERR_IO, message.into())
+    }
+
     /// Check a `ray_err_t` a core call answered: `Ok` for `RAY_OK`, otherwise
     /// an error keeping the core's code, its message naming `op`.
     pub(crate) fn check_code(e: sys::ray_err_t, op: impl FnOnce() -> String) -> Result<()> {
         if e == sys::ray_err_t_RAY_OK {
             return Ok(());
         }
-        Err(RayError {
+        Err(Self::with_code(e, op()))
+    }
+
+    /// An error carrying the core's code `e` and its code string.
+    fn with_code(e: sys::ray_err_t, message: String) -> Self {
+        RayError {
             code: ErrorCode::from_err_t(e),
             // SAFETY: the core answers a static string for any value of `e`.
             code_str: unsafe { cstr_to_string(sys::ray_err_code_str(e)) },
-            message: op(),
-        })
+            message,
+        }
     }
 
     /// Name the operation that failed, keeping the core's category and code.

@@ -211,9 +211,7 @@ impl<'p> ServeIpc<'p> {
     /// serves IPC through here, because the core's hooks are one per process.
     pub fn start(self) -> Result<IpcServer<'p>> {
         assert_on_runtime_thread("ServeIpc::start");
-        if !self.poll.is_current() {
-            return Err(RayError::binding("IPC: the loop this was built on is gone"));
-        }
+        self.poll.check_current_for("ServeIpc::start")?;
         if self.budget == Some(Duration::ZERO) {
             return Err(RayError::binding(
                 "IPC: a zero budget would cancel every request",
