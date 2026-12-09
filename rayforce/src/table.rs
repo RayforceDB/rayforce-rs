@@ -51,23 +51,32 @@ impl Table {
                 )));
             }
         }
-        unsafe {
-            let mut tbl = check(sys::ray_table_new(raw::to_i64(names.len())))?;
-            for (name, col) in names.iter().zip(columns.iter()) {
-                let s = name.as_ref();
-                let id = sys::ray_sym_intern(s.as_ptr().cast(), s.len());
-                let res = sys::ray_table_add_col(tbl, id, col.as_ptr());
-                if raw::is_err(res) {
-                    // add_col released `tbl` on its error path; the error owns
-                    // nothing of ours.
-                    return Err(RayError::from_obj(res));
-                }
-                tbl = res;
+        // SAFETY: on the runtime's thread (asserted above); answers an owned,
+        // empty table or an owned error.
+        let tbl = unsafe { sys::ray_table_new(raw::to_i64(names.len())) };
+        // SAFETY: `tbl` is the owned answer of the core call just made.
+        let mut tbl = unsafe { check(tbl) }?;
+        for (name, col) in names.iter().zip(columns.iter()) {
+            let s = name.as_ref();
+            // SAFETY: the core reads the `s.len()` bytes at `s` during the call.
+            let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
+            // SAFETY: `tbl` is owned here and the call consumes it on every
+            // path; `col` is live, and the table retains its own reference.
+            let res = unsafe { sys::ray_table_add_col(tbl, id, col.as_ptr()) };
+            // SAFETY: `res` is an owned table or an owned error, never NULL.
+            if unsafe { raw::is_err(res) } {
+                // add_col released `tbl` on its error path; the error owns
+                // nothing of ours.
+                // SAFETY: `res` is an owned error, which `from_obj` frees.
+                return Err(unsafe { RayError::from_obj(res) });
             }
-            Ok(Self {
-                value: Value::from_owned(tbl),
-            })
+            tbl = res;
         }
+        Ok(Self {
+            // SAFETY: `tbl` is an owned, non-error table; its reference passes
+            // to the `Value`.
+            value: unsafe { Value::from_owned(tbl) },
+        })
     }
 
     /// Wrap a [`Value`] that is a table (errors otherwise).
@@ -95,11 +104,15 @@ impl Table {
 
     /// Number of columns.
     pub fn ncols(&self) -> usize {
+        // SAFETY: `self.value` is live (a `Value`'s invariant), and the core
+        // borrows it; it is total over any `ray_t`.
         unsafe { raw::to_usize(sys::ray_table_ncols(self.value.as_ptr())) }
     }
 
     /// Number of rows.
     pub fn nrows(&self) -> usize {
+        // SAFETY: `self.value` is live (a `Value`'s invariant), and the core
+        // borrows it; it is total over any `ray_t`.
         unsafe { raw::to_usize(sys::ray_table_nrows(self.value.as_ptr())) }
     }
 
@@ -112,25 +125,31 @@ impl Table {
     pub fn column_names(&self) -> Vec<String> {
         let n = self.ncols();
         let mut out = Vec::with_capacity(n);
-        unsafe {
-            for i in 0..n {
-                let id = sys::ray_table_col_name(self.value.as_ptr(), raw::to_i64(i));
-                out.push(sym_id_to_string(id));
-            }
+        for i in 0..n {
+            // SAFETY: `self.value` is live, and the core borrows it; an index
+            // past the columns answers -1, not a read.
+            let id = unsafe { sys::ray_table_col_name(self.value.as_ptr(), raw::to_i64(i)) };
+            // SAFETY: on the runtime's thread, where `self.value` lives.
+            out.push(unsafe { sym_id_to_string(id) });
         }
         out
     }
 
     /// Borrowed view of a column by name.
     pub fn column(&self, name: &str) -> Result<Value> {
-        unsafe {
-            let id = sys::ray_sym_intern(name.as_ptr().cast(), name.len());
-            let col = sys::ray_table_get_col(self.value.as_ptr(), id);
-            if col.is_null() || raw::is_err(col) {
-                return Err(RayError::binding(format!("column not found: {name}")));
-            }
-            Ok(Value::from_borrowed(col))
+        // SAFETY: the core reads the `name.len()` bytes at `name` during the call.
+        let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+        // SAFETY: `self.value` is live, and the core borrows it; the answer is
+        // borrowed from the table, or NULL.
+        let col = unsafe { sys::ray_table_get_col(self.value.as_ptr(), id) };
+        // SAFETY: `col` is not NULL past the first test, and live while the
+        // table holds it.
+        if col.is_null() || unsafe { raw::is_err(col) } {
+            return Err(RayError::binding(format!("column not found: {name}")));
         }
+        // SAFETY: the table's own reference to a live column, valid while
+        // `self` holds it; the `Value` takes one of its own.
+        Ok(unsafe { Value::from_borrowed(col) })
     }
 
     /// Borrowed view of a column by position.
@@ -141,13 +160,17 @@ impl Table {
                 self.ncols()
             )));
         }
-        unsafe {
-            let col = sys::ray_table_get_col_idx(self.value.as_ptr(), raw::to_i64(idx));
-            if col.is_null() || raw::is_err(col) {
-                return Err(RayError::binding(format!("column at {idx} is unavailable")));
-            }
-            Ok(Value::from_borrowed(col))
+        // SAFETY: `self.value` is live, and the core borrows it; the answer is
+        // borrowed from the table, or NULL.
+        let col = unsafe { sys::ray_table_get_col_idx(self.value.as_ptr(), raw::to_i64(idx)) };
+        // SAFETY: `col` is not NULL past the first test, and live while the
+        // table holds it.
+        if col.is_null() || unsafe { raw::is_err(col) } {
+            return Err(RayError::binding(format!("column at {idx} is unavailable")));
         }
+        // SAFETY: the table's own reference to a live column, valid while
+        // `self` holds it; the `Value` takes one of its own.
+        Ok(unsafe { Value::from_borrowed(col) })
     }
 
     /// All column vectors in order.
@@ -168,20 +191,27 @@ impl Table {
             .collect();
         let schema = Value::sym_vec(&upper);
         let path_v = Value::string(path);
-        unsafe {
-            let mut args = [schema.as_ptr(), path_v.as_ptr()];
-            let r = check(sys::ray_read_csv_fn(args.as_mut_ptr(), 2))?;
-            Self::from_value(Value::from_owned(r))
-        }
+        let mut args = [schema.as_ptr(), path_v.as_ptr()];
+        // SAFETY: on the runtime's thread (asserted above). A variadic builtin
+        // borrows its `n` arguments, as the evaluator calls one
+        // (`call_vary_values`); both are live until the call returns.
+        let r = unsafe { sys::ray_read_csv_fn(args.as_mut_ptr(), 2) };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        let r = unsafe { check(r) }?;
+        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
+        Self::from_value(unsafe { Value::from_owned(r) })
     }
 
     /// Write this table to a CSV file.
     pub fn write_csv(&self, path: &str) -> Result<()> {
         let path_v = Value::string(path);
-        unsafe {
-            let mut args = [self.value.as_ptr(), path_v.as_ptr()];
-            check(sys::ray_write_csv_fn(args.as_mut_ptr(), 2))?;
-        }
+        let mut args = [self.value.as_ptr(), path_v.as_ptr()];
+        // SAFETY: on the runtime's thread (`Value::string` asserted it). A
+        // variadic builtin borrows its `n` arguments, as the evaluator calls
+        // one (`call_vary_values`); both are live until the call returns.
+        let r = unsafe { sys::ray_write_csv_fn(args.as_mut_ptr(), 2) };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        unsafe { check(r) }?;
         Ok(())
     }
 
@@ -190,15 +220,19 @@ impl Table {
     pub fn save_splayed(&self, dir: &str, sym_path: Option<&str>) -> Result<()> {
         let dir_v = Value::string(dir);
         let sym_v = sym_path.map(Value::string);
-        unsafe {
-            if let Some(s) = &sym_v {
-                let mut args = [dir_v.as_ptr(), self.value.as_ptr(), s.as_ptr()];
-                check(sys::ray_set_splayed_fn(args.as_mut_ptr(), 3))?;
-            } else {
-                let mut args = [dir_v.as_ptr(), self.value.as_ptr()];
-                check(sys::ray_set_splayed_fn(args.as_mut_ptr(), 2))?;
-            }
-        }
+        let r = if let Some(s) = &sym_v {
+            let mut args = [dir_v.as_ptr(), self.value.as_ptr(), s.as_ptr()];
+            // SAFETY: on the runtime's thread (`Value::string` asserted it). A
+            // variadic builtin borrows its `n` arguments, as the evaluator
+            // calls one (`call_vary_values`); all are live until it returns.
+            unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 3) }
+        } else {
+            let mut args = [dir_v.as_ptr(), self.value.as_ptr()];
+            // SAFETY: as above, with two arguments.
+            unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 2) }
+        };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        unsafe { check(r) }?;
         Ok(())
     }
 
@@ -207,16 +241,21 @@ impl Table {
         assert_on_runtime_thread("Table::load_splayed");
         let dir_v = Value::string(dir);
         let sym_v = sym_path.map(Value::string);
-        unsafe {
-            let r = if let Some(s) = &sym_v {
-                let mut args = [dir_v.as_ptr(), s.as_ptr()];
-                check(sys::ray_get_splayed_fn(args.as_mut_ptr(), 2))?
-            } else {
-                let mut args = [dir_v.as_ptr()];
-                check(sys::ray_get_splayed_fn(args.as_mut_ptr(), 1))?
-            };
-            Self::from_value(Value::from_owned(r))
-        }
+        let r = if let Some(s) = &sym_v {
+            let mut args = [dir_v.as_ptr(), s.as_ptr()];
+            // SAFETY: on the runtime's thread (asserted above). A variadic
+            // builtin borrows its `n` arguments, as the evaluator calls one
+            // (`call_vary_values`); both are live until the call returns.
+            unsafe { sys::ray_get_splayed_fn(args.as_mut_ptr(), 2) }
+        } else {
+            let mut args = [dir_v.as_ptr()];
+            // SAFETY: as above, with one argument.
+            unsafe { sys::ray_get_splayed_fn(args.as_mut_ptr(), 1) }
+        };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        let r = unsafe { check(r) }?;
+        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
+        Self::from_value(unsafe { Value::from_owned(r) })
     }
 
     /// Load a partitioned table named `name` rooted at `root`.
@@ -224,11 +263,15 @@ impl Table {
         assert_on_runtime_thread("Table::load_parted");
         let root_v = Value::string(root);
         let name_v = Value::sym(name);
-        unsafe {
-            let mut args = [root_v.as_ptr(), name_v.as_ptr()];
-            let r = check(sys::ray_get_parted_fn(args.as_mut_ptr(), 2))?;
-            Self::from_value(Value::from_owned(r))
-        }
+        let mut args = [root_v.as_ptr(), name_v.as_ptr()];
+        // SAFETY: on the runtime's thread (asserted above). A variadic builtin
+        // borrows its `n` arguments, as the evaluator calls one
+        // (`call_vary_values`); both are live until the call returns.
+        let r = unsafe { sys::ray_get_parted_fn(args.as_mut_ptr(), 2) };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        let r = unsafe { check(r) }?;
+        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
+        Self::from_value(unsafe { Value::from_owned(r) })
     }
 }
 
@@ -269,16 +312,25 @@ fn normalize_type_token(t: &str) -> String {
 }
 
 /// Resolve a symbol id to an owned `String` via the global intern table.
+///
+/// # Safety
+/// Called on the runtime's thread, while the runtime lives.
 unsafe fn sym_id_to_string(id: i64) -> String {
+    // SAFETY: on the runtime's thread; any id is accepted, and the answer is
+    // the table's own atom, valid until the runtime is destroyed, or NULL.
     let s = unsafe { sys::ray_sym_str(id) };
     if s.is_null() {
         return String::new();
     }
+    // SAFETY: `s` is a live string atom, which the core borrows.
     let p = unsafe { sys::ray_str_ptr(s) }.cast::<u8>();
+    // SAFETY: as above.
     let n = unsafe { sys::ray_str_len(s) };
     if p.is_null() || n == 0 {
         String::new()
     } else {
+        // SAFETY: `p` points at the `n` bytes of `s`, which the symbol table
+        // keeps for the runtime's life; the copy is made at once.
         String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned()
     }
 }
