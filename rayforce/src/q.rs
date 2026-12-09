@@ -21,9 +21,10 @@
 //! # .unwrap();
 //! ```
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-use std::ffi::{c_void, CString};
+use std::ffi::{c_void, CStr, CString};
 use std::marker::PhantomData;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
@@ -229,13 +230,23 @@ impl QConnection {
     /// into a [`Value`] (atoms, vectors, tables, …).
     ///
     /// An error the server answers with, such as `'type`, surfaces as `Err`
-    /// with the connection still open. A send or receive that fails, the
-    /// server having gone away or the `timeout` the connection was opened with
-    /// having run out, fails with [`ErrorCode::Io`](crate::ErrorCode::Io) and
-    /// leaves the connection shut, so every later call fails with `Io` too;
-    /// connect again to carry on. A reply that arrives whole but cannot be
-    /// decoded fails with [`ErrorCode::Other`](crate::ErrorCode::Other), and
-    /// the connection stays open.
+    /// with the connection still open. A server can answer `'io`, which
+    /// carries [`ErrorCode::Io`](crate::ErrorCode::Io) too, so `Io` alone does
+    /// not mean the connection is shut.
+    ///
+    /// A failed exchange fails with `Io` and shuts the connection, so every
+    /// later call fails with `Io` too; connect again to carry on. That is a
+    /// send or receive that fails, the server having gone away or the
+    /// `timeout` the connection was opened with having run out, and also a
+    /// reply that is not a well-formed response frame, such as an async
+    /// message the server pushed or a body of 2 GiB or more. Such a frame
+    /// comes from the server, so it may come back on a new connection.
+    ///
+    /// A reply that arrives whole but cannot be decoded fails with
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain), as a q lambda or a
+    /// truncated body does, or with [`ErrorCode::Other`](crate::ErrorCode::Other)
+    /// for a body that does not decompress or has bytes left over. The
+    /// connection stays open.
     pub fn execute(&self, query: &str) -> Result<Value> {
         let req = encode(&Value::string(query))?;
         self.exchange(&req)
@@ -264,12 +275,7 @@ impl QConnection {
             // Every failure past the argument checks shuts the socket, and the
             // fd is still ours: a later call fails its send on it, and `Drop`
             // closes it.
-            let msg = unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy();
-            let msg = if msg.is_empty() {
-                "q_exchange failed".into()
-            } else {
-                msg
-            };
+            let msg = c_reason(&err, "q_exchange failed");
             return Err(RayError::io(format!("Q: {msg}")));
         }
         let res = unsafe { sys::q_decode(resp, resp_len, compressed, err.as_mut_ptr(), err.len()) };
@@ -689,12 +695,7 @@ pub fn encode(msg: &Value) -> Result<Vec<u8>> {
         )
     };
     if rc < 0 || buf.is_null() {
-        let reason = unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy();
-        let reason = if reason.is_empty() {
-            "q_encode failed".into()
-        } else {
-            reason
-        };
+        let reason = c_reason(&err, "q_encode failed");
         return Err(RayError::binding(format!("Q: {reason}")));
     }
     // The buffer is malloc'd by C; copy it out and hand it straight back.
@@ -703,8 +704,9 @@ pub fn encode(msg: &Value) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-/// `free(3)`. The encoder allocates with `malloc`, so its buffer must go back
-/// to the same allocator rather than through Rust's.
+/// `free(3)`, for the buffers rayforce-q allocates with `malloc`: the request
+/// `q_encode` builds and the response body `q_exchange` reads. They must go
+/// back to the same allocator rather than through Rust's.
 unsafe fn libc_free(p: *mut std::ffi::c_void) {
     extern "C" {
         fn free(p: *mut std::ffi::c_void);
@@ -958,10 +960,20 @@ fn response_body(msg: &[u8]) -> Result<(&[u8], c_int)> {
 /// the buffer it was given.
 unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Result<Value> {
     if res.is_null() {
-        let msg = std::ffi::CStr::from_ptr(err.as_ptr()).to_string_lossy();
-        let msg = if msg.is_empty() { fallback.into() } else { msg };
+        let msg = c_reason(err, fallback);
         return Err(RayError::binding(format!("Q: {msg}")));
     }
     let ok = check(res)?;
     Ok(Value::from_owned(ok))
+}
+
+/// The reason a rayforce-q call wrote to its `err` buffer, or `fallback` when
+/// it wrote none.
+fn c_reason<'a>(err: &'a [c_char], fallback: &'a str) -> Cow<'a, str> {
+    // SAFETY: `c_char` is `i8` or `u8` by target, and both have `u8`'s layout.
+    let bytes = unsafe { std::slice::from_raw_parts(err.as_ptr().cast::<u8>(), err.len()) };
+    match CStr::from_bytes_until_nul(bytes) {
+        Ok(reason) if !reason.is_empty() => reason.to_string_lossy(),
+        _ => fallback.into(),
+    }
 }

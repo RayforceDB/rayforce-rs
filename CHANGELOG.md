@@ -46,9 +46,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   gives `Io`, as a `TcpClient` and a `Subscription` do (#86). The exchange
   shuts the socket, so every later call on that connection fails with `Io`
   too. Match on `ErrorCode::Io` where you matched `Other` for a q server
-  going away or a timeout. A message that cannot be encoded still fails with
-  `Other`, and so does a reply that cannot be decoded, but that reply no
-  longer shuts the connection: it arrived whole, so the next call works.
+  going away or a timeout. A reply that is not a well-formed response frame,
+  such as an async message the server pushed or a body of 2 GiB or more, is
+  a failed exchange too: it gives `Io` where it gave `Other`, and may come
+  back on a new connection. A reply that arrives whole but cannot be decoded
+  no longer shuts the connection, so the next call works. A message that
+  cannot be encoded still fails with `Other`. A server's own error, such as
+  `'io`, leaves the connection open, so `Io` alone does not mean it is shut.
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals
