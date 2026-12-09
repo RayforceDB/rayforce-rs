@@ -35,13 +35,21 @@ pub(crate) const fn flag(flag: u32) -> u8 {
 }
 
 /// A Rust length or index as the core's `i64`. Lossless: neither exceeds
-/// `isize::MAX`.
+/// `isize::MAX`. One past `i64::MAX` would be a bug here, so a debug build
+/// panics on it; a release build saturates to `i64::MAX`.
 pub(crate) fn to_i64(n: usize) -> i64 {
+    debug_assert!(i64::try_from(n).is_ok(), "{n} does not fit the core's i64");
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
-/// A length or position the core reports, as a `usize`; a negative one is 0.
+/// A length or position the core reports, as a `usize`. The core reports
+/// none below 0, so a negative one is a core bug: a debug build panics on it,
+/// and a release build reads it as 0.
 pub(crate) fn to_usize(n: i64) -> usize {
+    debug_assert!(
+        n >= 0,
+        "the core reported a negative length or position, {n}"
+    );
     usize::try_from(n).unwrap_or(0)
 }
 
