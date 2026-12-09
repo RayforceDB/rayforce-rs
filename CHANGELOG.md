@@ -108,6 +108,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **`Table::save_splayed` no longer keeps a reference to the table it
+  saves.** The core answers a successful save with the table, retained, and
+  the method dropped that answer without releasing it, so the table and its
+  columns stayed on the heap until the runtime ended.
+
 - **`Table::write_csv` no longer leaks a value on every call.** The core
   answers a successful write with a fresh `0` atom, which the method dropped
   without releasing, so each write kept one block on the heap until the

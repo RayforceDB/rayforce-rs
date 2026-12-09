@@ -235,7 +235,10 @@ impl Table {
             unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 2) }
         };
         // SAFETY: `r` is the owned answer of the core call just made.
-        unsafe { check(r) }?;
+        let r = unsafe { check(r) }?;
+        // The builtin answers the table it saved, retained; release that.
+        // SAFETY: an owned, non-error value, whose reference the `Value` ends.
+        drop(unsafe { Value::from_owned(r) });
         Ok(())
     }
 

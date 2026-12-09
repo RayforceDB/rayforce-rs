@@ -169,6 +169,30 @@ fn write_csv_leaks_nothing() {
 }
 
 #[test]
+fn save_splayed_keeps_no_reference_to_the_table() {
+    Runtime::scope(|_rt| {
+        let t = sample_table();
+        let base =
+            std::env::temp_dir().join(format!("rayforce_rs_splay_rc_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("t");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let before = t.as_value().ref_count();
+        t.save_splayed(dir.to_str().unwrap(), None).unwrap();
+        assert_eq!(
+            t.as_value().ref_count(),
+            before,
+            "the save kept a reference to the table"
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn splayed_roundtrip() {
     Runtime::scope(|_rt| {
         let t = sample_table();
