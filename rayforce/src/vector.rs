@@ -322,8 +322,7 @@ impl Value {
                     if p.is_null() {
                         Value::string("")
                     } else {
-                        let bytes = std::slice::from_raw_parts(p, len);
-                        Value::string(&String::from_utf8_lossy(bytes))
+                        Value::string_bytes(std::slice::from_raw_parts(p, len))
                     }
                 }
                 other => {

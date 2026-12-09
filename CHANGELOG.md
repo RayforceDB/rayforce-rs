@@ -83,6 +83,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **Reading an element of a string vector no longer rewrites bytes that are
+  not UTF-8.** `Value::get` on a string vector copied the element through
+  `String::from_utf8_lossy`, so each invalid sequence came back as U+FFFD,
+  and a string read from an IPC peer, a file or `Value::deserialize` changed
+  silently on its way through. The element atom now holds the stored bytes
+  exactly. `as_string`, `as_sym` and `Table::column_names` still decode
+  lossily.
+
 - **A `TcpClient` whose connection the event loop closed no longer reaches a
   later connection (#86).** A connection's handle is its slot in the loop, and
   the next connection opened takes a free slot. When the loop read a peer's
