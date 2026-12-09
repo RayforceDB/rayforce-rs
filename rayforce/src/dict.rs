@@ -13,7 +13,8 @@ impl Value {
     ///
     /// # Errors
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when the two sides
-    /// differ in length, or either is not a vector or a list.
+    /// differ in length, or either is not a vector or a list; the core's `oom`
+    /// when it cannot allocate the dict.
     pub fn dict(keys: Value, values: Value) -> Result<Value> {
         assert_on_runtime_thread("Value::dict");
         unsafe {

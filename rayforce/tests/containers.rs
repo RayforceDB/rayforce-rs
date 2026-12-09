@@ -232,6 +232,8 @@ fn dict_with_a_count_mismatch_is_a_domain_error() {
     Runtime::scope(|_rt| {
         let err = Value::dict(Value::vec(&[1i64, 2, 3]), Value::vec(&[1i64, 2])).unwrap_err();
         assert_eq!(err.code, ErrorCode::Domain, "{err}");
+        let err = Value::dict(Value::i64(1), Value::vec(&[1i64])).unwrap_err();
+        assert_eq!(err.code, ErrorCode::Domain, "{err}");
         let d = Value::dict(Value::vec(&[1i64, 2]), Value::vec(&[1i64, 2]))?;
         assert_eq!(d.dict_len()?, 2);
         Ok(())
