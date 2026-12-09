@@ -10,7 +10,7 @@ mod support;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -215,13 +215,18 @@ fn request_in_a_sync_send(peer: u16) -> rayforce::Result<String> {
 /// `.test.await_cancel` bound.
 const NESTED: &str = "(do (set nestedBegan 1) (.test.await_cancel 10000) (set nestedEnded 1))";
 
-/// `(.test.await_cancel ms)`: hold the loop's thread until the request being
-/// evaluated is cancelled, or for `ms` milliseconds. Its end is then the
-/// cancel's, not a timer's.
+/// Whether a `(.test.await_cancel ms)` waits, so the nested request has
+/// begun. Each nesting test clears it first.
+static NESTED_WAITS: AtomicBool = AtomicBool::new(false);
+
+/// `(.test.await_cancel ms)`: raise [`NESTED_WAITS`], then hold the loop's
+/// thread until the request being evaluated is cancelled, or for `ms`
+/// milliseconds. Its end is then the cancel's, not a timer's.
 struct AwaitCancel;
 
 impl UnaryFn for AwaitCancel {
     fn call(ms: Value) -> Value {
+        NESTED_WAITS.store(true, Ordering::SeqCst);
         let deadline = Instant::now() + Duration::from_millis(ms.as_i64().unwrap() as u64);
         // SAFETY: reads the core's cancel word, on the runtime's thread.
         while !unsafe { rayforce::sys::ray_interrupted() } && Instant::now() < deadline {
@@ -231,9 +236,35 @@ impl UnaryFn for AwaitCancel {
     }
 }
 
+/// Block until the nested request waits for its cancel, for at most
+/// [`ipc::CANCEL_WAIT`].
+fn until_the_nested_request_waits() {
+    let deadline = Instant::now() + ipc::CANCEL_WAIT;
+    while !NESTED_WAITS.load(Ordering::SeqCst) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// A clock that stands still until the nested request waits, then reads one
+/// [`BUDGET`] on. The budget's cancel lands in the nested request however
+/// late the host runs either of them.
+struct UntilNested(Instant);
+
+impl Clock for UntilNested {
+    fn now(&self) -> Instant {
+        self.0
+            + if NESTED_WAITS.load(Ordering::SeqCst) {
+                BUDGET
+            } else {
+                Duration::ZERO
+            }
+    }
+}
+
 /// [`request_in_a_sync_send`] to an [`ipc::pushing_peer`] of [`NESTED`],
-/// with what it calls bound.
+/// with what it calls bound and [`NESTED_WAITS`] cleared.
 fn request_nesting() -> rayforce::Result<String> {
+    NESTED_WAITS.store(false, Ordering::SeqCst);
     bind_unary::<AwaitCancel>(".test.await_cancel")?;
     request_in_a_sync_send(ipc::pushing_peer(NESTED))
 }
@@ -289,15 +320,14 @@ fn a_sync_send_forwards_the_budgets_cancel_once() {
 /// lands meanwhile must not end with it, and stops the nested request too.
 #[test]
 fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
-    /// Well inside the 10 s the nested request waits, so the cancel lands in it.
-    const NESTED_BUDGET: Duration = Duration::from_millis(100);
     ASKED.store(-1, Ordering::SeqCst);
     Runtime::scope(|rt| {
         let request = request_nesting()?;
         let poll = Poll::install()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(NESTED_BUDGET)
+            .budget(BUDGET)
+            .clock(UntilNested(Instant::now()))
             .start()?;
         let port = ipc.port();
         let reply = with_client(&poll, move || {
@@ -338,8 +368,7 @@ fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
 fn a_hang_ups_cancel_outlasts_a_request_nested_in_the_sync_send() {
     Runtime::scope(|rt| {
         let request = request_nesting()?;
-        // Well inside the 10 s the nested request waits for its cancel.
-        hang_up_during_a_sync_send(request, || thread::sleep(Duration::from_millis(100)))?;
+        hang_up_during_a_sync_send(request, until_the_nested_request_waits)?;
         assert_nested_cancelled(rt);
         Ok(())
     })
