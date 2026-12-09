@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::{bind_unary, UnaryFn};
-use rayforce::{By, Clock, Ended, ErrorCode, Poll, Runtime, ToValue, Value};
+use rayforce::{By, Clock, Ended, ErrorCode, Poll, Runtime, TcpClient, ToValue, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{free_port, install_recording_sync_hook, with_client, CREATE_SEEN, IPC_SERVE_PORTS};
@@ -172,6 +172,39 @@ fn an_expression_whose_value_is_lazy_is_cancelled_past_its_budget() {
         let serialized = expression.serialize()?;
         let poll = Poll::install()?;
         assert_cancelled_by_budget(&poll, move |sock| ipc::send_serialized(sock, &serialized))
+    })
+    .unwrap();
+}
+
+/// `(.test.ask port)`: send `1` to the peer on `port` through a `TcpClient`,
+/// and answer what it answers.
+struct Ask;
+
+impl UnaryFn for Ask {
+    fn call(port: Value) -> Value {
+        let port = u16::try_from(port.as_i64().unwrap()).unwrap();
+        let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+        client.execute("1").unwrap()
+    }
+}
+
+/// The watcher stops a request with the core's process cancel, which a sync
+/// send waiting for its answer takes for itself and forwards to its server.
+/// A server that answers anyway leaves the request running with no cancel
+/// pending, so the budget has to cancel it again.
+#[test]
+fn a_request_past_its_budget_is_cancelled_once_its_sync_send_returns() {
+    Runtime::scope(|_rt| {
+        bind_unary::<Ask>(".test.ask")?;
+        bind_unary::<Sleep>(".test.sleep")?;
+        let peer = ipc::late_peer();
+        let poll = Poll::install()?;
+        assert_cancelled_by_budget(&poll, move |sock| {
+            ipc::send(
+                sock,
+                &format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"),
+            );
+        })
     })
     .unwrap();
 }

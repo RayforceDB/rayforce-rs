@@ -438,25 +438,29 @@ impl Shared {
     }
 
     /// Stop the running request if it is past its budget or its client is gone.
+    ///
+    /// Past its budget, the cancel is raised again on every tick until the
+    /// request ends. A sync send the request waits in takes the cancel for
+    /// itself and forwards it to its server, and a server that answers anyway
+    /// leaves the request running with no cancel pending. A hang-up is raised
+    /// once. The first cause is the one reported.
     fn check(&self) {
         let mut running = lock(&self.running);
-        let Some(run) = running.as_mut().filter(|run| run.stopped_by.is_none()) else {
+        let Some(run) = running.as_mut() else {
             return;
         };
         let elapsed = self.clock.now().saturating_duration_since(run.time_started);
         let by = if self.budget.is_some_and(|budget| elapsed >= budget) {
-            Some(By::Budget)
-        } else if run.peer_gone() {
-            Some(By::Hangup)
+            By::Budget
+        } else if run.stopped_by.is_none() && run.peer_gone() {
+            By::Hangup
         } else {
-            None
+            return;
         };
-        if let Some(by) = by {
-            run.stopped_by = Some(by);
-            // SAFETY: documented as callable from a cancellation thread
-            // (include/rayforce.h); it only stores to the core's atomics.
-            unsafe { sys::ray_request_interrupt() };
-        }
+        run.stopped_by.get_or_insert(by);
+        // SAFETY: documented as callable from a cancellation thread
+        // (include/rayforce.h); it only stores to the core's atomics.
+        unsafe { sys::ray_request_interrupt() };
     }
 }
 

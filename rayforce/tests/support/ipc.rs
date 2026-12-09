@@ -8,6 +8,7 @@ use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::AsRawFd;
 use std::thread;
+use std::time::Duration;
 
 const PREFIX: u32 = 0xCEFA_DEFA;
 /// The size of a frame's header: prefix, version, flags, byte order, message
@@ -18,6 +19,7 @@ const HEADER: usize = std::mem::size_of::<rayforce::sys::ray_ipc_header_t>();
 /// handshake names any other version, and checks it in every frame header.
 const VERSION: u8 = 4;
 const SYNC: u8 = 1;
+const RESPONSE: u8 = 2;
 const STR: i8 = -13;
 const I64: i8 = -5;
 const ERROR: u8 = 127;
@@ -58,11 +60,16 @@ pub fn send_serialized(sock: &mut TcpStream, serialized: &[u8]) {
 
 /// Send a SYNC frame around `payload`, an object's serialized body.
 fn send_payload(sock: &mut TcpStream, payload: &[u8]) {
+    sock.write_all(&frame(SYNC, payload)).unwrap();
+}
+
+/// A frame of type `msgtype` around `payload`, an object's serialized body.
+fn frame(msgtype: u8, payload: &[u8]) -> Vec<u8> {
     let mut frame = PREFIX.to_le_bytes().to_vec();
-    frame.extend_from_slice(&[VERSION, 0, 0, SYNC]);
+    frame.extend_from_slice(&[VERSION, 0, 0, msgtype]);
     frame.extend_from_slice(&(payload.len() as i64).to_le_bytes());
     frame.extend_from_slice(payload);
-    sock.write_all(&frame).unwrap();
+    frame
 }
 
 pub fn reply(sock: &mut TcpStream) -> Reply {
@@ -127,5 +134,26 @@ pub fn handshake_peer(then: fn(TcpStream)) -> u16 {
 pub fn silent_peer() -> u16 {
     handshake_peer(|mut sock| {
         let _ = std::io::copy(&mut sock, &mut std::io::sink());
+    })
+}
+
+/// A handshake peer that answers every request with 7, 300 ms after it came,
+/// and never reads urgent data: a server without the core's out-of-band
+/// cancel, or one that ends the request before it sees the cancel.
+pub fn late_peer() -> u16 {
+    handshake_peer(|mut sock| {
+        let mut header = [0u8; HEADER];
+        while sock.read_exact(&mut header).is_ok() {
+            let size = i64::from_le_bytes(header[8..].try_into().unwrap()) as usize;
+            if sock.read_exact(&mut vec![0u8; size]).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(300));
+            let mut seven = vec![I64 as u8, 0];
+            seven.extend_from_slice(&7i64.to_le_bytes());
+            if sock.write_all(&frame(RESPONSE, &seven)).is_err() {
+                return;
+            }
+        }
     })
 }
