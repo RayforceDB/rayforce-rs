@@ -108,6 +108,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **`Table::write_csv` no longer leaks a value on every call.** The core
+  answers a successful write with a fresh `0` atom, which the method dropped
+  without releasing, so each write kept one block on the heap until the
+  runtime ended.
+
 - **Reading an element of a string vector no longer rewrites bytes that are
   not UTF-8.** `Value::get` on a string vector copied the element through
   `String::from_utf8_lossy`, so each invalid sequence came back as U+FFFD,

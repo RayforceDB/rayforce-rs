@@ -211,7 +211,10 @@ impl Table {
         // one (`call_vary_values`); both are live until the call returns.
         let r = unsafe { sys::ray_write_csv_fn(args.as_mut_ptr(), 2) };
         // SAFETY: `r` is the owned answer of the core call just made.
-        unsafe { check(r) }?;
+        let r = unsafe { check(r) }?;
+        // The builtin answers a fresh `0` atom on success; release it.
+        // SAFETY: an owned, non-error value, whose reference the `Value` ends.
+        drop(unsafe { Value::from_owned(r) });
         Ok(())
     }
 
