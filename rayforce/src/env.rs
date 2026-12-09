@@ -54,6 +54,14 @@ pub struct Args<'a> {
     raw: &'a [*mut sys::ray_t],
 }
 
+impl std::fmt::Debug for Args<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list()
+            .entries((0..self.len()).map(|i| self.get(i)))
+            .finish()
+    }
+}
+
 impl Args<'_> {
     /// How many arguments the caller passed.
     pub fn len(&self) -> usize {

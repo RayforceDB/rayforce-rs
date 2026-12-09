@@ -79,6 +79,7 @@ fn compile_query_expr(e: &Expr) -> Value {
 }
 
 /// A `select` query builder.
+#[derive(Debug)]
 pub struct Select {
     from: Value,
     proj: Vec<(String, Expr)>,
@@ -219,6 +220,7 @@ impl Select {
 }
 
 /// An `update` query builder.
+#[derive(Debug)]
 pub struct Update {
     from: Value,
     sets: Vec<(String, Expr)>,

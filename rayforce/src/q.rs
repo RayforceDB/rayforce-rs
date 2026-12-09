@@ -150,6 +150,14 @@ pub struct QConnection {
     _not_send: PhantomData<*mut ()>,
 }
 
+impl std::fmt::Debug for QConnection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QConnection")
+            .field("fd", &self.fd)
+            .finish_non_exhaustive()
+    }
+}
+
 impl QConnection {
     /// Open a TCP connection and perform the Q login handshake (no auth).
     pub fn connect(host: &str, port: u16) -> Result<Self> {
@@ -465,6 +473,14 @@ pub struct QListener<'p> {
     _not_send: PhantomData<*mut ()>,
 }
 
+impl std::fmt::Debug for QListener<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QListener")
+            .field("port", &self.port)
+            .finish_non_exhaustive()
+    }
+}
+
 impl QListener<'_> {
     /// The port being served.
     pub fn port(&self) -> u16 {
@@ -554,6 +570,14 @@ pub struct Subscription<'p> {
     /// The other part. `data` alone is not enough — it is a freed-and-reused
     /// allocation, so a successor can land on the same address.
     token: u64,
+}
+
+impl std::fmt::Debug for Subscription<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Subscription")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Subscription<'_> {

@@ -115,6 +115,7 @@ pub trait Clock: Send + Sync + 'static {
 }
 
 /// The monotonic clock, which a server uses unless it is given another.
+#[derive(Debug)]
 pub struct Monotonic;
 
 impl Clock for Monotonic {
@@ -197,6 +198,15 @@ pub struct ServeIpc<'p> {
     port: u16,
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
+}
+
+impl std::fmt::Debug for ServeIpc<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServeIpc")
+            .field("port", &self.port)
+            .field("budget", &self.budget)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'p> ServeIpc<'p> {
@@ -314,6 +324,14 @@ pub struct IpcServer<'p> {
     shared: Arc<Shared>,
     _poll: PhantomData<&'p Poll>,
     _not_send: PhantomData<*mut ()>,
+}
+
+impl std::fmt::Debug for IpcServer<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IpcServer")
+            .field("port", &self.port)
+            .finish_non_exhaustive()
+    }
 }
 
 impl IpcServer<'_> {

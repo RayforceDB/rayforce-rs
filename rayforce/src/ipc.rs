@@ -110,6 +110,14 @@ pub struct TcpClient {
     closed: Cell<bool>,
 }
 
+impl std::fmt::Debug for TcpClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TcpClient")
+            .field("handle", &self.handle)
+            .finish_non_exhaustive()
+    }
+}
+
 impl TcpClient {
     /// Connect to `host:port`, optionally authenticating. Requires a live
     /// [`crate::Runtime`].

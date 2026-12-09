@@ -483,6 +483,7 @@ impl Value {
 }
 
 /// Iterator over a vector's boxed elements.
+#[derive(Debug)]
 pub struct VecIter<'a> {
     value: &'a Value,
     idx: usize,

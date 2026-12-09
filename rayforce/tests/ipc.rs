@@ -135,9 +135,8 @@ fn connect_failure_names_its_cause() {
         // listening and the kernel answers ECONNREFUSED — the one connect
         // failure reachable without a peer to misbehave for us.
         let port = free_port(IPC_PORTS);
-        let e = TcpClient::connect("127.0.0.1", port, "", "")
-            .err()
-            .expect("connect should have failed");
+        let e =
+            TcpClient::connect("127.0.0.1", port, "", "").expect_err("connect should have failed");
         let msg = e.to_string();
         assert!(
             msg.contains("connection refused"),
@@ -172,9 +171,8 @@ fn connect_reports_a_wire_version_mismatch() {
     // the two into "failed" is what this test exists to prevent.
     Runtime::scope(|_rt| {
         let port = spawn_wrong_version_peer();
-        let e = TcpClient::connect("127.0.0.1", port, "", "")
-            .err()
-            .expect("connect should have failed");
+        let e =
+            TcpClient::connect("127.0.0.1", port, "", "").expect_err("connect should have failed");
         let msg = e.to_string();
         assert!(
             msg.contains("wire version mismatch"),

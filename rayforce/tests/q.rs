@@ -584,8 +584,7 @@ fn connect_opts_times_out_on_the_timeout_not_the_keepalive() {
         };
         let started = Instant::now();
         let err = QConnection::connect_opts("127.0.0.1", port, &opts)
-            .err()
-            .expect("a silent peer cannot complete the handshake");
+            .expect_err("a silent peer cannot complete the handshake");
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "took {:?}: {err}",
@@ -606,8 +605,7 @@ fn connect_opts_refuses_a_zero_keepalive_budget() {
             ..ConnectOpts::default()
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
-            .err()
-            .expect("a zero budget is refused before connecting");
+            .expect_err("a zero budget is refused before connecting");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -626,8 +624,7 @@ fn connect_opts_refuses_a_keepalive_budget_past_the_c_int() {
             ..ConnectOpts::default()
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
-            .err()
-            .expect("a budget past i32::MAX ms is refused before connecting");
+            .expect_err("a budget past i32::MAX ms is refused before connecting");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -647,8 +644,7 @@ fn connect_opts_refuses_a_zero_timeout() {
             ..ConnectOpts::default()
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
-            .err()
-            .expect("a zero timeout is refused before connecting");
+            .expect_err("a zero timeout is refused before connecting");
         assert!(
             err.to_string().contains("timeout"),
             "unexpected error: {err}"

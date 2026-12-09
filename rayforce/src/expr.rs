@@ -14,7 +14,7 @@ use crate::value::Value;
 use crate::Result;
 
 /// A node in the query expression tree.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Expr {
     /// A column / global-env name reference.
     Col(String),

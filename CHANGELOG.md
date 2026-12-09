@@ -5,6 +5,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
+### Added
+
+- **Every public type implements `Debug`.** `Runtime`, `Poll`, `TcpClient`,
+  `QConnection`, `QListener`, `Subscription`, `IpcServer`, `ServeIpc`,
+  `Monotonic`, `Expr`, `Select`, `Update`, `VecIter` and `env::Args` had
+  none, so a type of yours that holds one could not derive it. A handle
+  prints what it refers to, a port, an fd, a connection slot or a
+  subscription id, and never a pointer.
+
 ### Changed
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and

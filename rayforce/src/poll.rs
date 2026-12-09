@@ -81,6 +81,12 @@ pub struct Poll {
     _not_send: PhantomData<*mut ()>,
 }
 
+impl std::fmt::Debug for Poll {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Poll").finish_non_exhaustive()
+    }
+}
+
 impl Poll {
     /// Return the runtime's poll, creating and installing one if it has none.
     ///
