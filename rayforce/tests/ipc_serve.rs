@@ -16,7 +16,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::{bind_unary, UnaryFn};
-use rayforce::{By, Clock, Ended, ErrorCode, Poll, Runtime, TcpClient, ToValue, Value};
+use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, ToValue, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{
@@ -82,6 +82,15 @@ fn ended(ends: &[rayforce::RequestEnd]) -> Vec<Ended> {
     ends.iter().map(|e| e.ended).collect()
 }
 
+/// Serve IPC on `poll` with a budget every request is past at the watcher's
+/// first tick.
+fn serve_lapsing(poll: &Poll) -> rayforce::Result<IpcServer<'_>> {
+    poll.serve_ipc(free_port(IPC_SERVE_PORTS))
+        .budget(BUDGET)
+        .clock(Lapsing::new())
+        .start()
+}
+
 /// The request `send` puts on the wire, served on `poll` with a budget, is
 /// answered `cancel` and ends cancelled by that budget.
 #[track_caller]
@@ -89,11 +98,7 @@ fn assert_cancelled_by_budget(
     poll: &Poll,
     send: impl FnOnce(&mut TcpStream) + Send + 'static,
 ) -> rayforce::Result<()> {
-    let ipc = poll
-        .serve_ipc(free_port(IPC_SERVE_PORTS))
-        .budget(BUDGET)
-        .clock(Lapsing::new())
-        .start()?;
+    let ipc = serve_lapsing(poll)?;
     let port = ipc.port();
     let reply = with_client(poll, move || {
         let mut sock = ipc::connect(port);
@@ -418,6 +423,33 @@ fn an_async_write_lands_after_its_client_hangs_up() {
     .unwrap();
 }
 
+/// A client's hang-up does not stop an ASYNC write, but its budget does.
+#[test]
+fn an_async_write_past_its_budget_is_cancelled() {
+    Runtime::scope(|rt| {
+        bind_unary::<Sleep>(".test.sleep")?;
+        let poll = Poll::install()?;
+        let ipc = serve_lapsing(&poll)?;
+        let port = ipc.port();
+        with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            let write =
+                "(do (.test.sleep 100) (.test.sleep 100) (.test.sleep 100) (set written 1))";
+            ipc::send_async(&mut sock, write);
+            // Past the write's 300 ms, so no hang-up comes while it runs.
+            thread::sleep(Duration::from_millis(500));
+        });
+        let ends = pump_until(&poll, || Some(ipc.drain()).filter(|ends| !ends.is_empty()));
+        assert_eq!(
+            ended(&ends.unwrap_or_default()),
+            [Ended::Cancelled(By::Budget)]
+        );
+        assert!(rt.eval("written").is_err(), "the write was stopped");
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// The hooks are globals, so an embedding may call one itself, from its own
 /// eval, a timer or a handler on the Q wire. That is no client's request:
 /// nothing budgets it, and nothing reports its end.
@@ -426,11 +458,7 @@ fn a_hook_called_outside_a_request_runs_unbudgeted() {
     Runtime::scope(|rt| {
         bind_unary::<Sleep>(".test.sleep")?;
         let poll = Poll::install()?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .clock(Lapsing::new())
-            .start()?;
+        let ipc = serve_lapsing(&poll)?;
         let value = rt.eval("(.ipc.on.sync \"(do (.test.sleep 100) (.test.sleep 100) 5)\")")?;
         assert_eq!(value.as_i64()?, 5);
         assert!(ipc.drain().is_empty(), "no request ended");
