@@ -200,6 +200,12 @@ impl Error {
     /// message. It takes what `std::io::Error::new` takes; unlike
     /// `std::io::Error`, whose `source()` is the wrapped error's own source,
     /// this one's is the wrapped error itself.
+    ///
+    /// Only `&str`, `String` and `Cow<str>` count as text. Other text types,
+    /// such as `Box<str>`, `Arc<str>` and `&String`, are not accepted at all
+    /// (pass `s.to_string()` or `&*s`), and text already boxed into a
+    /// `Box<dyn Error>` is an error like any other, so it becomes the
+    /// `source()`.
     pub fn new<E>(code: ErrorCode, error: E) -> Self
     where
         E: Into<Box<dyn StdError + Send + Sync>>,
@@ -217,7 +223,9 @@ impl Error {
 
     /// [`Error::new`] with [`ErrorCode::Other`], as `std::io::Error::other` is
     /// `std::io::Error::new` with `ErrorKind::Other`: for an error of your own
-    /// leaving a [`crate::Runtime::scope`] closure.
+    /// leaving a [`crate::Runtime::scope`] closure. Text is told from an error
+    /// as `Error::new` tells it: only `&str`, `String` and `Cow<str>` become
+    /// the message.
     pub fn other<E>(error: E) -> Self
     where
         E: Into<Box<dyn StdError + Send + Sync>>,
@@ -335,6 +343,12 @@ impl Error {
 /// Whether `E` is one of the text types `Box<dyn Error>` converts from:
 /// `&str`, `String` and `Cow<str>`. `type_name` drops lifetimes, so a
 /// borrowed `&'a str` matches too.
+///
+/// std documents `type_name` as neither stable nor unique. Both sides of
+/// the comparison come from the same compiler build, so instability cannot
+/// split them; a collision would need another type printed exactly as one of
+/// these three. `TypeId` would be exact but needs `'static`, which a
+/// borrowed `&str` is not.
 fn is_text<E>() -> bool {
     use std::any::type_name;
     let name = type_name::<E>();
