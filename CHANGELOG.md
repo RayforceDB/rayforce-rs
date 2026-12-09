@@ -34,8 +34,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the `io` error the core gives a send on a closed connection. Match on
   `ErrorCode::Io` where you matched `Other` or `Domain` for a send timeout and
   a server going away. A closed event loop still refuses with `Other`, and
-  `Subscription::send` now names itself there, where it said the subscription
-  was closed.
+  `Subscription::send` and `Subscription::execute` now each name themselves
+  there, where they said the subscription was closed.
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals

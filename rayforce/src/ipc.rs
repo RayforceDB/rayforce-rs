@@ -261,7 +261,8 @@ impl TcpClient {
     /// The loop is asked first. From step 1 of
     /// [teardown](crate::Runtime::scope) on, its destroy closes every
     /// connection, and a send from a close hook would free the selector the
-    /// destroy is still walking.
+    /// destroy is still walking. `Subscription::live_poll` in q.rs keeps the
+    /// same order; change both together.
     fn live_handle(&self) -> Result<i64> {
         self.poll.check_current_for("TcpClient")?;
         if self.is_closed() {

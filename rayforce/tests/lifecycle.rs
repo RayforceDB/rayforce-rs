@@ -431,15 +431,21 @@ fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
     );
 }
 
-/// What a send on [`LateSub`]'s subscription gave, once its destructor ran.
-static LATE_SUB_SEND: Mutex<Option<rayforce::Result<()>>> = Mutex::new(None);
+/// What each sending call on [`LateSub`]'s subscription gave, once its
+/// destructor ran, beside the name its refusal should carry.
+static LATE_SUB_SENDS: Mutex<Vec<(&'static str, rayforce::Result<()>)>> = Mutex::new(Vec::new());
 
 /// A subscription kept past the closure, that sends from its destructor.
 struct LateSub(Subscription<'static>);
 
 impl Drop for LateSub {
     fn drop(&mut self) {
-        *LATE_SUB_SEND.lock().unwrap() = Some(self.0.execute("1+1").map(drop));
+        let execute = self.0.execute("1+1").map(drop);
+        let send = self.0.send(&Value::string("1+1")).map(drop);
+        *LATE_SUB_SENDS.lock().unwrap() = vec![
+            ("Subscription::execute", execute),
+            ("Subscription::send", send),
+        ];
     }
 }
 
@@ -470,15 +476,14 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
             })
             .join()
             .unwrap();
-            let sent = LATE_SUB_SEND
-                .lock()
-                .unwrap()
-                .take()
-                .expect("the kept subscription was dropped");
+            let sent = std::mem::take(&mut *LATE_SUB_SENDS.lock().unwrap());
+            assert!(!sent.is_empty(), "the kept subscription was dropped");
             // The loop closed before the thread-locals dropped, and `is_alive`
             // asks it too, so it reads false there: only asking the loop first
             // gives this refusal rather than a gone connection's.
-            assert!(refused_by(sent.clone(), "Subscription::send"), "{sent:?}");
+            for (api, result) in sent {
+                assert!(refused_by(result.clone(), api), "{api}: {result:?}");
+            }
             assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
         },
     );
