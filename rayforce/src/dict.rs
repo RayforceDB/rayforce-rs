@@ -10,14 +10,15 @@ impl Value {
     /// Build a dict from a keys vector/list and a values vector/list.
     ///
     /// Consumes both arguments (the core takes ownership of each).
-    pub fn dict(keys: Value, values: Value) -> Value {
+    ///
+    /// # Errors
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when the two sides
+    /// differ in length, or either is not a vector or a list.
+    pub fn dict(keys: Value, values: Value) -> Result<Value> {
         assert_on_runtime_thread("Value::dict");
         unsafe {
             let d = sys::ray_dict_new(keys.into_raw(), values.into_raw());
-            match check(d) {
-                Ok(p) => Value::from_owned(p),
-                Err(e) => panic!("rayforce: failed to build dict: {e}"),
-            }
+            Ok(Value::from_owned(check(d)?))
         }
     }
 

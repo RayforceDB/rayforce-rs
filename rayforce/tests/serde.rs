@@ -66,7 +66,7 @@ fn list_roundtrip() {
 #[test]
 fn dict_roundtrip() {
     Runtime::scope(|_rt| {
-        let d = Value::dict(Value::sym_vec(&["x", "y"]), Value::vec(&[10i64, 20]));
+        let d = Value::dict(Value::sym_vec(&["x", "y"]), Value::vec(&[10i64, 20])).unwrap();
         let back = roundtrip(&d);
         assert!(back.is_dict());
         assert_eq!(back.dict_len().unwrap(), 2);
