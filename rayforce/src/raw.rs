@@ -239,6 +239,10 @@ pub(crate) fn is_vector_type(t: i8) -> bool {
 /// The core's name for type code `t`, as `ray_type_name` (src/lang/format.c)
 /// gives it: lower case for an atom, upper case for a vector. `None` for a
 /// code it has no name of its own for.
+///
+/// A copy rather than a call: an error keeps the name as a `&'static str`,
+/// and the core builds some names (a parted column's) in a thread-local
+/// buffer. A test checks the copy against the core.
 pub(crate) fn type_name(t: i8) -> Option<&'static str> {
     const SCALARS: [(u32, &str, &str); 15] = [
         (sys::RAY_BOOL, "b8", "B8"),

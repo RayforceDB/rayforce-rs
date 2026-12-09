@@ -161,15 +161,31 @@ enum Repr {
         message: Cow<'static, str>,
     },
     /// A value of another type than the one asked for: [`ErrorCode::Type`].
-    /// `expected` names the kind asked for, `found` is the type code met.
-    Mismatch { expected: &'static str, found: i8 },
-    /// A cause, with what the bindings were doing when they met it (empty
-    /// for nothing more to say).
+    Mismatch(Mismatch),
+    /// A cause, with what the bindings were doing when they met it, if they
+    /// have that to say.
     Wrapped {
         code: ErrorCode,
-        context: Cow<'static, str>,
+        context: Option<Cow<'static, str>>,
         cause: Box<dyn StdError + Send + Sync>,
     },
+}
+
+/// `expected` names the kind asked for, `found` is the type code met. Its
+/// `Display` is the message after the code.
+struct Mismatch {
+    expected: &'static str,
+    found: i8,
+}
+
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let expected = self.expected;
+        match raw::type_name(self.found) {
+            Some(name) => write!(f, "expected {expected}, found {name}"),
+            None => write!(f, "expected {expected}, found type {}", self.found),
+        }
+    }
 }
 
 // `Runtime::scope` hands an error back across threads.
@@ -181,7 +197,9 @@ const _: () = {
 impl Error {
     /// An error with `code`. A `&str` or a `String` becomes the message; any
     /// other error becomes the [`source`](StdError::source), and its text the
-    /// message. As `std::io::Error::new` does.
+    /// message. It takes what `std::io::Error::new` takes; unlike
+    /// `std::io::Error`, whose `source()` is the wrapped error's own source,
+    /// this one's is the wrapped error itself.
     pub fn new<E>(code: ErrorCode, error: E) -> Self
     where
         E: Into<Box<dyn StdError + Send + Sync>>,
@@ -193,12 +211,13 @@ impl Error {
         if text {
             Self::msg(code, cause.to_string())
         } else {
-            Self::caused(code, "", cause)
+            Self::wrapped(code, None, cause)
         }
     }
 
-    /// [`Error::new`] with [`ErrorCode::Other`], as `std::io::Error::other` is:
-    /// for an error of your own leaving a [`crate::Runtime::scope`] closure.
+    /// [`Error::new`] with [`ErrorCode::Other`], as `std::io::Error::other` is
+    /// `std::io::Error::new` with `ErrorKind::Other`: for an error of your own
+    /// leaving a [`crate::Runtime::scope`] closure.
     pub fn other<E>(error: E) -> Self
     where
         E: Into<Box<dyn StdError + Send + Sync>>,
@@ -210,7 +229,7 @@ impl Error {
     pub fn code(&self) -> ErrorCode {
         match &self.repr {
             Repr::Message { code, .. } | Repr::Wrapped { code, .. } => *code,
-            Repr::Mismatch { .. } => ErrorCode::Type,
+            Repr::Mismatch(_) => ErrorCode::Type,
         }
     }
 
@@ -228,7 +247,7 @@ impl Error {
     /// `expected` names was asked for.
     pub(crate) fn mismatch(expected: &'static str, found: i8) -> Self {
         Self {
-            repr: Repr::Mismatch { expected, found },
+            repr: Repr::Mismatch(Mismatch { expected, found }),
         }
     }
 
@@ -239,11 +258,19 @@ impl Error {
         context: impl Into<Cow<'static, str>>,
         cause: impl Into<Box<dyn StdError + Send + Sync>>,
     ) -> Self {
+        Self::wrapped(code, Some(context.into()), cause.into())
+    }
+
+    fn wrapped(
+        code: ErrorCode,
+        context: Option<Cow<'static, str>>,
+        cause: Box<dyn StdError + Send + Sync>,
+    ) -> Self {
         Self {
             repr: Repr::Wrapped {
                 code,
-                context: context.into(),
-                cause: cause.into(),
+                context,
+                cause,
             },
         }
     }
@@ -268,8 +295,8 @@ impl Error {
     pub(crate) fn with_code(self, new: ErrorCode) -> Self {
         match self.repr {
             Repr::Message { message, .. } => Self::msg(new, message),
-            Repr::Wrapped { context, cause, .. } => Self::caused(new, context, cause),
-            mismatch @ Repr::Mismatch { .. } => Self::caused(new, "", Self { repr: mismatch }),
+            Repr::Wrapped { context, cause, .. } => Self::wrapped(new, context, cause),
+            Repr::Mismatch(mismatch) => Self::msg(new, mismatch.to_string()),
         }
     }
 
@@ -281,10 +308,8 @@ impl Error {
                 code,
                 context,
                 cause,
-            } => Self::caused(code, prefixed(op, &context), cause),
-            mismatch @ Repr::Mismatch { .. } => {
-                Self::caused(ErrorCode::Type, op.to_owned(), Self { repr: mismatch })
-            }
+            } => Self::caused(code, prefixed(op, context.as_deref().unwrap_or("")), cause),
+            Repr::Mismatch(mismatch) => Self::msg(ErrorCode::Type, format!("{op}: {mismatch}")),
         }
     }
 
@@ -347,12 +372,17 @@ impl fmt::Display for Error {
         match &self.repr {
             Repr::Message { message, .. } if message.is_empty() => Ok(()),
             Repr::Message { message, .. } => write!(f, ": {message}"),
-            Repr::Mismatch { expected, found } => match raw::type_name(*found) {
-                Some(name) => write!(f, ": expected {expected}, found {name}"),
-                None => write!(f, ": expected {expected}, found type {found}"),
-            },
-            Repr::Wrapped { context, cause, .. } if context.is_empty() => write!(f, ": {cause}"),
-            Repr::Wrapped { context, cause, .. } => write!(f, ": {context}: {cause}"),
+            Repr::Mismatch(mismatch) => write!(f, ": {mismatch}"),
+            Repr::Wrapped {
+                context: None,
+                cause,
+                ..
+            } => write!(f, ": {cause}"),
+            Repr::Wrapped {
+                context: Some(context),
+                cause,
+                ..
+            } => write!(f, ": {context}: {cause}"),
         }
     }
 }
@@ -363,7 +393,7 @@ impl fmt::Debug for Error {
         d.field("code", &self.code());
         match &self.repr {
             Repr::Message { message, .. } => d.field("message", message),
-            Repr::Mismatch { expected, found } => {
+            Repr::Mismatch(Mismatch { expected, found }) => {
                 d.field("expected", expected).field("found", found)
             }
             Repr::Wrapped { context, cause, .. } => {
@@ -378,7 +408,7 @@ impl StdError for Error {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match &self.repr {
             Repr::Wrapped { cause, .. } => Some(&**cause),
-            Repr::Message { .. } | Repr::Mismatch { .. } => None,
+            Repr::Message { .. } | Repr::Mismatch(_) => None,
         }
     }
 }
@@ -520,7 +550,9 @@ mod tests {
         assert_eq!(err.to_string(), "oom: push");
         let err = Error::mismatch("i64", 12).context("get");
         assert_eq!(err.code(), ErrorCode::Type);
-        assert_eq!(err.to_string(), "type: get: type: expected i64, found SYM");
+        assert_eq!(err.to_string(), "type: get: expected i64, found SYM");
+        let err = Error::mismatch("i64", 12).with_code(ErrorCode::Domain);
+        assert_eq!(err.to_string(), "domain: expected i64, found SYM");
     }
 
     #[test]
