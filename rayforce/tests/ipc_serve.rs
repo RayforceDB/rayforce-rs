@@ -19,7 +19,9 @@ use rayforce::env::{bind_unary, UnaryFn};
 use rayforce::{By, Clock, Ended, ErrorCode, Poll, Runtime, TcpClient, ToValue, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
-use support::{free_port, install_recording_sync_hook, with_client, CREATE_SEEN, IPC_SERVE_PORTS};
+use support::{
+    free_port, install_recording_sync_hook, pump_until, with_client, CREATE_SEEN, IPC_SERVE_PORTS,
+};
 
 const BUDGET: Duration = Duration::from_secs(10);
 
@@ -231,6 +233,38 @@ fn a_sync_send_forwards_the_budgets_cancel_once() {
         1,
         "urgent bytes the server got"
     );
+}
+
+/// A hang-up cancels the request as the budget does, so it outlasts a sync
+/// send the request waits in: the send forwards it to its server, and a
+/// server that answers anyway must not leave the request running for a client
+/// that is gone.
+#[test]
+fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
+    Runtime::scope(|_rt| {
+        bind_unary::<Ask>(".test.ask")?;
+        bind_unary::<Sleep>(".test.sleep")?;
+        let peer = ipc::late_peer();
+        let poll = Poll::install()?;
+        let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
+        let port = ipc.port();
+        with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            ipc::send(
+                &mut sock,
+                &format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"),
+            );
+            // Well inside the peer's 300 ms, so the request is in the send.
+            thread::sleep(Duration::from_millis(100));
+        });
+        let ends = pump_until(&poll, || Some(ipc.drain()).filter(|ends| !ends.is_empty()));
+        assert_eq!(
+            ended(&ends.unwrap_or_default()),
+            [Ended::Cancelled(By::Hangup)]
+        );
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]

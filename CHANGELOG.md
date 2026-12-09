@@ -69,16 +69,17 @@ All notable changes to `rayforce` are documented here. This project adheres to
   request begins, and its check never waits. The copy keeps the connection
   open until the request ends, so the client sees the close then.
 
-- **A request past its budget is cancelled even when a sync send took the
-  cancel (#92).** The `serve_ipc` watcher raised the core's process cancel
-  once. A sync send the request was waiting in (`TcpClient::execute`,
-  `.ipc.send`) takes that cancel for itself and forwards it to its server,
-  and a server that answered anyway left the request running with no cancel
-  pending. It ran on past its budget and was reported `Answered`. The budget
-  now raises the core's request cancel, the one a client's own cancel byte
+- **A request past its budget, or whose client hung up, is cancelled even
+  when a sync send took the cancel (#92).** The `serve_ipc` watcher raised
+  the core's process cancel once. A sync send the request was waiting in
+  (`TcpClient::execute`, `.ipc.send`) takes that cancel for itself and
+  forwards it to its server, and a server that answered anyway left the
+  request running with no cancel pending. It ran on, past its budget or for
+  a client that was gone, and was reported `Answered`. The watcher now
+  raises the core's request cancel, the one a client's own cancel byte
   raises. A sync send forwards it to its server once and leaves it set, so
-  the request ends `Cancelled(Budget)` at its first check after the answer,
-  and the server gets one cancel byte.
+  the request ends `Cancelled(Budget)` or `Cancelled(Hangup)` at its first
+  check after the answer, and the server gets one cancel byte.
 
 - **A `Subscription` kept in a `thread_local!` no longer aborts the process
   at thread exit (#81).** Its drop read the crate's registry of attached

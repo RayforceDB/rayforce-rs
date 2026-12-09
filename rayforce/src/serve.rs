@@ -15,8 +15,9 @@
 //!   each request's payload in place of evaluating it. The core takes a hook
 //!   only when it is a Rayfall lambda, so the hook is a one-line lambda handing
 //!   the payload to a native function.
-//! - A watcher thread calls `ray_request_interrupt` when the running request
-//!   passes its budget, or when its client has closed the connection.
+//! - A watcher thread cancels the running request when it passes its budget,
+//!   or when its client has closed the connection, with the request cancel a
+//!   client's own cancel byte raises.
 //! - The Q wire never reads these hooks, so what a writer pushes there is never
 //!   budgeted and never cancelled.
 //!
@@ -331,11 +332,11 @@ struct Shared {
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
     /// The request being evaluated. Behind a lock the watcher takes too, so a
-    /// cancel can only land while a request is registered. `finish` clears
-    /// the process cancel under the same lock, and one left set would cancel
-    /// whatever the loop evaluates next, a write on the Q wire included. The
-    /// request cancel ends with the request: the core clears it once the hook
-    /// returns.
+    /// cancel can only land while a request is registered. The core clears
+    /// the request cancel when the request returns, so it never reaches what
+    /// the loop evaluates next. One that lands after the answer, before
+    /// `finish`, goes unseen: the hook's lambda returns the answer with no
+    /// check of its own, and the end is `Answered`, as the client sees it.
     running: Mutex<Option<Running>>,
     ends: Mutex<Vec<RequestEnd>>,
     stop: AtomicBool,
@@ -350,9 +351,6 @@ struct Running {
     client: Option<OwnedFd>,
     time_started: Instant,
     stopped_by: Option<By>,
-    /// Whether the budget's cancel has been raised. Apart from `stopped_by`,
-    /// which a hang-up may have set first.
-    budget_spent: bool,
 }
 
 impl Running {
@@ -372,7 +370,6 @@ impl Running {
             client,
             time_started,
             stopped_by: None,
-            budget_spent: false,
         }
     }
 
@@ -411,12 +408,7 @@ impl Shared {
 
     /// Unregister the request and keep how it ended.
     fn finish(&self, text: String, answer: &Value) {
-        let Some(run) = ({
-            let mut running = lock(&self.running);
-            // SAFETY: the core's cancel flags are atomics, safe from any thread.
-            unsafe { sys::ray_clear_interrupt() };
-            running.take()
-        }) else {
+        let Some(run) = ({ lock(&self.running).take() }) else {
             return;
         };
         let duration = self.clock.now().saturating_duration_since(run.time_started);
@@ -443,36 +435,30 @@ impl Shared {
         }
     }
 
-    /// Stop the running request if it is past its budget or its client is
-    /// gone, once for each. The first cause is the one reported.
+    /// Stop the running request, once, if it is past its budget or its client
+    /// is gone.
     ///
-    /// The budget raises the request cancel, as the client's own cancel byte
-    /// does. A sync send the request waits in forwards that cancel to its
+    /// Either way it raises the request cancel, as the client's own cancel
+    /// byte does. A sync send the request waits in forwards that cancel to its
     /// server once and leaves it set, so the request stops at its first check
-    /// after the answer. The process cancel a hang-up raises is taken by such
-    /// a send instead, and a server that answers anyway leaves the request
-    /// running, until its budget if it has one.
+    /// after the answer, and one raise is enough.
     fn check(&self) {
         let mut running = lock(&self.running);
-        let Some(run) = running.as_mut() else {
+        let Some(run) = running.as_mut().filter(|run| run.stopped_by.is_none()) else {
             return;
         };
-        let over_budget = || {
-            let elapsed = self.clock.now().saturating_duration_since(run.time_started);
-            self.budget.is_some_and(|budget| elapsed >= budget)
+        let elapsed = self.clock.now().saturating_duration_since(run.time_started);
+        let by = if self.budget.is_some_and(|budget| elapsed >= budget) {
+            By::Budget
+        } else if run.peer_gone() {
+            By::Hangup
+        } else {
+            return;
         };
-        if !run.budget_spent && over_budget() {
-            run.budget_spent = true;
-            run.stopped_by.get_or_insert(By::Budget);
-            // SAFETY: async-signal-safe (src/ops/ops.h); it only stores to
-            // the core's atomics, and acts on the request being evaluated.
-            unsafe { sys::ray_cancel_request() };
-        } else if run.stopped_by.is_none() && run.peer_gone() {
-            run.stopped_by = Some(By::Hangup);
-            // SAFETY: documented as callable from a cancellation thread
-            // (include/rayforce.h); it only stores to the core's atomics.
-            unsafe { sys::ray_request_interrupt() };
-        }
+        run.stopped_by = Some(by);
+        // SAFETY: async-signal-safe (src/ops/ops.h); it only stores to the
+        // core's atomics, and acts on the request being evaluated.
+        unsafe { sys::ray_cancel_request() };
     }
 }
 
