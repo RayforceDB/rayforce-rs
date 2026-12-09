@@ -44,9 +44,8 @@ fn only_one_live_runtime() {
     })
     .unwrap();
     assert!(
-        err.message.contains("cannot be nested"),
-        "expected a nesting error, got: {}",
-        err.message
+        err.to_string().contains("cannot be nested"),
+        "expected a nesting error, got: {err}"
     );
 }
 
@@ -55,7 +54,7 @@ fn eval_error_is_surfaced() {
     Runtime::scope(|_rt| {
         let err = eval("(undefined_name_xyz)").unwrap_err();
         // Should be a categorized error, not a panic.
-        assert!(!err.code_str.is_empty() || !err.message.is_empty());
+        assert_eq!(err.code(), ErrorCode::Name, "{err}");
         Ok(())
     })
     .unwrap();
@@ -78,9 +77,9 @@ fn set_global_reports_the_cores_code_for_a_reserved_name() {
     Runtime::scope(|_rt| {
         let err = rayforce::set_global(".sys.x", &rayforce::Value::i64(1)).unwrap_err();
         // The same refusal `(set .sys.x 1)` gets from eval.
-        assert_eq!(err.code, ErrorCode::Reserved, "{err}");
-        assert_eq!(err.code_str, "reserve");
-        assert!(err.message.contains(".sys.x"), "{err}");
+        assert_eq!(err.code(), ErrorCode::Reserved, "{err}");
+        assert_eq!(err.code().as_str(), "reserve");
+        assert!(err.to_string().contains(".sys.x"), "{err}");
         Ok(())
     })
     .unwrap();

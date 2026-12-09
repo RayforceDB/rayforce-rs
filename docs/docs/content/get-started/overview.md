@@ -30,7 +30,7 @@ Runtime::scope(|_rt| {
     println!("{totals}");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-flash: Direct FFI, no shim
@@ -77,7 +77,7 @@ Runtime::scope(|_rt| {
     println!("{big}");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 !!! tip "Integer literals default to `i32`"

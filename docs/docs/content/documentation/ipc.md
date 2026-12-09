@@ -12,7 +12,7 @@ Runtime::scope(|rt| {
     // …
 #   Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 ///
 
@@ -47,7 +47,7 @@ Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 A failure names its cause rather than reporting "failed":
@@ -86,7 +86,7 @@ Runtime::scope(|_rt| {
     assert_eq!(v.as_slice::<i64>()?, &[0, 1, 2, 3, 4]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 Server-side errors come back as a `Result::Err`:
@@ -99,7 +99,7 @@ Runtime::scope(|_rt| {
     assert!(client.execute("(undefined_symbol_xyz)").is_err());
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-send: Sending values
@@ -116,7 +116,7 @@ Runtime::scope(|_rt| {
     let reply = client.send(&payload)?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ### :material-timer-outline: Bounding a request
@@ -133,12 +133,12 @@ Runtime::scope(|_rt| {
 
     match client.execute_timeout("(+ 1 2)", Duration::from_secs(2)) {
         Ok(v) => println!("{}", v.as_i64()?),
-        Err(e) if e.code == ErrorCode::Io => println!("gave up: {e}"),
+        Err(e) if e.code() == ErrorCode::Io => println!("gave up: {e}"),
         Err(e) => return Err(e),
     }
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 When the deadline passes, the server is asked to cancel the query, as with
@@ -166,7 +166,7 @@ Runtime::scope(|_rt| {
     client.send_async(&Value::sym("ping"))?;   // returns () on success
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-code-tags: A full example
@@ -325,7 +325,7 @@ Runtime::scope(|rt| {
         poll.run_for(200)?;   // peers are accepted and served in here
     }
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 The `QListener` is a handle, not an owner: the socket belongs to the poll and
@@ -353,7 +353,7 @@ Runtime::scope(|rt| {
         poll.run_for(200)?;
     }
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 `Poll::set_restricted`'s documentation has a table of what a restricted peer
@@ -384,7 +384,7 @@ Runtime::scope(|_rt| {
         }
     }
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 `drain` hands back each request that ended since the last call: its whole text,

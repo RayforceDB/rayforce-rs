@@ -28,7 +28,7 @@ Runtime::scope(|_rt| {
     t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 !!! warning "Symbol columns need a symfile"
@@ -48,7 +48,7 @@ Runtime::scope(|_rt| {
     nums.save_splayed("/tmp/db/nums", None)?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Load splayed — `Table::load_splayed`
@@ -67,7 +67,7 @@ Runtime::scope(|_rt| {
     assert_eq!(loaded.column("size")?.as_slice::<i64>()?, &[10, 20, 30]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Load parted — `Table::load_parted`
@@ -86,7 +86,7 @@ Runtime::scope(|_rt| {
     # Ok(()) };
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 !!! note "Round-trip safely"

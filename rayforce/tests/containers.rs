@@ -231,9 +231,9 @@ fn list_push() {
 fn dict_with_a_count_mismatch_is_a_domain_error() {
     Runtime::scope(|_rt| {
         let err = Value::dict(Value::vec(&[1i64, 2, 3]), Value::vec(&[1i64, 2])).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Domain, "{err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         let err = Value::dict(Value::i64(1), Value::vec(&[1i64])).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Domain, "{err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         let d = Value::dict(Value::vec(&[1i64, 2]), Value::vec(&[1i64, 2]))?;
         assert_eq!(d.dict_len()?, 2);
         Ok(())
@@ -413,11 +413,11 @@ fn set_null_reports_the_cores_code() {
     Runtime::scope(|_rt| {
         let mut v = Value::vec(&[1i64, 2, 3]);
         let err = v.set_null(3, true).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Range, "{err}");
-        assert_eq!(err.code_str, "range");
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        assert_eq!(err.code().as_str(), "range");
         let mut b = Value::bool_vec(&[true]);
         let err = b.set_null(0, true).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
         Ok(())
     })
     .unwrap();
@@ -443,7 +443,7 @@ fn a_refused_set_null_on_a_clone_copies_nothing() {
         let a = Value::vec(&[1i64, 2, 3]);
         let mut b = a.clone();
         let err = b.set_null(3, true).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Range, "{err}");
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
         Ok(())
     })
@@ -457,7 +457,7 @@ fn set_null_past_the_end_of_a_shared_slice_answers_type() {
         let s = v.slice(1, 2)?;
         let mut t = s.clone();
         let err = t.set_null(5, true).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
         assert_eq!(s.ref_count(), 2, "the refused call detached the clone");
         Ok(())
     })
@@ -484,11 +484,11 @@ fn set_null_refuses_an_atom_or_a_list() {
     Runtime::scope(|_rt| {
         // The core read an atom's value as a vector length: -1 answered range.
         let err = Value::i64(-1).set_null(0, true).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
         let err = Value::list(&[Value::i64(1)])
             .set_null(0, false)
             .unwrap_err();
-        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
         Ok(())
     })
     .unwrap();
@@ -502,7 +502,7 @@ fn set_null_on_a_quoted_symbol_keeps_its_attribute() {
         let attrs = quoted.attrs();
         assert_ne!(attrs, 0, "a quoted symbol carries its attribute");
         let err = quoted.set_null(0, false).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Type, "{err}");
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
         assert_eq!(quoted.attrs(), attrs);
         Ok(())
     })

@@ -16,7 +16,7 @@ Runtime::scope(|_rt| {
     let t = trades(); // sym / price / size — see the Overview
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 ///
 

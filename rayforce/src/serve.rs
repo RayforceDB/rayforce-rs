@@ -54,7 +54,7 @@ use std::time::{Duration, Instant};
 use rayforce_sys as sys;
 
 use crate::env::{bind_unary, UnaryFn};
-use crate::error::{code_of, ErrorCode, RayError, Result};
+use crate::error::{code_of, Error, ErrorCode, Result};
 use crate::poll::Poll;
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, eval, on_runtime_thread};
@@ -179,7 +179,7 @@ impl Poll {
     ///         }
     ///     }
     /// })?;
-    /// # Ok::<(), rayforce::RayError>(())
+    /// # Ok::<(), rayforce::Error>(())
     /// ```
     pub fn serve_ipc(&self, port: u16) -> ServeIpc<'_> {
         ServeIpc {
@@ -234,12 +234,16 @@ impl<'p> ServeIpc<'p> {
         assert_on_runtime_thread("ServeIpc::start");
         self.poll.check_current_for("ServeIpc::start")?;
         if self.budget == Some(Duration::ZERO) {
-            return Err(RayError::binding(
+            return Err(Error::msg(
+                ErrorCode::Other,
                 "IPC: a zero budget would cancel every request",
             ));
         }
         if self.port == 0 {
-            return Err(RayError::binding("IPC: port 0 is not a port to serve"));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                "IPC: port 0 is not a port to serve",
+            ));
         }
         let shared = Arc::new(Shared {
             budget: self.budget,
@@ -252,7 +256,7 @@ impl<'p> ServeIpc<'p> {
         let watcher = thread::Builder::new()
             .name("rayforce-ipc-guard".into())
             .spawn(move || for_watcher.watch())
-            .map_err(|error| RayError::binding(format!("IPC: no watcher thread: {error}")))?;
+            .map_err(|error| Error::caused(ErrorCode::Other, "IPC: no watcher thread", error))?;
         let ours = Installed {
             shared: Arc::clone(&shared),
             watcher,
@@ -262,7 +266,8 @@ impl<'p> ServeIpc<'p> {
             if installed.is_some() {
                 drop(installed);
                 ours.stop();
-                return Err(RayError::binding(
+                return Err(Error::msg(
+                    ErrorCode::Other,
                     "IPC: this process already serves IPC through serve_ipc",
                 ));
             }

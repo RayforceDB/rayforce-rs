@@ -112,7 +112,7 @@ fn typed_null_of_a_code_that_is_no_atom_type_is_an_error() {
             -i8::try_from(sys::RAY_I64).unwrap(),
         ] {
             let err = Value::typed_null(t).unwrap_err();
-            assert_eq!(err.code, ErrorCode::Type, "type {t}: {err}");
+            assert_eq!(err.code(), ErrorCode::Type, "type {t}: {err}");
         }
         Ok(())
     })

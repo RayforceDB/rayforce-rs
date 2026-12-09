@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use rayforce_sys as sys;
 
-use crate::error::{check, owned, RayError, Result};
+use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::poll::Poll;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -106,16 +106,20 @@ fn keepalive_ms(keepalive: Keepalive) -> Result<c_int> {
 /// 0, hence the rounding.
 fn positive_ms(what: &str, duration: Duration) -> Result<c_int> {
     if duration.is_zero() {
-        return Err(RayError::binding(format!(
-            "Q: a {what} must be greater than zero"
-        )));
+        return Err(Error::msg(
+            ErrorCode::Other,
+            format!("Q: a {what} must be greater than zero"),
+        ));
     }
     let ms = duration.as_nanos().div_ceil(1_000_000);
     c_int::try_from(ms).map_err(|_| {
-        RayError::binding(format!(
-            "Q: a {what} of {duration:?} is past the {} ms the C side takes",
-            c_int::MAX
-        ))
+        Error::msg(
+            ErrorCode::Range,
+            format!(
+                "Q: a {what} of {duration:?} is past the {} ms the C side takes",
+                c_int::MAX
+            ),
+        )
     })
 }
 
@@ -203,11 +207,10 @@ impl QConnection {
             .timeout
             .map_or(Ok(0), |timeout| positive_ms("timeout", timeout))?;
         let keepalive_ms = keepalive_ms(opts.keepalive)?;
-        let host_c = CString::new(host).map_err(|_| RayError::binding("Q host contains NUL"))?;
-        let user_c =
-            CString::new(opts.user).map_err(|_| RayError::binding("Q user contains NUL"))?;
-        let pass_c = CString::new(opts.password)
-            .map_err(|_| RayError::binding("Q password contains NUL"))?;
+        let host_c = CString::new(host).map_err(|e| Error::nul("Q host contains NUL", e))?;
+        let user_c = CString::new(opts.user).map_err(|e| Error::nul("Q user contains NUL", e))?;
+        let pass_c =
+            CString::new(opts.password).map_err(|e| Error::nul("Q password contains NUL", e))?;
         // SAFETY: the three strings are NUL-terminated and outlive the call,
         // which only reads them; the fd it answers is ours to close.
         let fd = unsafe {
@@ -226,9 +229,10 @@ impl QConnection {
                 sys::Q_ERR_HANDSHAKE => "handshake/auth failed",
                 _ => "connection failed",
             };
-            return Err(RayError::binding(format!(
-                "Q: connect to {host}:{port} {reason}"
-            )));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                format!("Q: connect to {host}:{port} {reason}"),
+            ));
         }
         Ok(Self {
             fd,
@@ -241,7 +245,7 @@ impl QConnection {
     ///
     /// An error the server answers with, such as `'type`, surfaces as `Err`
     /// with the connection still open. A server can answer `'io`, which
-    /// carries [`ErrorCode::Io`](crate::ErrorCode::Io) too, so `Io` alone does
+    /// carries [`ErrorCode::Io`] too, so `Io` alone does
     /// not mean the connection is shut.
     ///
     /// A failed exchange fails with `Io` and shuts the connection, so every
@@ -253,8 +257,8 @@ impl QConnection {
     /// comes from the server, so it may come back on a new connection.
     ///
     /// A reply that arrives whole but cannot be decoded fails with
-    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain), as a q lambda or a
-    /// truncated body does, or with [`ErrorCode::Other`](crate::ErrorCode::Other)
+    /// [`ErrorCode::Domain`], as a q lambda or a
+    /// truncated body does, or with [`ErrorCode::Other`]
     /// for a body that does not decompress or has bytes left over. The
     /// connection stays open.
     pub fn execute(&self, query: &str) -> Result<Value> {
@@ -289,7 +293,7 @@ impl QConnection {
             // fd is still ours: a later call fails its send on it, and `Drop`
             // closes it.
             let msg = c_reason(&err, "q_exchange failed");
-            return Err(RayError::io(format!("Q: {msg}")));
+            return Err(Error::msg(ErrorCode::Io, format!("Q: {msg}")));
         }
         // q.c never succeeds without a body, but q.h does not promise one, so
         // the slice below does not rest on it. `free(NULL)` does nothing.
@@ -298,7 +302,7 @@ impl QConnection {
             // SAFETY: on success `resp` is null or the body `q_exchange`
             // malloc'd for us, freed once here and not read.
             unsafe { libc_free(resp.cast()) };
-            return Err(RayError::io("Q: empty reply"));
+            return Err(Error::msg(ErrorCode::Io, "Q: empty reply"));
         }
         // SAFETY: `resp` is non-null and points at the `len` bytes `q_exchange`
         // malloc'd and filled, which stay live until the free below. The
@@ -381,7 +385,10 @@ impl QConnection {
             // SAFETY: a failed attach registers nothing and leaves `fd` open
             // and ours (q_server.c); it is closed once and not used after.
             unsafe { sys::q_close(fd) };
-            return Err(RayError::binding("Q: could not attach to the event loop"));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                "Q: could not attach to the event loop",
+            ));
         }
         // The selector's `data` is the per-connection state q_conn_attach just
         // allocated. Hold on to it: ids are slot indices and get reused, so it
@@ -390,7 +397,10 @@ impl QConnection {
             // SAFETY: `id` is the connection just attached to the live poll;
             // closing it releases the state the attach made, once.
             unsafe { sys::q_conn_close(poll_ptr, id) };
-            return Err(RayError::binding("Q: attached selector did not resolve"));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                "Q: attached selector did not resolve",
+            ));
         };
         let token = claim_selector(id);
         Ok(Subscription {
@@ -434,7 +444,7 @@ impl Poll {
     ///         poll.run_for(200)?;   // peers are accepted and served in here
     ///     }
     /// })?;
-    /// # Ok::<(), rayforce::RayError>(())
+    /// # Ok::<(), rayforce::Error>(())
     /// ```
     pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
         assert_on_runtime_thread("Poll::serve_q");
@@ -443,9 +453,10 @@ impl Poll {
         // thread), which owns the listener the call registers.
         let id = unsafe { sys::q_serve(poll, i32::from(port)) };
         if id < 0 {
-            return Err(RayError::binding(format!(
-                "Q: could not listen on port {port}"
-            )));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                format!("Q: could not listen on port {port}"),
+            ));
         }
         Ok(QListener {
             id,
@@ -549,7 +560,7 @@ impl QListener<'_> {
 ///     }
 ///     Ok(())
 /// })?;
-/// # Ok::<(), rayforce::RayError>(())
+/// # Ok::<(), rayforce::Error>(())
 /// ```
 ///
 /// [`send`]: Subscription::send
@@ -615,9 +626,9 @@ impl Subscription<'_> {
     /// deadlock.
     ///
     /// A connection that is gone, its peer having hung up or this send having
-    /// timed out, fails with [`ErrorCode::Io`](crate::ErrorCode::Io), the code
+    /// timed out, fails with [`ErrorCode::Io`], the code
     /// the core gives a send on a closed connection. A closed event loop fails
-    /// with [`ErrorCode::Other`](crate::ErrorCode::Other), naming this
+    /// with [`ErrorCode::Other`], naming this
     /// function.
     pub fn send(&self, msg: &Value) -> Result<Value> {
         self.send_as(msg, "Subscription::send")
@@ -644,7 +655,8 @@ impl Subscription<'_> {
         // (a `Value`'s invariant), and the send borrows it. The answer is owned.
         let res = unsafe { sys::q_conn_send(poll, self.id, msg.as_ptr()) };
         if res.is_null() {
-            return Err(RayError::binding(
+            return Err(Error::msg(
+                ErrorCode::Other,
                 "Q: send on the attached connection failed",
             ));
         }
@@ -657,7 +669,7 @@ impl Subscription<'_> {
             if self.is_alive() {
                 e
             } else {
-                RayError::io(e.message)
+                e.with_code(ErrorCode::Io)
             }
         })?;
         // SAFETY: `check` hands back an owned answer only when it is not an
@@ -675,7 +687,7 @@ impl Subscription<'_> {
     fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
         let poll = self.poll.live_ptr(api)?;
         if !self.is_alive() {
-            return Err(RayError::io("Q: subscription is closed"));
+            return Err(Error::msg(ErrorCode::Io, "Q: subscription is closed"));
         }
         Ok(poll)
     }
@@ -732,7 +744,7 @@ impl Drop for Subscription<'_> {
 ///     frame[1] = ASYNC;          // 0 async, 1 sync, 2 response
 ///     Ok(())
 /// })?;
-/// # Ok::<(), rayforce::RayError>(())
+/// # Ok::<(), rayforce::Error>(())
 /// ```
 ///
 /// Touches the symbol table, so it must run on the thread that owns the
@@ -763,7 +775,7 @@ pub fn encode(msg: &Value) -> Result<Vec<u8>> {
     };
     if rc < 0 || buf.is_null() {
         let reason = c_reason(&err, "q_encode failed");
-        return Err(RayError::binding(format!("Q: {reason}")));
+        return Err(Error::msg(ErrorCode::Other, format!("Q: {reason}")));
     }
     // The buffer is malloc'd by C; copy it out and hand it straight back.
     // SAFETY: on success `buf` is the request `q_encode` malloc'd and filled,
@@ -825,7 +837,7 @@ pub fn decode_response(msg: &[u8]) -> Result<Value> {
 ///     assert_eq!(t.shape().1, 3);
 ///     Ok(())
 /// })?;
-/// # Ok::<(), rayforce::RayError>(())
+/// # Ok::<(), rayforce::Error>(())
 /// ```
 ///
 /// - A name the table lacks is an `Err` naming it, and so is a name given
@@ -857,13 +869,12 @@ pub fn decode_response_cols<S: AsRef<str>>(msg: &[u8], cols: &[S]) -> Result<Val
         .iter()
         .map(|c| {
             let c = c.as_ref();
-            CString::new(c)
-                .map_err(|_| RayError::binding(format!("Q: column name {c:?} contains NUL")))
+            CString::new(c).map_err(|e| Error::nul(format!("Q: column name {c:?} contains NUL"), e))
         })
         .collect::<Result<Vec<_>>>()?;
     let ptrs: Vec<*const c_char> = names.iter().map(|c| c.as_ptr()).collect();
-    let ncols =
-        c_int::try_from(ptrs.len()).map_err(|_| RayError::binding("Q: too many column names"))?;
+    let ncols = c_int::try_from(ptrs.len())
+        .map_err(|_| Error::msg(ErrorCode::Range, "Q: too many column names"))?;
     let mut err = [0 as c_char; 256];
     // SAFETY: `names` owns the strings `ptrs` points into and outlives the
     // call, which only reads them, as it reads `body` (q.c writes neither;
@@ -1024,29 +1035,34 @@ fn response_body(msg: &[u8]) -> Result<(&[u8], c_int)> {
     // `size` counts the whole message, header included. Little-endian wire only.
     const HEADER_LEN: usize = 8;
     if msg.len() < HEADER_LEN {
-        return Err(RayError::binding("Q: message shorter than wire header"));
+        return Err(Error::msg(
+            ErrorCode::Other,
+            "Q: message shorter than wire header",
+        ));
     }
     if msg[0] != 1 {
-        return Err(RayError::binding(
+        return Err(Error::msg(
+            ErrorCode::Other,
             "Q: only little-endian response messages are supported",
         ));
     }
     if msg[1] != 2 {
-        return Err(RayError::binding(format!(
-            "Q: expected response message type 2, got {}",
-            msg[1]
-        )));
+        return Err(Error::msg(
+            ErrorCode::Other,
+            format!("Q: expected response message type 2, got {}", msg[1]),
+        ));
     }
     let size = u32::from_le_bytes([msg[4], msg[5], msg[6], msg[7]]) as usize;
     if size != msg.len() {
-        return Err(RayError::binding(
+        return Err(Error::msg(
+            ErrorCode::Other,
             "Q: message length does not match wire header",
         ));
     }
     let compressed = c_int::from(msg[2] != 0);
     let body = &msg[HEADER_LEN..];
     if body.is_empty() {
-        return Err(RayError::binding("Q: empty response body"));
+        return Err(Error::msg(ErrorCode::Other, "Q: empty response body"));
     }
     Ok((body, compressed))
 }
@@ -1082,7 +1098,7 @@ fn decode_body(body: &[u8], compressed: c_int) -> Result<Value> {
 unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Result<Value> {
     if res.is_null() {
         let msg = c_reason(err, fallback);
-        return Err(RayError::binding(format!("Q: {msg}")));
+        return Err(Error::msg(ErrorCode::Other, format!("Q: {msg}")));
     }
     // SAFETY: `res` is the decoder's answer, owned and not yet used, on this
     // thread: what `owned` takes.

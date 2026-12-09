@@ -4,7 +4,7 @@
 //! `ray_list_append` retains the appended item, so the source `Value` keeps its
 //! own reference.
 
-use crate::error::{owned_or_panic, RayError, Result};
+use crate::error::{owned_or_panic, Error, Result};
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -47,7 +47,7 @@ impl Value {
     /// Append a boxed value (the list retains it). Copy-on-write move semantics.
     pub fn list_push(&mut self, item: &Self) -> Result<()> {
         if !self.is_list() {
-            return Err(RayError::binding("list_push: value is not a list"));
+            return Err(Error::mismatch("LIST", self.type_code()));
         }
         // SAFETY: `self` (a list, checked above) and `item` are live on the
         // runtime's thread. A growing write: it takes `self`'s reference only

@@ -5,7 +5,7 @@
 //! handles are process-local; the client is `!Send`/`!Sync` like the rest of
 //! the crate.
 
-use crate::error::{check, materialize, RayError, Result};
+use crate::error::{check, materialize, Error, ErrorCode, Result};
 use crate::poll::Poll;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -48,7 +48,8 @@ const MAX_TIMEOUT_MS: i64 = i64::MAX / 2;
 /// as no deadline at all. Zero itself is refused for the same reason.
 fn timeout_ms(timeout: Duration) -> Result<i64> {
     if timeout.is_zero() {
-        return Err(RayError::binding(
+        return Err(Error::msg(
+            ErrorCode::Other,
             "TcpClient: a send timeout must be greater than zero",
         ));
     }
@@ -144,10 +145,9 @@ impl TcpClient {
     /// rejects as a bad credential instead.
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<Self> {
         assert_on_runtime_thread("TcpClient::connect");
-        let host_c = CString::new(host).map_err(|_| RayError::binding("host contains NUL"))?;
-        let user_c = CString::new(user).map_err(|_| RayError::binding("user contains NUL"))?;
-        let pass_c =
-            CString::new(password).map_err(|_| RayError::binding("password contains NUL"))?;
+        let host_c = CString::new(host).map_err(|e| Error::nul("host contains NUL", e))?;
+        let user_c = CString::new(user).map_err(|e| Error::nul("user contains NUL", e))?;
+        let pass_c = CString::new(password).map_err(|e| Error::nul("password contains NUL", e))?;
         // The connection lives in the loop, which the runtime owns.
         let poll = Poll::install_for("TcpClient::connect")?;
         // engine added a 5th arg (timeout_ms) after commit a7294066; 0 = block.
@@ -178,14 +178,16 @@ impl TcpClient {
                 // a future core may return a code this build has never heard of
                 _ => format!("error {handle}").into(),
             };
-            return Err(RayError::binding(format!(
-                "connect to {host}:{port} failed: {reason}"
-            )));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                format!("connect to {host}:{port} failed: {reason}"),
+            ));
         }
         let Some(opened_ns) = opened_ns(handle) else {
-            return Err(RayError::binding(format!(
-                "connect to {host}:{port} failed: the new connection did not resolve"
-            )));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                format!("connect to {host}:{port} failed: the new connection did not resolve"),
+            ));
         };
         Ok(Self {
             poll,
@@ -227,7 +229,7 @@ impl TcpClient {
     /// would be taken as the answer to the next request.
     ///
     /// `timeout` is rounded up to whole milliseconds. Zero is refused with a
-    /// `binding` error before anything is sent.
+    /// [`ErrorCode::Other`] error before anything is sent.
     pub fn send_timeout(&self, msg: &Value, timeout: Duration) -> Result<Value> {
         self.round_trip(msg, timeout_ms(timeout)?)
     }
@@ -240,7 +242,7 @@ impl TcpClient {
         // connection in the open loop (`live_handle`). The answer is owned.
         let r = unsafe { sys::ray_ipc_send_timeout(handle, msg.as_ptr(), timeout_ms) };
         if r.is_null() {
-            return Err(RayError::binding("ipc send failed"));
+            return Err(Error::msg(ErrorCode::Other, "ipc send failed"));
         }
         // SAFETY: the send's answer, owned and not yet used: what `check` takes.
         let r = unsafe { check(r) };
@@ -283,7 +285,8 @@ impl TcpClient {
     fn live_handle(&self) -> Result<i64> {
         self.poll.check_current_for("TcpClient")?;
         if self.is_closed() {
-            return Err(RayError::io(
+            return Err(Error::msg(
+                ErrorCode::Io,
                 "TcpClient: the connection is closed (a send timed out, or the \
                  server went away)",
             ));
@@ -298,7 +301,7 @@ impl TcpClient {
         // invariant), and the send borrows it; `handle` is this client's open
         // connection in the open loop (`live_handle`).
         let e = unsafe { sys::ray_ipc_send_async(handle, msg.as_ptr()) };
-        RayError::check_code(e, || "ipc send_async".into())
+        Error::check_code(e, || "ipc send_async".into())
     }
 
     /// Close the connection (also done on drop).
@@ -406,7 +409,7 @@ mod tests {
             let refused = stale
                 .send_async(&Value::i64(1))
                 .expect_err("the loop closed the connection");
-            assert_eq!(refused.code, ErrorCode::Io, "{refused}");
+            assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
 
             let live = TcpClient::connect("127.0.0.1", silent_peer(), "", "")?;
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");

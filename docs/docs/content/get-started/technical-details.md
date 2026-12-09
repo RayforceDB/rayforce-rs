@@ -36,7 +36,7 @@ Runtime::scope(|_rt| {
     assert_eq!(a.as_slice::<i64>()?, &[1, 2, 3]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 Because lifetime is handled for you, there is no manual `free` and no
@@ -72,7 +72,7 @@ Runtime::scope(|_rt| {
     // `v` stays on this thread — it is !Send by design.
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ### What keeps a `Value` inside its scope
@@ -84,7 +84,7 @@ its return type and of the closure, and nothing engine-backed satisfies it:
 # use rayforce::Runtime;
 // Returning one: rejected, `Value` is !Send.
 let v = Runtime::scope(|rt| rt.eval("(+ 1 1)"))?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ```rust compile_fail
@@ -93,7 +93,7 @@ let v = Runtime::scope(|rt| rt.eval("(+ 1 1)"))?;
 // capture is, and this one captures `&mut Option<Value>`.
 let mut out = None;
 Runtime::scope(|rt| { out = Some(rt.eval("1")?); Ok(()) })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ```rust
@@ -102,7 +102,7 @@ use rayforce::Runtime;
 // Extracting plain data is the way through.
 let sum = Runtime::scope(|rt| Ok(rt.eval("(+ 1 1)")?.as_i64()?))?;
 assert_eq!(sum, 2);
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 Both rejections read `required by a bound in Runtime::scope`. The cost is that
@@ -152,7 +152,7 @@ Runtime::scope(|_rt| {
     assert_eq!(slice, &[100.0, 200.0, 110.0]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 The same applies to the typed slice readers for temporal and boolean columns

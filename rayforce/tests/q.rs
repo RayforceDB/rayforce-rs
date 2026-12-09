@@ -115,7 +115,7 @@ fn q_surfaces_server_error() {
         let conn = QConnection::connect("127.0.0.1", port).unwrap();
         let err = conn.execute("1+`a").unwrap_err();
         // The peer's answer, not a failed exchange.
-        assert_ne!(err.code, ErrorCode::Io, "{err}");
+        assert_ne!(err.code(), ErrorCode::Io, "{err}");
         assert!(err.to_string().contains("type"), "{err}");
         Ok(())
     })
@@ -137,7 +137,7 @@ fn execute_keeps_the_connection_after_a_reply_it_cannot_decode() {
         let conn = QConnection::connect("127.0.0.1", port).unwrap();
 
         let err = conn.execute("1").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Other, "{err}");
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
 
         let v = conn.execute("7").unwrap();
         assert_eq!(v.as_slice::<i64>().unwrap(), &[7]);
@@ -157,11 +157,11 @@ fn execute_fails_with_io_when_the_q_server_goes_away() {
         let conn = QConnection::connect("127.0.0.1", port).unwrap();
 
         let err = conn.execute("1+1").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
 
         // The connection is shut, so the next call fails with `Io` too.
         let err = conn.execute("1+1").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
         Ok(())
     })
     .unwrap();
@@ -187,12 +187,12 @@ fn execute_fails_with_io_when_its_timeout_runs_out() {
         let conn = QConnection::connect_opts("127.0.0.1", port, &opts).unwrap();
 
         let err = conn.execute("1").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
 
         // Past the late reply's arrival, so an open connection would read it.
         thread::sleep(Duration::from_millis(400));
         let err = conn.execute("2").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
         Ok(())
     })
     .unwrap();

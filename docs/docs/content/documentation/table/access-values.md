@@ -17,7 +17,7 @@ Runtime::scope(|_rt| {
     )?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Shape and counts
@@ -39,7 +39,7 @@ Runtime::scope(|_rt| {
     assert_eq!(t.column_names(), vec!["sym", "price", "size"]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 !!! warning "Row count"
@@ -65,7 +65,7 @@ Runtime::scope(|_rt| {
     assert!(t.column_at(9).is_err());      // out of range -> Err
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Reading a column (zero-copy)
@@ -87,7 +87,7 @@ Runtime::scope(|_rt| {
     assert_eq!(size, &[10, 20, 30]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 !!! tip "Symbol and other columns"
@@ -112,7 +112,7 @@ Runtime::scope(|_rt| {
     assert_eq!(price1, 202.0);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 Next: [slice rows with `head` / `tail` / `take`](transform.md).

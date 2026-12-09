@@ -242,8 +242,8 @@ fn a_failed_send_async_reports_the_cores_code() {
                 Ok(()) => panic!("send_async to a peer that hung up kept succeeding"),
             }
         };
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
-        assert_eq!(err.code_str, "io");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(err.code().as_str(), "io");
         Ok(())
     })
     .unwrap();
@@ -278,8 +278,8 @@ fn send_timeout_expires_and_closes_the_client() {
             .execute_timeout("(+ 1 2)", budget)
             .expect_err("a peer that never answers should time out");
         let waited = started.elapsed();
-        assert_eq!(e.code, ErrorCode::Io, "{e}");
-        assert!(e.message.contains("timed out"), "{e}");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert!(e.to_string().contains("timed out"), "{e}");
         // The core's deadline is on a clock of whole milliseconds, so it can
         // fire up to 1 ms early.
         assert!(
@@ -295,8 +295,8 @@ fn send_timeout_expires_and_closes_the_client() {
             .execute("(+ 1 2)")
             .expect_err("a timed-out client should stay closed");
         assert!(started.elapsed() < budget);
-        assert_eq!(e.code, ErrorCode::Io, "{e}");
-        assert_eq!(e.code_str, "io");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert_eq!(e.code().as_str(), "io");
         Ok(())
     })
     .unwrap();
@@ -312,7 +312,7 @@ fn a_zero_send_timeout_is_refused() {
         let e = client
             .execute_timeout("(+ 1 2)", Duration::ZERO)
             .expect_err("a zero timeout should be refused");
-        assert!(e.message.contains("greater than zero"), "{e}");
+        assert!(e.to_string().contains("greater than zero"), "{e}");
         Ok(())
     })
     .unwrap();
@@ -387,7 +387,7 @@ fn a_client_whose_server_died_does_not_reach_the_next_connection() {
         let e = stale
             .execute("(+ 1 2)")
             .expect_err("the stale client reached the next connection");
-        assert_eq!(e.code, ErrorCode::Io, "{e}");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
         Ok(())
@@ -417,8 +417,8 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
         let e = stale
             .execute("(+ 1 2)")
             .expect_err("the stale client reached the next connection");
-        assert_eq!(e.code, ErrorCode::Io, "{e}");
-        assert_eq!(e.code_str, "io");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert_eq!(e.code().as_str(), "io");
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
         Ok(())

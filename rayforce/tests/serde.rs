@@ -220,16 +220,17 @@ fn frame_len_fails_as_serialize_does() {
             let want = v.serialize().unwrap_err();
             let got = v.frame_len().unwrap_err();
             assert_eq!(
-                (got.code, got.code_str.as_str()),
-                (want.code, want.code_str.as_str()),
+                got.code(),
+                want.code(),
                 "{name}: frame_len {got:?}, serialize {want:?}"
             );
-            let message = if want.message.is_empty() {
-                "frame_len".to_owned()
-            } else {
-                format!("frame_len: {}", want.message)
+            // serialize's text, with frame_len named after the code.
+            let want = want.to_string();
+            let text = match want.split_once(": ") {
+                Some((code, message)) => format!("{code}: frame_len: {message}"),
+                None => format!("{want}: frame_len"),
             };
-            assert_eq!(got.message, message, "{name}");
+            assert_eq!(got.to_string(), text, "{name}");
         }
         Ok(())
     })
@@ -270,8 +271,8 @@ fn frame_len_refuses_a_lazy_value() {
             "the core no longer hands this path a lazy value"
         );
         let err = len.expect_err("frame_len refuses a lazy value");
-        assert_eq!(err.code, ErrorCode::Other, "{err:?}");
-        assert!(err.message.contains("lazy value"), "{err:?}");
+        assert_eq!(err.code(), ErrorCode::Other, "{err:?}");
+        assert!(err.to_string().contains("lazy value"), "{err:?}");
         Ok(())
     })
     .unwrap();
@@ -308,15 +309,11 @@ fn frame_len_reports_a_failed_materialization_without_building_the_frame() {
         // SAFETY: as above; 0 disarms.
         unsafe { sys::ray_enccol_test_fail_alloc(0) };
         let err = got.expect_err("the size pass failed to materialize column `a`");
-        assert_eq!(
-            (err.code, err.code_str.as_str()),
-            (ErrorCode::Oom, "oom"),
-            "{err:?}"
-        );
+        assert_eq!(err.code(), ErrorCode::Oom, "{err:?}");
         // The core's message for the failed decode, naming frame_len.
         assert_eq!(
-            err.message,
-            format!("frame_len: column {dir}/a: materialize")
+            err.to_string(),
+            format!("oom: frame_len: column {dir}/a: materialize")
         );
         // A frame needs a size pass, which needs column `a` decoded: still none, so the
         // serializer's own pass never ran and no frame was built.

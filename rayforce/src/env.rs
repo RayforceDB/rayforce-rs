@@ -21,7 +21,7 @@
 //!     env::bind_vary::<OnUpd>("upd")?;
 //!     Ok(())
 //! })?;
-//! # Ok::<(), rayforce::RayError>(())
+//! # Ok::<(), rayforce::Error>(())
 //! ```
 //!
 //! # Why a trait and not a closure
@@ -41,7 +41,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use rayforce_sys as sys;
 
-use crate::error::{RayError, Result};
+use crate::error::{Error, ErrorCode, Result};
 use crate::raw;
 use crate::value::Value;
 
@@ -174,13 +174,13 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
 fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
     let built = || format!("could not build a function object for `{name}`");
     if f.is_null() {
-        return Err(RayError::binding(built()));
+        return Err(Error::msg(ErrorCode::Other, built()));
     }
     // `ray_fn_*` reports allocation failure as an error *object*, not NULL.
     // SAFETY: `f` is not null, and the owned answer of `ray_fn_*`, so live.
     if unsafe { raw::is_err(f) } {
         // SAFETY: an owned error, which `from_obj` takes over and frees.
-        return Err(unsafe { RayError::from_obj(f) }.context(&built()));
+        return Err(unsafe { Error::from_obj(f) }.context(&built()));
     }
     // SAFETY: on the runtime's thread (`bind_name` checked it); `c` holds
     // `name`'s bytes, `name.len()` of them, read during the call.
@@ -200,8 +200,8 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
     // returning Ok would leave the caller waiting for frames that dispatch
     // nowhere.
     let op = || format!("could not bind `{name}`");
-    RayError::check_code(a, op)?;
-    RayError::check_code(b, op)
+    Error::check_code(a, op)?;
+    Error::check_code(b, op)
 }
 
 /// Bind `H` under `name` as a variadic function.
@@ -233,12 +233,13 @@ pub fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
 /// error the core reports.
 fn bind_name(name: &str) -> Result<CString> {
     if !crate::runtime::on_runtime_thread() {
-        return Err(RayError::binding(
+        return Err(Error::msg(
+            ErrorCode::Other,
             "binding a handler requires a live rayforce runtime on this thread",
         ));
     }
     if name.is_empty() {
-        return Err(RayError::binding("function name is empty"));
+        return Err(Error::msg(ErrorCode::Other, "function name is empty"));
     }
-    CString::new(name).map_err(|_| RayError::binding("function name contains NUL"))
+    CString::new(name).map_err(|e| Error::nul("function name contains NUL", e))
 }

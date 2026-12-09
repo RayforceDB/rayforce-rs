@@ -19,7 +19,7 @@ Runtime::scope(|_rt| {
     )?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## A newtype over `Value`
@@ -69,7 +69,7 @@ Runtime::scope(|_rt| {
     assert_eq!(snapshot.nrows(), 3);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## What you can do with a table

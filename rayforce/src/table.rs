@@ -5,7 +5,7 @@
 //! construction, accessors, and on-disk / CSV I/O. Richer query operations
 //! (select / where / by / joins) build on the expression layer (later phases).
 
-use crate::error::{check, owned, RayError, Result};
+use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -27,28 +27,30 @@ impl Table {
     pub fn new<S: AsRef<str>>(names: &[S], columns: &[Value]) -> Result<Self> {
         assert_on_runtime_thread("Table::new");
         if names.len() != columns.len() {
-            return Err(RayError::binding(format!(
-                "table: {} names but {} columns",
-                names.len(),
-                columns.len()
-            )));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                format!("table: {} names but {} columns", names.len(), columns.len()),
+            ));
         }
         for (i, c) in columns.iter().enumerate() {
             if !c.is_vec() && !c.is_list() {
-                return Err(RayError::binding(format!(
-                    "table: column {i} is not a vector or list (type tag {})",
-                    c.type_code()
-                )));
+                return Err(Error::msg(
+                    ErrorCode::Type,
+                    format!(
+                        "table: column {i} is not a vector or list (type tag {})",
+                        c.type_code()
+                    ),
+                ));
             }
         }
         // All columns must share a row count.
         if let Some(first) = columns.first() {
             let nrows = first.len();
             if let Some((i, c)) = columns.iter().enumerate().find(|(_, c)| c.len() != nrows) {
-                return Err(RayError::binding(format!(
-                    "table: column {i} has {} rows, expected {nrows}",
-                    c.len()
-                )));
+                return Err(Error::msg(
+                    ErrorCode::Other,
+                    format!("table: column {i} has {} rows, expected {nrows}", c.len()),
+                ));
             }
         }
         // SAFETY: on the runtime's thread (asserted above); answers an owned,
@@ -69,7 +71,7 @@ impl Table {
                 // add_col released `tbl` on its error path; the error owns
                 // nothing of ours.
                 // SAFETY: `res` is an owned error, which `from_obj` frees.
-                return Err(unsafe { RayError::from_obj(res) });
+                return Err(unsafe { Error::from_obj(res) });
             }
             tbl = res;
         }
@@ -83,10 +85,7 @@ impl Table {
     /// Wrap a [`Value`] that is a table (errors otherwise).
     pub fn from_value(value: Value) -> Result<Self> {
         if value.type_code() != raw::type_id(sys::RAY_TABLE) {
-            return Err(RayError::binding(format!(
-                "expected a table, got type tag {}",
-                value.type_code()
-            )));
+            return Err(Error::mismatch("TABLE", value.type_code()));
         }
         Ok(Self { value })
     }
@@ -146,7 +145,10 @@ impl Table {
         // SAFETY: `col` is not NULL past the first test, and live while the
         // table holds it.
         if col.is_null() || unsafe { raw::is_err(col) } {
-            return Err(RayError::binding(format!("column not found: {name}")));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                format!("column not found: {name}"),
+            ));
         }
         // SAFETY: the table's own reference to a live column, valid while
         // `self` holds it; the `Value` takes one of its own, on the runtime's
@@ -157,10 +159,10 @@ impl Table {
     /// Borrowed view of a column by position.
     pub fn column_at(&self, idx: usize) -> Result<Value> {
         if idx >= self.ncols() {
-            return Err(RayError::binding(format!(
-                "column index {idx} out of range ({} columns)",
-                self.ncols()
-            )));
+            return Err(Error::msg(
+                ErrorCode::Range,
+                format!("column index {idx} out of range ({} columns)", self.ncols()),
+            ));
         }
         // SAFETY: `self.value` is live, and the core borrows it; the answer is
         // borrowed from the table, or NULL.
@@ -168,7 +170,10 @@ impl Table {
         // SAFETY: `col` is not NULL past the first test, and live while the
         // table holds it.
         if col.is_null() || unsafe { raw::is_err(col) } {
-            return Err(RayError::binding(format!("column at {idx} is unavailable")));
+            return Err(Error::msg(
+                ErrorCode::Other,
+                format!("column at {idx} is unavailable"),
+            ));
         }
         // SAFETY: the table's own reference to a live column, valid while
         // `self` holds it; the `Value` takes one of its own, on the runtime's

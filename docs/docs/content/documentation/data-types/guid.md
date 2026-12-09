@@ -11,7 +11,7 @@ Runtime::scope(|rt| {
     // …
 #   Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 ///
 

@@ -285,7 +285,8 @@ impl Value {
         assert_on_runtime_thread("Value::frame_len");
         // SAFETY: a live object, on the runtime's thread.
         if unsafe { raw::is_lazy(self.as_ptr()) } {
-            return Err(error::RayError::binding(
+            return Err(error::Error::msg(
+                error::ErrorCode::Other,
                 "frame_len: lazy value, refused rather than evaluated",
             ));
         }
@@ -300,13 +301,13 @@ impl Value {
         usize::try_from(payload)
             .ok()
             .and_then(|p| p.checked_add(std::mem::size_of::<sys::ray_ipc_header_t>()))
-            .ok_or_else(|| error::RayError::binding("frame_len: size overflow"))
+            .ok_or_else(|| error::Error::msg(error::ErrorCode::Other, "frame_len: size overflow"))
     }
 
     /// The error `ray_ser` makes when its size pass answers `payload` (`<= 0`): its code and
     /// message, read from what this size pass left behind. Not a retry through `serialize`:
     /// a failed decode can be transient (`oom`), and a retry that succeeds builds the frame.
-    fn size_refusal(&self, payload: i64) -> error::RayError {
+    fn size_refusal(&self, payload: i64) -> error::Error {
         // SAFETY: on the runtime's thread, straight after the size pass whose thread-local
         // fail code this reads: a static NUL-terminated code, or NULL.
         let fail = unsafe { sys::ray_serde_fail_code() };
@@ -346,7 +347,7 @@ impl Value {
         };
         // SAFETY: `ray_error` answers an owned error (`RAY_OOM_OBJ` at worst), which
         // `from_obj` takes over and frees.
-        unsafe { error::RayError::from_obj(err) }.context("frame_len")
+        unsafe { error::Error::from_obj(err) }.context("frame_len")
     }
 
     /// Serialize to a byte vector (core wire format with IPC header).
@@ -356,7 +357,10 @@ impl Value {
         // borrows it and answers an owned U8 vector or an owned error.
         let ser = unsafe { sys::ray_ser(self.as_ptr()) };
         if ser.is_null() {
-            return Err(crate::error::RayError::binding("serialize returned null"));
+            return Err(crate::error::Error::msg(
+                error::ErrorCode::Other,
+                "serialize returned null",
+            ));
         }
         // SAFETY: `ray_ser`'s answer, owned and not yet used, on this thread:
         // what `owned` takes.
@@ -379,7 +383,10 @@ impl Value {
         // asserts it); `ray_de` borrows it and answers an owned value or error.
         let de = unsafe { sys::ray_de(buf.ptr) };
         if de.is_null() {
-            return Err(crate::error::RayError::binding("deserialize returned null"));
+            return Err(crate::error::Error::msg(
+                error::ErrorCode::Other,
+                "deserialize returned null",
+            ));
         }
         // SAFETY: `ray_de`'s answer, owned and not yet used, on this thread:
         // what `owned_materialized` takes.

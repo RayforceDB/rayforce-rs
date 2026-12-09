@@ -5,7 +5,7 @@
 //! days since 2000-01-01, `time` = milliseconds since midnight, `timestamp` =
 //! nanoseconds since 2000-01-01 UTC.
 
-use crate::error::{owned_or_panic, RayError, Result};
+use crate::error::{owned_or_panic, Error, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -205,7 +205,7 @@ impl Value {
         } else {
             sys::ray_err_t_RAY_ERR_TYPE
         };
-        RayError::check_code(refused, || format!("typed_null({abs_type})"))?;
+        Error::check_code(refused, || format!("typed_null({abs_type})"))?;
         // The core takes the atom's own tag, the negated id.
         // SAFETY: on the runtime's thread (asserted above); takes a plain tag,
         // and answers an owned atom or an owned error.
@@ -347,11 +347,8 @@ impl Value {
         if i64::from(self.type_code()) == -i64::from(abs) {
             Ok(())
         } else {
-            Err(RayError::binding(format!(
-                "expected atom of type {}, got type tag {}",
-                abs,
-                self.type_code()
-            )))
+            let atom = raw::type_name(-raw::type_id(abs)).unwrap_or("atom");
+            Err(Error::mismatch(atom, self.type_code()))
         }
     }
 }

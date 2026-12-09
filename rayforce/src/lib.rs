@@ -50,7 +50,7 @@ mod value;
 mod vector;
 
 pub use convert::{FromValue, Guid, Str, ToValue};
-pub use error::{ErrorCode, RayError, Result};
+pub use error::{Error, ErrorCode, Result};
 pub use expr::{
     avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, IntoExpr,
 };

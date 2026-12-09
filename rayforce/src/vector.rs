@@ -11,7 +11,7 @@
 //! consume the current buffer and install the (possibly relocated) result. A
 //! write that fails leaves the value as it was.
 
-use crate::error::{check, owned, owned_or_panic, RayError, Result};
+use crate::error::{check, owned, owned_or_panic, Error, ErrorCode, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -228,15 +228,9 @@ impl Value {
     /// Zero-copy slice of a vector whose element type tag equals `expected` and
     /// whose element width equals `size_of::<T>()`.
     fn raw_slice<T: Copy>(&self, expected: i8) -> Result<&[T]> {
-        if !self.is_vec() {
-            return Err(RayError::binding("slice: value is not a vector"));
-        }
-        if self.abs_type() != expected {
-            return Err(RayError::binding(format!(
-                "slice: vector element type {} != expected {}",
-                self.abs_type(),
-                expected
-            )));
+        if !self.is_vec() || self.abs_type() != expected {
+            let name = raw::type_name(expected).unwrap_or("vector");
+            return Err(Error::mismatch(name, self.type_code()));
         }
         let n = self.len();
         if n == 0 {
@@ -288,16 +282,14 @@ impl Value {
     /// yields `None`, while plain `String` extraction still succeeds.
     pub fn get(&self, idx: usize) -> Result<Self> {
         if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
-            return Err(RayError::binding(format!(
-                "get: value is not a vector or list (type tag {})",
-                self.type_code()
-            )));
+            return Err(Error::mismatch("vector or LIST", self.type_code()));
         }
         let n = self.len();
         if idx >= n {
-            return Err(RayError::binding(format!(
-                "index {idx} out of range for length {n}"
-            )));
+            return Err(Error::msg(
+                ErrorCode::Range,
+                format!("index {idx} out of range for length {n}"),
+            ));
         }
         // Heterogeneous list: elements are boxed values (borrowed from the list).
         if self.type_code() == raw::type_id(sys::RAY_LIST) {
@@ -366,9 +358,10 @@ impl Value {
                 }
             }
             other => {
-                return Err(RayError::binding(format!(
-                    "get: unsupported vector element type {other}"
-                )))
+                return Err(Error::msg(
+                    ErrorCode::Type,
+                    format!("get: unsupported vector element type {other}"),
+                ))
             }
         };
         Ok(v)
@@ -400,7 +393,7 @@ impl Value {
             // `ray_sym_domain_runtime_lut` in src/table/domain.c). The core
             // answers `oom` for it (`dict_sym_keys_to_runtime`, src/table/dict.c).
             if lut.is_null() {
-                RayError::check_code(sys::ray_err_t_RAY_ERR_OOM, || {
+                Error::check_code(sys::ray_err_t_RAY_ERR_OOM, || {
                     "the symbol domain's id table could not be built".to_owned()
                 })?;
             }
@@ -410,7 +403,7 @@ impl Value {
             // says for the same check, not a read past the LUT.
             // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
             if pos < 0 || pos >= unsafe { sys::ray_sym_domain_count(dom) } {
-                RayError::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
+                Error::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
                     format!("symbol position {pos} is outside its domain")
                 })?;
             }
@@ -453,14 +446,16 @@ impl Value {
     /// Overwrite element `idx` with a fixed-width value.
     pub fn set<T: VecElem>(&mut self, idx: usize, elem: T) -> Result<()> {
         if self.abs_type() != T::RAY_TYPE {
-            return Err(RayError::binding("set: element type mismatch"));
+            let name = raw::type_name(T::RAY_TYPE).unwrap_or("vector");
+            return Err(Error::mismatch(name, self.type_code()));
         }
         // Bounds-check here, so the error names the index and the length.
         let n = self.len();
         if idx >= n {
-            return Err(RayError::binding(format!(
-                "set: index {idx} out of range for length {n}"
-            )));
+            return Err(Error::msg(
+                ErrorCode::Range,
+                format!("set: index {idx} out of range for length {n}"),
+            ));
         }
         // SAFETY: `self` is a live vector of `T` cells (checked above) whose
         // reference is the one a growing write takes; the core copies one cell
@@ -479,7 +474,8 @@ impl Value {
     /// Append a fixed-width value.
     pub fn push<T: VecElem>(&mut self, elem: T) -> Result<()> {
         if self.abs_type() != T::RAY_TYPE {
-            return Err(RayError::binding("push: element type mismatch"));
+            let name = raw::type_name(T::RAY_TYPE).unwrap_or("vector");
+            return Err(Error::mismatch(name, self.type_code()));
         }
         // SAFETY: `self` is live and its reference is the one a growing write
         // takes. The core refuses anything but a vector, and for a vector of
@@ -517,7 +513,7 @@ impl Value {
         } else {
             sys::ray_err_t_RAY_OK
         };
-        RayError::check_code(refused, op)?;
+        Error::check_code(refused, op)?;
         // The core's setter writes in place and leaves the copy to us.
         // SAFETY: `self` is live and holds the reference `ray_cow` releases
         // when it copies; it answers `self`, a copy, NULL or an error.
@@ -528,7 +524,7 @@ impl Value {
         // which the in-place setter asks for; it is a vector, not a slice,
         // and `idx` is in range (all checked above).
         let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), is_null) };
-        RayError::check_code(e, op)
+        Error::check_code(e, op)
     }
 
     /// A zero-copy sub-range view `[offset, offset+len)`.
@@ -564,7 +560,7 @@ impl Value {
         // still the caller's (core #1862), so `self` keeps its value and its
         // reference. Only an error object is ours to free, and `check` frees it.
         if result.is_null() {
-            RayError::check_code(sys::ray_err_t_RAY_ERR_OOM, String::new)?;
+            Error::check_code(sys::ray_err_t_RAY_ERR_OOM, String::new)?;
         }
         // SAFETY: `result` is the owned answer of a growing write or `ray_cow`
         // (this function's contract), NULL excluded above.
@@ -641,9 +637,8 @@ mod tests {
             // SAFETY: an owned error is one of the answers a growing write
             // gives, and `install_mutation` frees it.
             let err = unsafe { out.install_mutation(r, "str_vector") }.unwrap_err();
-            assert_eq!(err.code, ErrorCode::Range, "{err}");
-            assert_eq!(err.code_str, "range");
-            assert!(err.message.starts_with("str_vector"), "{err}");
+            assert_eq!(err.code(), ErrorCode::Range, "{err}");
+            assert_eq!(err.to_string(), "range: str_vector");
             assert_eq!(out.len(), 1, "the failed append changed the value");
             assert_eq!(out.get(0)?.as_string()?, "kept");
             Ok(())
@@ -667,9 +662,8 @@ mod tests {
             }
             let err = r.expect_err("try_install(NULL) answered Ok");
             assert!(kept, "try_install(NULL) replaced the value");
-            assert_eq!(err.code, ErrorCode::Oom, "{err}");
-            assert_eq!(err.code_str, "oom");
-            assert!(err.message.is_empty(), "{err}");
+            assert_eq!(err.code(), ErrorCode::Oom, "{err}");
+            assert_eq!(err.to_string(), "oom");
             assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]);
             Ok(())
         })

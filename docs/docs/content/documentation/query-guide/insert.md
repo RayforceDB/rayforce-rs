@@ -16,7 +16,7 @@ Runtime::scope(|_rt| {
     let t = trades(); // sym / price / size — see the Overview
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 ///
 
@@ -64,7 +64,7 @@ println!("{r}");
 
 !!! warning "Order and type must match the schema"
     The slice has one entry per column, in declaration order, and each atom's
-    type must match its column. A mismatch is a `RayError`.
+    type must match its column. A mismatch is an `Error`.
 
 ## `insert_columns` — a batch of rows
 

@@ -31,8 +31,8 @@ fn construct_and_shape() {
 fn rejects_non_vector_columns() {
     Runtime::scope(|_rt| {
         let err = Table::new(&["bad"], &[Value::i64(42)]).unwrap_err();
-        assert!(err.message.contains("column 0"));
-        assert!(err.message.contains("not a vector or list"));
+        assert!(err.to_string().contains("column 0"));
+        assert!(err.to_string().contains("not a vector or list"));
         Ok(())
     })
     .unwrap();
