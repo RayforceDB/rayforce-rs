@@ -4,12 +4,17 @@
 [insert](insert.md): rows whose key already exists are **updated**, and rows
 with a new key are **appended**.
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, Table, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, Table, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## The `key_columns` argument
 
@@ -27,20 +32,45 @@ columns together form a composite key, and so on.
 Start from a small keyed table:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let k = Value::sym_vec(&["a", "b"]);
 let v = Value::vec(&[1i64, 2]);
 let kt = Table::new(&["k", "v"], &[k, v])?;
+# Ok(())
+# }).unwrap();
 ```
 
 Upsert two rows keyed on the first column. Key `a` already exists (so its `v` is
 updated to `9`); key `c` is new (so it is appended). Key `b` is untouched:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
+# let kt = Table::new(&["k", "v"], &[Value::sym_vec(&["a", "b"]), Value::vec(&[1i64, 2])])?;
 let r = kt.upsert_columns(1, &[
     Value::sym_vec(&["a", "c"]),
     Value::vec(&[9i64, 3]),
 ])?;
 println!("{r}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text

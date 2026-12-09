@@ -37,9 +37,12 @@ Columns are ordinary vectors. The two you'll reach for most are:
 
 ```rust
 # use rayforce::Value;
+# rayforce::Runtime::scope(|_rt| {
 let ints   = Value::vec(&[1i64, 2, 3]);
 let floats = Value::vec(&[1.5f64, 2.5, 3.5]);
 let syms   = Value::sym_vec(&["a", "b", "c"]);
+# Ok(())
+# }).unwrap();
 ```
 
 !!! warning "Annotate integer literals"

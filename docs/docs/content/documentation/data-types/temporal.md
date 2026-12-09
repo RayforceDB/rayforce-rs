@@ -10,12 +10,17 @@ a timespan, a signed duration:
 | `Timestamp` | nanoseconds since 2000-01-01 UTC | `Value::timestamp_nanos(i64)` | `as_timestamp_nanos` | `timestamp_nanos_slice` |
 | `Timespan` | nanoseconds, signed | `Value::timespan_nanos(i64)` | `as_timespan_nanos` | `timespan_nanos_slice` |
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## Raw constructors and readers
 
@@ -23,6 +28,9 @@ The raw integer forms are the lowest-level interface. They store and read the
 underlying offset directly.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 assert_eq!(Value::date_days(9000).as_date_days()?, 9000);
 assert_eq!(Value::time_millis(3_600_000).as_time_millis()?, 3_600_000);
 assert_eq!(
@@ -30,6 +38,8 @@ assert_eq!(
     1_000_000_000,
 );
 assert_eq!(Value::timespan_nanos(-1_500).as_timespan_nanos()?, -1_500);
+# Ok(())
+# }).unwrap();
 ```
 
 Note the widths: `Date` and `Time` carry an `i32` offset, while `Timestamp`
@@ -44,6 +54,9 @@ With the default `chrono` feature enabled the temporal types convert to and from
 `chrono` calendar types, with the epoch shift handled for you.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
 use rayforce::{ToValue, FromValue};
 
@@ -58,6 +71,8 @@ assert_eq!(ts.to_value().extract::<chrono::DateTime<Utc>>()?, ts);
 
 let span = chrono::Duration::milliseconds(-250);
 assert_eq!(span.to_value().extract::<chrono::Duration>()?, span);
+# Ok(())
+# }).unwrap();
 ```
 
 The mapping is `NaiveDate` ↔ `Date`, `NaiveTime` ↔ `Time`,
@@ -71,9 +86,14 @@ For vectors there are dedicated zero-copy slice readers returning the raw offset
 buffers. They reject non-temporal vectors:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3]);
 assert!(v.date_days_slice().is_err());
 assert!(v.timestamp_nanos_slice().is_err());
+# Ok(())
+# }).unwrap();
 ```
 
 - `date_days_slice()` and `time_millis_slice()` return `&[i32]`.

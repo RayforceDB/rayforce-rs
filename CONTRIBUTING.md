@@ -69,6 +69,19 @@ public API with the newest release (CI reports it on a pull request without bloc
 `make docs` serves the documentation site locally, and `make docs-build` builds it with
 `--strict`, as CI does on every pull request.
 
+### The docs site's examples
+
+Every Rust block under `docs/docs/` is a doctest: `rayforce/src/docs_site.rs`
+includes each page that has one, and `make test` compiles and runs them. A new page
+with Rust on it gets a `page!` line there, and `rayforce/tests/docs_site.rs` fails
+until it has one, or when a page has a block rustdoc did not see.
+
+- Setup a reader does not need goes on rustdoc's hidden `# ` lines; the site drops them.
+- Attributes follow a space, not a comma: `rust no_run` for a block that needs a
+  server or a file, `rust compile_fail` for one that shows a mistake.
+- A box holding a Rust block or a second paragraph is written `/// note | Title`
+  ... `///`. rustdoc cannot see a fence indented under a `!!!` box.
+
 ### One place per pin
 
 Every tool version is written once: in the tool's own file if it reads one

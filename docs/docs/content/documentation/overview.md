@@ -7,15 +7,20 @@ columns into [tables](table/overview.md), shape them with a fluent
 [query DSL](query-guide/overview.md), and move them across the wire with
 [serialization](serialization.md) and the [IPC client](ipc.md).
 
-!!! note "Assume a live runtime"
-    Every runtime-dependent example in these pages assumes you have started a
-    runtime first:
+/// note | Assume a live runtime
+Every runtime-dependent example in these pages assumes you have started a
+runtime first:
 
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## :material-map-outline: Map of the documentation
 

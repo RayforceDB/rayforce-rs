@@ -80,16 +80,24 @@ Runtime::scope(|_rt| {
 The same `!Send` marker, read as a bound. `Runtime::scope` requires `Send` of
 its return type and of the closure, and nothing engine-backed satisfies it:
 
-```rust
-use rayforce::{Runtime, Value};
-
+```rust compile_fail
+# use rayforce::Runtime;
 // Returning one: rejected, `Value` is !Send.
-// let v = Runtime::scope(|rt| rt.eval("(+ 1 1)"))?;
+let v = Runtime::scope(|rt| rt.eval("(+ 1 1)"))?;
+# Ok::<(), rayforce::RayError>(())
+```
 
+```rust compile_fail
+# use rayforce::Runtime;
 // Assigning one outward: rejected too — a closure is Send only if every
 // capture is, and this one captures `&mut Option<Value>`.
-// let mut out = None;
-// Runtime::scope(|rt| { out = Some(rt.eval("1")?); Ok(()) })?;
+let mut out = None;
+Runtime::scope(|rt| { out = Some(rt.eval("1")?); Ok(()) })?;
+# Ok::<(), rayforce::RayError>(())
+```
+
+```rust
+use rayforce::Runtime;
 
 // Extracting plain data is the way through.
 let sum = Runtime::scope(|rt| Ok(rt.eval("(+ 1 1)")?.as_i64()?))?;

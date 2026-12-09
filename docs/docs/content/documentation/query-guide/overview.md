@@ -5,15 +5,20 @@ Rayforce gives you a small, composable query DSL for working with
 expression tree (`Expr`), the engine compiles it to a Rayfall program, and
 `.execute()` runs it and hands you back a materialized `Table`.
 
-!!! note "Assume a live runtime"
-    Every example in this guide assumes a single live [`Runtime`](../../get-started/overview.md)
-    and the trades table built below.
+/// note | Assume a live runtime
+Every example in this guide assumes a single live [`Runtime`](../../get-started/overview.md)
+and the trades table built below.
 
-    ```rust
-    use rayforce::{col, lit, sum, avg, count, min, max, Runtime, Table, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+```rust
+use rayforce::{col, lit, sum, avg, count, min, max, Runtime, Table, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## The query model
 
@@ -29,12 +34,24 @@ A query is built in three steps:
    `Result<Table>` (for builders) or a `Result<Value>` (for a standalone `Expr`).
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 // What you want: rows where price > 150, projecting sym and price.
 let result = t
     .select()
     .cols(["sym", "price"])
     .filter(col("price").gt(150.0))
     .execute()?;
+# Ok(())
+# }).unwrap();
 ```
 
 Nothing runs until `.execute()`. Up to that point you are only assembling a
@@ -46,6 +63,9 @@ The whole guide reuses one small trades table — five rows of `sym`, `price`,
 `size`:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 fn trades() -> Table {
     let sym   = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
@@ -55,6 +75,8 @@ fn trades() -> Table {
 
 let t = trades();
 println!("{t}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text
@@ -130,6 +152,16 @@ named methods instead.
 Group the trades by `sym` and compute five statistics per group in one pass:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let stats = t
     .select()
     .agg("total_size", sum(col("size")))
@@ -141,6 +173,8 @@ let stats = t
     .execute()?;
 
 println!("{stats}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text

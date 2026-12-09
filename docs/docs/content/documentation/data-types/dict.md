@@ -5,12 +5,17 @@ typically a [symbol vector](symbol.md) and values any `Value` — a vector, a li
 or another dict. A dict whose values are equal-length vectors is the building
 block of a [table](../table/overview.md).
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## Construction
 
@@ -19,17 +24,25 @@ returns `Result<Value>`. Keys and values of different lengths, or a side that is
 not a vector or a list, give an error with `ErrorCode::Domain`.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
 let vals = Value::vec(&[1i64, 2, 3]);
 let d = Value::dict(keys, vals)?;
 
 assert!(d.is_dict());
 assert_eq!(d.dict_len()?, 3);
+# Ok(())
+# }).unwrap();
 ```
 
 ## Accessing keys and values
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
 let vals = Value::vec(&[1i64, 2, 3]);
 let d = Value::dict(keys, vals)?;
@@ -37,6 +50,8 @@ let d = Value::dict(keys, vals)?;
 // The whole keys / values collections
 assert_eq!(d.dict_keys()?.get(0)?.as_sym()?, "a");
 assert_eq!(d.dict_values()?.as_slice::<i64>()?, &[1, 2, 3]);
+# Ok(())
+# }).unwrap();
 ```
 
 ## Lookup
@@ -45,6 +60,9 @@ assert_eq!(d.dict_values()?.as_slice::<i64>()?, &[1, 2, 3]);
 when the key is absent.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
 let vals = Value::vec(&[1i64, 2, 3]);
 let d = Value::dict(keys, vals)?;
@@ -53,6 +71,8 @@ let got = d.dict_get(&Value::sym("b"))?;
 assert_eq!(got.unwrap().as_i64()?, 2);
 
 assert!(d.dict_get(&Value::sym("missing"))?.is_none());
+# Ok(())
+# }).unwrap();
 ```
 
 !!! tip "Dict is the path to Table"

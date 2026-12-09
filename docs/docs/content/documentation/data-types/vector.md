@@ -5,12 +5,17 @@ of a columnar engine. Rayforce vectors live in engine-owned memory, and the Rust
 bindings give you **zero-copy** access to that memory wherever possible. This is
 the page to read if you care about performance.
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 The fixed-width element types are captured by the `VecElem` trait:
 `u8`, `i16`, `i32`, `i64`, `f32`, `f64`, and `[u8; 16]` for a GUID (see
@@ -24,8 +29,13 @@ own constructors — see [Boolean](boolean.md), [Symbol](symbol.md),
 element-by-element loop.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
 assert_eq!(v.len(), 5);
+# Ok(())
+# }).unwrap();
 ```
 
 !!! tip "Annotate the element type"
@@ -40,9 +50,14 @@ copied. The element type is checked at the boundary, so a mismatch is an error
 rather than a reinterpretation of bytes.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
 assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3, 4, 5]);
 assert!(v.as_slice::<i32>().is_err()); // wrong element type rejected
+# Ok(())
+# }).unwrap();
 ```
 
 ## Boxed access — `get`, `iter`, `to_vec`
@@ -50,6 +65,9 @@ assert!(v.as_slice::<i32>().is_err()); // wrong element type rejected
 When you want owned values or per-element `Value`s:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let v = Value::vec(&[10i64, 20, 30]);
 
 assert_eq!(v.get(0)?.as_i64()?, 10);
@@ -61,6 +79,8 @@ assert_eq!(owned, vec![10, 20, 30]);
 let via_iter: Vec<i64> =
     v.iter().map(|r| r.unwrap().as_i64().unwrap()).collect();
 assert_eq!(via_iter, vec![10, 20, 30]);
+# Ok(())
+# }).unwrap();
 ```
 
 Prefer `as_slice` for numeric scans; reach for `get`/`iter`/`to_vec` when you
@@ -69,22 +89,32 @@ need `Value`s or a `Vec<T>`.
 ## Mutation — `set`, `push`
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let mut v = Value::vec(&[1i64, 2, 3]);
 v.set(1, 99i64)?;
 assert_eq!(v.as_slice::<i64>()?, &[1, 99, 3]);
 
 v.push(4i64)?;
 assert_eq!(v.as_slice::<i64>()?, &[1, 99, 3, 4]);
+# Ok(())
+# }).unwrap();
 ```
 
 Both are type-checked. A failed `set` or `push` leaves the value as it was,
 without corrupting or leaking it:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let mut v = Value::vec(&[1i64, 2, 3]);
 assert!(v.set(0, 1.0f64).is_err()); // wrong element type
 assert!(v.set(5, 9i64).is_err());   // out of range
 assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]); // unchanged
+# Ok(())
+# }).unwrap();
 ```
 
 !!! warning "The `i64` literal-suffix gotcha"
@@ -96,6 +126,9 @@ assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]); // unchanged
 ## Slicing and concatenation
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
 let s = v.slice(1, 3)?; // offset 1, length 3
 assert_eq!(s.as_slice::<i64>()?, &[2, 3, 4]);
@@ -104,6 +137,8 @@ let a = Value::vec(&[1i64, 2]);
 let b = Value::vec(&[3i64, 4]);
 let c = a.concat(&b)?;
 assert_eq!(c.as_slice::<i64>()?, &[1, 2, 3, 4]);
+# Ok(())
+# }).unwrap();
 ```
 
 ## Nulls { #nulls }
@@ -117,6 +152,9 @@ marking an element, and a `slice` inherits its parent's. Symbol and string
 vectors need no hint: the empty value *is* the null.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 // A buffer carrying a sentinel is null from construction:
 let raw = Value::vec(&[1i64, i64::MIN, 3]);
 assert!(raw.is_null_at(1));
@@ -130,6 +168,8 @@ v.set_null(1, true)?;
 assert!(v.is_null_at(1));
 assert!(v.get(1)?.is_null());
 assert_eq!(v.get(0)?.as_i64()?, 1); // neighbors untouched
+# Ok(())
+# }).unwrap();
 ```
 
 An empty symbol or string element is reported by `is_null_at`, but `get` hands
@@ -137,6 +177,9 @@ back the empty atom rather than the null singleton, so plain `String` extraction
 keeps working and `Option<String>` sees the null:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let strs = Value::str_vec(&["hello", ""]);
 assert!(strs.is_null_at(1));
 assert_eq!(strs.get(1)?.as_string()?, "");
@@ -145,6 +188,8 @@ assert_eq!(
     strs.to_vec::<Option<String>>()?,
     vec![Some("hello".to_string()), None]
 );
+# Ok(())
+# }).unwrap();
 ```
 
 !!! note "Clearing a null, and the hint's blind spot"
@@ -159,9 +204,14 @@ assert_eq!(
 ## Constructed vectors match the engine
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 use rayforce::eval;
 let v = Value::vec(&[0i64, 1, 2, 3, 4]);
 assert_eq!(v.format(), eval("(til 5)")?.format()); // "0 1 2 3 4"
+# Ok(())
+# }).unwrap();
 ```
 
 For heterogeneous collections, see [Lists](list.md); for keyed data, see

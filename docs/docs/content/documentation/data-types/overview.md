@@ -6,15 +6,20 @@ whole table — is a [`Value`](values.md). A `Value` is a thin, reference-counte
 handle onto memory owned by the engine, so cloning one is cheap and never copies
 the payload.
 
-!!! note "Assume a live runtime"
-    A single `Runtime` must be alive for the whole process before you touch any
-    `Value`. Every example below assumes you have already written:
+/// note | Assume a live runtime
+A single `Runtime` must be alive for the whole process before you touch any
+`Value`. Every example below assumes you have already written:
 
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## The value model
 
@@ -71,17 +76,27 @@ Each type has a designated null. For the signed integers and floats the null is
 the type's sentinel: `i16::MIN`, `i32::MIN`, `i64::MIN`, and `NaN` for floats.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 assert!(Value::i64(i64::MIN).is_atom_null());
 assert!(Value::f64(f64::NAN).is_atom_null());
+# Ok(())
+# }).unwrap();
 ```
 
 In Rust these map cleanly onto `Option<T>`: a `None` becomes a typed null and a
 null `Value` extracts back to `None`.
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 let none: Option<i64> = None;
 assert!(none.to_value().is_null());
 assert_eq!(Value::i64(i64::MIN).extract::<Option<i64>>()?, None);
+# Ok(())
+# }).unwrap();
 ```
 
 Vector nulls are in-band too: an element is null when it holds its type's

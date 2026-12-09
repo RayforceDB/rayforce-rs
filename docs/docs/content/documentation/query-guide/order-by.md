@@ -4,24 +4,44 @@ Sort a result with `.order_by([cols], desc)` on the [`Select`](select.md)
 builder. The first argument is the list of columns to sort by; the second is a
 `bool` — `true` for descending, `false` for ascending.
 
-!!! note "Assume a live runtime and the trades table"
-    ```rust
-    use rayforce::{col, Runtime, Table, Value};
-    Runtime::scope(|_rt| {
-        let t = trades(); // sym / price / size — see the Overview
-        Ok(())
-    })?;
-    ```
+/// note | Assume a live runtime and the trades table
+```rust
+use rayforce::{col, Runtime, Table, Value};
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+Runtime::scope(|_rt| {
+    let t = trades(); // sym / price / size — see the Overview
+    Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## Descending sort
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t
     .select()
     .col("price")
     .order_by(["price"], true) // descending
     .execute()?;
 println!("{r}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text
@@ -44,7 +64,19 @@ println!("{r}");
 Pass `false` for ascending order:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t.select().col("price").order_by(["price"], false).execute()?;
+# Ok(())
+# }).unwrap();
 ```
 
 ## Multiple sort columns
@@ -52,11 +84,23 @@ let r = t.select().col("price").order_by(["price"], false).execute()?;
 Provide more than one column to sort by the first, breaking ties with the next:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t
     .select()
     .cols(["sym", "price"])
     .order_by(["sym", "price"], false)
     .execute()?;
+# Ok(())
+# }).unwrap();
 ```
 
 ## Chaining with other operations
@@ -65,12 +109,24 @@ let r = t
 projection. It applies to the final result:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t
     .select()
     .cols(["sym", "price"])
     .filter(col("price").gt(150.0))
     .order_by(["price"], true)
     .execute()?;
+# Ok(())
+# }).unwrap();
 ```
 
 Continue with [Update](update.md) to modify table columns.

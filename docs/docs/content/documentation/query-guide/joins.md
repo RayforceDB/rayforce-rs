@@ -4,14 +4,22 @@
 key column names: `inner_join(&other, &[on])`, `left_join(&other, &[on])`, and
 `asof_join(&other, &[on])`. Each returns a new `Result<Table>`.
 
-!!! note "Assume a live runtime and the trades table"
-    ```rust
-    use rayforce::{Runtime, Table, Value};
-    Runtime::scope(|_rt| {
-        let t = trades(); // sym / price / size — see the Overview
-        Ok(())
-    })?;
-    ```
+/// note | Assume a live runtime and the trades table
+```rust
+use rayforce::{Runtime, Table, Value};
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+Runtime::scope(|_rt| {
+    let t = trades(); // sym / price / size — see the Overview
+    Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## Inner join
 
@@ -20,12 +28,24 @@ appends the right table's non-key columns. Here we enrich each trade with its
 `sector` from a reference table:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let rsym   = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]);
 let sector = Value::sym_vec(&["Tech", "Tech", "Search"]);
 let reference = Table::new(&["sym", "sector"], &[rsym, sector])?;
 
 let joined = t.inner_join(&reference, &["sym"])?;
 println!("{joined}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text
@@ -53,12 +73,24 @@ added columns are filled with nulls. Note the reference table below omits `GOOG`
 so its `sector` is null:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let rsym   = Value::sym_vec(&["AAPL", "MSFT"]);
 let sector = Value::sym_vec(&["Tech", "Tech"]);
 let reference = Table::new(&["sym", "sector"], &[rsym, sector])?;
 
 let joined = t.left_join(&reference, &["sym"])?;
 println!("{joined}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text
@@ -84,6 +116,16 @@ recent* right row at or before it, per the remaining keys. The last column in
 exactly. Each left trade picks up the latest quote for its symbol:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let tsym   = Value::sym_vec(&["AAPL", "AAPL", "GOOG"]);
 let ttime  = Value::vec(&[100i64, 200, 150]);
 let tprice = Value::vec(&[10.0f64, 20.0, 30.0]);
@@ -96,6 +138,8 @@ let quotes = Table::new(&["sym", "time", "bid"], &[qsym, qtime, qbid])?;
 
 let joined = trades.asof_join(&quotes, &["sym", "time"])?;
 println!("{joined}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text

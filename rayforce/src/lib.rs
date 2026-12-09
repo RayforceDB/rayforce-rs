@@ -1,10 +1,10 @@
 //! Convenient, high-performance Rust bindings for RayforceDB v2.
 //!
-//! Binds the core `ray_*` C API directly (via [`rayforce_sys`]); see `PLAN.md`
-//! for the roadmap. The crate is single-threaded by construction: the core runs
-//! on one thread with a thread-local VM and allows a single live [`Runtime`] per
-//! process. [`Runtime::scope`] brackets it: the closure gets a `&Runtime` for as
-//! long as it runs, and everything built inside is torn down with it.
+//! Binds the core `ray_*` C API directly (via [`rayforce_sys`]). The crate is
+//! single-threaded by construction: the core runs on one thread with a
+//! thread-local VM and allows a single live [`Runtime`] per process.
+//! [`Runtime::scope`] brackets it: the closure gets a `&Runtime` for as long as
+//! it runs, and everything built inside is torn down with it.
 //!
 //! ```no_run
 //! rayforce::Runtime::scope(|rt| {
@@ -17,6 +17,8 @@
 
 mod convert;
 mod dict;
+#[cfg(doctest)]
+mod docs_site;
 pub mod env;
 mod error;
 mod expr;
