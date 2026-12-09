@@ -83,6 +83,8 @@ impl Args<'_> {
         if ptr.is_null() {
             return None;
         }
+        // SAFETY: the engine holds each argument live for the call, which
+        // `'a` bounds, and the trampoline runs on the runtime's thread.
         Some(unsafe { Value::from_borrowed(ptr) })
     }
 }
@@ -129,6 +131,9 @@ extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> 
         let raw: &[*mut sys::ray_t] = if args.is_null() || n <= 0 {
             &[]
         } else {
+            // SAFETY: the engine calls a variadic builtin with `n` argument
+            // pointers at `args` (`ray_vary_fn`), held for the call's duration,
+            // which the borrow does not outlive.
             unsafe { std::slice::from_raw_parts(args, raw::to_usize(n)) }
         };
         H::call(Args { raw })
@@ -140,6 +145,8 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
         let v = if arg.is_null() {
             Value::null()
         } else {
+            // SAFETY: the engine's argument, live for the call; on the
+            // runtime's thread, where the engine calls builtins.
             unsafe { Value::from_borrowed(arg) }
         };
         H::call(v)
@@ -160,16 +167,22 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
         return Err(RayError::binding(built()));
     }
     // `ray_fn_*` reports allocation failure as an error *object*, not NULL.
+    // SAFETY: `f` is not null, and the owned answer of `ray_fn_*`, so live.
     if unsafe { raw::is_err(f) } {
+        // SAFETY: an owned error, which `from_obj` takes over and frees.
         return Err(unsafe { RayError::from_obj(f) }.context(&built()));
     }
-    let (a, b) = unsafe {
-        let id = sys::ray_sym_intern(c.as_ptr(), name.len());
-        let a = sys::ray_env_bind(id, f);
-        let b = sys::ray_env_bind_flat(id, f);
-        sys::ray_release(f);
-        (a, b)
-    };
+    // SAFETY: on the runtime's thread (`bind_name` checked it); `c` holds
+    // `name`'s bytes, `name.len()` of them, read during the call.
+    let id = unsafe { sys::ray_sym_intern(c.as_ptr(), name.len()) };
+    // SAFETY: `f` is a live function object; the binder takes a reference of
+    // its own when it stores it.
+    let a = unsafe { sys::ray_env_bind(id, f) };
+    // SAFETY: as above.
+    let b = unsafe { sys::ray_env_bind_flat(id, f) };
+    // SAFETY: ends the reference `ray_fn_*` handed over; the bindings keep
+    // their own, and `f` is not used after.
+    unsafe { sys::ray_release(f) };
     // Both binders can refuse: `oom` once the global table is full, and
     // `type` for a dotted name whose prefix is bound to a non-dict (the
     // dotted binder only). Neither checks for a reserved name. Silently
@@ -185,6 +198,8 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
 /// Requires a live [`crate::Runtime`], on its thread.
 pub fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
     let c = bind_name(name)?;
+    // SAFETY: on the runtime's thread (`bind_name` checked it); `c` is
+    // NUL-terminated, and the core copies at most 13 bytes of it.
     let f = unsafe { sys::ray_fn_vary(c.as_ptr(), sys::RAY_FN_NONE, Some(vary_trampoline::<H>)) };
     bind_obj(name, &c, f)
 }
@@ -194,6 +209,8 @@ pub fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
 /// Requires a live [`crate::Runtime`], on its thread.
 pub fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
     let c = bind_name(name)?;
+    // SAFETY: on the runtime's thread (`bind_name` checked it); `c` is
+    // NUL-terminated, and the core copies at most 13 bytes of it.
     let f = unsafe { sys::ray_fn_unary(c.as_ptr(), sys::RAY_FN_NONE, Some(unary_trampoline::<H>)) };
     bind_obj(name, &c, f)
 }
