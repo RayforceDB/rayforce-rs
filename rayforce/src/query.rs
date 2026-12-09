@@ -154,7 +154,7 @@ impl Select {
     }
 
     /// Build the select dict AST.
-    fn compile_dict(&self) -> Value {
+    fn compile_dict(&self) -> Result<Value> {
         let mut keys: Vec<String> = Vec::new();
         let mut vals: Vec<Value> = Vec::new();
 
@@ -167,7 +167,7 @@ impl Select {
             let bk: Vec<String> = self.by.iter().map(|(n, _)| n.clone()).collect();
             let bv: Vec<Value> = self.by.iter().map(|(_, e)| compile_query_expr(e)).collect();
             keys.push("by".to_string());
-            vals.push(Value::dict(Value::sym_vec(&bk), Value::list(&bv)));
+            vals.push(Value::dict(Value::sym_vec(&bk), Value::list(&bv))?);
         }
 
         keys.push("from".to_string());
@@ -197,7 +197,7 @@ impl Select {
 
     /// Compile, evaluate, and return the resulting table.
     pub fn execute(&self) -> Result<Table> {
-        let dict = self.compile_dict();
+        let dict = self.compile_dict()?;
         let select_ast = Value::list(&[Value::name_ref("select"), dict]);
 
         let result = match &self.order {
@@ -246,7 +246,7 @@ impl Update {
         self
     }
 
-    fn compile_dict(&self) -> Value {
+    fn compile_dict(&self) -> Result<Value> {
         let mut keys: Vec<String> = Vec::new();
         let mut vals: Vec<Value> = Vec::new();
         for (name, expr) in &self.sets {
@@ -268,7 +268,7 @@ impl Update {
 
     /// Apply the update and return the new table.
     pub fn execute(&self) -> Result<Table> {
-        let dict = self.compile_dict();
+        let dict = self.compile_dict()?;
         unsafe {
             let mut args = [dict.as_ptr()];
             let r = materialize(check(sys::ray_update_fn(args.as_mut_ptr(), 1))?)?;

@@ -50,6 +50,35 @@ fn vector_roundtrips() {
     .unwrap();
 }
 
+/// `bytes` with the one occurrence of `b"ab"` turned into `a` and the byte
+/// `0xff`, which is not UTF-8.
+fn break_utf8_in_ab(mut bytes: Vec<u8>) -> Vec<u8> {
+    let at: Vec<usize> = bytes
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| *w == b"ab")
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(at.len(), 1, "`ab` occurs once in the frame: {bytes:?}");
+    bytes[at[0] + 1] = 0xff;
+    bytes
+}
+
+// No public constructor builds a string that is not UTF-8, so the element's
+// bytes are patched in the frame. `get` copied them through
+// `String::from_utf8_lossy`, which writes U+FFFD in place of the 0xff.
+#[test]
+fn a_string_element_keeps_bytes_that_are_not_utf8() {
+    Runtime::scope(|_rt| {
+        let frame = break_utf8_in_ab(Value::str_vec(&["ab"]).serialize()?);
+        let element = Value::deserialize(&frame)?.get(0)?;
+        let expected = break_utf8_in_ab(Value::string("ab").serialize()?);
+        assert_eq!(element.serialize()?, expected);
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn list_roundtrip() {
     Runtime::scope(|_rt| {
@@ -66,7 +95,7 @@ fn list_roundtrip() {
 #[test]
 fn dict_roundtrip() {
     Runtime::scope(|_rt| {
-        let d = Value::dict(Value::sym_vec(&["x", "y"]), Value::vec(&[10i64, 20]));
+        let d = Value::dict(Value::sym_vec(&["x", "y"]), Value::vec(&[10i64, 20])).unwrap();
         let back = roundtrip(&d);
         assert!(back.is_dict());
         assert_eq!(back.dict_len().unwrap(), 2);
