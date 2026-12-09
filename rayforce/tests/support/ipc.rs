@@ -184,21 +184,21 @@ pub fn late_peer() -> u16 {
     handshake_peer(|sock| answer_late(sock, |_| {}))
 }
 
-/// A [`late_peer`] that pushes `(.test.sleep 200)` back as soon as a request
+/// A [`late_peer`] that pushes the source `pushed` back as soon as a request
 /// comes, as an ASYNC frame on the same connection. The client's server
 /// evaluates it while the request that sent this one waits for the answer:
-/// a request nested in the other. The test binds `.test.sleep`.
-pub fn pushing_peer() -> u16 {
-    handshake_peer(|sock| {
+/// a request nested in the other. The test binds what `pushed` calls.
+pub fn pushing_peer(pushed: &'static str) -> u16 {
+    handshake_peer(move |sock| {
         answer_late(sock, |sock| {
-            let _ = sock.write_all(&frame(ASYNC, &text_atom("(.test.sleep 200)")));
+            let _ = sock.write_all(&frame(ASYNC, &text_atom(pushed)));
         })
     })
 }
 
 /// [`late_peer`]'s side of a connection: `first` acts on each request as it
 /// comes, and the answer follows 300 ms later.
-fn answer_late(mut sock: TcpStream, first: fn(&mut TcpStream)) {
+fn answer_late(mut sock: TcpStream, first: impl Fn(&mut TcpStream)) {
     let on: libc::c_int = 1;
     set_socket_option(&sock, libc::SO_OOBINLINE, &on, "urgent bytes go inline");
     while read_body(&mut sock).is_ok() {

@@ -210,6 +210,21 @@ fn request_in_a_sync_send(peer: u16) -> rayforce::Result<String> {
     Ok(format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"))
 }
 
+/// What an [`ipc::pushing_peer`] pushes in the nesting tests: it marks its
+/// start and its end, with 200 ms of the loop's time between them.
+const NESTED: &str = "(do (set nestedBegan 1) (.test.sleep 200) (set nestedEnded 1))";
+
+/// The [`NESTED`] request began, and was cancelled before its end.
+#[track_caller]
+fn assert_nested_cancelled(rt: &Runtime) {
+    let began = rt.eval("nestedBegan").and_then(|v| v.as_i64());
+    assert_eq!(began.ok(), Some(1), "the nested request began");
+    assert!(
+        rt.eval("nestedEnded").is_err(),
+        "the nested request was stopped"
+    );
+}
+
 /// A [`request_in_a_sync_send`] runs past its budget while it waits for the
 /// answer, and is cancelled by that budget.
 fn ask_past_the_budget() {
@@ -247,14 +262,14 @@ fn a_sync_send_forwards_the_budgets_cancel_once() {
 /// answer, and the core evaluates it nested in the request that waits. The
 /// nested request starts with no cancel of its own and, when it ends, puts
 /// back the one the waiting request had when it began. A budget's cancel that
-/// lands meanwhile must not end with it.
+/// lands meanwhile must not end with it, and stops the nested request too.
 #[test]
 fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
     /// Half of the 200 ms the nested request runs, so the cancel lands in it.
     const NESTED_BUDGET: Duration = Duration::from_millis(100);
     ASKED.store(-1, Ordering::SeqCst);
-    Runtime::scope(|_rt| {
-        let request = request_in_a_sync_send(ipc::pushing_peer())?;
+    Runtime::scope(|rt| {
+        let request = request_in_a_sync_send(ipc::pushing_peer(NESTED))?;
         let poll = Poll::install()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
@@ -268,6 +283,7 @@ fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
         });
         assert_eq!(reply, Reply::Error("cancel".into()));
         assert_eq!(ended(&ipc.drain()), [Ended::Cancelled(By::Budget)]);
+        assert_nested_cancelled(rt);
         Ok(())
     })
     .unwrap();
@@ -284,38 +300,41 @@ fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
 /// that is gone.
 #[test]
 fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
-    hang_up_during_a_sync_send(ipc::late_peer);
+    Runtime::scope(|_rt| hang_up_during_a_sync_send(ipc::late_peer())).unwrap();
 }
 
 /// As [`a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send`], for
 /// the cancel a hang-up raises.
 #[test]
 fn a_hang_ups_cancel_outlasts_a_request_nested_in_the_sync_send() {
-    hang_up_during_a_sync_send(ipc::pushing_peer);
+    Runtime::scope(|rt| {
+        hang_up_during_a_sync_send(ipc::pushing_peer(NESTED))?;
+        assert_nested_cancelled(rt);
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// The client of a [`request_in_a_sync_send`] to `peer` hangs up while the
 /// request waits in the send, and the request ends cancelled by the hang-up.
-fn hang_up_during_a_sync_send(peer: fn() -> u16) {
-    Runtime::scope(|_rt| {
-        let request = request_in_a_sync_send(peer())?;
-        let poll = Poll::install()?;
-        let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
-        let port = ipc.port();
-        with_client(&poll, move || {
-            let mut sock = ipc::connect(port);
-            ipc::send(&mut sock, &request);
-            // Well inside the peer's 300 ms, so the request is in the send.
-            thread::sleep(Duration::from_millis(100));
-        });
-        let ends = pump_until(&poll, || Some(ipc.drain()).filter(|ends| !ends.is_empty()));
-        assert_eq!(
-            ended(&ends.unwrap_or_default()),
-            [Ended::Cancelled(By::Hangup)]
-        );
-        Ok(())
-    })
-    .unwrap();
+/// Runs in the caller's scope.
+fn hang_up_during_a_sync_send(peer: u16) -> rayforce::Result<()> {
+    let request = request_in_a_sync_send(peer)?;
+    let poll = Poll::install()?;
+    let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
+    let port = ipc.port();
+    with_client(&poll, move || {
+        let mut sock = ipc::connect(port);
+        ipc::send(&mut sock, &request);
+        // Well inside the peer's 300 ms, so the request is in the send.
+        thread::sleep(Duration::from_millis(100));
+    });
+    let ends = pump_until(&poll, || Some(ipc.drain()).filter(|ends| !ends.is_empty()));
+    assert_eq!(
+        ended(&ends.unwrap_or_default()),
+        [Ended::Cancelled(By::Hangup)]
+    );
+    Ok(())
 }
 
 #[test]
