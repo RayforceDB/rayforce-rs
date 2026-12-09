@@ -34,25 +34,23 @@ use crate::error::{RayError, Result};
 ///
 /// # Ownership and teardown
 ///
-/// The poll belongs to the [`crate::Runtime`], not to this handle: closing a
-/// selector releases engine objects held for it, so the loop has to be torn
-/// down while the heap is still alive, which the runtime's teardown does
-/// first.
-/// A `Poll` is therefore just a borrow of it, and any number of them may exist
-/// at once — [`crate::TcpClient`] installs one the same way.
+/// The poll belongs to the [`crate::Runtime`], not to this handle, and its
+/// [teardown](crate::Runtime::scope) closes the loop first, while the heap the
+/// connections hold objects on is alive. A `Poll` is therefore just a borrow
+/// of it, and any number of them may exist at once: [`crate::TcpClient`]
+/// installs one the same way.
 ///
 /// What keeps a `Poll` inside its runtime is that it is `!Send`, which is the
 /// bound [`crate::Runtime::scope`] reads: returning one from the closure, or
 /// assigning it into a variable declared outside, does not compile. One kept
 /// in a `thread_local!` stays on the scope's thread and is dropped with it.
 ///
-/// It can still outlive the loop by a little. The loop closes when the
-/// scope's closure returns or unwinds, before the thread's thread-locals are
-/// dropped. From then on [`Poll::is_current`] is false, every method returns
-/// an error, [`Poll::exit`] does nothing, and [`Poll::install`] refuses, so
-/// nothing starts a loop during teardown. The check is safe to trust because
-/// it happens before the pointer is dereferenced, and nothing on another
-/// thread can close the loop in between.
+/// It can still outlive the loop by a little, until the scope's thread drops
+/// its thread-locals. From step 1 of teardown on, [`Poll::is_current`] is
+/// false, every method returns an error, [`Poll::exit`] does nothing, and
+/// [`Poll::install`] refuses, so nothing starts a loop during teardown. The
+/// check is safe to trust because it happens before the pointer is
+/// dereferenced, and nothing on another thread can close the loop in between.
 ///
 /// # Safety
 ///
@@ -85,17 +83,23 @@ pub struct Poll {
 impl Poll {
     /// Return the runtime's poll, creating and installing one if it has none.
     ///
-    /// Requires a live [`crate::Runtime`] with its loop open: it refuses once
-    /// the scope's closure has returned. Calling it any number of times is
-    /// safe: every call after the first returns a handle to the same loop, so
-    /// it composes with [`crate::TcpClient`], whose `connect` installs one the
-    /// same way. Since the runtime owns the loop, no handle destroys it.
+    /// Requires a live [`crate::Runtime`] with its loop open: it refuses from
+    /// step 1 of [teardown](crate::Runtime::scope) on. Calling it any number
+    /// of times is safe: every call after the first returns a handle to the
+    /// same loop, so it composes with [`crate::TcpClient`], whose `connect`
+    /// installs one the same way. Since the runtime owns the loop, no handle
+    /// destroys it.
     pub fn install() -> Result<Poll> {
+        Poll::install_for("Poll::install")
+    }
+
+    /// [`Poll::install`] for the public function `api`, which a refusal names.
+    pub(crate) fn install_for(api: &str) -> Result<Poll> {
         if !crate::runtime::loop_open() {
-            return Err(RayError::binding(
-                "Poll::install requires a live rayforce runtime on this thread, \
-                 its event loop still open",
-            ));
+            return Err(RayError::binding(format!(
+                "{api} requires a live rayforce runtime on this thread, \
+                 its event loop still open"
+            )));
         }
         unsafe {
             let existing = sys::ray_runtime_get_poll();
@@ -121,20 +125,24 @@ impl Poll {
 
     /// Is the loop this points at still open, on this thread?
     ///
-    /// False once the scope's closure has returned or unwound, which is when
-    /// the loop closes, and false off the runtime's own thread, where the
-    /// loop exists but must not be touched.
+    /// False from step 1 of [teardown](crate::Runtime::scope) on, and off the
+    /// runtime's own thread, where the loop exists but must not be touched.
     #[inline]
     pub fn is_current(&self) -> bool {
         crate::runtime::loop_open()
     }
 
+    /// `Ok` while [`Poll::is_current`], else the one refusal every handle on
+    /// a closed loop gives, naming the public function `api`, as
+    /// [`Poll::install_for`] does.
     #[inline]
-    fn check_current(&self) -> Result<()> {
+    pub(crate) fn check_current_for(&self, api: &str) -> Result<()> {
         if self.is_current() {
             Ok(())
         } else {
-            Err(RayError::binding("this Poll outlived its event loop"))
+            Err(RayError::binding(format!(
+                "{api}: the runtime's event loop is closed"
+            )))
         }
     }
 
@@ -147,7 +155,7 @@ impl Poll {
     ///
     /// A negative timeout blocks until [`Poll::exit`] is called.
     pub fn run_for(&self, timeout_ms: i32) -> Result<i64> {
-        self.check_current()?;
+        self.check_current_for("Poll::run_for")?;
         let rc = unsafe { sys::ray_poll_run_for(self.ptr, timeout_ms) };
         if rc < 0 {
             return Err(RayError::binding("ray_poll_run_for failed"));
@@ -204,8 +212,8 @@ impl Poll {
     ///
     /// Fails, as [`Poll::run_for`] does, when this handle outlived its loop.
     pub fn set_restricted(&self, restricted: bool) -> Result<()> {
-        self.check_current()?;
-        // SAFETY: the poll is live, since `check_current` holds on this
+        self.check_current_for("Poll::set_restricted")?;
+        // SAFETY: the poll is live, since `check_current_for` holds on this
         // thread, and the header asks for the owning thread, which this is.
         unsafe { sys::ray_poll_set_restricted(self.ptr, restricted) };
         Ok(())
@@ -218,10 +226,10 @@ impl Poll {
         }
     }
 
-    /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error once
-    /// the loop is closed.
-    pub(crate) fn live_ptr(&self) -> Result<*mut sys::ray_poll_t> {
-        self.check_current()?;
+    /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error naming
+    /// `api` once the loop is closed.
+    pub(crate) fn live_ptr(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
+        self.check_current_for(api)?;
         Ok(self.ptr)
     }
 

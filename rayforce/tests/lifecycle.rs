@@ -14,34 +14,20 @@
 mod support;
 
 use std::cell::RefCell;
-use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use rayforce::env::{bind_unary, UnaryFn};
+use rayforce::env::UnaryFn;
 use rayforce::{col, eval, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
 use rayforce::{TcpClient, Value};
 use support::ipc::{self, silent_peer, Reply};
-use support::wire::q_login;
+use support::wire::silent_q_peer;
 use support::{
-    free_port, in_child, in_child_with_env, panic_message, with_client, LIFECYCLE_PORTS,
+    free_port, in_child, in_child_with_env, panic_message, set_close_hook, with_client,
+    LIFECYCLE_PORTS,
 };
-
-/// A q peer that logs the client in and then never answers.
-fn silent_q_peer() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        let Ok((mut sock, _)) = listener.accept() else {
-            return;
-        };
-        q_login(&mut sock);
-        let _ = std::io::copy(&mut sock, &mut std::io::sink());
-    });
-    port
-}
 
 /// Calls of [`OnClose`].
 static CLOSES: AtomicUsize = AtomicUsize::new(0);
@@ -91,8 +77,7 @@ const HOOK_ARG_SUM: i64 = 499_500;
 
 /// A client of `port` whose connection runs a close hook when it goes away.
 fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<TcpClient> {
-    bind_unary::<OnClose>("onclose")?;
-    rt.eval("(set .ipc.on.close (fn [h] (onclose (til 1000))))")?;
+    set_close_hook::<OnClose>(rt, "onclose", "(til 1000)")?;
     TcpClient::connect("127.0.0.1", port, "", "")
 }
 
@@ -244,6 +229,15 @@ fn the_next_scope_starts_on_another_thread_as_soon_as_one_returns() {
 /// What [`LateLoop`]'s destructor saw, each line a check and whether it held.
 static LATE_CALLS: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
 
+/// Whether `result` is the refusal of a closed loop, naming `api`.
+fn refused_by<T>(result: rayforce::Result<T>, api: &str) -> bool {
+    result.is_err_and(|e| {
+        e.code == ErrorCode::Other
+            && e.message.starts_with(api)
+            && e.message.contains("event loop is closed")
+    })
+}
+
 /// Event-loop handles kept past the closure, in a `thread_local!`.
 struct LateLoop {
     poll: Poll,
@@ -256,19 +250,45 @@ impl Drop for LateLoop {
         let client = self.client.take().unwrap();
         let seen = vec![
             ("the poll is not current", !self.poll.is_current()),
-            ("run_for fails", self.poll.run_for(1).is_err()),
             (
-                "set_restricted fails",
-                self.poll.set_restricted(true).is_err(),
+                "run_for fails, naming itself",
+                refused_by(self.poll.run_for(1), "Poll::run_for"),
+            ),
+            (
+                "set_restricted fails, naming itself",
+                refused_by(self.poll.set_restricted(true), "Poll::set_restricted"),
+            ),
+            (
+                "serve_q fails, naming itself",
+                refused_by(
+                    self.poll.serve_q(free_port(LIFECYCLE_PORTS)),
+                    "Poll::serve_q",
+                ),
+            ),
+            (
+                "ServeIpc::start fails, naming itself",
+                refused_by(
+                    self.poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start(),
+                    "ServeIpc::start",
+                ),
             ),
             ("Poll::install fails", Poll::install().is_err()),
             (
-                "TcpClient::connect fails",
-                TcpClient::connect("127.0.0.1", self.peer, "", "").is_err(),
+                "TcpClient::connect fails, naming itself",
+                TcpClient::connect("127.0.0.1", self.peer, "", "")
+                    .is_err_and(|e| e.message.starts_with("TcpClient::connect")),
             ),
             (
-                "a send on the kept client fails",
-                client.execute_timeout("1", Duration::from_secs(1)).is_err(),
+                "TcpClient::connect checks its arguments first",
+                TcpClient::connect("127.0.0.1\0", self.peer, "", "")
+                    .is_err_and(|e| e.message.contains("NUL")),
+            ),
+            (
+                "a send on the kept client fails, naming it",
+                refused_by(
+                    client.execute_timeout("1", Duration::from_secs(1)),
+                    "TcpClient",
+                ),
             ),
             (
                 "eval still works",
@@ -305,10 +325,9 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
-            for (check, held) in seen.iter() {
-                assert!(held, "{check}");
-            }
+            assert_eq!(seen.len(), 10, "the kept handles were dropped: {seen:?}");
+            let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
+            assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
         },
     );
@@ -363,7 +382,9 @@ fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
     .unwrap();
 }
 
-/// The threads this process runs.
+/// The threads this process runs. Only Linux and macOS say, so the test that
+/// counts them is built there alone.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn thread_count() -> usize {
     #[cfg(target_os = "linux")]
     {
@@ -387,6 +408,7 @@ fn thread_count() -> usize {
 }
 
 #[test]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
     in_child(
         "a_forgotten_ipc_servers_watcher_ends_with_its_scope",
@@ -409,8 +431,26 @@ fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
     );
 }
 
+/// What each sending call on [`LateSub`]'s subscription gave, once its
+/// destructor ran, beside the name its refusal should carry.
+static LATE_SUB_SENDS: Mutex<Vec<(&'static str, rayforce::Result<()>)>> = Mutex::new(Vec::new());
+
+/// A subscription kept past the closure, that sends from its destructor.
+struct LateSub(Subscription<'static>);
+
+impl Drop for LateSub {
+    fn drop(&mut self) {
+        let execute = self.0.execute("1+1").map(drop);
+        let send = self.0.send(&Value::string("1+1")).map(drop);
+        *LATE_SUB_SENDS.lock().unwrap() = vec![
+            ("Subscription::execute", execute),
+            ("Subscription::send", send),
+        ];
+    }
+}
+
 thread_local! {
-    static SUBSCRIPTION: RefCell<Option<Subscription<'static>>> = const { RefCell::new(None) };
+    static SUBSCRIPTION: RefCell<Option<LateSub>> = const { RefCell::new(None) };
 }
 
 #[test]
@@ -429,13 +469,21 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
                     let poll: &'static Poll = Box::leak(Box::new(Poll::install()?));
                     let sub = QConnection::connect("127.0.0.1", peer)?.attach(poll)?;
                     assert!(sub.is_alive());
-                    SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(sub));
+                    SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
                     Ok(())
                 })
                 .unwrap();
             })
             .join()
             .unwrap();
+            let sent = std::mem::take(&mut *LATE_SUB_SENDS.lock().unwrap());
+            assert!(!sent.is_empty(), "the kept subscription was dropped");
+            // The loop closed before the thread-locals dropped, and `is_alive`
+            // asks it too, so it reads false there: only asking the loop first
+            // gives this refusal rather than a gone connection's.
+            for (api, result) in sent {
+                assert!(refused_by(result.clone(), api), "{api}: {result:?}");
+            }
             assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
         },
     );
@@ -520,8 +568,7 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
             let peer = silent_peer();
             let _ = Runtime::scope(|rt| {
                 CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
-                bind_unary::<ExitOnClose>("exitonclose")?;
-                rt.eval("(set .ipc.on.close (fn [h] (exitonclose h)))")?;
+                set_close_hook::<ExitOnClose>(rt, "exitonclose", "h")?;
                 // Closed by teardown, so the hook runs while the loop is
                 // being destroyed.
                 std::mem::forget(TcpClient::connect("127.0.0.1", peer, "", "")?);
@@ -582,6 +629,27 @@ fn set_stack_limit(soft: libc::rlim_t) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Raise the soft stack limit, within the hard one, for the scopes this
+/// process starts from here on, and say whether it did. A refused raise fails
+/// the test on Linux under GitHub Actions. Elsewhere it prints "skipped" and
+/// the test passes. Both callers are ignored on macOS, whose hard limit of
+/// 64 MiB refuses the raises they ask for.
+fn raise_stack_limit(soft: libc::rlim_t) -> bool {
+    let Err(why) = set_stack_limit(soft) else {
+        return true;
+    };
+    let hard = match stack_rlimit().rlim_max {
+        libc::RLIM_INFINITY => String::new(),
+        max => format!(", its hard limit is {max} bytes"),
+    };
+    assert!(
+        !(cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some()),
+        "the runner's hard stack limit must be unlimited for this test to run{hard}: {why}"
+    );
+    println!("skipped: the stack limit cannot be raised{hard}: {why}");
+    false
+}
+
 const FRAME: usize = 16 * 1024;
 const MIB: usize = 1024 * 1024;
 
@@ -631,10 +699,13 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS caps the hard stack limit at 64 MiB, so the soft one cannot be lifted"
+)]
 fn a_scope_runs_under_an_unlimited_stack_limit() {
     in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
-        if let Err(why) = set_stack_limit(libc::RLIM_INFINITY) {
-            println!("skipped: the stack limit cannot be made unlimited: {why}");
+        if !raise_stack_limit(libc::RLIM_INFINITY) {
             return;
         }
         // Inside Rust's default 2 MiB thread stack.
@@ -643,20 +714,17 @@ fn a_scope_runs_under_an_unlimited_stack_limit() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "macOS caps the hard stack limit at 64 MiB, so the soft one cannot be lifted"
+)]
 fn a_scope_runs_under_a_stack_limit_past_the_address_space() {
     in_child(
         "a_scope_runs_under_a_stack_limit_past_the_address_space",
         || {
             // 256 TiB, more than a 64-bit process can map, so a thread asking
             // for that stack would not start.
-            if let Err(why) = set_stack_limit(1 << 48) {
-                // The only test of the scope stack's cap, so CI must run it.
-                assert!(
-                    !(cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some()),
-                    "the runner's hard stack limit must be unlimited for the \
-                     scope stack cap's test to run: {why}"
-                );
-                println!("skipped: the stack limit cannot be raised: {why}");
+            if !raise_stack_limit(1 << 48) {
                 return;
             }
             assert_scope_recurses(MIB / FRAME);
@@ -675,6 +743,64 @@ fn rust_min_stack_sizes_a_scope_past_the_stack_limit() {
         "rust_min_stack_sizes_a_scope_past_the_stack_limit",
         &[("RUST_MIN_STACK", &min_stack)],
         || assert_scope_recurses(limit / 2 * 3 / FRAME),
+    );
+}
+
+/// The stack size the calling thread was started with.
+fn thread_stack_size() -> usize {
+    #[cfg(target_os = "macos")]
+    // SAFETY: the calling thread's own handle.
+    let size = unsafe { libc::pthread_get_stacksize_np(libc::pthread_self()) };
+    #[cfg(target_os = "linux")]
+    let size = {
+        let mut attr = std::mem::MaybeUninit::uninit();
+        let mut size = 0;
+        // SAFETY: `pthread_getattr_np` initialises `attr` before it is read,
+        // and it is destroyed once, after the last read.
+        unsafe {
+            assert_eq!(
+                libc::pthread_getattr_np(libc::pthread_self(), attr.as_mut_ptr()),
+                0
+            );
+            assert_eq!(libc::pthread_attr_getstacksize(attr.as_ptr(), &mut size), 0);
+            libc::pthread_attr_destroy(attr.as_mut_ptr());
+        }
+        size
+    };
+    size
+}
+
+#[test]
+fn rust_min_stack_sizes_a_scope_below_the_stack_limit() {
+    const LIMIT: usize = 8 * MIB;
+    // glibc gives a smaller request a larger stack, 230080 bytes for 64 KiB
+    // on aarch64, so the size stays above that floor.
+    const MIN_STACK: usize = MIB;
+    in_child_with_env(
+        "rust_min_stack_sizes_a_scope_below_the_stack_limit",
+        &[("RUST_MIN_STACK", &MIN_STACK.to_string())],
+        || {
+            // A limit of at least LIMIT, so the stack it gives is far from
+            // RUST_MIN_STACK's. An unlimited or smaller one is set to LIMIT; a
+            // larger one stays, as macOS refuses to lower it. Every scope
+            // reads the limit afresh.
+            let limit = match stack_limit() {
+                Some(limit) if limit >= LIMIT => limit,
+                _ => {
+                    if let Err(why) = set_stack_limit(LIMIT.try_into().unwrap()) {
+                        panic!("cannot set the stack limit to {LIMIT} bytes: {why}");
+                    }
+                    LIMIT
+                }
+            };
+            let size = Runtime::scope(|_| Ok(thread_stack_size())).unwrap();
+            // glibc gives the size asked for, macOS 12 to 14 KiB more.
+            assert!(
+                (MIN_STACK..MIN_STACK + 64 * 1024).contains(&size),
+                "the scope's stack is {size} bytes, not RUST_MIN_STACK's \
+                 {MIN_STACK}; the stack limit is {limit}"
+            );
+        },
     );
 }
 
@@ -738,8 +864,7 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
         || {
             let peer = silent_peer();
             Runtime::scope(|rt| {
-                bind_unary::<SendOnClose>("sendonclose")?;
-                rt.eval("(set .ipc.on.close (fn [h] (sendonclose h)))")?;
+                set_close_hook::<SendOnClose>(rt, "sendonclose", "h")?;
                 let client = TcpClient::connect("127.0.0.1", peer, "", "")?;
                 HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));
                 Ok(())

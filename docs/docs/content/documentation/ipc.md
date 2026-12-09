@@ -139,9 +139,11 @@ Runtime::scope(|_rt| {
 When the deadline passes, the server is asked to cancel the query, as with
 Ctrl-C, and **the connection is closed**. A reply carries no request id, so a
 late one would otherwise be read as the answer to your next request. Every later
-call on that client fails straight away; connect again to carry on. The same
-goes for a server that goes away during any request. An error the server
-*answers* with, such as an unknown symbol, leaves the connection open.
+call on that client fails straight away with the same `ErrorCode::Io`; connect
+again to carry on. The same goes for a server that goes away, whether a request
+or the event loop notices.
+An error the server *answers* with, such as an unknown symbol, leaves the
+connection open.
 
 The timeout is rounded up to whole milliseconds. `Duration::ZERO` is refused,
 because the core would read a zero timeout as no deadline at all.
@@ -231,6 +233,11 @@ fn main() -> rayforce::Result<()> {
 }
 ```
 
+Once the peer is gone, `send` and `execute` on the subscription fail with
+`ErrorCode::Io`, as a `TcpClient`'s calls do; connect and attach again to carry
+on. A send that outlives the `timeout` the connection was opened with closes
+it, and fails with `ErrorCode::Io` too.
+
 !!! note "A peer that goes silent"
 
     `is_alive()` turns false when the peer closes. A peer that vanishes without
@@ -275,10 +282,9 @@ fn main() -> rayforce::Result<()> {
 
     The other half the scope enforces. The loop belongs to the `Runtime`, and
     both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
-    refuses to let either leave the closure. One kept in a `thread_local!`
-    stays on the scope's thread. The loop closes when the closure returns,
-    before that thread's thread-locals are dropped, and from then on every
-    `Poll` method returns an error rather than touch the closed loop.
+    refuses to let either leave the closure. What closes when, and what a
+    `Poll` does once its loop is closed, is under *Teardown* in the
+    [`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope).
 
 ## :material-arrow-right: See also
 

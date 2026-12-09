@@ -84,7 +84,8 @@ pub struct ConnectOpts<'a> {
     /// Empty `user` and `password` degrade to the no-auth handshake.
     pub user: &'a str,
     pub password: &'a str,
-    /// Bounds the connect and each request on the plain client. `None` blocks.
+    /// Bounds the connect, each request on the plain client, and each
+    /// [`Subscription::send`] once attached. `None` blocks.
     pub timeout: Option<Duration>,
     pub keepalive: Keepalive,
 }
@@ -298,7 +299,7 @@ impl QConnection {
     pub fn attach(self, poll: &Poll) -> Result<Subscription<'_>> {
         assert_on_runtime_thread("QConnection::attach");
         // Before the fd is handed over: refused here, `self` still closes it.
-        let poll_ptr = poll.live_ptr()?;
+        let poll_ptr = poll.live_ptr("QConnection::attach")?;
         let fd = self.fd;
         // The poll takes the fd on success; suppress our `q_close`.
         std::mem::forget(self);
@@ -364,7 +365,7 @@ impl Poll {
     /// ```
     pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
         assert_on_runtime_thread("Poll::serve_q");
-        let id = unsafe { sys::q_serve(self.live_ptr()?, i32::from(port)) };
+        let id = unsafe { sys::q_serve(self.live_ptr("Poll::serve_q")?, i32::from(port)) };
         if id < 0 {
             return Err(RayError::binding(format!(
                 "Q: could not listen on port {port}"
@@ -520,18 +521,14 @@ impl Subscription<'_> {
     /// Do not call this from inside a handler: the C layer refuses a nested
     /// sync send on a busy handle, and you will get an error rather than a
     /// deadlock.
+    ///
+    /// A connection that is gone, its peer having hung up or this send having
+    /// timed out, fails with [`ErrorCode::Io`](crate::ErrorCode::Io), the code
+    /// the core gives a send on a closed connection. A closed event loop fails
+    /// with [`ErrorCode::Other`](crate::ErrorCode::Other), naming this
+    /// function.
     pub fn send(&self, msg: &Value) -> Result<Value> {
-        if !self.is_alive() {
-            return Err(RayError::binding("Q: subscription is closed"));
-        }
-        let res = unsafe { sys::q_conn_send(self.poll.live_ptr()?, self.id, msg.as_ptr()) };
-        if res.is_null() {
-            return Err(RayError::binding(
-                "Q: send on the attached connection failed",
-            ));
-        }
-        let ok = unsafe { check(res)? };
-        Ok(unsafe { Value::from_owned(ok) })
+        self.send_as(msg, "Subscription::send")
     }
 
     /// Send `expr` as a char vector for the peer to evaluate, and return its
@@ -539,8 +536,50 @@ impl Subscription<'_> {
     ///
     /// The peer evaluates the string itself — q on a q process, Rayfall on a
     /// `rayforce -q` server — which is also how you tell the two apart.
+    ///
+    /// Fails as [`send`](Self::send) does, naming this function when the event
+    /// loop is closed.
     pub fn execute(&self, expr: &str) -> Result<Value> {
-        self.send(&Value::string(expr))
+        self.send_as(&Value::string(expr), "Subscription::execute")
+    }
+
+    /// [`send`](Self::send), a closed loop's refusal naming `api`, the public
+    /// function the caller called.
+    fn send_as(&self, msg: &Value, api: &str) -> Result<Value> {
+        let poll = self.live_poll(api)?;
+        let res = unsafe { sys::q_conn_send(poll, self.id, msg.as_ptr()) };
+        if res.is_null() {
+            return Err(RayError::binding(
+                "Q: send on the attached connection failed",
+            ));
+        }
+        // An error is either the peer's answer, with the connection intact, or
+        // the core's own, some of which close it: a timed-out send gives the
+        // code string "timeout", which reads as `domain`. Only the connection
+        // tells them apart, as a peer can answer with any error.
+        let ok = unsafe { check(res) }.map_err(|e| {
+            if self.is_alive() {
+                e
+            } else {
+                RayError::io(e.message)
+            }
+        })?;
+        Ok(unsafe { Value::from_owned(ok) })
+    }
+
+    /// The poll, unless its event loop is closed (an `Other` refusal naming
+    /// `api`) or the connection is gone (`io`). `TcpClient::live_handle` in
+    /// ipc.rs keeps the same order; change both together.
+    ///
+    /// The loop is asked first: off a closed loop `is_alive` reads false too,
+    /// as `Poll::holds` asks the loop itself, so a closed loop would read as a
+    /// gone connection.
+    fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
+        let poll = self.poll.live_ptr(api)?;
+        if !self.is_alive() {
+            return Err(RayError::io("Q: subscription is closed"));
+        }
+        Ok(poll)
     }
 
     /// Is the connection still up?
@@ -562,13 +601,11 @@ impl Subscription<'_> {
 
 impl Drop for Subscription<'_> {
     fn drop(&mut self) {
-        // `is_alive` checks the selector's identity, not just its slot, so this
-        // cannot deregister a connection that inherited our id after the peer
-        // went away — nor touch a poll whose runtime is already gone.
-        if self.is_alive() {
-            if let Ok(poll) = self.poll.live_ptr() {
-                unsafe { sys::q_conn_close(poll, self.id) };
-            }
+        // `live_poll` checks the selector's identity, not just its slot, so
+        // this cannot deregister a connection that inherited our id after the
+        // peer went away — nor touch a poll whose runtime is already gone.
+        if let Ok(poll) = self.live_poll("Subscription::drop") {
+            unsafe { sys::q_conn_close(poll, self.id) };
         }
         release_selector(self.id, self.token);
     }

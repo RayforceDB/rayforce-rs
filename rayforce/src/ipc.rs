@@ -13,26 +13,30 @@ use rayforce_sys as sys;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::ffi::CString;
-use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::time::Duration;
 
-/// Whether `handle` names a live connection in the runtime's poll.
+/// When the connection in slot `handle` of the runtime's poll was opened, in
+/// the core's nanoseconds, or `None` when the slot holds no connection.
 ///
-/// A handle is a slot in the poll's selector table, and a slot is reused: the
-/// next connection opened takes the lowest free one. So this answers whether
-/// *a* connection sits there, not whether it is the one the handle was issued
-/// for. Asked right after a send on `handle` returns, the two agree, unless the
-/// exchange itself opened a connection — a frame the server pushed meanwhile,
-/// evaluated here, calling `.ipc.open`.
-unsafe fn is_live(handle: i64) -> bool {
+/// A slot is reused: the next connection opened takes the lowest free one, so
+/// the slot alone does not say which connection sits there. The slot and this
+/// time together tell two connections apart only when the clock ticked between
+/// them. The core reads `CLOCK_REALTIME`, a wall clock: not monotonic, and its
+/// resolution is not promised (4 ms on Linux's jiffies clocksource), so a
+/// connection that takes a freed slot within the same tick looks the same.
+/// [`TcpClient`] closes that gap once it has seen the close; see its `closed`
+/// field. A core connection id that is never reused, requested upstream as
+/// RayforceDB/rayforce#2380, will replace this check.
+fn opened_ns(handle: i64) -> Option<i64> {
     let mut info = MaybeUninit::<sys::ray_ipc_tx_info_t>::uninit();
-    sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) == sys::ray_err_t_RAY_OK
+    // SAFETY: `info` is a valid place for the core to write, and it is read
+    // only when the core says it wrote it.
+    unsafe {
+        (sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) == sys::ray_err_t_RAY_OK)
+            .then(|| info.assume_init().opened_ns)
+    }
 }
-
-/// What [`TcpClient`] holds once the core has closed its connection. Never a
-/// handle: those are slot indices, from 0.
-const CLOSED: i64 = -1;
 
 /// The core adds the timeout to its monotonic millisecond clock to get a
 /// deadline, so the cap leaves that sum room to never overflow.
@@ -58,15 +62,16 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 /// then. Being `!Send` is what keeps it inside — the bounds on `Runtime::scope`
 /// are spelled in terms of `Send`.
 ///
-/// Its connection lives in the runtime's event loop, which closes when the
-/// scope's closure returns. From then on a client kept in a `thread_local!`
-/// refuses every send, one from an `.ipc.on.close` hook included.
+/// Its connection lives in the runtime's event loop, which closes in step 1 of
+/// [teardown](crate::Runtime::scope). From then on a client kept in a
+/// `thread_local!` refuses every send, one from an `.ipc.on.close` hook
+/// included.
 ///
 /// # Safety
 ///
 /// `!Send`/`!Sync`, and must stay so, twice over: it builds engine objects,
-/// which belong to the runtime thread; and that marker is also what confines it
-/// to its scope.
+/// which belong to the runtime thread; and `!Send` is also what confines it to
+/// its scope. It has both from the [`Poll`] it holds.
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
@@ -82,10 +87,27 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 /// assert_exists::<rayforce::TcpClient>();
 /// ```
 pub struct TcpClient {
-    /// [`CLOSED`] once the core has closed the connection under us; see
-    /// [`TcpClient::round_trip`].
-    handle: Cell<i64>,
-    _not_send: PhantomData<*mut ()>,
+    /// The loop the connection lives in. Every use of the connection is
+    /// gated on it being open.
+    poll: Poll,
+    /// The connection's slot in the loop, which another connection takes
+    /// once this one closes.
+    handle: i64,
+    /// When the connection was opened: with `handle`, its identity, unless
+    /// a later connection in the slot was opened within the same clock tick.
+    /// See [`opened_ns`].
+    opened_ns: i64,
+    /// Set the first time the client finds its slot without this connection,
+    /// and never cleared: from then on a later connection in the slot cannot
+    /// pass as this one, however coarse the clock. A failed exchange asks as
+    /// the send returns, before a later connect can take the slot. A close the
+    /// loop read is found the next time the client is used, dropped included.
+    /// Two gaps are left, both needing the next connection in the slot to be
+    /// opened within the clock tick this one was: the loop closed the
+    /// connection and nothing asked the client before the next connection
+    /// took the slot; or a frame the server pushed during an exchange closed
+    /// this connection and opened another here before the send returned.
+    closed: Cell<bool>,
 }
 
 impl TcpClient {
@@ -113,13 +135,12 @@ impl TcpClient {
     /// rejects as a bad credential instead.
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<TcpClient> {
         assert_on_runtime_thread("TcpClient::connect");
-        // The connection lives in the loop. The runtime owns the loop, so the
-        // handle is not needed.
-        Poll::install()?;
         let host_c = CString::new(host).map_err(|_| RayError::binding("host contains NUL"))?;
         let user_c = CString::new(user).map_err(|_| RayError::binding("user contains NUL"))?;
         let pass_c =
             CString::new(password).map_err(|_| RayError::binding("password contains NUL"))?;
+        // The connection lives in the loop, which the runtime owns.
+        let poll = Poll::install_for("TcpClient::connect")?;
         unsafe {
             // engine added a 5th arg (timeout_ms) after commit a7294066; 0 = block.
             let handle =
@@ -149,9 +170,16 @@ impl TcpClient {
                     "connect to {host}:{port} failed: {reason}"
                 )));
             }
+            let Some(opened_ns) = opened_ns(handle) else {
+                return Err(RayError::binding(format!(
+                    "connect to {host}:{port} failed: the new connection did not resolve"
+                )));
+            };
             Ok(TcpClient {
-                handle: Cell::new(handle),
-                _not_send: PhantomData,
+                poll,
+                handle,
+                opened_ns,
+                closed: Cell::new(false),
             })
         }
     }
@@ -182,10 +210,10 @@ impl TcpClient {
     /// The deadline covers the whole round trip, the request write included.
     /// On expiry the core sends the server the same cancel as Ctrl-C, closes
     /// the connection, and this returns an `io` error. The client stays closed:
-    /// every later call on it fails without touching the network, so connect
-    /// again to carry on. Closing is the core's call, and a forced one — a
-    /// response carries no request id, so a late one would be taken as the
-    /// answer to the next request.
+    /// every later call on it fails with an `io` error too, without touching
+    /// the network, so connect again to carry on. Closing is the core's call,
+    /// and a forced one — a response carries no request id, so a late one
+    /// would be taken as the answer to the next request.
     ///
     /// `timeout` is rounded up to whole milliseconds. Zero is refused with a
     /// `binding` error before anything is sent.
@@ -205,35 +233,45 @@ impl TcpClient {
             // An error is either the server's answer, with the connection
             // intact, or the core's own, some of which close it: an expired
             // deadline, or a peer gone mid-exchange. Only the slot tells them
-            // apart — the text cannot, as a server can answer with any error.
-            // A closed connection's slot goes to the next one opened, so from
-            // here on the handle would send to, and drop would close, a
-            // connection that is not ours.
-            if r.is_err() && !is_live(handle) {
-                self.handle.set(CLOSED);
+            // apart, as a server can answer with any error. Asked as the send
+            // returns, before a later connect can take the slot, it answers on
+            // any clock, and the answer latches.
+            if r.is_err() {
+                self.is_closed();
             }
             Ok(Value::from_owned(materialize(r?)?))
         }
     }
 
-    /// The handle, unless the core has closed the connection or the loop it
-    /// lives in is closed. From phase 1 of teardown on, the loop's destroy
-    /// closes every connection, so the handle's slot may be another's, or
-    /// gone: a send from a close hook would free the selector the destroy is
-    /// still walking.
-    fn live_handle(&self) -> Result<i64> {
-        if !crate::runtime::loop_open() {
-            return Err(RayError::binding(
-                "TcpClient: the runtime's event loop is closed",
-            ));
+    /// Whether the core has closed this client's connection: its slot no
+    /// longer holds the connection this client opened, as far as
+    /// [`opened_ns`] can tell. The first `true` latches in `closed`.
+    fn is_closed(&self) -> bool {
+        if !self.closed.get() && opened_ns(self.handle) != Some(self.opened_ns) {
+            self.closed.set(true);
         }
-        match self.handle.get() {
-            CLOSED => Err(RayError::binding(
+        self.closed.get()
+    }
+
+    /// The handle, unless the loop it lives in is closed or the core has
+    /// closed the connection: a send timed out, the server went away during
+    /// an exchange, or the loop read its hang-up. Its slot may hold another
+    /// connection by then, which this client must never reach.
+    ///
+    /// The loop is asked first. From step 1 of
+    /// [teardown](crate::Runtime::scope) on, its destroy closes every
+    /// connection, and a send from a close hook would free the selector the
+    /// destroy is still walking. `Subscription::live_poll` in q.rs keeps the
+    /// same order; change both together.
+    fn live_handle(&self) -> Result<i64> {
+        self.poll.check_current_for("TcpClient")?;
+        if self.is_closed() {
+            return Err(RayError::io(
                 "TcpClient: the connection is closed (a send timed out, or the \
                  server went away)",
-            )),
-            handle => Ok(handle),
+            ));
         }
+        Ok(self.handle)
     }
 
     /// Fire-and-forget send (no response).
@@ -258,5 +296,113 @@ impl Drop for TcpClient {
         if let Ok(handle) = self.live_handle() {
             unsafe { sys::ray_ipc_close(handle) }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ErrorCode, Runtime};
+    use std::io::{self, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::Instant;
+
+    /// A peer that completes each client's handshake as a server without
+    /// authentication does, then hands the socket to `then`. The integration
+    /// tests' `support::ipc::handshake_peer`, which a unit test cannot reach.
+    fn handshake_peer(then: fn(TcpStream)) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for mut sock in listener.incoming().flatten() {
+                thread::spawn(move || {
+                    let mut hs = [0u8; 2];
+                    if sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0]).is_ok() {
+                        then(sock);
+                    }
+                });
+            }
+        });
+        port
+    }
+
+    /// A peer that never answers.
+    fn silent_peer() -> u16 {
+        handshake_peer(|mut sock| {
+            let _ = io::copy(&mut sock, &mut io::sink());
+        })
+    }
+
+    #[test]
+    fn a_timed_out_client_stays_closed_when_the_next_connection_shares_its_stamp() {
+        // On a coarse wall clock, Linux's jiffies clocksource for one, the
+        // connection that takes the freed slot can be stamped with the same
+        // opened time. Copying the stamp over stands in for that clock.
+        Runtime::scope(|_rt| {
+            let port = silent_peer();
+            let mut stale = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+            assert!(stale
+                .execute_timeout("1", Duration::from_millis(50))
+                .is_err());
+
+            let live = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+            assert_eq!(live.handle, stale.handle, "the freed slot is reused");
+            stale.opened_ns = live.opened_ns;
+
+            let sent = stale.send_async(&Value::i64(1));
+            assert!(
+                sent.is_err(),
+                "the stale client reached the next connection"
+            );
+            drop(stale);
+            assert_eq!(
+                opened_ns(live.handle),
+                Some(live.opened_ns),
+                "dropping the stale client closed the next connection"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_client_refused_once_stays_closed_when_the_next_connection_shares_its_stamp() {
+        // The loop reads the peer's hang-up and closes the connection, so the
+        // client learns of it only when it is next used. Told the connection
+        // is gone, the caller connects again, and the next connection takes
+        // the freed slot before the stale client drops. Copying the stamp
+        // over stands in for a coarse clock, as above.
+        Runtime::scope(|_rt| {
+            let mut stale = TcpClient::connect("127.0.0.1", handshake_peer(drop), "", "")?;
+            let poll = Poll::install()?;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while opened_ns(stale.handle).is_some() {
+                assert!(Instant::now() < deadline, "the loop never read the hang-up");
+                poll.run_for(10)?;
+            }
+            let refused = stale
+                .send_async(&Value::i64(1))
+                .expect_err("the loop closed the connection");
+            assert_eq!(refused.code, ErrorCode::Io, "{refused}");
+
+            let live = TcpClient::connect("127.0.0.1", silent_peer(), "", "")?;
+            assert_eq!(live.handle, stale.handle, "the freed slot is reused");
+            stale.opened_ns = live.opened_ns;
+
+            let sent = stale.send_async(&Value::i64(1));
+            assert!(
+                sent.is_err(),
+                "the stale client reached the next connection"
+            );
+            drop(stale);
+            assert_eq!(
+                opened_ns(live.handle),
+                Some(live.opened_ns),
+                "dropping the stale client closed the next connection"
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 }

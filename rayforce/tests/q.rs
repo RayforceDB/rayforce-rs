@@ -1,36 +1,22 @@
 //! Verify the `rayforce-q` Q IPC client against a mock Q server (raw TCP that
 //! speaks the Q wire protocol). No `q` binary required.
 
-use std::io::{Read, Write};
+mod support;
+
 use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q::{ConnectOpts, Keepalive};
 use rayforce::{q, q::QConnection, Runtime, Table, Value};
+use support::wire::{
+    answer_first, char_vec, dict, frame, list, long_vec, q_peer, sym_vec, RESPONSE,
+};
 
 // --- Q wire-format builders (server side) ---------------------------------
-
-/// Long (i64) vector: type 7, attrs, int32 len, data.
-fn long_vec(vals: &[i64]) -> Vec<u8> {
-    let mut b = vec![7u8, 0u8];
-    b.extend_from_slice(&(vals.len() as i32).to_le_bytes());
-    for v in vals {
-        b.extend_from_slice(&v.to_le_bytes());
-    }
-    b
-}
-
-/// Symbol vector: type 11, attrs, int32 len, NUL-terminated names.
-fn sym_vec(syms: &[&str]) -> Vec<u8> {
-    let mut b = vec![11u8, 0u8];
-    b.extend_from_slice(&(syms.len() as i32).to_le_bytes());
-    for s in syms {
-        b.extend_from_slice(s.as_bytes());
-        b.push(0);
-    }
-    b
-}
+//
+// The common ones are in `support::wire`; these are the types only this file
+// sends.
 
 /// Float (f64) vector: type 9, attrs, int32 len, data.
 fn float_vec(vals: &[f64]) -> Vec<u8> {
@@ -53,55 +39,22 @@ fn timespan_vec(vals: &[i64]) -> Vec<u8> {
     b
 }
 
-/// Char vector: type 10. As a table column it is how q sends a text column
-/// whose every cell is one character.
-fn char_vec(s: &str) -> Vec<u8> {
-    let mut b = vec![10u8, 0u8];
-    b.extend_from_slice(&(s.len() as i32).to_le_bytes());
-    b.extend_from_slice(s.as_bytes());
-    b
-}
-
 /// String column: a general list (type 0) of char vectors (type 10).
 fn string_col(vals: &[&str]) -> Vec<u8> {
-    let mut b = vec![0u8, 0u8];
-    b.extend_from_slice(&(vals.len() as i32).to_le_bytes());
-    for v in vals {
-        b.extend_from_slice(&[10u8, 0u8]);
-        b.extend_from_slice(&(v.len() as i32).to_le_bytes());
-        b.extend_from_slice(v.as_bytes());
-    }
-    b
+    list(&vals.iter().map(|v| char_vec(v)).collect::<Vec<_>>())
 }
 
-/// Table: type 98, attrs(0), dict-marker(99), KS-keys, general-list of columns.
+/// Table: type 98, attrs, then a dict from the column names to a general list
+/// of the columns.
 fn table(names: &[&str], cols: &[Vec<u8>]) -> Vec<u8> {
-    let mut b = vec![98u8, 0u8, 99u8];
-    b.extend(sym_vec(names));
-    b.push(0u8); // general list
-    b.push(0u8); // attrs
-    b.extend_from_slice(&(cols.len() as i32).to_le_bytes());
-    for c in cols {
-        b.extend_from_slice(c);
-    }
-    b
-}
-
-/// Keyed table: a dict (type 99) from a key table to a value table.
-fn keyed(key: Vec<u8>, val: Vec<u8>) -> Vec<u8> {
-    let mut b = vec![99u8];
-    b.extend(key);
-    b.extend(val);
+    let mut b = vec![98u8, 0u8];
+    b.extend(dict(sym_vec(names), list(cols)));
     b
 }
 
 /// Wrap a serialized object as a Q response message (8-byte header + body).
 fn msg(body: &[u8]) -> Vec<u8> {
-    let size = (8 + body.len()) as u32;
-    let mut b = vec![1u8, 2u8, 0u8, 0u8]; // little-endian, response, uncompressed
-    b.extend_from_slice(&size.to_le_bytes());
-    b.extend_from_slice(body);
-    b
+    frame(RESPONSE, body)
 }
 
 fn msg_big_endian(body: &[u8]) -> Vec<u8> {
@@ -112,27 +65,12 @@ fn msg_big_endian(body: &[u8]) -> Vec<u8> {
     b
 }
 
-/// Bind a mock Q server that answers one request with `response`; returns the port.
+/// Bind a mock Q server that answers each client's first request with
+/// `response`; returns the port.
 fn spawn_mock(response: Vec<u8>) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    thread::spawn(move || {
-        if let Ok((mut sock, _)) = listener.accept() {
-            // handshake: client sends 2 bytes, server replies with 1.
-            let mut hs = [0u8; 2];
-            let _ = sock.read_exact(&mut hs);
-            let _ = sock.write_all(&[3u8]);
-            // read the query message (header then body) and discard it.
-            let mut hdr = [0u8; 8];
-            if sock.read_exact(&mut hdr).is_ok() {
-                let size = u32::from_le_bytes([hdr[4], hdr[5], hdr[6], hdr[7]]) as usize;
-                let mut body = vec![0u8; size.saturating_sub(8)];
-                let _ = sock.read_exact(&mut body);
-            }
-            let _ = sock.write_all(&response);
-        }
-    });
-    port
+    q_peer(move |mut sock| {
+        answer_first(&mut sock, &response);
+    })
 }
 
 #[test]
@@ -353,7 +291,7 @@ fn same_columns(a: &Table, b: &Table) {
 #[test]
 fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_does() {
     Runtime::scope(|_rt| {
-        let kt = msg(&keyed(
+        let kt = msg(&dict(
             table(&["k"], &[string_col(&["x", "yz"])]),
             table(
                 &["note", "a"],
@@ -463,7 +401,7 @@ fn decode_response_cols_without_a_table_or_names_is_decode_response() {
 #[test]
 fn decode_response_cols_projects_a_keyed_tables_value_side() {
     Runtime::scope(|_rt| {
-        let kt = msg(&keyed(
+        let kt = msg(&dict(
             table(&["k"], &[sym_vec(&["x", "y"])]),
             table(
                 &["a", "span", "c"],
