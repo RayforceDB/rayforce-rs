@@ -11,7 +11,7 @@
 //! consume the current buffer and install the (possibly relocated) result. A
 //! write that fails leaves the value as it was.
 
-use crate::error::{check, RayError, Result};
+use crate::error::{check, owned, owned_or_panic, RayError, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -70,10 +70,6 @@ impl Value {
     /// Build a vector from a slice of fixed-width elements: a single `memcpy`,
     /// followed by one pass over the payload that raises `HAS_NULLS` if it
     /// already holds the type's sentinel — see [`Value::is_null_at`].
-    #[expect(
-        clippy::panic,
-        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
-    )]
     pub fn vec<T: VecElem>(data: &[T]) -> Self {
         assert_on_runtime_thread("Value::vec");
         // SAFETY: on the runtime's thread (asserted above). The core copies
@@ -87,12 +83,8 @@ impl Value {
                 raw::to_i64(data.len()),
             )
         };
-        // SAFETY: `p` is the owned answer of the core call just made.
-        match unsafe { check(p) } {
-            // SAFETY: an owned, non-error vector; its reference passes to the `Value`.
-            Ok(p) => unsafe { Self::from_owned(p) },
-            Err(e) => panic!("rayforce: failed to build vector: {e}"),
-        }
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        unsafe { owned_or_panic(p, "build vector") }
     }
 
     /// Build a GUID vector (`RAY_GUID`) from 16-byte cells: one `memcpy` of
@@ -104,10 +96,6 @@ impl Value {
     }
 
     /// Build a boolean vector (`RAY_BOOL`) from a slice of `bool`.
-    #[expect(
-        clippy::panic,
-        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
-    )]
     pub fn bool_vec(data: &[bool]) -> Self {
         assert_on_runtime_thread("Value::bool_vec");
         // bool is a 1-byte 0/1 value — reinterpret as the byte buffer.
@@ -121,31 +109,19 @@ impl Value {
                 raw::to_i64(data.len()),
             )
         };
-        // SAFETY: `p` is the owned answer of the core call just made.
-        match unsafe { check(p) } {
-            // SAFETY: an owned, non-error vector; its reference passes to the `Value`.
-            Ok(p) => unsafe { Self::from_owned(p) },
-            Err(e) => panic!("rayforce: failed to build bool vector: {e}"),
-        }
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        unsafe { owned_or_panic(p, "build bool vector") }
     }
 
     /// Build a symbol vector, interning each string.
-    #[expect(
-        clippy::panic,
-        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
-    )]
     pub fn sym_vec<S: AsRef<str>>(items: &[S]) -> Self {
         assert_on_runtime_thread("Value::sym_vec");
         // SAFETY: on the runtime's thread (asserted above); answers an owned
         // symbol vector of 8-byte cells, or an owned error.
         let p =
             unsafe { sys::ray_sym_vec_new(raw::flag(sys::RAY_SYM_W64), raw::to_i64(items.len())) };
-        // SAFETY: `p` is the owned answer of the core call just made.
-        let mut v = match unsafe { check(p) } {
-            // SAFETY: an owned, non-error vector; its reference passes to `v`.
-            Ok(v) => unsafe { Self::from_owned(v) },
-            Err(e) => panic!("rayforce: failed to build symbol vector: {e}"),
-        };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let mut v = unsafe { owned_or_panic(p, "build symbol vector") };
         for it in items {
             let s = it.as_ref();
             // SAFETY: the core reads the `s.len()` bytes at `s` during the call.
@@ -160,21 +136,13 @@ impl Value {
     }
 
     /// Build a string vector (`RAY_STR`).
-    #[expect(
-        clippy::panic,
-        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
-    )]
     pub fn str_vec<S: AsRef<str>>(items: &[S]) -> Self {
         assert_on_runtime_thread("Value::str_vec");
         // SAFETY: on the runtime's thread (asserted above); answers an owned,
         // empty string vector or an owned error.
         let p = unsafe { sys::ray_vec_new(raw::type_id(sys::RAY_STR), raw::to_i64(items.len())) };
-        // SAFETY: `p` is the owned answer of the core call just made.
-        let mut v = match unsafe { check(p) } {
-            // SAFETY: an owned, non-error vector; its reference passes to `v`.
-            Ok(v) => unsafe { Self::from_owned(v) },
-            Err(e) => panic!("rayforce: failed to build string vector: {e}"),
-        };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let mut v = unsafe { owned_or_panic(p, "build string vector") };
         for it in items {
             let s = it.as_ref();
             // SAFETY: `v` is a live string vector whose reference is the one a
@@ -187,21 +155,13 @@ impl Value {
     }
 
     /// Allocate an empty vector of the given canonical type with `capacity`.
-    #[expect(
-        clippy::panic,
-        reason = "with no Result to return, a type or capacity the core refuses, or a failed allocation, panics"
-    )]
     pub fn empty_vec(abs_type: i8, capacity: i64) -> Self {
         assert_on_runtime_thread("Value::empty_vec");
         // SAFETY: on the runtime's thread (asserted above); the core checks
         // the type and capacity, and answers an owned vector or owned error.
         let p = unsafe { sys::ray_vec_new(abs_type, capacity) };
-        // SAFETY: `p` is the owned answer of the core call just made.
-        match unsafe { check(p) } {
-            // SAFETY: an owned, non-error vector; its reference passes to the `Value`.
-            Ok(p) => unsafe { Self::from_owned(p) },
-            Err(e) => panic!("rayforce: failed to allocate vector: {e}"),
-        }
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        unsafe { owned_or_panic(p, "allocate vector") }
     }
 
     // ---- inspection / reads ----
@@ -447,7 +407,7 @@ impl Value {
             // loader refuses a column with a position outside it;
             // should one get through, it is corrupt, as the core
             // says for the same check, not a read past the LUT.
-            // SAFETY: as above, `dom` is live while `self` is.
+            // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
             if pos < 0 || pos >= unsafe { sys::ray_sym_domain_count(dom) } {
                 RayError::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
                     format!("symbol position {pos} is outside its domain")
@@ -463,10 +423,8 @@ impl Value {
         };
         // SAFETY: takes an id and answers an owned atom or owned error.
         let atom = unsafe { sys::ray_sym(id) };
-        // SAFETY: `atom` is the owned answer of the core call just made.
-        let atom = unsafe { crate::error::check(atom) }?;
-        // SAFETY: an owned, non-error atom; its reference passes to the `Value`.
-        Ok(unsafe { Self::from_owned(atom) })
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        unsafe { owned(atom) }
     }
 
     /// Collect all elements, converting each via [`crate::FromValue`].
@@ -576,10 +534,8 @@ impl Value {
         // SAFETY: `self` is live, and the core borrows it; it checks the range
         // and answers an owned view (retaining the vector) or an owned error.
         let r = unsafe { sys::ray_vec_slice(self.as_ptr(), offset, len) };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
-        // SAFETY: an owned, non-error view; its reference passes to the `Value`.
-        Ok(unsafe { Self::from_owned(r) })
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        unsafe { owned(r) }
     }
 
     /// Concatenate two vectors into a new one.
@@ -587,10 +543,8 @@ impl Value {
         // SAFETY: both are live, and the core borrows both; it answers an owned
         // new vector or an owned error.
         let r = unsafe { sys::ray_vec_concat(self.as_ptr(), other.as_ptr()) };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
-        // SAFETY: an owned, non-error vector; its reference passes to the `Value`.
-        Ok(unsafe { Self::from_owned(r) })
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        unsafe { owned(r) }
     }
 
     /// Install the answer of a growing write on `self`, or answer its error as

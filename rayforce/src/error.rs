@@ -5,6 +5,7 @@
 //! message, free the error, and surface a typed [`RayError`].
 
 use crate::raw::{self, Raw};
+use crate::value::Value;
 use rayforce_sys as sys;
 use std::ffi::CStr;
 use std::fmt;
@@ -141,7 +142,8 @@ impl RayError {
     pub(crate) unsafe fn from_obj(err: Raw) -> Self {
         // SAFETY: `err` is a live error (this function's contract); borrowed.
         let code = ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) });
-        // SAFETY: as above; the answer is static text, or NULL for a non-error.
+        // SAFETY: `err` is still live and borrowed; the answer is static text,
+        // or NULL for a non-error.
         let code_str = unsafe { sys::ray_err_code(err) };
         // SAFETY: static, NUL-terminated text, or NULL.
         let code_str = unsafe { cstr_to_string(code_str) };
@@ -246,6 +248,48 @@ pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
     Ok(m)
 }
 
+/// An owned core answer as a [`Value`], or `Err` for an error.
+///
+/// # Safety
+/// `v` is the owned answer of a core call made on the runtime's thread, and
+/// not null: a value or an error, whose reference passes to this function.
+pub(crate) unsafe fn owned(v: Raw) -> Result<Value> {
+    // SAFETY: owned (this function's contract), what `check` takes.
+    let v = unsafe { check(v) }?;
+    // SAFETY: owned, not null and not an error, what `from_owned` takes.
+    Ok(unsafe { Value::from_owned(v) })
+}
+
+/// As [`owned`], with a lazy answer materialized first.
+///
+/// # Safety
+/// As for [`owned`].
+pub(crate) unsafe fn owned_materialized(v: Raw) -> Result<Value> {
+    // SAFETY: owned (this function's contract), what `check` takes.
+    let v = unsafe { check(v) }?;
+    // SAFETY: owned and not an error, what `materialize` takes.
+    let v = unsafe { materialize(v) }?;
+    // SAFETY: `materialize` answers an owned, non-error value.
+    Ok(unsafe { Value::from_owned(v) })
+}
+
+/// As [`owned`], panicking on an error: for a constructor that has no
+/// `Result` to answer, whose one failure is allocation.
+///
+/// # Safety
+/// As for [`owned`].
+#[expect(
+    clippy::panic,
+    reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
+)]
+pub(crate) unsafe fn owned_or_panic(v: Raw, what: &str) -> Value {
+    // SAFETY: as for `owned`, which is this function's contract.
+    match unsafe { owned(v) } {
+        Ok(v) => v,
+        Err(e) => panic!("rayforce: failed to {what}: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -284,7 +328,8 @@ mod tests {
                 let obj = unsafe { sys::ray_error(s, std::ptr::null()) };
                 // SAFETY: `obj` is the owned error just made; borrowed here.
                 let back = unsafe { sys::ray_err_from_obj(obj) };
-                // SAFETY: as above; `from_obj` takes it over and frees it.
+                // SAFETY: `obj` is still the owned error, now handed to `from_obj`,
+                // which frees it; it is not read after.
                 let err = unsafe { RayError::from_obj(obj) };
                 assert_eq!(err.code_str, core_str);
                 assert_eq!(back, e, "{err}");

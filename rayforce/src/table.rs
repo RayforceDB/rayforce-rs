@@ -5,7 +5,7 @@
 //! construction, accessors, and on-disk / CSV I/O. Richer query operations
 //! (select / where / by / joins) build on the expression layer (later phases).
 
-use crate::error::{check, RayError, Result};
+use crate::error::{check, owned, RayError, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -54,7 +54,8 @@ impl Table {
         // SAFETY: on the runtime's thread (asserted above); answers an owned,
         // empty table or an owned error.
         let tbl = unsafe { sys::ray_table_new(raw::to_i64(names.len())) };
-        // SAFETY: `tbl` is the owned answer of the core call just made.
+        // SAFETY: the call above answered it owned, and nothing has used
+        // it: what `check` takes.
         let mut tbl = unsafe { check(tbl) }?;
         for (name, col) in names.iter().zip(columns.iter()) {
             let s = name.as_ref();
@@ -106,14 +107,14 @@ impl Table {
     pub fn ncols(&self) -> usize {
         // SAFETY: `self.value` is live (a `Value`'s invariant), and the core
         // borrows it; it is total over any `ray_t`.
-        unsafe { raw::to_usize(sys::ray_table_ncols(self.value.as_ptr())) }
+        raw::to_usize(unsafe { sys::ray_table_ncols(self.value.as_ptr()) })
     }
 
     /// Number of rows.
     pub fn nrows(&self) -> usize {
         // SAFETY: `self.value` is live (a `Value`'s invariant), and the core
         // borrows it; it is total over any `ray_t`.
-        unsafe { raw::to_usize(sys::ray_table_nrows(self.value.as_ptr())) }
+        raw::to_usize(unsafe { sys::ray_table_nrows(self.value.as_ptr()) })
     }
 
     /// `(rows, cols)`.
@@ -196,10 +197,8 @@ impl Table {
         // reads its `n` arguments and keeps none (`ray_read_csv_fn`,
         // src/ops/builtins.c); both are live until the call returns.
         let r = unsafe { sys::ray_read_csv_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
-        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
-        Self::from_value(unsafe { Value::from_owned(r) })
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        Self::from_value(unsafe { owned(r) }?)
     }
 
     /// Write this table to a CSV file.
@@ -211,11 +210,9 @@ impl Table {
         // (`ray_write_csv_fn`, src/ops/builtins.c); both are live until the
         // call returns.
         let r = unsafe { sys::ray_write_csv_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
         // The builtin answers a fresh `0` atom on success; release it.
-        // SAFETY: an owned, non-error value, whose reference the `Value` ends.
-        drop(unsafe { Value::from_owned(r) });
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        drop(unsafe { owned(r) }?);
         Ok(())
     }
 
@@ -233,14 +230,13 @@ impl Table {
             unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 3) }
         } else {
             let mut args = [dir_v.as_ptr(), self.value.as_ptr()];
-            // SAFETY: as above, with two arguments.
+            // SAFETY: on the runtime's thread; the builtin only reads its two
+            // arguments and keeps the table only by a reference it takes.
             unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 2) }
         };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
         // The builtin answers the table it saved, retained; release that.
-        // SAFETY: an owned, non-error value, whose reference the `Value` ends.
-        drop(unsafe { Value::from_owned(r) });
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        drop(unsafe { owned(r) }?);
         Ok(())
     }
 
@@ -257,13 +253,12 @@ impl Table {
             unsafe { sys::ray_get_splayed_fn(args.as_mut_ptr(), 2) }
         } else {
             let mut args = [dir_v.as_ptr()];
-            // SAFETY: as above, with one argument.
+            // SAFETY: on the runtime's thread; the builtin only reads its one
+            // argument and keeps none.
             unsafe { sys::ray_get_splayed_fn(args.as_mut_ptr(), 1) }
         };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
-        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
-        Self::from_value(unsafe { Value::from_owned(r) })
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        Self::from_value(unsafe { owned(r) }?)
     }
 
     /// Load a partitioned table named `name` rooted at `root`.
@@ -276,10 +271,8 @@ impl Table {
         // reads its `n` arguments and keeps none (`ray_get_parted_fn`,
         // src/ops/system.c); both are live until the call returns.
         let r = unsafe { sys::ray_get_parted_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
-        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
-        Self::from_value(unsafe { Value::from_owned(r) })
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        Self::from_value(unsafe { owned(r) }?)
     }
 }
 
@@ -332,7 +325,7 @@ unsafe fn sym_id_to_string(id: i64) -> String {
     }
     // SAFETY: `s` is a live string atom, which the core borrows.
     let p = unsafe { sys::ray_str_ptr(s) }.cast::<u8>();
-    // SAFETY: as above.
+    // SAFETY: `s` is still a live string atom; the length is read from it.
     let n = unsafe { sys::ray_str_len(s) };
     if p.is_null() || n == 0 {
         String::new()

@@ -1,6 +1,6 @@
 //! Dictionaries (`RAY_DICT`) — a `[keys, values]` pair of parallel vectors/lists.
 
-use crate::error::{check, RayError, Result};
+use crate::error::{owned, RayError, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -21,10 +21,8 @@ impl Value {
         // over each argument's owned reference, which `ray_dict_new` consumes,
         // and it answers an owned dict or an owned error.
         let d = unsafe { sys::ray_dict_new(keys.into_raw(), values.into_raw()) };
-        // SAFETY: `d` is the owned answer of the core call just made.
-        let d = unsafe { check(d) }?;
-        // SAFETY: an owned, non-error dict, whose reference the `Value` takes.
-        Ok(unsafe { Self::from_owned(d) })
+        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        unsafe { owned(d) }
     }
 
     /// True if this value is a dictionary.

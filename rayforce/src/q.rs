@@ -31,7 +31,7 @@ use std::time::Duration;
 
 use rayforce_sys as sys;
 
-use crate::error::{check, RayError, Result};
+use crate::error::{check, owned, RayError, Result};
 use crate::poll::Poll;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -937,7 +937,8 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
         if col.is_null() || unsafe { crate::raw::is_err(col) } {
             return Ok(None);
         }
-        // SAFETY: as above; the retain gives the `Value` a reference of its own.
+        // SAFETY: `col` is not null and not an error, so a column `tbl` holds,
+        // live while it does; the retain gives the `Value` a reference of its own.
         let col = unsafe { Value::from_borrowed(col) };
         match str_vector(&col)? {
             Some(s) => {
@@ -953,7 +954,7 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
     // SAFETY: on the runtime's thread (`tbl` is a `Value` there); answers an
     // owned table or an owned error.
     let out = unsafe { sys::ray_table_new(ncols) };
-    // SAFETY: `out` is the owned answer of the core call just made.
+    // SAFETY: the call above answered it owned, and nothing has used it: what `check` takes.
     let mut out = unsafe { check(out) }?;
     for (i, col) in cols.iter().enumerate() {
         // SAFETY: `tbl` is live and `i` below its column count.
@@ -962,7 +963,8 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
         // SAFETY: `out` is the owned table, whose reference the call takes on
         // every path; `col` is live (`cols` holds it) and borrowed.
         let added = unsafe { sys::ray_table_add_col(out, name, col.as_ptr()) };
-        // SAFETY: `added` is the owned answer of the core call just made.
+        // SAFETY: `ray_table_add_col` answered it owned, and nothing has used
+        // it: what `check` takes.
         out = unsafe { check(added) }?;
     }
     // SAFETY: `out` is owned and not an error (`check` passed it).
@@ -993,15 +995,14 @@ fn str_vector(col: &Value) -> Result<Option<Value>> {
     // SAFETY: on the runtime's thread (`col` is a `Value` there); answers an
     // owned vector or an owned error.
     let out = unsafe { sys::ray_vec_new(crate::raw::type_id(sys::RAY_STR), crate::raw::to_i64(n)) };
-    // SAFETY: `out` is the owned answer of the core call just made.
-    let out = unsafe { check(out) }?;
-    // SAFETY: `out` is owned and not an error; its reference passes to the `Value`.
-    let mut out = unsafe { Value::from_owned(out) };
+    // SAFETY: the owned answer of the call above, on this thread, what `owned`
+    // takes.
+    let mut out = unsafe { owned(out) }?;
     for item in items {
         // `col` holds `item` alive.
         // SAFETY: `item` is a live string atom; the bytes are borrowed from it.
         let ptr = unsafe { sys::ray_str_ptr(item) };
-        // SAFETY: as above; borrows `item`.
+        // SAFETY: `item` is still a live string atom; the length is read from it.
         let len = unsafe { sys::ray_str_len(item) };
         // SAFETY: `out` is a live string vector this function holds the only
         // reference to; the call copies the `len` bytes at `ptr`, which `item`

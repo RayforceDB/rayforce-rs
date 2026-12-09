@@ -4,7 +4,7 @@
 //! `(select dict)` and evaluated; `update`/`insert`/`upsert` call the core
 //! query builtins directly. Mirrors `rayforce-py/types/table.py`.
 
-use crate::error::{check, materialize, RayError, Result};
+use crate::error::{owned_materialized, RayError, Result};
 use crate::expr::Expr;
 use crate::ops::Operation;
 use crate::runtime::eval_value;
@@ -276,12 +276,9 @@ impl Update {
         // `ray_update`, which borrows its `n` forms (the header); `dict` is
         // live until the call returns.
         let r = unsafe { sys::ray_update_fn(args.as_mut_ptr(), 1) };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
-        // SAFETY: `r` is owned and not an error (checked above).
-        let r = unsafe { materialize(r) }?;
-        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
-        Table::from_value(unsafe { Value::from_owned(r) })
+        // SAFETY: the owned answer of the call above, on this thread, what
+        // `owned_materialized` takes.
+        Table::from_value(unsafe { owned_materialized(r) }?)
     }
 }
 
@@ -314,12 +311,9 @@ impl Table {
         // `ray_insert`, which borrows its `n` forms (the header); both are
         // live until the call returns.
         let r = unsafe { sys::ray_insert_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
-        // SAFETY: `r` is owned and not an error (checked above).
-        let r = unsafe { materialize(r) }?;
-        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
-        Self::from_value(unsafe { Value::from_owned(r) })
+        // SAFETY: the owned answer of the call above, on this thread, what
+        // `owned_materialized` takes.
+        Self::from_value(unsafe { owned_materialized(r) }?)
     }
 
     /// Upsert rows column-wise, treating the first `key_columns` columns as the
@@ -332,12 +326,9 @@ impl Table {
         // `ray_upsert`, which borrows its `n` forms (the header); all are
         // live until the call returns.
         let r = unsafe { sys::ray_upsert_fn(args.as_mut_ptr(), 3) };
-        // SAFETY: `r` is the owned answer of the core call just made.
-        let r = unsafe { check(r) }?;
-        // SAFETY: `r` is owned and not an error (checked above).
-        let r = unsafe { materialize(r) }?;
-        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
-        Self::from_value(unsafe { Value::from_owned(r) })
+        // SAFETY: the owned answer of the call above, on this thread, what
+        // `owned_materialized` takes.
+        Self::from_value(unsafe { owned_materialized(r) }?)
     }
 
     /// First `n` rows.

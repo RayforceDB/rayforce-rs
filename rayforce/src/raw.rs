@@ -197,7 +197,8 @@ pub(crate) unsafe fn is_counted(v: Raw) -> bool {
     }
     // SAFETY: `v` is not null, so live by the module's contract.
     let err = unsafe { is_err(v) };
-    // SAFETY: as above, for `attrs`.
+    // SAFETY: `v` is not null, so live by the module's contract, which is
+    // all `attrs` needs.
     !err && unsafe { attrs(v) } & flag(sys::RAY_ATTR_ARENA) == 0
 }
 

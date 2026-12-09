@@ -41,8 +41,7 @@
 //! [`on_runtime_thread`] is asserted at every entry point that reaches the
 //! engine.
 
-use crate::error::{check, materialize, RayError, Result};
-use crate::raw::Raw;
+use crate::error::{owned_materialized, RayError, Result};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::{Cell, OnceCell};
@@ -403,8 +402,9 @@ impl Runtime {
         // runtime still live; answers the poll it borrows, or null.
         let poll = unsafe { sys::ray_runtime_get_poll() };
         if !poll.is_null() {
-            // SAFETY: as above; detaches the poll, so the runtime keeps no
-            // pointer to it once it is destroyed below.
+            // SAFETY: on the runtime's thread with the runtime live, as for the
+            // read; detaches the poll, so the runtime keeps no pointer to it
+            // once it is destroyed below.
             unsafe { sys::ray_runtime_set_poll(ptr::null_mut()) };
             // SAFETY: the runtime owns the poll (only `Poll` installs one, and
             // hands it over), it is now detached, and nothing reaches it after:
@@ -552,7 +552,8 @@ pub fn get_global(name: &str) -> Result<Value> {
     // SAFETY: on the runtime's thread (asserted above); the core reads
     // `name.len()` bytes at `name`, during the call.
     let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
-    // SAFETY: as above; answers the binding's own value, borrowed, or NULL.
+    // SAFETY: on the runtime's thread, and `id` is a symbol id; answers the
+    // binding's own value, borrowed, or NULL.
     let v = unsafe { sys::ray_env_get(id) };
     if v.is_null() {
         return Err(RayError::binding(format!("global not found: {name}")));
@@ -580,7 +581,12 @@ pub fn eval(source: &str) -> Result<Value> {
     // SAFETY: on the runtime's thread (asserted above); `c` is NUL-terminated.
     // The answer is owned.
     let r = unsafe { sys::ray_eval_str(c.as_ptr()) };
-    owned_result(r)
+    if r.is_null() {
+        return Ok(Value::null());
+    }
+    // SAFETY: the evaluation's owned answer, not null, on this thread: what
+    // `owned_materialized` takes.
+    unsafe { owned_materialized(r) }
 }
 
 /// Evaluate an already-compiled AST [`Value`] (e.g. a query). Requires a live
@@ -590,19 +596,10 @@ pub fn eval_value(obj: &Value) -> Result<Value> {
     // SAFETY: on the runtime's thread (asserted above); `obj` is live and
     // borrowed. The answer is owned.
     let r = unsafe { sys::ray_eval(obj.as_ptr()) };
-    owned_result(r)
-}
-
-/// An evaluation's owned answer as a `Value`: null for null, `Err` for an
-/// error, a lazy answer materialized.
-fn owned_result(r: Raw) -> Result<Value> {
     if r.is_null() {
         return Ok(Value::null());
     }
-    // SAFETY: `r` is the owned answer of the evaluation just made.
-    let r = unsafe { check(r) }?;
-    // SAFETY: owned and not an error (checked above).
-    let r = unsafe { materialize(r) }?;
-    // SAFETY: owned, not an error, and its reference passes to the `Value`.
-    Ok(unsafe { Value::from_owned(r) })
+    // SAFETY: the evaluation's owned answer, not null, on this thread: what
+    // `owned_materialized` takes.
+    unsafe { owned_materialized(r) }
 }
