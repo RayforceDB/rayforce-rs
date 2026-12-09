@@ -111,11 +111,19 @@ impl Value {
     /// check comes before the retain, so a refused one changes no count.
     ///
     /// # Safety
-    /// `ptr` must be a valid core pointer.
+    /// `ptr` must be a valid core pointer, and the call made on the runtime's
+    /// thread, the one whose plain writes to the count `rc_atomic`'s load
+    /// must not race.
     pub(crate) unsafe fn from_borrowed(ptr: Raw) -> Self {
-        if unsafe { raw::is_counted(ptr) && raw::rc_atomic(ptr) >= MAX_REFCOUNT } {
+        // SAFETY: `ptr` is a valid core pointer (this function's contract).
+        let counted = unsafe { raw::is_counted(ptr) };
+        // SAFETY: a counted `ptr` is a live object, and the call is on the
+        // runtime's thread (this function's contract), as `rc_atomic` asks.
+        if counted && unsafe { raw::rc_atomic(ptr) } >= MAX_REFCOUNT {
             refcount_overflow();
         }
+        // SAFETY: `ptr` is valid, and below the limit a retain cannot wrap the
+        // count; the reference it takes is the one the returned `Value` owns.
         unsafe { sys::ray_retain(ptr) };
         Self {
             ptr,
@@ -130,6 +138,8 @@ impl Value {
     /// as a 2-element list carrying `RAY_ATTR_DICT`, which no type code
     /// distinguishes.
     pub fn attrs(&self) -> u8 {
+        // SAFETY: a `Value` holds a reference and never outlives its scope or
+        // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::attrs(self.as_ptr()) }
     }
 
@@ -173,24 +183,32 @@ impl Value {
     /// The signed type tag (negative = atom, positive = vector, 0 = list, …).
     #[inline]
     pub fn type_code(&self) -> i8 {
+        // SAFETY: a `Value` holds a reference and never outlives its scope or
+        // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::type_code(self.as_ptr()) }
     }
 
     /// `|type|` — the canonical (unsigned) type id.
     #[inline]
     pub fn abs_type(&self) -> i8 {
+        // SAFETY: a `Value` holds a reference and never outlives its scope or
+        // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::abs_type(self.as_ptr()) }
     }
 
     /// True for atoms (scalars and function objects).
     #[inline]
     pub fn is_atom(&self) -> bool {
+        // SAFETY: a `Value` holds a reference and never outlives its scope or
+        // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::is_atom(self.as_ptr()) }
     }
 
     /// True for homogeneous vectors (bool…str, and timespan).
     #[inline]
     pub fn is_vec(&self) -> bool {
+        // SAFETY: a `Value` holds a reference and never outlives its scope or
+        // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::is_vec(self.as_ptr()) }
     }
 
@@ -204,12 +222,16 @@ impl Value {
     /// raw `len` field (not meaningful for atoms).
     #[inline]
     pub fn len_raw(&self) -> i64 {
+        // SAFETY: a `Value` holds a reference and never outlives its scope or
+        // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::len(self.as_ptr()) }
     }
 
     /// Current core reference count (diagnostic).
     #[inline]
     pub fn ref_count(&self) -> u32 {
+        // SAFETY: a `Value` holds a reference and never outlives its scope or
+        // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::rc(self.as_ptr()) }
     }
 
@@ -218,27 +240,36 @@ impl Value {
         // It allocates, and off the runtime's thread the core would map a
         // heap for this thread that nothing destroys.
         assert_on_runtime_thread("Value::format");
-        unsafe {
-            let s = sys::ray_fmt(self.as_ptr(), 1);
-            if s.is_null() {
-                return String::new();
-            }
-            // ray_fmt can return an error object; don't read it as a string
-            // (and ray_release is a no-op on errors, so free explicitly).
-            if raw::is_err(s) {
-                sys::ray_error_free(s);
-                return String::new();
-            }
-            let p = sys::ray_str_ptr(s).cast::<u8>();
-            let n = sys::ray_str_len(s);
-            let out = if p.is_null() || n == 0 {
-                String::new()
-            } else {
-                String::from_utf8_lossy(std::slice::from_raw_parts(p, n)).into_owned()
-            };
-            sys::ray_release(s);
-            out
+        // SAFETY: `self` is live, on the runtime's thread (asserted above).
+        // `ray_fmt` borrows it and answers an owned string atom or error.
+        let s = unsafe { sys::ray_fmt(self.as_ptr(), 1) };
+        if s.is_null() {
+            return String::new();
         }
+        // ray_fmt can return an error object; don't read it as a string
+        // (and ray_release is a no-op on errors, so free explicitly).
+        // SAFETY: `s` is not null, and owned, so live.
+        if unsafe { raw::is_err(s) } {
+            // SAFETY: an owned error, freed once and not read after.
+            unsafe { sys::ray_error_free(s) };
+            return String::new();
+        }
+        // SAFETY: `s` is the owned string atom `ray_fmt` answered; the
+        // pointer is borrowed from it.
+        let p = unsafe { sys::ray_str_ptr(s) }.cast::<u8>();
+        // SAFETY: `s` is still the live string atom; the length is read from it.
+        let n = unsafe { sys::ray_str_len(s) };
+        let out = if p.is_null() || n == 0 {
+            String::new()
+        } else {
+            // SAFETY: `p` points at the `n` bytes of `s`, which lives until
+            // the release below.
+            String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned()
+        };
+        // SAFETY: ends the reference `ray_fmt` handed over; `s` is not read
+        // after, and `out` is a copy.
+        unsafe { sys::ray_release(s) };
+        out
     }
 
     /// Exact length in bytes of the frame [`serialize`](Self::serialize) would return for
@@ -258,12 +289,11 @@ impl Value {
                 "frame_len: lazy value, refused rather than evaluated",
             ));
         }
-        // SAFETY: a live object, on the runtime's thread (the size pass and its fail code are
-        // thread-local); the fail code is cleared first, as `ray_ser` does.
-        let payload = unsafe {
-            sys::ray_serde_fail_clear();
-            sys::ray_serde_size(self.as_ptr())
-        };
+        // SAFETY: on the runtime's thread, where the size pass's fail code lives; it is
+        // cleared first, as `ray_ser` does.
+        unsafe { sys::ray_serde_fail_clear() };
+        // SAFETY: a live object, on the runtime's thread; the size pass borrows it.
+        let payload = unsafe { sys::ray_serde_size(self.as_ptr()) };
         if payload <= 0 {
             return Err(self.size_refusal(payload));
         }
@@ -278,49 +308,66 @@ impl Value {
     /// a failed decode can be transient (`oom`), and a retry that succeeds builds the frame.
     fn size_refusal(&self, payload: i64) -> error::RayError {
         // SAFETY: on the runtime's thread, straight after the size pass whose thread-local
-        // fail code and message these read; each pointer is NUL-terminated or NULL, and every
-        // format string is given the arguments it names.
-        unsafe {
-            let fail = sys::ray_serde_fail_code();
-            let err = if payload < 0 && !fail.is_null() {
-                // An encoded column failed to decode: its code, and the message it left,
-                // copied out first because making the error overwrites the thread's message.
-                let msg = sys::ray_error_msg();
-                let msg = if msg.is_null() {
-                    CString::default()
-                } else {
-                    CStr::from_ptr(msg).to_owned()
-                };
-                sys::ray_error(fail, c"%s".as_ptr(), msg.as_ptr())
-            } else if payload < 0 {
+        // fail code this reads: a static NUL-terminated code, or NULL.
+        let fail = unsafe { sys::ray_serde_fail_code() };
+        let err = if payload < 0 && !fail.is_null() {
+            // An encoded column failed to decode: its code, and the message it left,
+            // copied out first because making the error overwrites the thread's message.
+            // SAFETY: on the runtime's thread; the thread's last message, or NULL.
+            let msg = unsafe { sys::ray_error_msg() };
+            let msg = if msg.is_null() {
+                CString::default()
+            } else {
+                // SAFETY: a NUL-terminated message, valid until the next error on this
+                // thread, which is made only after this copy.
+                unsafe { CStr::from_ptr(msg) }.to_owned()
+            };
+            // SAFETY: `fail` and `msg` are NUL-terminated, and `%s` is given one string.
+            unsafe { sys::ray_error(fail, c"%s".as_ptr(), msg.as_ptr()) }
+        } else if payload < 0 {
+            // SAFETY: two NUL-terminated literals; the format names no argument.
+            unsafe {
                 sys::ray_error(
                     c"domain".as_ptr(),
                     c"serialize: payload size overflow".as_ptr(),
                 )
-            } else {
+            }
+        } else {
+            // SAFETY: takes a type code and answers a static NUL-terminated name.
+            let name = unsafe { sys::ray_type_name(self.type_code()) };
+            // SAFETY: NUL-terminated literals, and `%s` is given one string, `name`.
+            unsafe {
                 sys::ray_error(
                     c"domain".as_ptr(),
                     c"serialize: zero serialized size for %s".as_ptr(),
-                    sys::ray_type_name(self.type_code()),
+                    name,
                 )
-            };
-            error::RayError::from_obj(err).context("frame_len")
-        }
+            }
+        };
+        // SAFETY: `ray_error` answers an owned error (`RAY_OOM_OBJ` at worst), which
+        // `from_obj` takes over and frees.
+        unsafe { error::RayError::from_obj(err) }.context("frame_len")
     }
 
     /// Serialize to a byte vector (core wire format with IPC header).
     pub fn serialize(&self) -> Result<Vec<u8>> {
         assert_on_runtime_thread("Value::serialize");
-        unsafe {
-            let ser = error::check(sys::ray_ser(self.as_ptr()))?;
-            if ser.is_null() {
-                return Err(crate::error::RayError::binding("serialize returned null"));
-            }
-            let v = Self::from_owned(ser);
-            let p = raw::data(v.ptr).cast_const();
-            let n = raw::to_usize(raw::len(v.ptr));
-            Ok(std::slice::from_raw_parts(p, n).to_vec())
+        // SAFETY: a live object, on the runtime's thread (asserted above); `ray_ser`
+        // borrows it and answers an owned U8 vector or an owned error.
+        let ser = unsafe { sys::ray_ser(self.as_ptr()) };
+        if ser.is_null() {
+            return Err(crate::error::RayError::binding("serialize returned null"));
         }
+        // SAFETY: `ray_ser`'s answer, owned and not yet used, on this thread:
+        // what `owned` takes.
+        let v = unsafe { error::owned(ser) }?;
+        // SAFETY: `v` is a live U8 vector, which `raw::data` reads.
+        let p = unsafe { raw::data(v.ptr) }.cast_const();
+        // SAFETY: `v` is live; a vector's `len` arm is its element count.
+        let n = raw::to_usize(unsafe { raw::len(v.ptr) });
+        // SAFETY: `p` points at `v`'s `n` one-byte elements, and `v` lives until
+        // the copy is made.
+        Ok(unsafe { std::slice::from_raw_parts(p, n) }.to_vec())
     }
 
     /// Deserialize a value from bytes previously produced by [`Value::serialize`]
@@ -328,24 +375,30 @@ impl Value {
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
         // Wrap the bytes in a U8 vector for ray_de.
         let buf = Self::vec(bytes);
-        unsafe {
-            let de = error::check(sys::ray_de(buf.ptr))?;
-            if de.is_null() {
-                return Err(crate::error::RayError::binding("deserialize returned null"));
-            }
-            Ok(Self::from_owned(error::materialize(de)?))
+        // SAFETY: `buf` is a live U8 vector on the runtime's thread (`Value::vec`
+        // asserts it); `ray_de` borrows it and answers an owned value or error.
+        let de = unsafe { sys::ray_de(buf.ptr) };
+        if de.is_null() {
+            return Err(crate::error::RayError::binding("deserialize returned null"));
         }
+        // SAFETY: `ray_de`'s answer, owned and not yet used, on this thread:
+        // what `owned_materialized` takes.
+        unsafe { error::owned_materialized(de) }
     }
 }
 
 impl Clone for Value {
     fn clone(&self) -> Self {
+        // SAFETY: `self` is live and on the runtime's thread (a `Value`'s
+        // invariant), what `from_borrowed` takes.
         unsafe { Self::from_borrowed(self.ptr) }
     }
 }
 
 impl Drop for Value {
     fn drop(&mut self) {
+        // SAFETY: ends the reference this `Value` owns, while its heap is still
+        // mapped (a `Value` never outlives its scope); the pointer is not used after.
         unsafe { sys::ray_release(self.ptr) }
     }
 }
@@ -382,6 +435,7 @@ mod tests {
         if std::env::var(CHILD).is_ok_and(|child| child == TEST) {
             Runtime::scope(|_rt| {
                 let v = Value::vec(&[1i64, 2, 3]);
+                // SAFETY: `v` is live and this test holds its only reference.
                 unsafe { raw::set_rc(v.as_ptr(), MAX_REFCOUNT - 1) };
                 let below = v.clone();
                 println!("below the limit: {}", v.ref_count());

@@ -108,6 +108,23 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **Reading a symbol from a loaded column fails with `ErrorCode::Oom` when
+  the core cannot map its symbols, where it answered a wrong symbol.** A
+  column loaded from disk numbers its symbols in its own file, and the core
+  builds the table that maps them to the process's symbols on first use.
+  When that build failed, out of memory, `Value::get` read the file's number
+  as the process's own and boxed whatever symbol had that number.
+
+- **`Table::save_splayed` no longer keeps a reference to the table it
+  saves.** The core answers a successful save with the table, retained, and
+  the method dropped that answer without releasing it, so the table and its
+  columns stayed on the heap until the runtime ended.
+
+- **`Table::write_csv` no longer leaks a value on every call.** The core
+  answers a successful write with a fresh `0` atom, which the method dropped
+  without releasing, so each write kept one block on the heap until the
+  runtime ended.
+
 - **Reading an element of a string vector no longer rewrites bytes that are
   not UTF-8.** `Value::get` on a string vector copied the element through
   `String::from_utf8_lossy`, so each invalid sequence came back as U+FFFD,

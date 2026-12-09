@@ -30,12 +30,13 @@ use std::time::Duration;
 /// RayforceDB/rayforce#2380, will replace this check.
 fn opened_ns(handle: i64) -> Option<i64> {
     let mut info = MaybeUninit::<sys::ray_ipc_tx_info_t>::uninit();
-    // SAFETY: `info` is a valid place for the core to write, and it is read
-    // only when the core says it wrote it.
-    unsafe {
-        (sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) == sys::ray_err_t_RAY_OK)
-            .then(|| info.assume_init().opened_ns)
-    }
+    // SAFETY: `info` is a valid place for the core to write; an unknown
+    // `handle` is answered `RAY_ERR_IO`, not dereferenced.
+    let rc = unsafe { sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) };
+    // SAFETY: on `RAY_OK` the core has written every field. No header
+    // promises it: the one `RAY_OK` path of `ray_ipc_tx_info`'s body
+    // (src/core/ipc.c) does, at this core version. `info` is read only then.
+    (rc == sys::ray_err_t_RAY_OK).then(|| unsafe { info.assume_init() }.opened_ns)
 }
 
 /// The core adds the timeout to its monotonic millisecond clock to get a
@@ -149,49 +150,49 @@ impl TcpClient {
             CString::new(password).map_err(|_| RayError::binding("password contains NUL"))?;
         // The connection lives in the loop, which the runtime owns.
         let poll = Poll::install_for("TcpClient::connect")?;
-        unsafe {
-            // engine added a 5th arg (timeout_ms) after commit a7294066; 0 = block.
-            let handle =
-                sys::ray_ipc_connect(host_c.as_ptr(), port, user_c.as_ptr(), pass_c.as_ptr(), 0);
-            if handle < 0 {
-                // Borrowed for the fixed reasons, owned only for the errno
-                // one, so the common paths do not allocate. Nothing runs
-                // between the call returning and the errno read but this
-                // match, which cannot disturb it.
-                let reason: Cow<'static, str> = match i32::try_from(handle) {
-                    Ok(sys::RAY_IPC_ERR_REFUSED) => "connection refused".into(),
-                    Ok(sys::RAY_IPC_ERR_AUTH_NEEDED) => "server requires authentication".into(),
-                    Ok(sys::RAY_IPC_ERR_AUTH_FAILED) => "authentication failed".into(),
-                    Ok(sys::RAY_IPC_ERR_WIRE) => "wire version mismatch".into(),
-                    Ok(sys::RAY_IPC_ERR_TIMEOUT) => "timed out".into(),
-                    Ok(sys::RAY_IPC_ERR_SOCKET) => {
-                        std::io::Error::last_os_error().to_string().into()
-                    }
-                    Ok(sys::RAY_IPC_ERR_TRANSPORT) => "transport not available on this link".into(),
-                    Ok(sys::RAY_IPC_ERR_NO_POLL) => "no poll attached".into(),
-                    Ok(sys::RAY_IPC_ERR_HANDSHAKE) => "handshake cut short".into(),
-                    Ok(sys::RAY_IPC_ERR_CREDENTIALS) => "user:password too long".into(),
-                    Ok(sys::RAY_IPC_ERR_RESOURCES) => "out of memory or connections".into(),
-                    Ok(sys::RAY_IPC_ERR_UPGRADE) => "transport upgrade failed".into(),
-                    // a future core may return a code this build has never heard of
-                    _ => format!("error {handle}").into(),
-                };
-                return Err(RayError::binding(format!(
-                    "connect to {host}:{port} failed: {reason}"
-                )));
-            }
-            let Some(opened_ns) = opened_ns(handle) else {
-                return Err(RayError::binding(format!(
-                    "connect to {host}:{port} failed: the new connection did not resolve"
-                )));
+        // engine added a 5th arg (timeout_ms) after commit a7294066; 0 = block.
+        // SAFETY: on the runtime's thread (asserted above), with the loop
+        // `install_for` attached; the three strings are NUL-terminated and
+        // outlive the call, which only reads them.
+        let handle = unsafe {
+            sys::ray_ipc_connect(host_c.as_ptr(), port, user_c.as_ptr(), pass_c.as_ptr(), 0)
+        };
+        if handle < 0 {
+            // Borrowed for the fixed reasons, owned only for the errno
+            // one, so the common paths do not allocate. Nothing runs
+            // between the call returning and the errno read but this
+            // match, which cannot disturb it.
+            let reason: Cow<'static, str> = match i32::try_from(handle) {
+                Ok(sys::RAY_IPC_ERR_REFUSED) => "connection refused".into(),
+                Ok(sys::RAY_IPC_ERR_AUTH_NEEDED) => "server requires authentication".into(),
+                Ok(sys::RAY_IPC_ERR_AUTH_FAILED) => "authentication failed".into(),
+                Ok(sys::RAY_IPC_ERR_WIRE) => "wire version mismatch".into(),
+                Ok(sys::RAY_IPC_ERR_TIMEOUT) => "timed out".into(),
+                Ok(sys::RAY_IPC_ERR_SOCKET) => std::io::Error::last_os_error().to_string().into(),
+                Ok(sys::RAY_IPC_ERR_TRANSPORT) => "transport not available on this link".into(),
+                Ok(sys::RAY_IPC_ERR_NO_POLL) => "no poll attached".into(),
+                Ok(sys::RAY_IPC_ERR_HANDSHAKE) => "handshake cut short".into(),
+                Ok(sys::RAY_IPC_ERR_CREDENTIALS) => "user:password too long".into(),
+                Ok(sys::RAY_IPC_ERR_RESOURCES) => "out of memory or connections".into(),
+                Ok(sys::RAY_IPC_ERR_UPGRADE) => "transport upgrade failed".into(),
+                // a future core may return a code this build has never heard of
+                _ => format!("error {handle}").into(),
             };
-            Ok(Self {
-                poll,
-                handle,
-                opened_ns,
-                closed: Cell::new(false),
-            })
+            return Err(RayError::binding(format!(
+                "connect to {host}:{port} failed: {reason}"
+            )));
         }
+        let Some(opened_ns) = opened_ns(handle) else {
+            return Err(RayError::binding(format!(
+                "connect to {host}:{port} failed: the new connection did not resolve"
+            )));
+        };
+        Ok(Self {
+            poll,
+            handle,
+            opened_ns,
+            closed: Cell::new(false),
+        })
     }
 
     /// Send a Rayfall source string for the server to evaluate, returning the
@@ -234,23 +235,29 @@ impl TcpClient {
     /// One synchronous exchange; `timeout_ms` 0 waits as long as it takes.
     fn round_trip(&self, msg: &Value, timeout_ms: i64) -> Result<Value> {
         let handle = self.live_handle()?;
-        unsafe {
-            let r = sys::ray_ipc_send_timeout(handle, msg.as_ptr(), timeout_ms);
-            if r.is_null() {
-                return Err(RayError::binding("ipc send failed"));
-            }
-            let r = check(r);
-            // An error is either the server's answer, with the connection
-            // intact, or the core's own, some of which close it: an expired
-            // deadline, or a peer gone mid-exchange. Only the slot tells them
-            // apart, as a server can answer with any error. Asked as the send
-            // returns, before a later connect can take the slot, it answers on
-            // any clock, and the answer latches.
-            if r.is_err() {
-                self.is_closed();
-            }
-            Ok(Value::from_owned(materialize(r?)?))
+        // SAFETY: `msg` is live on the runtime's thread (a `Value`'s
+        // invariant), and the send borrows it; `handle` is this client's open
+        // connection in the open loop (`live_handle`). The answer is owned.
+        let r = unsafe { sys::ray_ipc_send_timeout(handle, msg.as_ptr(), timeout_ms) };
+        if r.is_null() {
+            return Err(RayError::binding("ipc send failed"));
         }
+        // SAFETY: the send's answer, owned and not yet used: what `check` takes.
+        let r = unsafe { check(r) };
+        // An error is either the server's answer, with the connection
+        // intact, or the core's own, some of which close it: an expired
+        // deadline, or a peer gone mid-exchange. Only the slot tells them
+        // apart, as a server can answer with any error. Asked as the send
+        // returns, before a later connect can take the slot, it answers on
+        // any clock, and the answer latches.
+        if r.is_err() {
+            self.is_closed();
+        }
+        // SAFETY: `check` passed `r` on as owned and not an error.
+        let r = unsafe { materialize(r?) }?;
+        // SAFETY: `materialize` answers an owned, non-error object, whose
+        // reference passes to the returned `Value`.
+        Ok(unsafe { Value::from_owned(r) })
     }
 
     /// Whether the core has closed this client's connection: its slot no
@@ -287,6 +294,9 @@ impl TcpClient {
     /// Fire-and-forget send (no response).
     pub fn send_async(&self, msg: &Value) -> Result<()> {
         let handle = self.live_handle()?;
+        // SAFETY: `msg` is live on the runtime's thread (a `Value`'s
+        // invariant), and the send borrows it; `handle` is this client's open
+        // connection in the open loop (`live_handle`).
         let e = unsafe { sys::ray_ipc_send_async(handle, msg.as_ptr()) };
         RayError::check_code(e, || "ipc send_async".into())
     }
@@ -304,6 +314,8 @@ impl Drop for TcpClient {
         // leave its scope's thread, which drops it before the runtime. Once
         // the loop is closed, the loop's teardown closes the connection.
         if let Ok(handle) = self.live_handle() {
+            // SAFETY: the open loop still holds this client's connection in
+            // `handle` (`live_handle`), and nothing uses the handle after.
             unsafe { sys::ray_ipc_close(handle) }
         }
     }

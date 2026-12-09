@@ -4,45 +4,39 @@
 //! `ray_list_append` retains the appended item, so the source `Value` keeps its
 //! own reference.
 
-use crate::error::{check, RayError, Result};
+use crate::error::{owned_or_panic, RayError, Result};
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
 
 impl Value {
     /// Build a list from boxed values (each is retained by the list).
-    #[expect(
-        clippy::panic,
-        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
-    )]
     pub fn list(items: &[Self]) -> Self {
         assert_on_runtime_thread("Value::list");
-        unsafe {
-            let mut l = match check(sys::ray_list_new(crate::raw::to_i64(items.len()))) {
-                Ok(p) => Self::from_owned(p),
-                Err(e) => panic!("rayforce: failed to allocate list: {e}"),
-            };
-            for item in items {
-                let r = sys::ray_list_append(l.as_ptr(), item.as_ptr());
-                l.grow_or_panic(r, "Value::list");
-            }
-            l
+        // SAFETY: on the runtime's thread (asserted above); takes a plain
+        // capacity, and answers an owned empty list or an owned error.
+        let p = unsafe { sys::ray_list_new(crate::raw::to_i64(items.len())) };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let mut l = unsafe { owned_or_panic(p, "allocate list") };
+        for item in items {
+            // SAFETY: `l` and `item` are live on the runtime's thread. A growing
+            // write: it takes `l`'s reference only on success, and retains
+            // `item`, which keeps its own.
+            let r = unsafe { sys::ray_list_append(l.as_ptr(), item.as_ptr()) };
+            // SAFETY: `r` is what that growing write answered for `l`.
+            unsafe { l.grow_or_panic(r, "Value::list") };
         }
+        l
     }
 
     /// An empty list with the given capacity.
-    #[expect(
-        clippy::panic,
-        reason = "with no Result to return, a capacity the core refuses, or a failed allocation, panics"
-    )]
     pub fn empty_list(capacity: i64) -> Self {
         assert_on_runtime_thread("Value::empty_list");
-        unsafe {
-            match check(sys::ray_list_new(capacity)) {
-                Ok(p) => Self::from_owned(p),
-                Err(e) => panic!("rayforce: failed to allocate list: {e}"),
-            }
-        }
+        // SAFETY: on the runtime's thread (asserted above); takes a plain
+        // capacity, and answers an owned empty list or an owned error.
+        let p = unsafe { sys::ray_list_new(capacity) };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        unsafe { owned_or_panic(p, "allocate list") }
     }
 
     /// True if this value is a heterogeneous list.
@@ -55,9 +49,11 @@ impl Value {
         if !self.is_list() {
             return Err(RayError::binding("list_push: value is not a list"));
         }
-        unsafe {
-            let r = sys::ray_list_append(self.as_ptr(), item.as_ptr());
-            self.install_mutation(r, "list_push")
-        }
+        // SAFETY: `self` (a list, checked above) and `item` are live on the
+        // runtime's thread. A growing write: it takes `self`'s reference only
+        // on success, and retains `item`, which keeps its own.
+        let r = unsafe { sys::ray_list_append(self.as_ptr(), item.as_ptr()) };
+        // SAFETY: `r` is what that growing write answered for `self`.
+        unsafe { self.install_mutation(r, "list_push") }
     }
 }

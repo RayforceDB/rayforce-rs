@@ -4,7 +4,7 @@
 //! `(select dict)` and evaluated; `update`/`insert`/`upsert` call the core
 //! query builtins directly. Mirrors `rayforce-py/types/table.py`.
 
-use crate::error::{check, materialize, RayError, Result};
+use crate::error::{owned_materialized, RayError, Result};
 use crate::expr::Expr;
 use crate::ops::Operation;
 use crate::runtime::eval_value;
@@ -271,11 +271,14 @@ impl Update {
     /// Apply the update and return the new table.
     pub fn execute(&self) -> Result<Table> {
         let dict = self.compile_dict()?;
-        unsafe {
-            let mut args = [dict.as_ptr()];
-            let r = materialize(check(sys::ray_update_fn(args.as_mut_ptr(), 1))?)?;
-            Table::from_value(Value::from_owned(r))
-        }
+        let mut args = [dict.as_ptr()];
+        // SAFETY: on the runtime's thread (building `dict` asserted it). It is
+        // `ray_update`, which borrows its `n` forms (the header); `dict` is
+        // live until the call returns.
+        let r = unsafe { sys::ray_update_fn(args.as_mut_ptr(), 1) };
+        // SAFETY: `ray_update` answers an owned value (maybe lazy) or error, not
+        // yet used, on this thread: what `owned_materialized` takes.
+        Table::from_value(unsafe { owned_materialized(r) }?)
     }
 }
 
@@ -303,11 +306,14 @@ impl Table {
     }
 
     fn insert_data(&self, data: &Value) -> Result<Self> {
-        unsafe {
-            let mut args = [self.as_value().as_ptr(), data.as_ptr()];
-            let r = materialize(check(sys::ray_insert_fn(args.as_mut_ptr(), 2))?)?;
-            Self::from_value(Value::from_owned(r))
-        }
+        let mut args = [self.as_value().as_ptr(), data.as_ptr()];
+        // SAFETY: on the runtime's thread (building `data` asserted it). It is
+        // `ray_insert`, which borrows its `n` forms (the header); both are
+        // live until the call returns.
+        let r = unsafe { sys::ray_insert_fn(args.as_mut_ptr(), 2) };
+        // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
+        // yet used, on this thread: what `owned_materialized` takes.
+        Self::from_value(unsafe { owned_materialized(r) }?)
     }
 
     /// Upsert rows column-wise, treating the first `key_columns` columns as the
@@ -315,11 +321,14 @@ impl Table {
     pub fn upsert_columns(&self, key_columns: i64, columns: &[Value]) -> Result<Self> {
         let keys = Value::i64(key_columns);
         let data = Value::list(columns);
-        unsafe {
-            let mut args = [self.as_value().as_ptr(), keys.as_ptr(), data.as_ptr()];
-            let r = materialize(check(sys::ray_upsert_fn(args.as_mut_ptr(), 3))?)?;
-            Self::from_value(Value::from_owned(r))
-        }
+        let mut args = [self.as_value().as_ptr(), keys.as_ptr(), data.as_ptr()];
+        // SAFETY: on the runtime's thread (building `keys` asserted it). It is
+        // `ray_upsert`, which borrows its `n` forms (the header); all are
+        // live until the call returns.
+        let r = unsafe { sys::ray_upsert_fn(args.as_mut_ptr(), 3) };
+        // SAFETY: `ray_upsert` answers an owned value (maybe lazy) or error, not
+        // yet used, on this thread: what `owned_materialized` takes.
+        Self::from_value(unsafe { owned_materialized(r) }?)
     }
 
     /// First `n` rows.

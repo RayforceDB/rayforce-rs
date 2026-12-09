@@ -41,7 +41,7 @@
 //! [`on_runtime_thread`] is asserted at every entry point that reaches the
 //! engine.
 
-use crate::error::{check, materialize, RayError, Result};
+use crate::error::{owned_materialized, RayError, Result};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::{Cell, OnceCell};
@@ -343,6 +343,8 @@ impl Runtime {
                  the core permits one per process",
             ));
         }
+        // SAFETY: `LIVE` was just won, so no other runtime exists in the
+        // process; no arguments are forwarded (0 and NULL).
         let rt = unsafe { sys::ray_runtime_create(0, ptr::null_mut()) };
         if rt.is_null() {
             LIVE.store(false, Ordering::SeqCst);
@@ -351,6 +353,8 @@ impl Runtime {
         // rayforce-q's `.q.*` verbs, in every runtime as in rayforce-q's own
         // binary, so a `.q.on` hook can take what a q connection pushes. It
         // also forgets the hooks an earlier runtime left behind.
+        // SAFETY: on the thread that just created the runtime, once for it,
+        // as q_server.h asks of every new runtime.
         unsafe { sys::q_env_register() };
         // `ray_runtime_create` bound `__VM` to this thread and nowhere else.
         PHASE.set(Phase::Open);
@@ -394,12 +398,18 @@ impl Runtime {
         // `.q.post`, so it has only its argument. The core's binary destroys
         // the poll still attached (`src/app/main.c`), the order to take if an
         // embedder needs `.q.handle` in that hook.
-        unsafe {
-            let poll = sys::ray_runtime_get_poll();
-            if !poll.is_null() {
-                sys::ray_runtime_set_poll(ptr::null_mut());
-                sys::ray_poll_destroy(poll.cast());
-            }
+        // SAFETY: on the runtime's thread (a `Runtime` is `!Send`), with the
+        // runtime still live; answers the poll it borrows, or null.
+        let poll = unsafe { sys::ray_runtime_get_poll() };
+        if !poll.is_null() {
+            // SAFETY: on the runtime's thread with the runtime live, as for the
+            // read; detaches the poll, so the runtime keeps no pointer to it
+            // once it is destroyed below.
+            unsafe { sys::ray_runtime_set_poll(ptr::null_mut()) };
+            // SAFETY: the runtime owns the poll (only `Poll` installs one, and
+            // hands it over), it is now detached, and nothing reaches it after:
+            // `Phase::Closing` stops a new loop being installed.
+            unsafe { sys::ray_poll_destroy(poll.cast()) };
         }
         PHASE.set(Phase::Closed);
     }
@@ -426,12 +436,15 @@ impl Drop for Runtime {
         if PHASE.get() != Phase::Closed {
             return;
         }
-        unsafe {
-            // A `.q.on` hook lives on this heap, and a thread-local's
-            // destructor may have set one after the loop closed (q_server.h).
-            sys::q_hooks_release();
-            sys::ray_runtime_destroy(self.rt);
-        }
+        // A `.q.on` hook lives on this heap, and a thread-local's
+        // destructor may have set one after the loop closed (q_server.h).
+        // SAFETY: the heap is still alive, and the poll is gone, which is
+        // when q_server.h asks for this before the destroy.
+        unsafe { sys::q_hooks_release() };
+        // SAFETY: `self.rt` is the one runtime `new` created, destroyed once
+        // (this drop), on its own thread (`RUNTIME` is thread-local); no
+        // `Value` is left, since the scope's closure has returned.
+        unsafe { sys::ray_runtime_destroy(self.rt) };
         PHASE.set(Phase::Destroyed);
         crate::serve::stop_installed();
         // Last, so the next scope's create cannot overlap this teardown.
@@ -524,27 +537,40 @@ pub(crate) fn assert_on_runtime_thread(what: &str) {
 /// Bind `value` to a global name. Requires a live [`Runtime`] on this thread.
 pub fn set_global(name: &str, value: &Value) -> Result<()> {
     assert_on_runtime_thread("set_global");
-    let e = unsafe {
-        let id = sys::ray_sym_intern(name.as_ptr().cast(), name.len());
-        sys::ray_env_set(id, value.as_ptr())
-    };
+    // SAFETY: on the runtime's thread (asserted above); the core reads
+    // `name.len()` bytes at `name`, during the call.
+    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+    // SAFETY: `value` is live; the core retains it for the binding and the
+    // caller keeps its own reference.
+    let e = unsafe { sys::ray_env_set(id, value.as_ptr()) };
     RayError::check_code(e, || format!("set_global({name})"))
 }
 
 /// Look up a global binding. Requires a live [`Runtime`] on this thread.
 pub fn get_global(name: &str) -> Result<Value> {
     assert_on_runtime_thread("get_global");
-    unsafe {
-        let id = sys::ray_sym_intern(name.as_ptr().cast(), name.len());
-        let v = sys::ray_env_get(id);
-        if v.is_null() {
-            return Err(RayError::binding(format!("global not found: {name}")));
-        }
-        if crate::raw::is_err(v) {
-            return Err(RayError::from_obj(v));
-        }
-        Ok(Value::from_borrowed(v))
+    // SAFETY: on the runtime's thread (asserted above); the core reads
+    // `name.len()` bytes at `name`, during the call.
+    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+    // SAFETY: on the runtime's thread, and `id` is a symbol id; answers the
+    // binding's own value, borrowed, or NULL.
+    let v = unsafe { sys::ray_env_get(id) };
+    if v.is_null() {
+        return Err(RayError::binding(format!("global not found: {name}")));
     }
+    // SAFETY: `v` is not null, and live while the binding is unchanged.
+    if unsafe { crate::raw::is_err(v) } {
+        // The binding still holds it, so it is read, not freed.
+        // SAFETY: a live error, which the core borrows.
+        let code = unsafe { sys::ray_err_from_obj(v) };
+        let op = || format!("get_global({name}): the global is an error");
+        RayError::check_code(code, op)?;
+        return Err(RayError::binding(op()));
+    }
+    // SAFETY: the binding's value, live until the name is rebound, which no
+    // code runs to do before this retain; on the runtime's thread (asserted
+    // above).
+    Ok(unsafe { Value::from_borrowed(v) })
 }
 
 /// Evaluate a Rayfall source string. Requires a live [`Runtime`] on this thread.
@@ -553,24 +579,22 @@ pub fn get_global(name: &str) -> Result<Value> {
 pub fn eval(source: &str) -> Result<Value> {
     assert_on_runtime_thread("eval");
     let c = CString::new(source).map_err(|_| RayError::binding("source contains a NUL byte"))?;
-    unsafe {
-        let r = sys::ray_eval_str(c.as_ptr());
-        if r.is_null() {
-            return Ok(Value::null());
-        }
-        Ok(Value::from_owned(materialize(check(r)?)?))
-    }
+    // SAFETY: on the runtime's thread (asserted above); `c` is NUL-terminated.
+    // The answer is owned.
+    let r = unsafe { sys::ray_eval_str(c.as_ptr()) };
+    // SAFETY: the evaluation's owned answer (NULL for void), on this thread:
+    // what `owned_materialized` takes.
+    unsafe { owned_materialized(r) }
 }
 
 /// Evaluate an already-compiled AST [`Value`] (e.g. a query). Requires a live
 /// [`Runtime`] on this thread.
 pub fn eval_value(obj: &Value) -> Result<Value> {
     assert_on_runtime_thread("eval_value");
-    unsafe {
-        let r = sys::ray_eval(obj.as_ptr());
-        if r.is_null() {
-            return Ok(Value::null());
-        }
-        Ok(Value::from_owned(materialize(check(r)?)?))
-    }
+    // SAFETY: on the runtime's thread (asserted above); `obj` is live and
+    // borrowed. The answer is owned.
+    let r = unsafe { sys::ray_eval(obj.as_ptr()) };
+    // SAFETY: the evaluation's owned answer (NULL for void), on this thread:
+    // what `owned_materialized` takes.
+    unsafe { owned_materialized(r) }
 }

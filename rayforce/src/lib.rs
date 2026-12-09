@@ -26,12 +26,6 @@
     reason = "S12 (documentation audit and 2.0 release) writes the docs and settles \
               the public signatures these ask to change, then removes this allowance"
 )]
-#![allow(
-    clippy::undocumented_unsafe_blocks,
-    clippy::multiple_unsafe_ops_per_block,
-    reason = "S04c (unsafe hygiene) gives every unsafe block a SAFETY comment and \
-              one unsafe operation, then removes this allowance"
-)]
 
 mod convert;
 mod dict;

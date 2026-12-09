@@ -8,12 +8,6 @@
     clippy::unwrap_used,
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
-#![allow(
-    clippy::undocumented_unsafe_blocks,
-    clippy::multiple_unsafe_ops_per_block,
-    reason = "S04c (unsafe hygiene) gives every unsafe block a SAFETY comment and \
-              one unsafe operation, then removes this allowance"
-)]
 
 mod support;
 
@@ -573,13 +567,17 @@ struct SocketOf;
 
 impl UnaryFn for SocketOf {
     fn call(handle: Value) -> Value {
-        // SAFETY: the runtime's own poll, on its thread, while the request
-        // runs and the handle's selector is live.
-        let fd = unsafe {
-            let poll = rayforce::sys::ray_runtime_get_poll();
-            let selector = rayforce::sys::ray_poll_get(poll.cast(), handle.as_i64().unwrap());
-            (*selector).fd
-        };
+        // SAFETY: called by the engine on the runtime's thread, with the
+        // runtime live; answers the poll it borrows.
+        let poll = unsafe { rayforce::sys::ray_runtime_get_poll() };
+        // SAFETY: the runtime's own poll, live while the request runs; the
+        // core bounds-checks `id` and answers NULL for one it does not hold.
+        let selector =
+            unsafe { rayforce::sys::ray_poll_get(poll.cast(), handle.as_i64().unwrap()) };
+        assert!(!selector.is_null(), "the handle has a selector");
+        // SAFETY: the poll's selector for a connection that stays open while
+        // the request runs, so not freed under this read.
+        let fd = unsafe { (*selector).fd };
         fd.to_value()
     }
 }
@@ -602,11 +600,8 @@ impl UnaryFn for TakeNumber {
         let fd = RawFd::try_from(fd.as_i64().unwrap()).unwrap();
         let spare = SPARE.lock().unwrap().as_ref().unwrap().as_raw_fd();
         // SAFETY: F_GETFD only reads the descriptor's flags.
-        assert_eq!(
-            unsafe { libc::fcntl(fd, libc::F_GETFD) },
-            -1,
-            "{fd} is free"
-        );
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        assert_eq!(flags, -1, "{fd} is free");
         // SAFETY: `spare` is open, and `fd` is free, so dup2 closes nothing.
         assert_eq!(unsafe { libc::dup2(spare, fd) }, fd);
         // SAFETY: dup2 opened `fd` for this call, and nothing else owns it.
