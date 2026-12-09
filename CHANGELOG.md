@@ -81,6 +81,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   no `RequestEnd`. Code that relied on the budget to stop such a call, or
   counted its end in `drain`, has to bound and record it itself.
 
+- **Breaking: `Value::dict` returns `Result<Value>`, and no longer panics on
+  input the caller controls.** Keys and values of different lengths, or a
+  side that is not a vector or a list, panicked with "failed to build dict".
+  They now return the core's error, with `ErrorCode::Domain`, as
+  `Table::new` returns an error rather than panicking. Add `?` or
+  `.unwrap()` where you call it.
+
 - **Breaking: `Value::typed_null` builds the typed null it is asked for, and
   returns `Result<Value>`.** It passed the positive type code its docs ask
   for to the core, which takes only the negative atom tag, and panicked on
@@ -91,6 +98,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   where you call it.
 
 ### Fixed
+
+- **Reading an element of a string vector no longer rewrites bytes that are
+  not UTF-8.** `Value::get` on a string vector copied the element through
+  `String::from_utf8_lossy`, so each invalid sequence came back as U+FFFD,
+  and a string read from an IPC peer, a file or `Value::deserialize` changed
+  silently on its way through. The element atom now holds the stored bytes
+  exactly. `as_string`, `as_sym` and `Table::column_names` still decode
+  lossily.
 
 - **A `TcpClient` whose connection the event loop closed no longer reaches a
   later connection (#86).** A connection's handle is its slot in the loop, and

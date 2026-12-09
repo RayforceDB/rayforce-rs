@@ -72,8 +72,14 @@ impl Value {
 
     /// A string atom (`-RAY_STR`).
     pub fn string(s: &str) -> Value {
+        Value::string_bytes(s.as_bytes())
+    }
+
+    /// A string atom holding `bytes` exactly, UTF-8 or not: strings in the
+    /// core are bytes.
+    pub(crate) fn string_bytes(bytes: &[u8]) -> Value {
         assert_on_runtime_thread("Value::string");
-        unsafe { own(sys::ray_str(s.as_ptr() as *const _, s.len())) }
+        unsafe { own(sys::ray_str(bytes.as_ptr() as *const _, bytes.len())) }
     }
 
     /// A symbol atom used as a **name reference** (column / global-env lookup):

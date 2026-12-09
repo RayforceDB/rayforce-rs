@@ -14,12 +14,14 @@ block of a [table](../table/overview.md).
 
 ## Construction
 
-`Value::dict(keys, values)` takes two `Value`s — the keys and the values.
+`Value::dict(keys, values)` takes two `Value`s — the keys and the values — and
+returns `Result<Value>`. Keys and values of different lengths, or a side that is
+not a vector or a list, give an error with `ErrorCode::Domain`.
 
 ```rust
 let keys = Value::sym_vec(&["a", "b", "c"]);
 let vals = Value::vec(&[1i64, 2, 3]);
-let d = Value::dict(keys, vals);
+let d = Value::dict(keys, vals)?;
 
 assert!(d.is_dict());
 assert_eq!(d.dict_len()?, 3);
@@ -30,7 +32,7 @@ assert_eq!(d.dict_len()?, 3);
 ```rust
 let keys = Value::sym_vec(&["a", "b", "c"]);
 let vals = Value::vec(&[1i64, 2, 3]);
-let d = Value::dict(keys, vals);
+let d = Value::dict(keys, vals)?;
 
 // The whole keys / values collections
 assert_eq!(d.dict_keys()?.get(0)?.as_sym()?, "a");
@@ -45,7 +47,7 @@ when the key is absent.
 ```rust
 let keys = Value::sym_vec(&["a", "b", "c"]);
 let vals = Value::vec(&[1i64, 2, 3]);
-let d = Value::dict(keys, vals);
+let d = Value::dict(keys, vals)?;
 
 let got = d.dict_get(&Value::sym("b"))?;
 assert_eq!(got.unwrap().as_i64()?, 2);
