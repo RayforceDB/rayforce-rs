@@ -559,8 +559,12 @@ pub fn get_global(name: &str) -> Result<Value> {
     }
     // SAFETY: `v` is not null, and live while the binding is unchanged.
     if unsafe { crate::raw::is_err(v) } {
-        // SAFETY: an error, which `from_obj` takes over and frees.
-        return Err(unsafe { RayError::from_obj(v) });
+        // The binding still holds it, so it is read, not freed.
+        // SAFETY: a live error, which the core borrows.
+        let code = unsafe { sys::ray_err_from_obj(v) };
+        let op = || format!("get_global({name}): the global is an error");
+        RayError::check_code(code, op)?;
+        return Err(RayError::binding(op()));
     }
     // SAFETY: the binding's value, live until the name is rebound, which no
     // code runs to do before this retain.
