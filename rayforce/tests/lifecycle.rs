@@ -16,12 +16,6 @@
     clippy::panic,
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
-#![allow(
-    clippy::undocumented_unsafe_blocks,
-    clippy::multiple_unsafe_ops_per_block,
-    reason = "S04c (unsafe hygiene) gives every unsafe block a SAFETY comment and \
-              one unsafe operation, then removes this allowance"
-)]
 
 mod support;
 
@@ -619,10 +613,8 @@ fn stack_rlimit() -> libc::rlimit {
         rlim_max: 0,
     };
     // SAFETY: a valid resource and a pointer to a live `rlimit`.
-    assert_eq!(
-        unsafe { libc::getrlimit(libc::RLIMIT_STACK, &raw mut limit) },
-        0
-    );
+    let rc = unsafe { libc::getrlimit(libc::RLIMIT_STACK, &raw mut limit) };
+    assert_eq!(rc, 0);
     limit
 }
 
@@ -761,25 +753,26 @@ fn rust_min_stack_sizes_a_scope_past_the_stack_limit() {
 /// The stack size the calling thread was started with.
 fn thread_stack_size() -> usize {
     #[cfg(target_os = "macos")]
-    // SAFETY: the calling thread's own handle.
-    let size = unsafe { libc::pthread_get_stacksize_np(libc::pthread_self()) };
+    // SAFETY: takes nothing; answers the calling thread's own handle.
+    let me = unsafe { libc::pthread_self() };
+    #[cfg(target_os = "macos")]
+    // SAFETY: `me` is the calling thread, alive for the call.
+    let size = unsafe { libc::pthread_get_stacksize_np(me) };
     #[cfg(target_os = "linux")]
     let size = {
         let mut attr = std::mem::MaybeUninit::uninit();
         let mut size = 0;
-        // SAFETY: `pthread_getattr_np` initialises `attr` before it is read,
-        // and it is destroyed once, after the last read.
-        unsafe {
-            assert_eq!(
-                libc::pthread_getattr_np(libc::pthread_self(), attr.as_mut_ptr()),
-                0
-            );
-            assert_eq!(
-                libc::pthread_attr_getstacksize(attr.as_ptr(), &raw mut size),
-                0
-            );
-            libc::pthread_attr_destroy(attr.as_mut_ptr());
-        }
+        // SAFETY: takes nothing; answers the calling thread's own handle.
+        let me = unsafe { libc::pthread_self() };
+        // SAFETY: `me` is the calling thread, and `attr` a place the call
+        // initialises.
+        let rc = unsafe { libc::pthread_getattr_np(me, attr.as_mut_ptr()) };
+        assert_eq!(rc, 0);
+        // SAFETY: `attr` was initialised by the call above, which succeeded.
+        let rc = unsafe { libc::pthread_attr_getstacksize(attr.as_ptr(), &raw mut size) };
+        assert_eq!(rc, 0);
+        // SAFETY: initialised above, and destroyed once, after its last read.
+        unsafe { libc::pthread_attr_destroy(attr.as_mut_ptr()) };
         size
     };
     size

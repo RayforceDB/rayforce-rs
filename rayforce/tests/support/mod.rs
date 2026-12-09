@@ -8,12 +8,6 @@
     clippy::panic,
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
-#![allow(
-    clippy::undocumented_unsafe_blocks,
-    clippy::multiple_unsafe_ops_per_block,
-    reason = "S04c (unsafe hygiene) gives every unsafe block a SAFETY comment and \
-              one unsafe operation, then removes this allowance"
-)]
 
 pub(crate) mod ipc;
 pub(crate) mod wire;

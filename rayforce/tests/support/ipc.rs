@@ -120,6 +120,8 @@ pub(crate) fn ask(port: u16, text: &str) -> Reply {
 /// the server while it evaluates.
 pub(crate) fn cancel(sock: &TcpStream) {
     let byte = b'!';
+    // SAFETY: `sock` is an open socket this borrows for the call, and the
+    // buffer is the one live byte `byte`, length 1.
     let sent = unsafe { libc::send(sock.as_raw_fd(), (&raw const byte).cast(), 1, libc::MSG_OOB) };
     assert_eq!(sent, 1, "the urgent byte is sent");
 }
