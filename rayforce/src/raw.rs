@@ -8,6 +8,7 @@
 //! sync with the generated layout automatically.
 
 use rayforce_sys as sys;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Raw, non-owning pointer to a core object.
 pub(crate) type Raw = *mut sys::ray_t;
@@ -68,6 +69,35 @@ pub(crate) unsafe fn sym_domain(v: Raw) -> *mut sys::ray_sym_domain_s {
 #[inline]
 pub(crate) unsafe fn rc(v: Raw) -> u32 {
     hdr(v).rc
+}
+
+/// Overwrite the reference count. For a test that puts a count where no
+/// number of handles could.
+#[cfg(test)]
+pub(crate) unsafe fn set_rc(v: Raw, rc: u32) {
+    (*v).__bindgen_anon_1.as_mut().rc = rc;
+}
+
+/// The reference count, read as one atomic load. While `ray_rc_sync` is set
+/// the core's worker threads retain and release through atomic operations, and
+/// a plain read beside them would be a data race. It reaches the field by raw
+/// pointer, not through [`hdr`], whose `&` would assert nobody writes it.
+///
+/// Call it only on the thread that owns `v`. That thread retains and releases
+/// with plain writes when `ray_rc_sync` is clear, and an atomic load on
+/// another thread would race them; a `Value` is `!Send`, so its reads stay on
+/// that thread.
+#[inline]
+pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
+    let h = std::ptr::addr_of_mut!((*v).__bindgen_anon_1) as *mut sys::ray_t__bindgen_ty_1;
+    AtomicU32::from_ptr(std::ptr::addr_of_mut!((*h).rc)).load(Ordering::Relaxed)
+}
+
+/// True if `ray_retain` counts a reference on `v`: it skips a null pointer, an
+/// error object and an arena object (`RAY_NULL_OBJ` among them).
+#[inline]
+pub(crate) unsafe fn is_counted(v: Raw) -> bool {
+    !v.is_null() && !is_err(v) && attrs(v) & sys::RAY_ATTR_ARENA as u8 == 0
 }
 
 /// `|type|` — canonical type id (atoms are negative, vectors positive).

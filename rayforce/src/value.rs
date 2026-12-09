@@ -1,7 +1,8 @@
 //! [`Value`] — the safe, reference-counted handle to a core `ray_t` object.
 //!
 //! `Value` owns exactly one reference. `Clone` retains, `Drop` releases (both
-//! no-ops for the null singleton and error objects, per the core). It is
+//! no-ops for the null singleton, error and arena objects, per the core), and
+//! a retain at [`MAX_REFCOUNT`] aborts the process. It is
 //! deliberately `!Send`/`!Sync`: the core is single-threaded with a
 //! thread-local VM, so values must never cross threads — and that same marker
 //! is what [`crate::Runtime::scope`] leans on to keep them inside their scope.
@@ -13,6 +14,32 @@ use rayforce_sys as sys;
 use std::ffi::{CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
+
+/// The highest reference count a retain from this crate leaves. A clone, or a
+/// read of a borrowed object, that finds the count at or above it aborts
+/// the process, as `std::sync::Arc::clone` does near `isize::MAX`: the core's
+/// count is 32 bits, and a retain at `u32::MAX` wraps it to 0, which frees the
+/// object under every handle still holding it (#25).
+///
+/// It sits half the range below `u32::MAX`. The core's own retains, among them
+/// those its worker threads make through the atomic path while `ray_rc_sync`
+/// is set, do not check, so the headroom is what keeps a count this crate
+/// found below the limit from being carried past `u32::MAX` before its
+/// increment lands.
+const MAX_REFCOUNT: u32 = i32::MAX as u32;
+
+/// End the process for a retain past [`MAX_REFCOUNT`]. An abort, not a panic:
+/// a panic can be caught and the loop that took the references resumed.
+#[cold]
+#[inline(never)]
+fn refcount_overflow() -> ! {
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "rayforce: a value's reference count reached {MAX_REFCOUNT}; aborting"
+    );
+    std::process::abort()
+}
 
 /// A handle to a RayforceDB object (atom, vector, list, dict, table, …).
 ///
@@ -76,10 +103,19 @@ impl Value {
 
     /// Wrap a borrowed pointer, taking a new reference (`ray_retain`). Use for
     /// pointers the core still owns (e.g. `ray_list_get`, `ray_dict_keys`).
+    /// Every `ray_retain` this crate makes is here, `Clone`'s included; the
+    /// retains the core makes for it (an append, a global) do not check, and
+    /// are what [`MAX_REFCOUNT`]'s headroom is for.
+    ///
+    /// Aborts the process when the count is at or above [`MAX_REFCOUNT`]. The
+    /// check comes before the retain, so a refused one changes no count.
     ///
     /// # Safety
     /// `ptr` must be a valid core pointer.
     pub(crate) unsafe fn from_borrowed(ptr: Raw) -> Value {
+        if raw::is_counted(ptr) && raw::rc_atomic(ptr) >= MAX_REFCOUNT {
+            refcount_overflow();
+        }
         sys::ray_retain(ptr);
         Value {
             ptr,
@@ -304,11 +340,7 @@ impl Value {
 
 impl Clone for Value {
     fn clone(&self) -> Value {
-        unsafe { sys::ray_retain(self.ptr) };
-        Value {
-            ptr: self.ptr,
-            _not_send: PhantomData,
-        }
+        unsafe { Value::from_borrowed(self.ptr) }
     }
 }
 
@@ -327,5 +359,53 @@ impl fmt::Display for Value {
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Value(type={}, {})", self.type_code(), self.format())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Runtime;
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::Command;
+
+    /// Names the test a re-run of this binary is the child for.
+    const CHILD: &str = "RAYFORCE_TEST_CHILD";
+
+    // #25: a count that reaches u32::MAX wraps to 0 on the next retain, and
+    // the object is freed under the handles still holding it. The core's
+    // count is read through the raw header, which an integration test cannot
+    // reach, and the abort takes the process, so the case runs in a child.
+    #[test]
+    fn a_clone_at_the_reference_limit_aborts() {
+        const TEST: &str = "value::tests::a_clone_at_the_reference_limit_aborts";
+        if std::env::var(CHILD).is_ok_and(|child| child == TEST) {
+            Runtime::scope(|_rt| {
+                let v = Value::vec(&[1i64, 2, 3]);
+                unsafe { raw::set_rc(v.as_ptr(), MAX_REFCOUNT - 1) };
+                let below = v.clone();
+                println!("below the limit: {}", v.ref_count());
+                let _at = below.clone();
+                println!("past the limit: {}", v.ref_count());
+                Ok(())
+            })
+            .unwrap();
+            return;
+        }
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
+            .env(CHILD, TEST)
+            .output()
+            .expect("the test binary runs again");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let report = format!("{}\n--- stdout\n{stdout}\n--- stderr\n{stderr}", out.status);
+        assert!(stdout.contains("running 1 test"), "{report}");
+        assert!(
+            stdout.contains(&format!("below the limit: {MAX_REFCOUNT}")),
+            "the clone below the limit did not go through: {report}"
+        );
+        assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{report}");
+        assert!(!stdout.contains("past the limit"), "{report}");
     }
 }

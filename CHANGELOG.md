@@ -107,6 +107,19 @@ All notable changes to `rayforce` are documented here. This project adheres to
   exactly. `as_string`, `as_sym` and `Table::column_names` still decode
   lossily.
 
+- **Cloning a `Value` can no longer wrap the core's reference count (#25).**
+  The count is 32 bits, and nothing checked it before a retain, so about four
+  billion clones of one value, or reads of one element, from safe code took
+  it from `u32::MAX` to 0, and the object was freed under every handle still
+  holding it. A clone, and every read that takes a reference to an object the
+  core holds, now aborts the process when the count is at 2^31 - 1 or above,
+  as `Arc::clone` does near `isize::MAX`. The check comes before the retain,
+  so the count is never changed past the limit, and it leaves half the range
+  for the core's own retains, which do not check. An abort, not a panic: a
+  panic can be caught and the loop that took the references resumed. A
+  program that held 2^31 or more references to one object ran before and
+  now aborts.
+
 - **A `TcpClient` whose connection the event loop closed no longer reaches a
   later connection (#86).** A connection's handle is its slot in the loop, and
   the next connection opened takes a free slot. When the loop read a peer's
