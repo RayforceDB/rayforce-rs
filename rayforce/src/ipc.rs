@@ -242,7 +242,7 @@ impl TcpClient {
         if r.is_null() {
             return Err(RayError::binding("ipc send failed"));
         }
-        // SAFETY: not null, and the call above answered it owned, and nothing has used it: what `check` takes.
+        // SAFETY: the send's answer, owned and not yet used: what `check` takes.
         let r = unsafe { check(r) };
         // An error is either the server's answer, with the connection
         // intact, or the core's own, some of which close it: an expired

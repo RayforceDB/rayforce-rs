@@ -355,14 +355,12 @@ impl Value {
         // SAFETY: a live object, on the runtime's thread (asserted above); `ray_ser`
         // borrows it and answers an owned U8 vector or an owned error.
         let ser = unsafe { sys::ray_ser(self.as_ptr()) };
-        // SAFETY: the call above answered it owned, and nothing has
-        // used it: what `check` takes.
-        let ser = unsafe { error::check(ser) }?;
         if ser.is_null() {
             return Err(crate::error::RayError::binding("serialize returned null"));
         }
-        // SAFETY: `ser` is a live, non-error object whose reference passes to `v`.
-        let v = unsafe { Self::from_owned(ser) };
+        // SAFETY: `ray_ser`'s answer, owned and not yet used, on this thread:
+        // what `owned` takes.
+        let v = unsafe { error::owned(ser) }?;
         // SAFETY: `v` is a live U8 vector, which `raw::data` reads.
         let p = unsafe { raw::data(v.ptr) }.cast_const();
         // SAFETY: `v` is live; a vector's `len` arm is its element count.
@@ -380,23 +378,19 @@ impl Value {
         // SAFETY: `buf` is a live U8 vector on the runtime's thread (`Value::vec`
         // asserts it); `ray_de` borrows it and answers an owned value or error.
         let de = unsafe { sys::ray_de(buf.ptr) };
-        // SAFETY: the call above answered it owned, and nothing has
-        // used it: what `check` takes.
-        let de = unsafe { error::check(de) }?;
         if de.is_null() {
             return Err(crate::error::RayError::binding("deserialize returned null"));
         }
-        // SAFETY: `de` is owned and not an error (checked above).
-        let de = unsafe { error::materialize(de) }?;
-        // SAFETY: `materialize` answers an owned, non-error object, whose reference
-        // passes to the returned `Value`.
-        Ok(unsafe { Self::from_owned(de) })
+        // SAFETY: `ray_de`'s answer, owned and not yet used, on this thread:
+        // what `owned_materialized` takes.
+        unsafe { error::owned_materialized(de) }
     }
 }
 
 impl Clone for Value {
     fn clone(&self) -> Self {
-        // SAFETY: `self` is live (a `Value`'s invariant), so a valid pointer.
+        // SAFETY: `self` is live and on the runtime's thread (a `Value`'s
+        // invariant), what `from_borrowed` takes.
         unsafe { Self::from_borrowed(self.ptr) }
     }
 }

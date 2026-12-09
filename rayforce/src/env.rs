@@ -83,15 +83,9 @@ impl Args<'_> {
         if ptr.is_null() {
             return None;
         }
-        // Known open soundness bug: the core's `pmap` also calls a bound
-        // handler on its worker threads, and as worker 0 on this one while
-        // the workers run, because `pmap_fnobj_ok` (src/ops/query.c) trusts
-        // a builtin by its name and a handler takes the name it is bound
-        // under. There the argument is still live for the call, but the
-        // runtime-thread claim below does not hold.
         // SAFETY: the engine holds each argument live for the call, which
         // `'a` bounds, and calls builtins on the runtime's thread, outside
-        // `pmap` (above).
+        // `pmap` (the open bug noted on the trampolines).
         Some(unsafe { Value::from_borrowed(ptr) })
     }
 }
@@ -133,6 +127,14 @@ fn guard(name: &str, f: impl FnOnce() -> Value) -> *mut sys::ray_t {
     }
 }
 
+// Known open soundness bug, for both trampolines: the core's `pmap` also
+// calls a bound handler on its worker threads, because `pmap_fnobj_ok`
+// (src/ops/query.c) trusts a builtin by its name and a handler takes the name
+// it is bound under. There an argument is still live for the call, but on
+// workers 1..n the call is off the runtime's thread, and on worker 0, the
+// runtime's own thread, the other workers retain and release beside it. The
+// SAFETY comments below rest on the engine calling builtins only on the
+// runtime's thread, with no dispatch running, which holds outside `pmap`.
 extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> *mut sys::ray_t {
     guard(std::any::type_name::<H>(), || {
         let raw: &[*mut sys::ray_t] = if args.is_null() || n <= 0 {
@@ -152,15 +154,9 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
         let v = if arg.is_null() {
             Value::null()
         } else {
-            // Known open soundness bug: the core's `pmap` also calls a bound
-            // handler on its worker threads, and as worker 0 on this one while
-            // the workers run, because `pmap_fnobj_ok` (src/ops/query.c) trusts
-            // a builtin by its name and a handler takes the name it is bound
-            // under. There the argument is still live for the call, but the
-            // runtime-thread claim below does not hold.
             // SAFETY: the engine's argument, live for the call; on the
             // runtime's thread, where the engine calls builtins outside
-            // `pmap` (above).
+            // `pmap` (the open bug noted on the trampolines).
             unsafe { Value::from_borrowed(arg) }
         };
         H::call(v)

@@ -11,21 +11,6 @@ use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
 
-/// Take over what an atom constructor answered, panicking on an error.
-///
-/// Atom constructors only fail on hard OOM (returning `RAY_OOM_OBJ`), which is
-/// unrecoverable. Panic with the detail rather than silently substituting a
-/// null — masking it would corrupt downstream type checks.
-///
-/// # Safety
-/// `ptr` must be what a core atom constructor just answered on the runtime's
-/// thread: an owned atom, or an owned error.
-#[inline]
-unsafe fn own(ptr: Raw) -> Value {
-    // SAFETY: an atom constructor's owned answer, what `owned_or_panic` takes.
-    unsafe { owned_or_panic(ptr, "construct atom") }
-}
-
 impl Value {
     // ---- constructors ----
 
@@ -35,9 +20,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_bool(v) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_bool`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// An unsigned byte atom (`-RAY_U8`).
     pub fn u8(v: u8) -> Self {
@@ -45,9 +30,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_u8(v) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_u8`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 16-bit signed integer atom (`-RAY_I16`).
     pub fn i16(v: i16) -> Self {
@@ -55,9 +40,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_i16(v) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_i16`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 32-bit signed integer atom (`-RAY_I32`).
     pub fn i32(v: i32) -> Self {
@@ -65,9 +50,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_i32(v) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_i32`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 64-bit signed integer atom (`-RAY_I64`).
     pub fn i64(v: i64) -> Self {
@@ -75,9 +60,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_i64(v) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_i64`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 32-bit float atom (`-RAY_F32`).
     pub fn f32(v: f32) -> Self {
@@ -85,9 +70,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_f32(v) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_f32`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 64-bit float atom (`-RAY_F64`).
     pub fn f64(v: f64) -> Self {
@@ -95,9 +80,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_f64(v) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_f64`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
 
     /// A symbol atom (`-RAY_SYM`): interns `s` in the global table.
@@ -108,9 +93,9 @@ impl Value {
         let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
         // SAFETY: takes a plain id, and answers an owned atom or an owned error.
         let p = unsafe { sys::ray_sym(id) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_sym`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
 
     /// A string atom (`-RAY_STR`).
@@ -126,9 +111,9 @@ impl Value {
         // its `len()` bytes, which the core copies, and the constructor answers
         // an owned atom or an owned error.
         let p = unsafe { sys::ray_str(bytes.as_ptr().cast(), bytes.len()) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_str`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
 
     /// A symbol atom used as a **name reference** (column / global-env lookup):
@@ -141,9 +126,9 @@ impl Value {
         let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
         // SAFETY: takes a plain id, and answers an owned atom or an owned error.
         let p = unsafe { sys::ray_sym(id) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        let v = unsafe { own(p) };
+        // SAFETY: `ray_sym`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        let v = unsafe { owned_or_panic(p, "construct atom") };
         // SAFETY: `v` is the fresh atom `ray_sym` allocated, live, and its only
         // reference is `v`'s, so no other handle sees the attribute change.
         unsafe { raw::set_attrs(v.as_ptr(), 0) };
@@ -156,9 +141,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_date(i64::from(days)) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_date`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A time atom: raw milliseconds since midnight.
     pub fn time_millis(ms: i32) -> Self {
@@ -166,9 +151,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_time(i64::from(ms)) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_time`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A timestamp atom: raw nanoseconds since 2000-01-01 UTC.
     pub fn timestamp_nanos(ns: i64) -> Self {
@@ -176,9 +161,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_timestamp(ns) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_timestamp`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A timespan atom: a signed duration in raw nanoseconds, what subtracting
     /// two timestamps yields and how a q timespan decodes. `i64::MIN` is its
@@ -188,9 +173,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_timespan(ns) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_timespan`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
 
     /// A GUID atom from 16 raw bytes.
@@ -200,9 +185,9 @@ impl Value {
         // readable bytes, which the core copies, and the constructor answers an
         // owned atom or an owned error.
         let p = unsafe { sys::ray_guid(bytes.as_ptr()) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        unsafe { own(p) }
+        // SAFETY: `ray_guid`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        unsafe { owned_or_panic(p, "construct atom") }
     }
 
     /// A typed null atom for the given canonical type id (e.g. [`sys::RAY_I64`]).
@@ -225,9 +210,9 @@ impl Value {
         // SAFETY: on the runtime's thread (asserted above); takes a plain tag,
         // and answers an owned atom or an owned error.
         let p = unsafe { sys::ray_typed_null(-abs_type) };
-        // SAFETY: an atom constructor answered `p` on this thread just above,
-        // owned and unused: `own`'s contract.
-        Ok(unsafe { own(p) })
+        // SAFETY: `ray_typed_null`'s answer, an owned atom or error (never NULL),
+        // not yet used: what `owned_or_panic` takes.
+        Ok(unsafe { owned_or_panic(p, "construct atom") })
     }
 
     // ---- inspection ----

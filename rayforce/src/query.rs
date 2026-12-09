@@ -276,8 +276,8 @@ impl Update {
         // `ray_update`, which borrows its `n` forms (the header); `dict` is
         // live until the call returns.
         let r = unsafe { sys::ray_update_fn(args.as_mut_ptr(), 1) };
-        // SAFETY: the owned answer of the call above, on this thread, what
-        // `owned_materialized` takes.
+        // SAFETY: `ray_update` answers an owned value (maybe lazy) or error, not
+        // yet used, on this thread: what `owned_materialized` takes.
         Table::from_value(unsafe { owned_materialized(r) }?)
     }
 }
@@ -311,8 +311,8 @@ impl Table {
         // `ray_insert`, which borrows its `n` forms (the header); both are
         // live until the call returns.
         let r = unsafe { sys::ray_insert_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: the owned answer of the call above, on this thread, what
-        // `owned_materialized` takes.
+        // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
+        // yet used, on this thread: what `owned_materialized` takes.
         Self::from_value(unsafe { owned_materialized(r) }?)
     }
 
@@ -326,8 +326,8 @@ impl Table {
         // `ray_upsert`, which borrows its `n` forms (the header); all are
         // live until the call returns.
         let r = unsafe { sys::ray_upsert_fn(args.as_mut_ptr(), 3) };
-        // SAFETY: the owned answer of the call above, on this thread, what
-        // `owned_materialized` takes.
+        // SAFETY: `ray_upsert` answers an owned value (maybe lazy) or error, not
+        // yet used, on this thread: what `owned_materialized` takes.
         Self::from_value(unsafe { owned_materialized(r) }?)
     }
 

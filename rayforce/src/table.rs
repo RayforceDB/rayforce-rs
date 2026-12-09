@@ -54,8 +54,8 @@ impl Table {
         // SAFETY: on the runtime's thread (asserted above); answers an owned,
         // empty table or an owned error.
         let tbl = unsafe { sys::ray_table_new(raw::to_i64(names.len())) };
-        // SAFETY: the call above answered it owned, and nothing has used
-        // it: what `check` takes.
+        // SAFETY: `ray_table_new`'s answer, owned and not yet used: what
+        // `check` takes.
         let mut tbl = unsafe { check(tbl) }?;
         for (name, col) in names.iter().zip(columns.iter()) {
             let s = name.as_ref();
@@ -149,7 +149,8 @@ impl Table {
             return Err(RayError::binding(format!("column not found: {name}")));
         }
         // SAFETY: the table's own reference to a live column, valid while
-        // `self` holds it; the `Value` takes one of its own.
+        // `self` holds it; the `Value` takes one of its own, on the runtime's
+        // thread (`self` holds a `Value`).
         Ok(unsafe { Value::from_borrowed(col) })
     }
 
@@ -170,7 +171,8 @@ impl Table {
             return Err(RayError::binding(format!("column at {idx} is unavailable")));
         }
         // SAFETY: the table's own reference to a live column, valid while
-        // `self` holds it; the `Value` takes one of its own.
+        // `self` holds it; the `Value` takes one of its own, on the runtime's
+        // thread (`self` holds a `Value`).
         Ok(unsafe { Value::from_borrowed(col) })
     }
 
@@ -197,7 +199,8 @@ impl Table {
         // reads its `n` arguments and keeps none (`ray_read_csv_fn`,
         // src/ops/builtins.c); both are live until the call returns.
         let r = unsafe { sys::ray_read_csv_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: the builtin answers an owned table or error, not yet used, on
+        // this thread: what `owned` takes.
         Self::from_value(unsafe { owned(r) }?)
     }
 
@@ -211,7 +214,8 @@ impl Table {
         // call returns.
         let r = unsafe { sys::ray_write_csv_fn(args.as_mut_ptr(), 2) };
         // The builtin answers a fresh `0` atom on success; release it.
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: that atom, or an owned error, not yet used, on this thread:
+        // what `owned` takes.
         drop(unsafe { owned(r) }?);
         Ok(())
     }
@@ -235,7 +239,8 @@ impl Table {
             unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 2) }
         };
         // The builtin answers the table it saved, retained; release that.
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: that reference, or an owned error, not yet used, on this
+        // thread: what `owned` takes.
         drop(unsafe { owned(r) }?);
         Ok(())
     }
@@ -257,7 +262,8 @@ impl Table {
             // argument and keeps none.
             unsafe { sys::ray_get_splayed_fn(args.as_mut_ptr(), 1) }
         };
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: the builtin answers an owned table or error, not yet used, on
+        // this thread: what `owned` takes.
         Self::from_value(unsafe { owned(r) }?)
     }
 
@@ -271,7 +277,8 @@ impl Table {
         // reads its `n` arguments and keeps none (`ray_get_parted_fn`,
         // src/ops/system.c); both are live until the call returns.
         let r = unsafe { sys::ray_get_parted_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: the builtin answers an owned table or error, not yet used, on
+        // this thread: what `owned` takes.
         Self::from_value(unsafe { owned(r) }?)
     }
 }

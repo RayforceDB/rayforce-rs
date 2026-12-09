@@ -21,7 +21,8 @@ impl Value {
         // over each argument's owned reference, which `ray_dict_new` consumes,
         // and it answers an owned dict or an owned error.
         let d = unsafe { sys::ray_dict_new(keys.into_raw(), values.into_raw()) };
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: `ray_dict_new`'s answer, owned and not yet used, on this
+        // thread: what `owned` takes.
         unsafe { owned(d) }
     }
 
@@ -40,8 +41,8 @@ impl Value {
         let keys = unsafe { sys::ray_dict_keys(self.as_ptr()) };
         // SAFETY: never NULL for a live dict, whose producers all store both
         // slots (src/table/dict.c, src/store/serde.c); `keys` lives while
-        // `self` does, and `from_borrowed` takes a
-        // reference of its own before `self` can go.
+        // `self` does, and `from_borrowed` takes a reference of its own before
+        // `self` can go, on the runtime's thread (`self` is a `Value`).
         Ok(unsafe { Self::from_borrowed(keys) })
     }
 
@@ -55,8 +56,8 @@ impl Value {
         let vals = unsafe { sys::ray_dict_vals(self.as_ptr()) };
         // SAFETY: never NULL for a live dict, whose producers all store both
         // slots (src/table/dict.c, src/store/serde.c); `vals` lives while
-        // `self` does, and `from_borrowed` takes a
-        // reference of its own before `self` can go.
+        // `self` does, and `from_borrowed` takes a reference of its own before
+        // `self` can go, on the runtime's thread (`self` is a `Value`).
         Ok(unsafe { Self::from_borrowed(vals) })
     }
 

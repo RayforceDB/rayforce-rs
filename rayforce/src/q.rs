@@ -652,7 +652,7 @@ impl Subscription<'_> {
         // the core's own, some of which close it: a timed-out send gives the
         // code string "timeout", which reads as `domain`. Only the connection
         // tells them apart, as a peer can answer with any error.
-        // SAFETY: `res` is the owned answer of the send just made.
+        // SAFETY: the send's answer, owned and not yet used: what `check` takes.
         let ok = unsafe { check(res) }.map_err(|e| {
             if self.is_alive() {
                 e
@@ -660,7 +660,8 @@ impl Subscription<'_> {
                 RayError::io(e.message)
             }
         })?;
-        // SAFETY: `check` passed `ok` on as owned and not an error.
+        // SAFETY: `check` hands back an owned answer only when it is not an
+        // error, and `res` is not null here: what `from_owned` takes.
         Ok(unsafe { Value::from_owned(ok) })
     }
 
@@ -938,7 +939,8 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
             return Ok(None);
         }
         // SAFETY: `col` is not null and not an error, so a column `tbl` holds,
-        // live while it does; the retain gives the `Value` a reference of its own.
+        // live while it does; the retain gives the `Value` a reference of its
+        // own, on the runtime's thread (`tbl` is a `Value`).
         let col = unsafe { Value::from_borrowed(col) };
         match str_vector(&col)? {
             Some(s) => {
@@ -954,7 +956,8 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
     // SAFETY: on the runtime's thread (`tbl` is a `Value` there); answers an
     // owned table or an owned error.
     let out = unsafe { sys::ray_table_new(ncols) };
-    // SAFETY: the call above answered it owned, and nothing has used it: what `check` takes.
+    // SAFETY: `ray_table_new`'s answer, owned and not yet used: what `check`
+    // takes.
     let mut out = unsafe { check(out) }?;
     for (i, col) in cols.iter().enumerate() {
         // SAFETY: `tbl` is live and `i` below its column count.
@@ -963,8 +966,8 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
         // SAFETY: `out` is the owned table, whose reference the call takes on
         // every path; `col` is live (`cols` holds it) and borrowed.
         let added = unsafe { sys::ray_table_add_col(out, name, col.as_ptr()) };
-        // SAFETY: `ray_table_add_col` answered it owned, and nothing has used
-        // it: what `check` takes.
+        // SAFETY: `ray_table_add_col`'s answer, owned and not yet used (the
+        // old `out` it consumed is not read again): what `check` takes.
         out = unsafe { check(added) }?;
     }
     // SAFETY: `out` is owned and not an error (`check` passed it).
@@ -995,8 +998,8 @@ fn str_vector(col: &Value) -> Result<Option<Value>> {
     // SAFETY: on the runtime's thread (`col` is a `Value` there); answers an
     // owned vector or an owned error.
     let out = unsafe { sys::ray_vec_new(crate::raw::type_id(sys::RAY_STR), crate::raw::to_i64(n)) };
-    // SAFETY: the owned answer of the call above, on this thread, what `owned`
-    // takes.
+    // SAFETY: `ray_vec_new`'s answer, owned and not yet used, on this thread:
+    // what `owned` takes.
     let mut out = unsafe { owned(out) }?;
     for item in items {
         // `col` holds `item` alive.
@@ -1081,10 +1084,9 @@ unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Resul
         let msg = c_reason(err, fallback);
         return Err(RayError::binding(format!("Q: {msg}")));
     }
-    // SAFETY: `res` is non-null here, so the decoder's owned answer.
-    let ok = unsafe { check(res) }?;
-    // SAFETY: `check` passed `ok` on as owned and not an error.
-    Ok(unsafe { Value::from_owned(ok) })
+    // SAFETY: `res` is the decoder's answer, owned and not yet used, on this
+    // thread: what `owned` takes.
+    unsafe { owned(res) }
 }
 
 /// The reason a rayforce-q call wrote to its `err` buffer, or `fallback` when

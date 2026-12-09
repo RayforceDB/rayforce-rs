@@ -305,7 +305,8 @@ impl Value {
             // below its length (checked above), so the answer is not NULL.
             let e = unsafe { sys::ray_list_get(self.as_ptr(), raw::to_i64(idx)) };
             // SAFETY: `e` is the list's own reference to a live item, valid
-            // while `self` holds it; the new `Value` takes one of its own.
+            // while `self` holds it; the new `Value` takes one of its own, on
+            // the runtime's thread (`self` is a `Value`).
             return Ok(unsafe { Self::from_borrowed(e) });
         }
         let t = u32::from(self.abs_type().unsigned_abs());
@@ -423,7 +424,8 @@ impl Value {
         };
         // SAFETY: takes an id and answers an owned atom or owned error.
         let atom = unsafe { sys::ray_sym(id) };
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: `ray_sym`'s answer, owned and not yet used, on this thread
+        // (`self` is a `Value`): what `owned` takes.
         unsafe { owned(atom) }
     }
 
@@ -534,7 +536,8 @@ impl Value {
         // SAFETY: `self` is live, and the core borrows it; it checks the range
         // and answers an owned view (retaining the vector) or an owned error.
         let r = unsafe { sys::ray_vec_slice(self.as_ptr(), offset, len) };
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: `ray_vec_slice`'s answer, owned and not yet used, on this thread
+        // (`self` is a `Value`): what `owned` takes.
         unsafe { owned(r) }
     }
 
@@ -543,7 +546,8 @@ impl Value {
         // SAFETY: both are live, and the core borrows both; it answers an owned
         // new vector or an owned error.
         let r = unsafe { sys::ray_vec_concat(self.as_ptr(), other.as_ptr()) };
-        // SAFETY: the owned answer of the call above, on this thread, what `owned` takes.
+        // SAFETY: `ray_vec_concat`'s answer, owned and not yet used, on this thread
+        // (`self` is a `Value`): what `owned` takes.
         unsafe { owned(r) }
     }
 
