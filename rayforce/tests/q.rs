@@ -202,6 +202,7 @@ fn execute_fails_with_io_when_its_timeout_runs_out() {
 fn decode_response_rejects_big_endian_messages() {
     Runtime::scope(|_rt| {
         let err = q::decode_response(&msg_big_endian(&long_vec(&[1, 2, 3]))).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("little-endian"),
             "unexpected error: {err}"
@@ -245,6 +246,7 @@ fn decode_response_rejects_non_response_messages() {
         response[1] = 1; // sync request, not response
 
         let err = q::decode_response(&response).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("expected response message type 2"),
             "unexpected error: {err}"
@@ -455,7 +457,10 @@ fn decode_response_cols_refuses_bad_names() {
             "unexpected error: {err}"
         );
         let err = q::decode_response_cols(&full, &["s\0q"]).unwrap_err();
-        assert!(err.to_string().contains("NUL"), "unexpected error: {err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        let nul =
+            std::error::Error::source(&err).and_then(|s| s.downcast_ref::<std::ffi::NulError>());
+        assert!(nul.is_some(), "the NulError is the source: {err:?}");
         Ok(())
     })
     .unwrap();
@@ -532,6 +537,7 @@ fn decode_response_cols_checks_the_wire_header() {
         let mut request = msg(&wide_table());
         request[1] = 1; // sync request, not response
         let err = q::decode_response_cols(&request, &["seq"]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("expected response message type 2"),
             "unexpected error: {err}"
@@ -616,6 +622,7 @@ fn connect_opts_refuses_a_zero_keepalive_budget() {
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
             .expect_err("a zero budget is refused before connecting");
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -635,6 +642,7 @@ fn connect_opts_refuses_a_keepalive_budget_past_the_c_int() {
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
             .expect_err("a budget past i32::MAX ms is refused before connecting");
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -655,6 +663,7 @@ fn connect_opts_refuses_a_zero_timeout() {
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
             .expect_err("a zero timeout is refused before connecting");
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("timeout"),
             "unexpected error: {err}"
