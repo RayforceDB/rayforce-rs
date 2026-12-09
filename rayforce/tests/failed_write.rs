@@ -8,6 +8,10 @@
 //! Two failures need no memory pressure, `push` on an atom and a string past
 //! `u32::MAX` bytes, so they are the ones these tests drive; the others are an
 //! `oom`.
+#![allow(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 mod support;
 

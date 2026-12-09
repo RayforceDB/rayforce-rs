@@ -7,6 +7,10 @@
 //! The core is single-threaded with one live runtime per process; Criterion
 //! runs benchmark routines synchronously on one thread, so a single
 //! `Runtime::scope` brackets the whole run on that thread.
+#![allow(
+    clippy::unwrap_used,
+    reason = "a benchmark stops at its first failure, and unwrap is how it says so"
+)]
 
 use criterion::{criterion_group, Criterion, Throughput};
 use rayforce::{col, lit, sum, Runtime, Table, Value};
@@ -15,7 +19,7 @@ use std::hint::black_box;
 const N: usize = 100_000;
 
 fn i64_data() -> Vec<i64> {
-    (0..N as i64).collect()
+    (0i64..).take(N).collect()
 }
 
 fn bench_vector(c: &mut Criterion) {
@@ -29,7 +33,7 @@ fn bench_vector(c: &mut Criterion) {
         b.iter(|| {
             let v = Value::vec(black_box(&data));
             black_box(v.len());
-        })
+        });
     });
 
     let v = Value::vec(&data);
@@ -39,7 +43,7 @@ fn bench_vector(c: &mut Criterion) {
         b.iter(|| {
             let s = v.as_slice::<i64>().unwrap();
             black_box(s.iter().copied().sum::<i64>())
-        })
+        });
     });
     g.finish();
 }
@@ -57,7 +61,7 @@ fn bench_boxed_read(c: &mut Criterion) {
                 acc += small.get(i).unwrap().as_i64().unwrap();
             }
             black_box(acc)
-        })
+        });
     });
     g.finish();
 }
@@ -71,7 +75,7 @@ fn bench_aggregation(c: &mut Criterion) {
         b.iter(|| {
             let r = sum(lit(black_box(v.clone()))).execute().unwrap();
             black_box(r.as_i64().unwrap())
-        })
+        });
     });
     g.finish();
 }
@@ -81,7 +85,7 @@ fn bench_query(c: &mut Criterion) {
     let groups = ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9"];
     let syms: Vec<&str> = (0..N).map(|i| groups[i % groups.len()]).collect();
     let sym = Value::sym_vec(&syms);
-    let price = Value::vec(&(0..N).map(|i| i as f64).collect::<Vec<_>>());
+    let price = Value::vec(&(0u32..).take(N).map(f64::from).collect::<Vec<_>>());
     let size = Value::vec(&i64_data());
     let t = Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap();
 
@@ -98,7 +102,7 @@ fn bench_query(c: &mut Criterion) {
                 .execute()
                 .unwrap();
             black_box(r.nrows())
-        })
+        });
     });
 
     // filter + aggregate
@@ -111,7 +115,7 @@ fn bench_query(c: &mut Criterion) {
                 .execute()
                 .unwrap();
             black_box(r.nrows())
-        })
+        });
     });
     g.finish();
 }
@@ -123,13 +127,13 @@ fn bench_serde(c: &mut Criterion) {
     let mut g = c.benchmark_group("serde");
     g.throughput(Throughput::Bytes(bytes.len() as u64));
     g.bench_function("serialize", |b| {
-        b.iter(|| black_box(v.serialize().unwrap().len()))
+        b.iter(|| black_box(v.serialize().unwrap().len()));
     });
     g.bench_function("deserialize", |b| {
         b.iter(|| {
             let d = Value::deserialize(black_box(&bytes)).unwrap();
             black_box(d.len())
-        })
+        });
     });
     g.finish();
 }

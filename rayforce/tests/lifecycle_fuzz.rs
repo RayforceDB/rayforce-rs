@@ -14,6 +14,12 @@
 //! in `lifecycle.rs`. The failure prints the case as text too, and
 //! `RAYFORCE_FUZZ_CASE=<text> cargo test --test lifecycle_fuzz fuzz_case`
 //! replays it alone.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 mod support;
 
@@ -348,10 +354,10 @@ impl Scope {
 impl Op {
     fn play(self) {
         match self {
-            Op::Scope(scope) => {
+            Self::Scope(scope) => {
                 scope.run(Overlap::Never);
             }
-            Op::Together(a, b) => {
+            Self::Together(a, b) => {
                 let a = thread::spawn(move || a.run(Overlap::Possible));
                 let b = thread::spawn(move || b.run(Overlap::Possible));
                 let ran = [a.join(), b.join()]
@@ -450,17 +456,17 @@ fn fuzz_case() {
 impl fmt::Display for Step {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Step::Make(n) => write!(f, "m{n}"),
-            Step::Share(i) => write!(f, "s{i}"),
-            Step::Release(i) => write!(f, "r{i}"),
-            Step::Cache(i) => write!(f, "c{i}"),
-            Step::Check => f.write_str("k"),
-            Step::CloseHook(n) => write!(f, "o{n}"),
-            Step::CloseHookSends => f.write_str("e"),
-            Step::Connect => f.write_str("n"),
-            Step::ConnectAndForget => f.write_str("g"),
-            Step::ConnectAndCache => f.write_str("q"),
-            Step::Panic => f.write_str("p"),
+            Self::Make(n) => write!(f, "m{n}"),
+            Self::Share(i) => write!(f, "s{i}"),
+            Self::Release(i) => write!(f, "r{i}"),
+            Self::Cache(i) => write!(f, "c{i}"),
+            Self::Check => f.write_str("k"),
+            Self::CloseHook(n) => write!(f, "o{n}"),
+            Self::CloseHookSends => f.write_str("e"),
+            Self::Connect => f.write_str("n"),
+            Self::ConnectAndForget => f.write_str("g"),
+            Self::ConnectAndCache => f.write_str("q"),
+            Self::Panic => f.write_str("p"),
         }
     }
 }
@@ -468,22 +474,22 @@ impl fmt::Display for Step {
 impl FromStr for Step {
     type Err = String;
 
-    fn from_str(s: &str) -> Result<Step, String> {
+    fn from_str(s: &str) -> Result<Self, String> {
         let (tag, n) = s.split_at(1.min(s.len()));
         let bad = |_| format!("step {s}");
         let small = || n.parse::<u16>().map_err(bad);
         Ok(match tag {
-            "m" => Step::Make(n.parse().map_err(bad)?),
-            "s" => Step::Share(small()?),
-            "r" => Step::Release(small()?),
-            "c" => Step::Cache(small()?),
-            "k" => Step::Check,
-            "o" => Step::CloseHook(small()?),
-            "e" => Step::CloseHookSends,
-            "n" => Step::Connect,
-            "g" => Step::ConnectAndForget,
-            "q" => Step::ConnectAndCache,
-            "p" => Step::Panic,
+            "m" => Self::Make(n.parse().map_err(bad)?),
+            "s" => Self::Share(small()?),
+            "r" => Self::Release(small()?),
+            "c" => Self::Cache(small()?),
+            "k" => Self::Check,
+            "o" => Self::CloseHook(small()?),
+            "e" => Self::CloseHookSends,
+            "n" => Self::Connect,
+            "g" => Self::ConnectAndForget,
+            "q" => Self::ConnectAndCache,
+            "p" => Self::Panic,
             _ => return Err(format!("step {s}")),
         })
     }
@@ -508,7 +514,7 @@ impl fmt::Display for Scope {
 impl FromStr for Scope {
     type Err = String;
 
-    fn from_str(s: &str) -> Result<Scope, String> {
+    fn from_str(s: &str) -> Result<Self, String> {
         let caller = match s.split_once(':') {
             Some(("h", _)) => Caller::Here,
             Some(("f", _)) => Caller::Fresh,
@@ -519,15 +525,15 @@ impl FromStr for Scope {
             .filter(|step| !step.is_empty())
             .map(str::parse)
             .collect::<Result<_, _>>()?;
-        Ok(Scope { caller, steps })
+        Ok(Self { caller, steps })
     }
 }
 
 impl fmt::Display for Op {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Op::Scope(scope) => write!(f, "{scope}"),
-            Op::Together(a, b) => write!(f, "{a}&{b}"),
+            Self::Scope(scope) => write!(f, "{scope}"),
+            Self::Together(a, b) => write!(f, "{a}&{b}"),
         }
     }
 }
@@ -535,10 +541,10 @@ impl fmt::Display for Op {
 impl FromStr for Op {
     type Err = String;
 
-    fn from_str(s: &str) -> Result<Op, String> {
+    fn from_str(s: &str) -> Result<Self, String> {
         Ok(match s.split_once('&') {
-            Some((a, b)) => Op::Together(a.parse()?, b.parse()?),
-            None => Op::Scope(s.parse()?),
+            Some((a, b)) => Self::Together(a.parse()?, b.parse()?),
+            None => Self::Scope(s.parse()?),
         })
     }
 }
@@ -566,7 +572,7 @@ impl fmt::Display for Case {
 impl FromStr for Case {
     type Err = String;
 
-    fn from_str(s: &str) -> Result<Case, String> {
+    fn from_str(s: &str) -> Result<Self, String> {
         s.split(';')
             .map(str::parse)
             .collect::<Result<_, _>>()

@@ -90,12 +90,12 @@ impl Value {
     /// # Safety
     /// `ptr` must be a valid, non-error core pointer carrying a reference that
     /// is transferred to the returned `Value`.
-    pub(crate) unsafe fn from_owned(ptr: Raw) -> Value {
+    pub(crate) unsafe fn from_owned(ptr: Raw) -> Self {
         debug_assert!(!ptr.is_null(), "from_owned: null pointer");
         // Defensive: value-null must be RAY_NULL_OBJ, never a bare C NULL.
         // Normalize so a stray NULL can never reach `ray_release` on Drop.
         let ptr = if ptr.is_null() { raw::null_obj() } else { ptr };
-        Value {
+        Self {
             ptr,
             _not_send: PhantomData,
         }
@@ -112,12 +112,12 @@ impl Value {
     ///
     /// # Safety
     /// `ptr` must be a valid core pointer.
-    pub(crate) unsafe fn from_borrowed(ptr: Raw) -> Value {
+    pub(crate) unsafe fn from_borrowed(ptr: Raw) -> Self {
         if unsafe { raw::is_counted(ptr) && raw::rc_atomic(ptr) >= MAX_REFCOUNT } {
             refcount_overflow();
         }
         unsafe { sys::ray_retain(ptr) };
-        Value {
+        Self {
             ptr,
             _not_send: PhantomData,
         }
@@ -138,8 +138,8 @@ impl Value {
     /// `__ray_null` is a static in the C library, not a pool block, so it is
     /// unaffected by the heap's teardown. Retain and release are no-ops for it
     /// in the core too.
-    pub fn null() -> Value {
-        Value {
+    pub fn null() -> Self {
+        Self {
             ptr: raw::null_obj(),
             _not_send: PhantomData,
         }
@@ -316,31 +316,31 @@ impl Value {
             if ser.is_null() {
                 return Err(crate::error::RayError::binding("serialize returned null"));
             }
-            let v = Value::from_owned(ser);
-            let p = raw::data(v.ptr) as *const u8;
-            let n = raw::len(v.ptr) as usize;
+            let v = Self::from_owned(ser);
+            let p = raw::data(v.ptr).cast_const();
+            let n = raw::to_usize(raw::len(v.ptr));
             Ok(std::slice::from_raw_parts(p, n).to_vec())
         }
     }
 
     /// Deserialize a value from bytes previously produced by [`Value::serialize`]
     /// (or another Rayforce wire-format encoder).
-    pub fn deserialize(bytes: &[u8]) -> Result<Value> {
+    pub fn deserialize(bytes: &[u8]) -> Result<Self> {
         // Wrap the bytes in a U8 vector for ray_de.
-        let buf = Value::vec(bytes);
+        let buf = Self::vec(bytes);
         unsafe {
             let de = error::check(sys::ray_de(buf.ptr))?;
             if de.is_null() {
                 return Err(crate::error::RayError::binding("deserialize returned null"));
             }
-            Ok(Value::from_owned(error::materialize(de)?))
+            Ok(Self::from_owned(error::materialize(de)?))
         }
     }
 }
 
 impl Clone for Value {
-    fn clone(&self) -> Value {
-        unsafe { Value::from_borrowed(self.ptr) }
+    fn clone(&self) -> Self {
+        unsafe { Self::from_borrowed(self.ptr) }
     }
 }
 
@@ -385,6 +385,7 @@ mod tests {
                 unsafe { raw::set_rc(v.as_ptr(), MAX_REFCOUNT - 1) };
                 let below = v.clone();
                 println!("below the limit: {}", v.ref_count());
+                #[expect(clippy::redundant_clone, reason = "the clone is the retain under test")]
                 let _at = below.clone();
                 println!("past the limit: {}", v.ref_count());
                 Ok(())

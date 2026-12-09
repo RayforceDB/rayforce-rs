@@ -89,8 +89,8 @@ pub struct Select {
 }
 
 impl Select {
-    pub(crate) fn new(from: Value) -> Select {
-        Select {
+    pub(crate) fn new(from: Value) -> Self {
+        Self {
             from,
             proj: Vec::new(),
             wheres: Vec::new(),
@@ -100,14 +100,14 @@ impl Select {
     }
 
     /// Project a column through unchanged.
-    pub fn col(mut self, name: impl Into<String>) -> Select {
+    pub fn col(mut self, name: impl Into<String>) -> Self {
         let n = name.into();
         self.proj.push((n.clone(), Expr::Col(n)));
         self
     }
 
     /// Project several columns through unchanged.
-    pub fn cols<I, S>(mut self, names: I) -> Select
+    pub fn cols<I, S>(mut self, names: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -120,32 +120,32 @@ impl Select {
     }
 
     /// Add a named computed / aggregation column.
-    pub fn agg(mut self, name: impl Into<String>, expr: Expr) -> Select {
+    pub fn agg(mut self, name: impl Into<String>, expr: Expr) -> Self {
         self.proj.push((name.into(), expr));
         self
     }
 
     /// Add a `where` predicate (multiple predicates are AND-combined).
-    pub fn filter(mut self, predicate: Expr) -> Select {
+    pub fn filter(mut self, predicate: Expr) -> Self {
         self.wheres.push(predicate);
         self
     }
 
     /// Group by a column.
-    pub fn by(mut self, name: impl Into<String>) -> Select {
+    pub fn by(mut self, name: impl Into<String>) -> Self {
         let n = name.into();
         self.by.push((n.clone(), Expr::Col(n)));
         self
     }
 
     /// Group by a named computed expression.
-    pub fn by_expr(mut self, name: impl Into<String>, expr: Expr) -> Select {
+    pub fn by_expr(mut self, name: impl Into<String>, expr: Expr) -> Self {
         self.by.push((name.into(), expr));
         self
     }
 
     /// Order the result by columns (ascending unless `desc`).
-    pub fn order_by<I, S>(mut self, cols: I, desc: bool) -> Select
+    pub fn order_by<I, S>(mut self, cols: I, desc: bool) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -228,8 +228,8 @@ pub struct Update {
 }
 
 impl Update {
-    pub(crate) fn new(from: Value) -> Update {
-        Update {
+    pub(crate) fn new(from: Value) -> Self {
+        Self {
             from,
             sets: Vec::new(),
             wheres: Vec::new(),
@@ -237,13 +237,13 @@ impl Update {
     }
 
     /// Set / add a column to the given expression.
-    pub fn set(mut self, name: impl Into<String>, expr: Expr) -> Update {
+    pub fn set(mut self, name: impl Into<String>, expr: Expr) -> Self {
         self.sets.push((name.into(), expr));
         self
     }
 
     /// Restrict the update to matching rows.
-    pub fn filter(mut self, predicate: Expr) -> Update {
+    pub fn filter(mut self, predicate: Expr) -> Self {
         self.wheres.push(predicate);
         self
     }
@@ -291,68 +291,68 @@ impl Table {
     }
 
     /// Append a single row of scalar values.
-    pub fn insert_row(&self, values: &[Value]) -> Result<Table> {
+    pub fn insert_row(&self, values: &[Value]) -> Result<Self> {
         let data = Value::list(values);
         self.insert_data(&data)
     }
 
     /// Append rows column-wise (each `Value` is a column vector).
-    pub fn insert_columns(&self, columns: &[Value]) -> Result<Table> {
+    pub fn insert_columns(&self, columns: &[Value]) -> Result<Self> {
         let data = Value::list(columns);
         self.insert_data(&data)
     }
 
-    fn insert_data(&self, data: &Value) -> Result<Table> {
+    fn insert_data(&self, data: &Value) -> Result<Self> {
         unsafe {
             let mut args = [self.as_value().as_ptr(), data.as_ptr()];
             let r = materialize(check(sys::ray_insert_fn(args.as_mut_ptr(), 2))?)?;
-            Table::from_value(Value::from_owned(r))
+            Self::from_value(Value::from_owned(r))
         }
     }
 
     /// Upsert rows column-wise, treating the first `key_columns` columns as the
     /// match key.
-    pub fn upsert_columns(&self, key_columns: i64, columns: &[Value]) -> Result<Table> {
+    pub fn upsert_columns(&self, key_columns: i64, columns: &[Value]) -> Result<Self> {
         let keys = Value::i64(key_columns);
         let data = Value::list(columns);
         unsafe {
             let mut args = [self.as_value().as_ptr(), keys.as_ptr(), data.as_ptr()];
             let r = materialize(check(sys::ray_upsert_fn(args.as_mut_ptr(), 3))?)?;
-            Table::from_value(Value::from_owned(r))
+            Self::from_value(Value::from_owned(r))
         }
     }
 
     /// First `n` rows.
-    pub fn head(&self, n: i64) -> Result<Table> {
-        Table::from_value(take_rows(self.as_value(), take_magnitude(n, "head")?)?)
+    pub fn head(&self, n: i64) -> Result<Self> {
+        Self::from_value(take_rows(self.as_value(), take_magnitude(n, "head")?)?)
     }
 
     /// Last `n` rows.
-    pub fn tail(&self, n: i64) -> Result<Table> {
-        Table::from_value(take_rows(self.as_value(), -take_magnitude(n, "tail")?)?)
+    pub fn tail(&self, n: i64) -> Result<Self> {
+        Self::from_value(take_rows(self.as_value(), -take_magnitude(n, "tail")?)?)
     }
 
     /// Take `n` rows (negative counts from the end).
-    pub fn take(&self, n: i64) -> Result<Table> {
-        Table::from_value(take_rows(self.as_value(), n)?)
+    pub fn take(&self, n: i64) -> Result<Self> {
+        Self::from_value(take_rows(self.as_value(), n)?)
     }
 
     /// Inner join with `other` on the given key columns.
-    pub fn inner_join<S: AsRef<str>>(&self, other: &Table, on: &[S]) -> Result<Table> {
+    pub fn inner_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::InnerJoin, other, on)
     }
 
     /// Left join with `other` on the given key columns.
-    pub fn left_join<S: AsRef<str>>(&self, other: &Table, on: &[S]) -> Result<Table> {
+    pub fn left_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::LeftJoin, other, on)
     }
 
     /// As-of join with `other` on the given key columns.
-    pub fn asof_join<S: AsRef<str>>(&self, other: &Table, on: &[S]) -> Result<Table> {
+    pub fn asof_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::AsofJoin, other, on)
     }
 
-    fn join<S: AsRef<str>>(&self, op: Operation, other: &Table, on: &[S]) -> Result<Table> {
+    fn join<S: AsRef<str>>(&self, op: Operation, other: &Self, on: &[S]) -> Result<Self> {
         let on_vec = Value::sym_vec(on);
         let ast = Value::list(&[
             Value::name_ref(op.as_str()),
@@ -360,7 +360,7 @@ impl Table {
             self.as_value().clone(),
             other.as_value().clone(),
         ]);
-        Table::from_value(eval_value(&ast)?)
+        Self::from_value(eval_value(&ast)?)
     }
 }
 

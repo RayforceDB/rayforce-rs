@@ -2,6 +2,11 @@
 //!
 //! Mirrors the Python suite: spawn the `rayforce` binary in server-only mode on
 //! a free port, connect, and exchange queries. Skips if no binary is available.
+#![allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 mod support;
 
@@ -232,7 +237,7 @@ fn a_failed_send_async_reports_the_cores_code() {
             match client.send_async(&rayforce::Value::i64(1)) {
                 Err(err) => break err,
                 Ok(()) if Instant::now() < deadline => {
-                    std::thread::sleep(Duration::from_millis(10))
+                    std::thread::sleep(Duration::from_millis(10));
                 }
                 Ok(()) => panic!("send_async to a peer that hung up kept succeeding"),
             }

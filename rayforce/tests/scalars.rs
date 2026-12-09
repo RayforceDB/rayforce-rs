@@ -91,8 +91,9 @@ fn typed_null_of_each_atom_type_is_null() {
             sys::RAY_STR,
             sys::RAY_TIMESPAN,
         ] {
-            let null = Value::typed_null(t as i8)?;
-            assert_eq!(null.type_code(), -(t as i8), "type {t}");
+            let t = i8::try_from(t).unwrap();
+            let null = Value::typed_null(t)?;
+            assert_eq!(null.type_code(), -t, "type {t}");
             assert!(null.is_atom_null(), "type {t}");
         }
         Ok(())
@@ -104,11 +105,11 @@ fn typed_null_of_each_atom_type_is_null() {
 fn typed_null_of_a_code_that_is_no_atom_type_is_an_error() {
     Runtime::scope(|_rt| {
         for t in [
-            sys::RAY_LIST as i8,
+            i8::try_from(sys::RAY_LIST).unwrap(),
             // The gap between RAY_STR (13) and RAY_TIMESPAN (16).
             14,
-            sys::RAY_TABLE as i8,
-            -(sys::RAY_I64 as i8),
+            i8::try_from(sys::RAY_TABLE).unwrap(),
+            -i8::try_from(sys::RAY_I64).unwrap(),
         ] {
             let err = Value::typed_null(t).unwrap_err();
             assert_eq!(err.code, ErrorCode::Type, "type {t}: {err}");
@@ -150,7 +151,10 @@ fn temporal_raw_roundtrips() {
 fn subtracting_timestamps_yields_a_timespan() {
     Runtime::scope(|_rt| {
         let one = eval("(- 2000.01.02D00:00:00.000000000 2000.01.01D00:00:00.000000000)").unwrap();
-        assert_eq!(one.type_code(), -(rayforce::sys::RAY_TIMESPAN as i8));
+        assert_eq!(
+            one.type_code(),
+            -i8::try_from(rayforce::sys::RAY_TIMESPAN).unwrap()
+        );
         assert_eq!(one.as_timespan_nanos().unwrap(), 86_400_000_000_000);
         assert_eq!(
             Value::timespan_nanos(86_400_000_000_000).format(),
@@ -162,7 +166,10 @@ fn subtracting_timestamps_yields_a_timespan() {
              2000.01.01D00:00:00.000000001)",
         )
         .unwrap();
-        assert_eq!(v.type_code(), rayforce::sys::RAY_TIMESPAN as i8);
+        assert_eq!(
+            v.type_code(),
+            i8::try_from(rayforce::sys::RAY_TIMESPAN).unwrap()
+        );
         assert_eq!(v.len(), 2);
         assert_eq!(v.timespan_nanos_slice().unwrap(), &[1, 4]);
         assert_eq!(v.get(1).unwrap().as_timespan_nanos().unwrap(), 4);

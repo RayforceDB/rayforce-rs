@@ -1,5 +1,9 @@
 //! Демо: как работают лямбды (`Fn`) в rayforce-rs.
 //! Запуск: `cargo run -p rayforce --example lambda_demo`
+#![allow(
+    clippy::unwrap_used,
+    reason = "an example stops at its first failure, and unwrap is how it says so"
+)]
 
 use rayforce::{col, sum, Fn, Runtime, Table, Value};
 

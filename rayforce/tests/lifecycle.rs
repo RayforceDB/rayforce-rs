@@ -10,6 +10,18 @@
 //! stays up.
 //!
 //! The cases that crashed the process run in a child (`support::in_child`).
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "S04c (unsafe hygiene) gives every unsafe block a SAFETY comment and \
+              one unsafe operation, then removes this allowance"
+)]
 
 mod support;
 
@@ -396,8 +408,8 @@ fn thread_count() -> usize {
     {
         // SAFETY: plain data, for which all zeroes is a valid value.
         let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
-        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
-        let pid = std::process::id() as libc::c_int;
+        let size = libc::c_int::try_from(std::mem::size_of::<libc::proc_taskinfo>()).unwrap();
+        let pid = libc::c_int::try_from(std::process::id()).unwrap();
         // SAFETY: a pointer to a live `proc_taskinfo` and its size.
         let n = unsafe {
             libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size)
@@ -608,7 +620,7 @@ fn stack_rlimit() -> libc::rlimit {
     };
     // SAFETY: a valid resource and a pointer to a live `rlimit`.
     assert_eq!(
-        unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) },
+        unsafe { libc::getrlimit(libc::RLIMIT_STACK, &raw mut limit) },
         0
     );
     limit
@@ -623,7 +635,7 @@ fn set_stack_limit(soft: libc::rlim_t) -> std::io::Result<()> {
         ..stack_rlimit()
     };
     // SAFETY: a valid resource and a pointer to a live `rlimit`.
-    if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
+    if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &raw const limit) } != 0 {
         return Err(std::io::Error::last_os_error());
     }
     Ok(())

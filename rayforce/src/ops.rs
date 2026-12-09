@@ -136,7 +136,16 @@ pub enum Operation {
 
 impl Operation {
     /// The Rayfall builtin name this operation compiles to.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one arm per operation: the table reads best whole"
+    )]
     pub fn as_str(self) -> &'static str {
+        // An allow, not an expect: clippy skips the lint in the test build.
+        #[allow(
+            clippy::enum_glob_use,
+            reason = "the arms read as a table of bare names"
+        )]
         use Operation::*;
         match self {
             Add => "+",

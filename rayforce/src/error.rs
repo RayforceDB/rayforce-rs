@@ -53,25 +53,25 @@ impl ErrorCode {
     /// Map a core `ray_err_t` numeric value.
     fn from_err_t(e: sys::ray_err_t) -> Self {
         match e {
-            sys::ray_err_t_RAY_ERR_OOM => ErrorCode::Oom,
-            sys::ray_err_t_RAY_ERR_TYPE => ErrorCode::Type,
-            sys::ray_err_t_RAY_ERR_RANGE => ErrorCode::Range,
-            sys::ray_err_t_RAY_ERR_LENGTH => ErrorCode::Length,
-            sys::ray_err_t_RAY_ERR_RANK => ErrorCode::Rank,
-            sys::ray_err_t_RAY_ERR_DOMAIN => ErrorCode::Domain,
-            sys::ray_err_t_RAY_ERR_NYI => ErrorCode::Nyi,
-            sys::ray_err_t_RAY_ERR_IO => ErrorCode::Io,
-            sys::ray_err_t_RAY_ERR_SCHEMA => ErrorCode::Schema,
-            sys::ray_err_t_RAY_ERR_CORRUPT => ErrorCode::Corrupt,
-            sys::ray_err_t_RAY_ERR_CANCEL => ErrorCode::Cancel,
-            sys::ray_err_t_RAY_ERR_PARSE => ErrorCode::Parse,
-            sys::ray_err_t_RAY_ERR_NAME => ErrorCode::Name,
-            sys::ray_err_t_RAY_ERR_LIMIT => ErrorCode::Limit,
-            sys::ray_err_t_RAY_ERR_RESERVED => ErrorCode::Reserved,
-            sys::ray_err_t_RAY_ERR_VERSION => ErrorCode::Version,
-            sys::ray_err_t_RAY_ERR_FPENV => ErrorCode::FpEnv,
-            sys::ray_err_t_RAY_ERR_ACCESS => ErrorCode::Access,
-            _ => ErrorCode::Other,
+            sys::ray_err_t_RAY_ERR_OOM => Self::Oom,
+            sys::ray_err_t_RAY_ERR_TYPE => Self::Type,
+            sys::ray_err_t_RAY_ERR_RANGE => Self::Range,
+            sys::ray_err_t_RAY_ERR_LENGTH => Self::Length,
+            sys::ray_err_t_RAY_ERR_RANK => Self::Rank,
+            sys::ray_err_t_RAY_ERR_DOMAIN => Self::Domain,
+            sys::ray_err_t_RAY_ERR_NYI => Self::Nyi,
+            sys::ray_err_t_RAY_ERR_IO => Self::Io,
+            sys::ray_err_t_RAY_ERR_SCHEMA => Self::Schema,
+            sys::ray_err_t_RAY_ERR_CORRUPT => Self::Corrupt,
+            sys::ray_err_t_RAY_ERR_CANCEL => Self::Cancel,
+            sys::ray_err_t_RAY_ERR_PARSE => Self::Parse,
+            sys::ray_err_t_RAY_ERR_NAME => Self::Name,
+            sys::ray_err_t_RAY_ERR_LIMIT => Self::Limit,
+            sys::ray_err_t_RAY_ERR_RESERVED => Self::Reserved,
+            sys::ray_err_t_RAY_ERR_VERSION => Self::Version,
+            sys::ray_err_t_RAY_ERR_FPENV => Self::FpEnv,
+            sys::ray_err_t_RAY_ERR_ACCESS => Self::Access,
+            _ => Self::Other,
         }
     }
 }
@@ -90,7 +90,7 @@ pub struct RayError {
 impl RayError {
     /// Construct a binding-side error (not originating from a core object).
     pub(crate) fn binding(message: impl Into<String>) -> Self {
-        RayError {
+        Self {
             code: ErrorCode::Other,
             code_str: String::new(),
             message: message.into(),
@@ -114,7 +114,7 @@ impl RayError {
 
     /// An error carrying the core's code `e` and its code string.
     fn with_code(e: sys::ray_err_t, message: String) -> Self {
-        RayError {
+        Self {
             code: ErrorCode::from_err_t(e),
             // SAFETY: the core answers a static string for any value of `e`.
             code_str: unsafe { cstr_to_string(sys::ray_err_code_str(e)) },
@@ -142,7 +142,7 @@ impl RayError {
         let message = unsafe { cstr_to_string(sys::ray_error_msg()) };
         // ray_release is a no-op for error objects; free explicitly.
         unsafe { sys::ray_error_free(err) };
-        RayError {
+        Self {
             code,
             code_str,
             message,

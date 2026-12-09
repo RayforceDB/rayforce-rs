@@ -11,11 +11,15 @@ use rayforce_sys as sys;
 
 impl Value {
     /// Build a list from boxed values (each is retained by the list).
-    pub fn list(items: &[Value]) -> Value {
+    #[expect(
+        clippy::panic,
+        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
+    )]
+    pub fn list(items: &[Self]) -> Self {
         assert_on_runtime_thread("Value::list");
         unsafe {
-            let mut l = match check(sys::ray_list_new(items.len() as i64)) {
-                Ok(p) => Value::from_owned(p),
+            let mut l = match check(sys::ray_list_new(crate::raw::to_i64(items.len()))) {
+                Ok(p) => Self::from_owned(p),
                 Err(e) => panic!("rayforce: failed to allocate list: {e}"),
             };
             for item in items {
@@ -27,11 +31,15 @@ impl Value {
     }
 
     /// An empty list with the given capacity.
-    pub fn empty_list(capacity: i64) -> Value {
+    #[expect(
+        clippy::panic,
+        reason = "with no Result to return, a capacity the core refuses, or a failed allocation, panics"
+    )]
+    pub fn empty_list(capacity: i64) -> Self {
         assert_on_runtime_thread("Value::empty_list");
         unsafe {
             match check(sys::ray_list_new(capacity)) {
-                Ok(p) => Value::from_owned(p),
+                Ok(p) => Self::from_owned(p),
                 Err(e) => panic!("rayforce: failed to allocate list: {e}"),
             }
         }
@@ -39,11 +47,11 @@ impl Value {
 
     /// True if this value is a heterogeneous list.
     pub fn is_list(&self) -> bool {
-        self.type_code() == sys::RAY_LIST as i8
+        self.type_code() == crate::raw::type_id(sys::RAY_LIST)
     }
 
     /// Append a boxed value (the list retains it). Copy-on-write move semantics.
-    pub fn list_push(&mut self, item: &Value) -> Result<()> {
+    pub fn list_push(&mut self, item: &Self) -> Result<()> {
         if !self.is_list() {
             return Err(RayError::binding("list_push: value is not a list"));
         }

@@ -123,12 +123,12 @@ impl Phase {
     /// Does the thread own a live runtime? From create until step 3 of
     /// teardown destroys it.
     fn owns_runtime(self) -> bool {
-        matches!(self, Phase::Open | Phase::Closing | Phase::Closed)
+        matches!(self, Self::Open | Self::Closing | Self::Closed)
     }
 
     /// Is the thread's event loop open? Only until step 1 of teardown starts.
     fn loop_open(self) -> bool {
-        self == Phase::Open
+        self == Self::Open
     }
 }
 
@@ -290,7 +290,7 @@ impl Runtime {
     /// thread's, and it is dropped before the runtime is destroyed.
     pub fn scope<F, R>(f: F) -> Result<R>
     where
-        F: Send + FnOnce(&Runtime) -> Result<R>,
+        F: Send + FnOnce(&Self) -> Result<R>,
         R: Send,
     {
         if on_runtime_thread() {
@@ -310,7 +310,7 @@ impl Runtime {
         let joined = thread::scope(|s| {
             let scope_thread = builder.spawn_scoped(s, || {
                 RUNTIME.with(|slot| {
-                    let rt = Runtime::new()?;
+                    let rt = Self::new()?;
                     let rt = slot.get_or_init(|| rt);
                     let _close_loop = CloseLoopOnExit(rt);
                     f(rt)
@@ -320,7 +320,7 @@ impl Runtime {
             // value to re-raise rather than as the scope's own panic. The join
             // returns once the thread's thread-locals, the runtime last, are
             // gone.
-            scope_thread.map(|t| t.join())
+            scope_thread.map(std::thread::ScopedJoinHandle::join)
         });
         match joined {
             Ok(Ok(result)) => result,
@@ -333,7 +333,7 @@ impl Runtime {
 
     /// Create the process runtime. Private: [`Runtime::scope`] is the entry
     /// point, and it being the only one is what bounds a `Runtime`'s life.
-    fn new() -> Result<Runtime> {
+    fn new() -> Result<Self> {
         if LIVE
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
@@ -354,7 +354,7 @@ impl Runtime {
         unsafe { sys::q_env_register() };
         // `ray_runtime_create` bound `__VM` to this thread and nowhere else.
         PHASE.set(Phase::Open);
-        Ok(Runtime {
+        Ok(Self {
             rt,
             _not_send: PhantomData,
         })
@@ -475,7 +475,7 @@ fn scope_stack() -> usize {
         rlim_max: 0,
     };
     // SAFETY: a valid resource, and a pointer to a live `rlimit`.
-    let rc = unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) };
+    let rc = unsafe { libc::getrlimit(libc::RLIMIT_STACK, &raw mut limit) };
     if rc != 0 || limit.rlim_cur == libc::RLIM_INFINITY {
         return UNLIMITED_SCOPE_STACK;
     }
@@ -503,6 +503,10 @@ pub fn on_runtime_thread() -> bool {
 /// an unconditional assertion, not a `debug_assert` — the release build has
 /// exactly the same hole.
 #[inline]
+#[expect(
+    clippy::panic,
+    reason = "touching the core with no runtime, or off its thread, is a caller bug and panics"
+)]
 pub(crate) fn assert_on_runtime_thread(what: &str) {
     if on_runtime_thread() {
         return;
@@ -510,9 +514,10 @@ pub(crate) fn assert_on_runtime_thread(what: &str) {
     // Distinct messages, because the two are hard to tell apart from a stack
     // trace and the fixes differ: one is "open a scope", the other is "do this
     // work on the scope's thread".
-    if LIVE.load(Ordering::SeqCst) {
-        panic!("rayforce: {what} called off the runtime's thread");
-    }
+    assert!(
+        !LIVE.load(Ordering::SeqCst),
+        "rayforce: {what} called off the runtime's thread"
+    );
     panic!("rayforce: {what} requires a live Runtime");
 }
 
@@ -520,7 +525,7 @@ pub(crate) fn assert_on_runtime_thread(what: &str) {
 pub fn set_global(name: &str, value: &Value) -> Result<()> {
     assert_on_runtime_thread("set_global");
     let e = unsafe {
-        let id = sys::ray_sym_intern(name.as_ptr() as *const _, name.len());
+        let id = sys::ray_sym_intern(name.as_ptr().cast(), name.len());
         sys::ray_env_set(id, value.as_ptr())
     };
     RayError::check_code(e, || format!("set_global({name})"))
@@ -530,7 +535,7 @@ pub fn set_global(name: &str, value: &Value) -> Result<()> {
 pub fn get_global(name: &str) -> Result<Value> {
     assert_on_runtime_thread("get_global");
     unsafe {
-        let id = sys::ray_sym_intern(name.as_ptr() as *const _, name.len());
+        let id = sys::ray_sym_intern(name.as_ptr().cast(), name.len());
         let v = sys::ray_env_get(id);
         if v.is_null() {
             return Err(RayError::binding(format!("global not found: {name}")));

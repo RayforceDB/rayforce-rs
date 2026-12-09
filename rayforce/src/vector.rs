@@ -36,7 +36,7 @@ macro_rules! vec_elem {
     ($t:ty, $tag:expr) => {
         impl sealed::Sealed for $t {}
         impl VecElem for $t {
-            const RAY_TYPE: i8 = $tag as i8;
+            const RAY_TYPE: i8 = crate::raw::type_id($tag);
         }
     };
 }
@@ -54,16 +54,20 @@ impl Value {
     /// Build a vector from a slice of fixed-width elements: a single `memcpy`,
     /// followed by one pass over the payload that raises `HAS_NULLS` if it
     /// already holds the type's sentinel — see [`Value::is_null_at`].
-    pub fn vec<T: VecElem>(data: &[T]) -> Value {
+    #[expect(
+        clippy::panic,
+        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
+    )]
+    pub fn vec<T: VecElem>(data: &[T]) -> Self {
         assert_on_runtime_thread("Value::vec");
         unsafe {
             let p = check(sys::ray_vec_from_raw(
                 T::RAY_TYPE,
-                data.as_ptr() as *const c_void,
-                data.len() as i64,
+                data.as_ptr().cast::<c_void>(),
+                raw::to_i64(data.len()),
             ));
             match p {
-                Ok(p) => Value::from_owned(p),
+                Ok(p) => Self::from_owned(p),
                 Err(e) => panic!("rayforce: failed to build vector: {e}"),
             }
         }
@@ -73,42 +77,50 @@ impl Value {
     /// the whole slice, as [`Value::vec`] does — `Value::vec(data)` is the same
     /// call. An all-zero cell is the GUID null and raises `HAS_NULLS` at
     /// construction, so [`Value::is_null_at`] reports it.
-    pub fn guid_vec(data: &[[u8; 16]]) -> Value {
-        Value::vec(data)
+    pub fn guid_vec(data: &[[u8; 16]]) -> Self {
+        Self::vec(data)
     }
 
     /// Build a boolean vector (`RAY_BOOL`) from a slice of `bool`.
-    pub fn bool_vec(data: &[bool]) -> Value {
+    #[expect(
+        clippy::panic,
+        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
+    )]
+    pub fn bool_vec(data: &[bool]) -> Self {
         assert_on_runtime_thread("Value::bool_vec");
         unsafe {
             // bool is a 1-byte 0/1 value — reinterpret as the byte buffer.
             let p = check(sys::ray_vec_from_raw(
-                sys::RAY_BOOL as i8,
-                data.as_ptr() as *const c_void,
-                data.len() as i64,
+                raw::type_id(sys::RAY_BOOL),
+                data.as_ptr().cast::<c_void>(),
+                raw::to_i64(data.len()),
             ));
             match p {
-                Ok(p) => Value::from_owned(p),
+                Ok(p) => Self::from_owned(p),
                 Err(e) => panic!("rayforce: failed to build bool vector: {e}"),
             }
         }
     }
 
     /// Build a symbol vector, interning each string.
-    pub fn sym_vec<S: AsRef<str>>(items: &[S]) -> Value {
+    #[expect(
+        clippy::panic,
+        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
+    )]
+    pub fn sym_vec<S: AsRef<str>>(items: &[S]) -> Self {
         assert_on_runtime_thread("Value::sym_vec");
         unsafe {
             let mut v = match check(sys::ray_sym_vec_new(
-                sys::RAY_SYM_W64 as u8,
-                items.len() as i64,
+                raw::flag(sys::RAY_SYM_W64),
+                raw::to_i64(items.len()),
             )) {
-                Ok(v) => Value::from_owned(v),
+                Ok(v) => Self::from_owned(v),
                 Err(e) => panic!("rayforce: failed to build symbol vector: {e}"),
             };
             for it in items {
                 let s = it.as_ref();
-                let id = sys::ray_sym_intern(s.as_ptr() as *const _, s.len());
-                let r = sys::ray_vec_append(v.as_ptr(), &id as *const i64 as *const c_void);
+                let id = sys::ray_sym_intern(s.as_ptr().cast(), s.len());
+                let r = sys::ray_vec_append(v.as_ptr(), (&raw const id).cast::<c_void>());
                 v.grow_or_panic(r, "Value::sym_vec");
             }
             v
@@ -116,16 +128,23 @@ impl Value {
     }
 
     /// Build a string vector (`RAY_STR`).
-    pub fn str_vec<S: AsRef<str>>(items: &[S]) -> Value {
+    #[expect(
+        clippy::panic,
+        reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
+    )]
+    pub fn str_vec<S: AsRef<str>>(items: &[S]) -> Self {
         assert_on_runtime_thread("Value::str_vec");
         unsafe {
-            let mut v = match check(sys::ray_vec_new(sys::RAY_STR as i8, items.len() as i64)) {
-                Ok(v) => Value::from_owned(v),
+            let mut v = match check(sys::ray_vec_new(
+                raw::type_id(sys::RAY_STR),
+                raw::to_i64(items.len()),
+            )) {
+                Ok(v) => Self::from_owned(v),
                 Err(e) => panic!("rayforce: failed to build string vector: {e}"),
             };
             for it in items {
                 let s = it.as_ref();
-                let r = sys::ray_str_vec_append(v.as_ptr(), s.as_ptr() as *const _, s.len());
+                let r = sys::ray_str_vec_append(v.as_ptr(), s.as_ptr().cast(), s.len());
                 v.grow_or_panic(r, "Value::str_vec");
             }
             v
@@ -133,11 +152,15 @@ impl Value {
     }
 
     /// Allocate an empty vector of the given canonical type with `capacity`.
-    pub fn empty_vec(abs_type: i8, capacity: i64) -> Value {
+    #[expect(
+        clippy::panic,
+        reason = "with no Result to return, a type or capacity the core refuses, or a failed allocation, panics"
+    )]
+    pub fn empty_vec(abs_type: i8, capacity: i64) -> Self {
         assert_on_runtime_thread("Value::empty_vec");
         unsafe {
             match check(sys::ray_vec_new(abs_type, capacity)) {
-                Ok(p) => Value::from_owned(p),
+                Ok(p) => Self::from_owned(p),
                 Err(e) => panic!("rayforce: failed to allocate vector: {e}"),
             }
         }
@@ -149,9 +172,9 @@ impl Value {
     pub fn len(&self) -> usize {
         unsafe {
             if self.is_vec() || self.is_list() {
-                raw::len(self.as_ptr()).max(0) as usize
+                raw::to_usize(raw::len(self.as_ptr()))
             } else if self.is_dict() {
-                sys::ray_dict_len(self.as_ptr()).max(0) as usize
+                raw::to_usize(sys::ray_dict_len(self.as_ptr()))
             } else {
                 0
             }
@@ -179,28 +202,28 @@ impl Value {
 
     /// Zero-copy view of a boolean vector's storage (each byte is 0 or 1).
     pub fn bool_slice(&self) -> Result<&[u8]> {
-        self.raw_slice::<u8>(sys::RAY_BOOL as i8)
+        self.raw_slice::<u8>(raw::type_id(sys::RAY_BOOL))
     }
 
     /// Zero-copy view of a date vector as raw days since 2000-01-01.
     pub fn date_days_slice(&self) -> Result<&[i32]> {
-        self.raw_slice::<i32>(sys::RAY_DATE as i8)
+        self.raw_slice::<i32>(raw::type_id(sys::RAY_DATE))
     }
 
     /// Zero-copy view of a time vector as raw milliseconds since midnight.
     pub fn time_millis_slice(&self) -> Result<&[i32]> {
-        self.raw_slice::<i32>(sys::RAY_TIME as i8)
+        self.raw_slice::<i32>(raw::type_id(sys::RAY_TIME))
     }
 
     /// Zero-copy view of a timestamp vector as raw nanoseconds since
     /// 2000-01-01 UTC.
     pub fn timestamp_nanos_slice(&self) -> Result<&[i64]> {
-        self.raw_slice::<i64>(sys::RAY_TIMESTAMP as i8)
+        self.raw_slice::<i64>(raw::type_id(sys::RAY_TIMESTAMP))
     }
 
     /// Zero-copy view of a timespan vector as raw nanoseconds.
     pub fn timespan_nanos_slice(&self) -> Result<&[i64]> {
-        self.raw_slice::<i64>(sys::RAY_TIMESPAN as i8)
+        self.raw_slice::<i64>(raw::type_id(sys::RAY_TIMESPAN))
     }
 
     /// Zero-copy slice of a vector whose element type tag equals `expected` and
@@ -246,7 +269,7 @@ impl Value {
         if !self.is_vec() || idx >= self.len() {
             return false;
         }
-        unsafe { sys::ray_vec_is_null(self.as_ptr(), idx as i64) }
+        unsafe { sys::ray_vec_is_null(self.as_ptr(), raw::to_i64(idx)) }
     }
 
     /// Box element `idx` as a [`Value`]. Bounds-checked.
@@ -257,8 +280,12 @@ impl Value {
     /// in-band, so an empty element comes back as the empty atom:
     /// [`Value::is_atom_null`] is true for it and `Option<String>` extraction
     /// yields `None`, while plain `String` extraction still succeeds.
-    pub fn get(&self, idx: usize) -> Result<Value> {
-        if !self.is_vec() && self.type_code() != sys::RAY_LIST as i8 {
+    #[expect(
+        clippy::cast_ptr_alignment,
+        reason = "the core aligns a vector's data to its element width"
+    )]
+    pub fn get(&self, idx: usize) -> Result<Self> {
+        if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
             return Err(RayError::binding(format!(
                 "get: value is not a vector or list (type tag {})",
                 self.type_code()
@@ -271,58 +298,59 @@ impl Value {
             )));
         }
         // Heterogeneous list: elements are boxed values (borrowed from the list).
-        if self.type_code() == sys::RAY_LIST as i8 {
+        if self.type_code() == raw::type_id(sys::RAY_LIST) {
             unsafe {
-                let e = sys::ray_list_get(self.as_ptr(), idx as i64);
-                return Ok(Value::from_borrowed(e));
+                let e = sys::ray_list_get(self.as_ptr(), raw::to_i64(idx));
+                return Ok(Self::from_borrowed(e));
             }
         }
-        let t = self.abs_type() as u32;
+        let t = u32::from(self.abs_type().unsigned_abs());
         // SYM/STR carry their null in-band (the empty symbol / empty string
         // *is* the null): box it, so callers get an atom `is_atom_null`
         // recognises. Every other nullable type has a sentinel that would
         // otherwise box as an ordinary value, so those collapse to the
         // untyped null singleton.
         if !matches!(t, sys::RAY_SYM | sys::RAY_STR) && self.is_null_at(idx) {
-            return Ok(Value::null());
+            return Ok(Self::null());
         }
         unsafe {
             let base = raw::data(self.as_ptr());
             let v = match t {
-                sys::RAY_BOOL => Value::bool(*(base.add(idx)) != 0),
-                sys::RAY_U8 => Value::u8(*base.add(idx)),
-                sys::RAY_I16 => Value::i16(*(base.add(idx * 2) as *const i16)),
-                sys::RAY_I32 => Value::i32(*(base.add(idx * 4) as *const i32)),
-                sys::RAY_I64 => Value::i64(*(base.add(idx * 8) as *const i64)),
-                sys::RAY_F32 => Value::f32(*(base.add(idx * 4) as *const f32)),
-                sys::RAY_F64 => Value::f64(*(base.add(idx * 8) as *const f64)),
-                sys::RAY_DATE => Value::date_days(*(base.add(idx * 4) as *const i32)),
-                sys::RAY_TIME => Value::time_millis(*(base.add(idx * 4) as *const i32)),
-                sys::RAY_TIMESTAMP => Value::timestamp_nanos(*(base.add(idx * 8) as *const i64)),
-                sys::RAY_TIMESPAN => Value::timespan_nanos(*(base.add(idx * 8) as *const i64)),
-                sys::RAY_GUID => Value::guid(&*(base.add(idx * 16) as *const [u8; 16])),
+                sys::RAY_BOOL => Self::bool(*(base.add(idx)) != 0),
+                sys::RAY_U8 => Self::u8(*base.add(idx)),
+                sys::RAY_I16 => Self::i16(*(base.add(idx * 2) as *const i16)),
+                sys::RAY_I32 => Self::i32(*(base.add(idx * 4) as *const i32)),
+                sys::RAY_I64 => Self::i64(*(base.add(idx * 8) as *const i64)),
+                sys::RAY_F32 => Self::f32(*(base.add(idx * 4) as *const f32)),
+                sys::RAY_F64 => Self::f64(*(base.add(idx * 8) as *const f64)),
+                sys::RAY_DATE => Self::date_days(*(base.add(idx * 4) as *const i32)),
+                sys::RAY_TIME => Self::time_millis(*(base.add(idx * 4) as *const i32)),
+                sys::RAY_TIMESTAMP => Self::timestamp_nanos(*(base.add(idx * 8) as *const i64)),
+                sys::RAY_TIMESPAN => Self::timespan_nanos(*(base.add(idx * 8) as *const i64)),
+                sys::RAY_GUID => Self::guid(&*(base.add(idx * 16) as *const [u8; 16])),
                 sys::RAY_SYM => {
                     // A cell is a *position* in the vector's symbol domain, not a
                     // runtime intern id. For the runtime domain the LUT is NULL
                     // and positions pass through; for FILE domains (loaded
                     // splayed columns) the LUT maps position -> runtime id.
-                    let pos = sys::ray_vec_get_sym_id(self.as_ptr(), idx as i64);
+                    let pos = sys::ray_vec_get_sym_id(self.as_ptr(), raw::to_i64(idx));
                     let dom = raw::sym_domain(self.as_ptr());
                     let lut = sys::ray_sym_domain_runtime_lut(dom);
                     let id = if lut.is_null() {
                         pos
                     } else {
-                        *lut.offset(pos as isize)
+                        *lut.add(raw::to_usize(pos))
                     };
-                    Value::from_owned(crate::error::check(sys::ray_sym(id))?)
+                    Self::from_owned(crate::error::check(sys::ray_sym(id))?)
                 }
                 sys::RAY_STR => {
                     let mut len: usize = 0;
-                    let p = sys::ray_str_vec_get(self.as_ptr(), idx as i64, &mut len).cast::<u8>();
+                    let p = sys::ray_str_vec_get(self.as_ptr(), raw::to_i64(idx), &raw mut len)
+                        .cast::<u8>();
                     if p.is_null() {
-                        Value::string("")
+                        Self::string("")
                     } else {
-                        Value::string_bytes(std::slice::from_raw_parts(p, len))
+                        Self::string_bytes(std::slice::from_raw_parts(p, len))
                     }
                 }
                 other => {
@@ -371,8 +399,8 @@ impl Value {
         unsafe {
             let r = sys::ray_vec_set(
                 self.as_ptr(),
-                idx as i64,
-                &elem as *const T as *const c_void,
+                raw::to_i64(idx),
+                (&raw const elem).cast::<c_void>(),
             );
             self.install_mutation(r, "set")
         }
@@ -384,7 +412,7 @@ impl Value {
             return Err(RayError::binding("push: element type mismatch"));
         }
         unsafe {
-            let r = sys::ray_vec_append(self.as_ptr(), &elem as *const T as *const c_void);
+            let r = sys::ray_vec_append(self.as_ptr(), (&raw const elem).cast::<c_void>());
             self.install_mutation(r, "push")
         }
     }
@@ -410,7 +438,7 @@ impl Value {
         // calls copy nothing; bool/u8 stay the core's. The core would also
         // read an atom's value as a length, and clear a quoted symbol's
         // attribute before its own type check.
-        let refused = if !self.is_vec() || self.attrs() & sys::RAY_ATTR_SLICE as u8 != 0 {
+        let refused = if !self.is_vec() || self.attrs() & raw::flag(sys::RAY_ATTR_SLICE) != 0 {
             sys::ray_err_t_RAY_ERR_TYPE
         } else if idx >= self.len() {
             sys::ray_err_t_RAY_ERR_RANGE
@@ -421,24 +449,24 @@ impl Value {
         unsafe {
             // The core's setter writes in place and leaves the copy to us.
             self.install_mutation(sys::ray_cow(self.as_ptr()), "set_null")?;
-            let e = sys::ray_vec_set_null_checked(self.as_ptr(), idx as i64, is_null);
+            let e = sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), is_null);
             RayError::check_code(e, op)
         }
     }
 
     /// A zero-copy sub-range view `[offset, offset+len)`.
-    pub fn slice(&self, offset: i64, len: i64) -> Result<Value> {
+    pub fn slice(&self, offset: i64, len: i64) -> Result<Self> {
         unsafe {
             let r = check(sys::ray_vec_slice(self.as_ptr(), offset, len))?;
-            Ok(Value::from_owned(r))
+            Ok(Self::from_owned(r))
         }
     }
 
     /// Concatenate two vectors into a new one.
-    pub fn concat(&self, other: &Value) -> Result<Value> {
+    pub fn concat(&self, other: &Self) -> Result<Self> {
         unsafe {
             let r = check(sys::ray_vec_concat(self.as_ptr(), other.as_ptr()))?;
-            Ok(Value::from_owned(r))
+            Ok(Self::from_owned(r))
         }
     }
 
@@ -475,6 +503,10 @@ impl Value {
     ///
     /// # Safety
     /// As for [`Value::try_install`].
+    #[expect(
+        clippy::panic,
+        reason = "a builder has no Result to return; a failed growing write is an allocation failure and panics"
+    )]
     pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, op: &str) {
         if let Err(e) = unsafe { self.try_install(result) } {
             panic!("rayforce: {op}: {e}");

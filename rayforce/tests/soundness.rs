@@ -20,6 +20,10 @@ fn values_built_in_a_scope_are_dropped_with_it() {
         let vals: Vec<Value> = (0..64).map(Value::i64).collect();
         let list = Value::list(&vals);
         let vec = Value::vec(&[1i64, 2, 3]);
+        #[expect(
+            clippy::redundant_clone,
+            reason = "a second reference the scope must drop"
+        )]
         let cloned = vec.clone();
         assert_eq!(list.len(), 64);
         assert_eq!(cloned.as_slice::<i64>().unwrap(), &[1, 2, 3]);

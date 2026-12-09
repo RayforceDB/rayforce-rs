@@ -13,6 +13,38 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// Raw, non-owning pointer to a core object.
 pub(crate) type Raw = *mut sys::ray_t;
 
+/// A type id the core defines, as the `i8` a header holds. bindgen emits the
+/// core's `#define`s as `u32`.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the assertion bounds `id` to i8"
+)]
+pub(crate) const fn type_id(id: u32) -> i8 {
+    assert!(id <= i8::MAX as u32, "not a type id");
+    id as i8
+}
+
+/// An attribute or width flag the core defines, as the `u8` a header holds.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the assertion bounds `flag` to u8"
+)]
+pub(crate) const fn flag(flag: u32) -> u8 {
+    assert!(flag <= u8::MAX as u32, "not a one-byte flag");
+    flag as u8
+}
+
+/// A Rust length or index as the core's `i64`. Lossless: neither exceeds
+/// `isize::MAX`.
+pub(crate) fn to_i64(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
+/// A length or position the core reports, as a `usize`; a negative one is 0.
+pub(crate) fn to_usize(n: i64) -> usize {
+    usize::try_from(n).unwrap_or(0)
+}
+
 /// The 32-byte allocated-object header view (`ray_t`'s first union arm).
 #[inline]
 pub(crate) unsafe fn hdr<'a>(v: Raw) -> &'a sys::ray_t__bindgen_ty_1 {
@@ -52,7 +84,7 @@ pub(crate) unsafe fn set_attrs(v: Raw, a: u8) {
 #[inline]
 pub(crate) unsafe fn sym_domain(v: Raw) -> *mut sys::ray_sym_domain_s {
     let h = unsafe { hdr(v) };
-    if h.attrs & sys::RAY_ATTR_SLICE as u8 != 0 {
+    if h.attrs & flag(sys::RAY_ATTR_SLICE) != 0 {
         let parent = unsafe { h.__bindgen_anon_1.__bindgen_anon_1.slice_parent };
         if !parent.is_null() {
             return unsafe { sym_domain(parent) };
@@ -90,7 +122,7 @@ pub(crate) unsafe fn set_rc(v: Raw, rc: u32) {
 #[inline]
 pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
     let h =
-        unsafe { std::ptr::addr_of_mut!((*v).__bindgen_anon_1) } as *mut sys::ray_t__bindgen_ty_1;
+        unsafe { std::ptr::addr_of_mut!((*v).__bindgen_anon_1) }.cast::<sys::ray_t__bindgen_ty_1>();
     unsafe { AtomicU32::from_ptr(std::ptr::addr_of_mut!((*h).rc)) }.load(Ordering::Relaxed)
 }
 
@@ -98,7 +130,7 @@ pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
 /// error object and an arena object (`RAY_NULL_OBJ` among them).
 #[inline]
 pub(crate) unsafe fn is_counted(v: Raw) -> bool {
-    !v.is_null() && !unsafe { is_err(v) } && unsafe { attrs(v) } & sys::RAY_ATTR_ARENA as u8 == 0
+    !v.is_null() && !unsafe { is_err(v) } && unsafe { attrs(v) } & flag(sys::RAY_ATTR_ARENA) == 0
 }
 
 /// `|type|` — canonical type id (atoms are negative, vectors positive).
@@ -115,7 +147,7 @@ pub(crate) unsafe fn abs_type(v: Raw) -> i8 {
 #[inline]
 pub(crate) unsafe fn is_atom(v: Raw) -> bool {
     let t = unsafe { type_code(v) };
-    t < 0 || t >= sys::RAY_LAMBDA as i8
+    t < 0 || t >= type_id(sys::RAY_LAMBDA)
 }
 
 /// Mirrors the header's `ray_is_vec`.
@@ -129,7 +161,7 @@ pub(crate) unsafe fn is_vec(v: Raw) -> bool {
 /// these are the scalar atom types, the ones that have a typed null.
 #[inline]
 pub(crate) fn is_vector_type(t: i8) -> bool {
-    (t >= sys::RAY_BOOL as i8 && t <= sys::RAY_STR as i8) || t == sys::RAY_TIMESPAN as i8
+    (t >= type_id(sys::RAY_BOOL) && t <= type_id(sys::RAY_STR)) || t == type_id(sys::RAY_TIMESPAN)
 }
 
 /// Vector / list element count (reads the `len` arm of the value union).
@@ -171,10 +203,10 @@ pub(crate) unsafe fn child_obj(v: Raw) -> Raw {
 /// Pointer to the element data of a vector, transparently following slices.
 #[inline]
 pub(crate) unsafe fn data(v: Raw) -> *mut u8 {
-    if unsafe { attrs(v) } & sys::RAY_ATTR_SLICE as u8 != 0 {
-        unsafe { sys::ray_data_slice_path(v) as *mut u8 }
+    if unsafe { attrs(v) } & flag(sys::RAY_ATTR_SLICE) != 0 {
+        unsafe { sys::ray_data_slice_path(v).cast::<u8>() }
     } else {
-        unsafe { hdr(v).data.as_ptr() as *mut u8 }
+        unsafe { hdr(v).data.as_ptr().cast_mut() }
     }
 }
 
@@ -192,7 +224,7 @@ pub(crate) fn is_null_singleton(v: Raw) -> bool {
 /// True if `v` is a `RAY_ERROR` object. Mirrors the header's `RAY_IS_ERR`.
 #[inline]
 pub(crate) unsafe fn is_err(v: Raw) -> bool {
-    !v.is_null() && (v as usize) > 31 && unsafe { type_code(v) } == sys::RAY_ERROR as i8
+    !v.is_null() && (v as usize) > 31 && unsafe { type_code(v) } == type_id(sys::RAY_ERROR)
 }
 
 /// True if `v` is a lazy DAG handle. Mirrors the header's static-inline `ray_is_lazy`.
@@ -234,9 +266,9 @@ pub(crate) unsafe fn atom_is_null(v: Raw) -> bool {
     if t >= 0 {
         return false;
     }
-    match (-t) as u32 {
-        sys::RAY_F64 => unsafe { as_f64(v).is_nan() },
-        sys::RAY_F32 => (unsafe { as_f64(v) } as f32).is_nan(),
+    match u32::from(t.unsigned_abs()) {
+        // The core keeps an f32 atom widened in the f64 slot, NaN included.
+        sys::RAY_F64 | sys::RAY_F32 => unsafe { as_f64(v).is_nan() },
         sys::RAY_I64 | sys::RAY_TIMESTAMP | sys::RAY_TIMESPAN => unsafe { as_i64(v) == i64::MIN },
         sys::RAY_I32 | sys::RAY_DATE | sys::RAY_TIME => unsafe { as_i32(v) == i32::MIN },
         sys::RAY_I16 => unsafe { as_i16(v) == i16::MIN },

@@ -24,7 +24,7 @@ impl Table {
     ///
     /// Each column is retained by the table; the caller's `Value`s remain valid.
     /// Errors if the counts differ or a name/column is invalid.
-    pub fn new<S: AsRef<str>>(names: &[S], columns: &[Value]) -> Result<Table> {
+    pub fn new<S: AsRef<str>>(names: &[S], columns: &[Value]) -> Result<Self> {
         assert_on_runtime_thread("Table::new");
         if names.len() != columns.len() {
             return Err(RayError::binding(format!(
@@ -52,10 +52,10 @@ impl Table {
             }
         }
         unsafe {
-            let mut tbl = check(sys::ray_table_new(names.len() as i64))?;
+            let mut tbl = check(sys::ray_table_new(raw::to_i64(names.len())))?;
             for (name, col) in names.iter().zip(columns.iter()) {
                 let s = name.as_ref();
-                let id = sys::ray_sym_intern(s.as_ptr() as *const _, s.len());
+                let id = sys::ray_sym_intern(s.as_ptr().cast(), s.len());
                 let res = sys::ray_table_add_col(tbl, id, col.as_ptr());
                 if raw::is_err(res) {
                     // add_col released `tbl` on its error path; the error owns
@@ -64,21 +64,21 @@ impl Table {
                 }
                 tbl = res;
             }
-            Ok(Table {
+            Ok(Self {
                 value: Value::from_owned(tbl),
             })
         }
     }
 
     /// Wrap a [`Value`] that is a table (errors otherwise).
-    pub fn from_value(value: Value) -> Result<Table> {
-        if value.type_code() != sys::RAY_TABLE as i8 {
+    pub fn from_value(value: Value) -> Result<Self> {
+        if value.type_code() != raw::type_id(sys::RAY_TABLE) {
             return Err(RayError::binding(format!(
                 "expected a table, got type tag {}",
                 value.type_code()
             )));
         }
-        Ok(Table { value })
+        Ok(Self { value })
     }
 
     /// Borrow the underlying [`Value`].
@@ -95,12 +95,12 @@ impl Table {
 
     /// Number of columns.
     pub fn ncols(&self) -> usize {
-        unsafe { sys::ray_table_ncols(self.value.as_ptr()).max(0) as usize }
+        unsafe { raw::to_usize(sys::ray_table_ncols(self.value.as_ptr())) }
     }
 
     /// Number of rows.
     pub fn nrows(&self) -> usize {
-        unsafe { sys::ray_table_nrows(self.value.as_ptr()).max(0) as usize }
+        unsafe { raw::to_usize(sys::ray_table_nrows(self.value.as_ptr())) }
     }
 
     /// `(rows, cols)`.
@@ -114,7 +114,7 @@ impl Table {
         let mut out = Vec::with_capacity(n);
         unsafe {
             for i in 0..n {
-                let id = sys::ray_table_col_name(self.value.as_ptr(), i as i64);
+                let id = sys::ray_table_col_name(self.value.as_ptr(), raw::to_i64(i));
                 out.push(sym_id_to_string(id));
             }
         }
@@ -124,7 +124,7 @@ impl Table {
     /// Borrowed view of a column by name.
     pub fn column(&self, name: &str) -> Result<Value> {
         unsafe {
-            let id = sys::ray_sym_intern(name.as_ptr() as *const _, name.len());
+            let id = sys::ray_sym_intern(name.as_ptr().cast(), name.len());
             let col = sys::ray_table_get_col(self.value.as_ptr(), id);
             if col.is_null() || raw::is_err(col) {
                 return Err(RayError::binding(format!("column not found: {name}")));
@@ -142,7 +142,7 @@ impl Table {
             )));
         }
         unsafe {
-            let col = sys::ray_table_get_col_idx(self.value.as_ptr(), idx as i64);
+            let col = sys::ray_table_get_col_idx(self.value.as_ptr(), raw::to_i64(idx));
             if col.is_null() || raw::is_err(col) {
                 return Err(RayError::binding(format!("column at {idx} is unavailable")));
             }
@@ -160,7 +160,7 @@ impl Table {
     /// Read a CSV file with an explicit column schema (type names like
     /// `"I64"`, `"F64"`, `"SYMBOL"`, `"STR"`, `"DATE"`, `"TIME"`,
     /// `"TIMESTAMP"`, `"B8"`, `"GUID"`, `"I32"`, `"I16"`, `"U8"`).
-    pub fn read_csv<S: AsRef<str>>(column_types: &[S], path: &str) -> Result<Table> {
+    pub fn read_csv<S: AsRef<str>>(column_types: &[S], path: &str) -> Result<Self> {
         assert_on_runtime_thread("Table::read_csv");
         let upper: Vec<String> = column_types
             .iter()
@@ -171,7 +171,7 @@ impl Table {
         unsafe {
             let mut args = [schema.as_ptr(), path_v.as_ptr()];
             let r = check(sys::ray_read_csv_fn(args.as_mut_ptr(), 2))?;
-            Table::from_value(Value::from_owned(r))
+            Self::from_value(Value::from_owned(r))
         }
     }
 
@@ -191,49 +191,43 @@ impl Table {
         let dir_v = Value::string(dir);
         let sym_v = sym_path.map(Value::string);
         unsafe {
-            match &sym_v {
-                Some(s) => {
-                    let mut args = [dir_v.as_ptr(), self.value.as_ptr(), s.as_ptr()];
-                    check(sys::ray_set_splayed_fn(args.as_mut_ptr(), 3))?;
-                }
-                None => {
-                    let mut args = [dir_v.as_ptr(), self.value.as_ptr()];
-                    check(sys::ray_set_splayed_fn(args.as_mut_ptr(), 2))?;
-                }
+            if let Some(s) = &sym_v {
+                let mut args = [dir_v.as_ptr(), self.value.as_ptr(), s.as_ptr()];
+                check(sys::ray_set_splayed_fn(args.as_mut_ptr(), 3))?;
+            } else {
+                let mut args = [dir_v.as_ptr(), self.value.as_ptr()];
+                check(sys::ray_set_splayed_fn(args.as_mut_ptr(), 2))?;
             }
         }
         Ok(())
     }
 
     /// Load a splayed table from `dir`.
-    pub fn load_splayed(dir: &str, sym_path: Option<&str>) -> Result<Table> {
+    pub fn load_splayed(dir: &str, sym_path: Option<&str>) -> Result<Self> {
         assert_on_runtime_thread("Table::load_splayed");
         let dir_v = Value::string(dir);
         let sym_v = sym_path.map(Value::string);
         unsafe {
-            let r = match &sym_v {
-                Some(s) => {
-                    let mut args = [dir_v.as_ptr(), s.as_ptr()];
-                    check(sys::ray_get_splayed_fn(args.as_mut_ptr(), 2))?
-                }
-                None => {
-                    let mut args = [dir_v.as_ptr()];
-                    check(sys::ray_get_splayed_fn(args.as_mut_ptr(), 1))?
-                }
+            let r = if let Some(s) = &sym_v {
+                let mut args = [dir_v.as_ptr(), s.as_ptr()];
+                check(sys::ray_get_splayed_fn(args.as_mut_ptr(), 2))?
+            } else {
+                let mut args = [dir_v.as_ptr()];
+                check(sys::ray_get_splayed_fn(args.as_mut_ptr(), 1))?
             };
-            Table::from_value(Value::from_owned(r))
+            Self::from_value(Value::from_owned(r))
         }
     }
 
     /// Load a partitioned table named `name` rooted at `root`.
-    pub fn load_parted(root: &str, name: &str) -> Result<Table> {
+    pub fn load_parted(root: &str, name: &str) -> Result<Self> {
         assert_on_runtime_thread("Table::load_parted");
         let root_v = Value::string(root);
         let name_v = Value::sym(name);
         unsafe {
             let mut args = [root_v.as_ptr(), name_v.as_ptr()];
             let r = check(sys::ray_get_parted_fn(args.as_mut_ptr(), 2))?;
-            Table::from_value(Value::from_owned(r))
+            Self::from_value(Value::from_owned(r))
         }
     }
 }
@@ -253,7 +247,7 @@ impl std::fmt::Debug for Table {
 impl Value {
     /// True if this value is a table.
     pub fn is_table(&self) -> bool {
-        self.type_code() == sys::RAY_TABLE as i8
+        self.type_code() == raw::type_id(sys::RAY_TABLE)
     }
 
     /// Interpret this value as a [`Table`] (cloning the handle).

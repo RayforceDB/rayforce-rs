@@ -27,7 +27,7 @@ const ERROR: u8 = 127;
 
 /// What the server answered, decoded only as far as the tests read it.
 #[derive(Debug, PartialEq, Eq)]
-pub enum Reply {
+pub(crate) enum Reply {
     Long(i64),
     /// The error's code, `cancel` or `name` for instance.
     Error(String),
@@ -35,7 +35,7 @@ pub enum Reply {
     Other(i8),
 }
 
-pub fn connect(port: u16) -> TcpStream {
+pub(crate) fn connect(port: u16) -> TcpStream {
     let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("the port is served");
     sock.set_nodelay(true).unwrap();
     sock.write_all(&[VERSION, 0]).unwrap();
@@ -46,26 +46,26 @@ pub fn connect(port: u16) -> TcpStream {
     sock
 }
 
-pub fn send(sock: &mut TcpStream, text: &str) {
+pub(crate) fn send(sock: &mut TcpStream, text: &str) {
     send_payload(sock, &text_atom(text));
 }
 
 /// Send `text` as an ASYNC frame, a request the server answers nothing to.
-pub fn send_async(sock: &mut TcpStream, text: &str) {
+pub(crate) fn send_async(sock: &mut TcpStream, text: &str) {
     sock.write_all(&frame(ASYNC, &text_atom(text))).unwrap();
 }
 
 /// `text` serialized as a string atom, the body of a request in source text.
 fn text_atom(text: &str) -> Vec<u8> {
-    let mut atom = vec![STR as u8, 0];
-    atom.extend_from_slice(&(text.len() as i64).to_le_bytes());
+    let mut atom = vec![STR.to_le_bytes()[0], 0];
+    atom.extend_from_slice(&i64::try_from(text.len()).unwrap().to_le_bytes());
     atom.extend_from_slice(text.as_bytes());
     atom
 }
 
 /// Send an object as a request: `serialized` is what `Value::serialize` gave
 /// on the runtime's thread, its own header included.
-pub fn send_serialized(sock: &mut TcpStream, serialized: &[u8]) {
+pub(crate) fn send_serialized(sock: &mut TcpStream, serialized: &[u8]) {
     send_payload(sock, &serialized[HEADER..]);
 }
 
@@ -78,7 +78,7 @@ fn send_payload(sock: &mut TcpStream, payload: &[u8]) {
 fn frame(msgtype: u8, payload: &[u8]) -> Vec<u8> {
     let mut frame = PREFIX.to_le_bytes().to_vec();
     frame.extend_from_slice(&[VERSION, 0, 0, msgtype]);
-    frame.extend_from_slice(&(payload.len() as i64).to_le_bytes());
+    frame.extend_from_slice(&i64::try_from(payload.len()).unwrap().to_le_bytes());
     frame.extend_from_slice(payload);
     frame
 }
@@ -88,13 +88,13 @@ fn frame(msgtype: u8, payload: &[u8]) -> Vec<u8> {
 fn read_body(sock: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let mut header = [0u8; HEADER];
     sock.read_exact(&mut header)?;
-    let size = i64::from_le_bytes(header[8..].try_into().unwrap()) as usize;
+    let size = usize::try_from(i64::from_le_bytes(header[8..].try_into().unwrap())).unwrap();
     let mut body = vec![0u8; size];
     sock.read_exact(&mut body)?;
     Ok(body)
 }
 
-pub fn reply(sock: &mut TcpStream) -> Reply {
+pub(crate) fn reply(sock: &mut TcpStream) -> Reply {
     let body = read_body(sock).expect("an answer");
     match body[0] {
         ERROR => {
@@ -102,13 +102,15 @@ pub fn reply(sock: &mut TcpStream) -> Reply {
             let end = code.iter().position(|&b| b == 0).unwrap_or(code.len());
             Reply::Error(String::from_utf8_lossy(&code[..end]).into_owned())
         }
-        b if b as i8 == I64 => Reply::Long(i64::from_le_bytes(body[2..10].try_into().unwrap())),
-        b => Reply::Other(b as i8),
+        b if i8::from_le_bytes([b]) == I64 => {
+            Reply::Long(i64::from_le_bytes(body[2..10].try_into().unwrap()))
+        }
+        b => Reply::Other(i8::from_le_bytes([b])),
     }
 }
 
 /// Connect, send one request and wait for its answer.
-pub fn ask(port: u16, text: &str) -> Reply {
+pub(crate) fn ask(port: u16, text: &str) -> Reply {
     let mut sock = connect(port);
     send(&mut sock, text);
     reply(&mut sock)
@@ -116,7 +118,7 @@ pub fn ask(port: u16, text: &str) -> Reply {
 
 /// The core's own cancel: one byte of TCP urgent data, which raises SIGURG on
 /// the server while it evaluates.
-pub fn cancel(sock: &TcpStream) {
+pub(crate) fn cancel(sock: &TcpStream) {
     let byte = b'!';
     let sent = unsafe { libc::send(sock.as_raw_fd(), (&raw const byte).cast(), 1, libc::MSG_OOB) };
     assert_eq!(sent, 1, "the urgent byte is sent");
@@ -124,7 +126,11 @@ pub fn cancel(sock: &TcpStream) {
 
 /// Close `sock` the way a client that aborts does: with a linger of zero the
 /// close sends a reset, not the orderly end of the stream.
-pub fn reset(sock: TcpStream) {
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "taking the socket is the point: its drop here is the close"
+)]
+pub(crate) fn reset(sock: TcpStream) {
     let linger = libc::linger {
         l_onoff: 1,
         l_linger: 0,
@@ -143,7 +149,7 @@ fn set_socket_option<T>(sock: &TcpStream, option: libc::c_int, value: &T, what: 
             libc::SOL_SOCKET,
             option,
             std::ptr::from_ref(value).cast(),
-            std::mem::size_of_val(value) as libc::socklen_t,
+            libc::socklen_t::try_from(std::mem::size_of_val(value)).unwrap(),
         )
     };
     assert_eq!(set, 0, "{what}");
@@ -158,20 +164,20 @@ fn set_socket_option<T>(sock: &TcpStream, option: libc::c_int, value: &T, what: 
 /// so a later bump does not turn this into a version-mismatch peer. Its second
 /// byte is 0x00: no auth required and no transport capability shared, so the
 /// connection stays on TCP however the client's capabilities read.
-pub fn accept_handshake(sock: &mut TcpStream) -> bool {
+pub(crate) fn accept_handshake(sock: &mut TcpStream) -> bool {
     let mut hs = [0u8; 2];
     sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x00]).is_ok()
 }
 
 /// A [`super::peer`] that completes each client's handshake
 /// ([`accept_handshake`]), then hands it to `then`. Returns the port.
-pub fn handshake_peer(then: impl Fn(TcpStream) + Send + Sync + 'static) -> u16 {
+pub(crate) fn handshake_peer(then: impl Fn(TcpStream) + Send + Sync + 'static) -> u16 {
     super::peer(accept_handshake, then)
 }
 
 /// A handshake peer that swallows every request without answering, until the
 /// client hangs up.
-pub fn silent_peer() -> u16 {
+pub(crate) fn silent_peer() -> u16 {
     handshake_peer(super::linger)
 }
 
@@ -180,7 +186,7 @@ pub fn silent_peer() -> u16 {
 /// without the core's out-of-band cancel, or one that ends the request before
 /// it sees the cancel. `SO_OOBINLINE` puts every urgent byte in the stream,
 /// where the count reads them; without it the kernel holds only the latest.
-pub fn late_peer() -> u16 {
+pub(crate) fn late_peer() -> u16 {
     handshake_peer(|sock| answer_late(sock, |_| {}))
 }
 
@@ -192,7 +198,7 @@ pub fn late_peer() -> u16 {
 /// It answers once an urgent byte comes, with their count as [`late_peer`]
 /// does, so the answer never overtakes the cancel the test waits for. With no
 /// byte it answers 0 after [`CANCEL_WAIT`].
-pub fn pushing_peer(pushed: &'static str) -> u16 {
+pub(crate) fn pushing_peer(pushed: &'static str) -> u16 {
     handshake_peer(move |sock| {
         answer(
             sock,
@@ -200,13 +206,13 @@ pub fn pushing_peer(pushed: &'static str) -> u16 {
                 let _ = sock.write_all(&frame(ASYNC, &text_atom(pushed)));
             },
             wait_for_urgent,
-        )
+        );
     })
 }
 
 /// How long a [`pushing_peer`] waits for an urgent byte before it answers
 /// anyway. Far past any cancel a test expects, so only a lost one runs into it.
-pub const CANCEL_WAIT: Duration = Duration::from_secs(10);
+pub(crate) const CANCEL_WAIT: Duration = Duration::from_secs(10);
 
 /// Wait until `sock` has something to read, an urgent byte since
 /// `SO_OOBINLINE` puts it in the stream, or [`CANCEL_WAIT`] passes. Reads
@@ -245,8 +251,8 @@ fn answer(mut sock: TcpStream, first: impl Fn(&mut TcpStream), wait: impl Fn(&mu
             urgent += n;
         }
         sock.set_nonblocking(false).unwrap();
-        let mut count = vec![I64 as u8, 0];
-        count.extend_from_slice(&(urgent as i64).to_le_bytes());
+        let mut count = vec![I64.to_le_bytes()[0], 0];
+        count.extend_from_slice(&i64::try_from(urgent).unwrap().to_le_bytes());
         if sock.write_all(&frame(RESPONSE, &count)).is_err() {
             return;
         }

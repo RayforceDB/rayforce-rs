@@ -116,12 +116,11 @@ pub trait UnaryFn {
 /// unwinding through those is undefined. Swallowing the panic keeps one
 /// malformed frame from taking the process down or wedging the stream.
 fn guard(name: &str, f: impl FnOnce() -> Value) -> *mut sys::ray_t {
-    match catch_unwind(AssertUnwindSafe(f)) {
-        Ok(v) => v.into_raw(),
-        Err(_) => {
-            eprintln!("rayforce: handler `{name}` panicked; replying null");
-            Value::null().into_raw()
-        }
+    if let Ok(v) = catch_unwind(AssertUnwindSafe(f)) {
+        v.into_raw()
+    } else {
+        eprintln!("rayforce: handler `{name}` panicked; replying null");
+        Value::null().into_raw()
     }
 }
 
@@ -130,7 +129,7 @@ extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> 
         let raw: &[*mut sys::ray_t] = if args.is_null() || n <= 0 {
             &[]
         } else {
-            unsafe { std::slice::from_raw_parts(args, n as usize) }
+            unsafe { std::slice::from_raw_parts(args, raw::to_usize(n)) }
         };
         H::call(Args { raw })
     })

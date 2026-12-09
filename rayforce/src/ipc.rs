@@ -141,7 +141,7 @@ impl TcpClient {
     /// the core raises it when handed a null password, and an empty `password`
     /// still arrives as a valid pointer to an empty string, which the server
     /// rejects as a bad credential instead.
-    pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<TcpClient> {
+    pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<Self> {
         assert_on_runtime_thread("TcpClient::connect");
         let host_c = CString::new(host).map_err(|_| RayError::binding("host contains NUL"))?;
         let user_c = CString::new(user).map_err(|_| RayError::binding("user contains NUL"))?;
@@ -158,21 +158,23 @@ impl TcpClient {
                 // one, so the common paths do not allocate. Nothing runs
                 // between the call returning and the errno read but this
                 // match, which cannot disturb it.
-                let reason: Cow<'static, str> = match handle as i32 {
-                    sys::RAY_IPC_ERR_REFUSED => "connection refused".into(),
-                    sys::RAY_IPC_ERR_AUTH_NEEDED => "server requires authentication".into(),
-                    sys::RAY_IPC_ERR_AUTH_FAILED => "authentication failed".into(),
-                    sys::RAY_IPC_ERR_WIRE => "wire version mismatch".into(),
-                    sys::RAY_IPC_ERR_TIMEOUT => "timed out".into(),
-                    sys::RAY_IPC_ERR_SOCKET => std::io::Error::last_os_error().to_string().into(),
-                    sys::RAY_IPC_ERR_TRANSPORT => "transport not available on this link".into(),
-                    sys::RAY_IPC_ERR_NO_POLL => "no poll attached".into(),
-                    sys::RAY_IPC_ERR_HANDSHAKE => "handshake cut short".into(),
-                    sys::RAY_IPC_ERR_CREDENTIALS => "user:password too long".into(),
-                    sys::RAY_IPC_ERR_RESOURCES => "out of memory or connections".into(),
-                    sys::RAY_IPC_ERR_UPGRADE => "transport upgrade failed".into(),
+                let reason: Cow<'static, str> = match i32::try_from(handle) {
+                    Ok(sys::RAY_IPC_ERR_REFUSED) => "connection refused".into(),
+                    Ok(sys::RAY_IPC_ERR_AUTH_NEEDED) => "server requires authentication".into(),
+                    Ok(sys::RAY_IPC_ERR_AUTH_FAILED) => "authentication failed".into(),
+                    Ok(sys::RAY_IPC_ERR_WIRE) => "wire version mismatch".into(),
+                    Ok(sys::RAY_IPC_ERR_TIMEOUT) => "timed out".into(),
+                    Ok(sys::RAY_IPC_ERR_SOCKET) => {
+                        std::io::Error::last_os_error().to_string().into()
+                    }
+                    Ok(sys::RAY_IPC_ERR_TRANSPORT) => "transport not available on this link".into(),
+                    Ok(sys::RAY_IPC_ERR_NO_POLL) => "no poll attached".into(),
+                    Ok(sys::RAY_IPC_ERR_HANDSHAKE) => "handshake cut short".into(),
+                    Ok(sys::RAY_IPC_ERR_CREDENTIALS) => "user:password too long".into(),
+                    Ok(sys::RAY_IPC_ERR_RESOURCES) => "out of memory or connections".into(),
+                    Ok(sys::RAY_IPC_ERR_UPGRADE) => "transport upgrade failed".into(),
                     // a future core may return a code this build has never heard of
-                    code => format!("error {code}").into(),
+                    _ => format!("error {handle}").into(),
                 };
                 return Err(RayError::binding(format!(
                     "connect to {host}:{port} failed: {reason}"
@@ -183,7 +185,7 @@ impl TcpClient {
                     "connect to {host}:{port} failed: the new connection did not resolve"
                 )));
             };
-            Ok(TcpClient {
+            Ok(Self {
                 poll,
                 handle,
                 opened_ns,

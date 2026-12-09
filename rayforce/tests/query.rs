@@ -1,5 +1,9 @@
 //! Phase 6: query builders — select / where / by / order, update, insert,
 //! upsert, joins, and table conveniences.
+#![allow(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 use rayforce::{col, sum, Runtime, Table, Value};
 

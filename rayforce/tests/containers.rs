@@ -91,12 +91,12 @@ fn vector_mutation() {
 fn vector_slice_and_concat() {
     Runtime::scope(|_rt| {
         let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-        let s = v.slice(1, 3).unwrap();
-        assert_eq!(s.as_slice::<i64>().unwrap(), &[2, 3, 4]);
+        let sliced = v.slice(1, 3).unwrap();
+        assert_eq!(sliced.as_slice::<i64>().unwrap(), &[2, 3, 4]);
         let a = Value::vec(&[1i64, 2]);
         let b = Value::vec(&[3i64, 4]);
-        let c = a.concat(&b).unwrap();
-        assert_eq!(c.as_slice::<i64>().unwrap(), &[1, 2, 3, 4]);
+        let joined = a.concat(&b).unwrap();
+        assert_eq!(joined.as_slice::<i64>().unwrap(), &[1, 2, 3, 4]);
         Ok(())
     })
     .unwrap();
@@ -272,7 +272,7 @@ fn bool_and_temporal_slices() {
         let b = Value::bool_vec(&[true, false, true]);
         assert_eq!(b.bool_slice().unwrap(), &[1u8, 0, 1]);
 
-        let dates = Value::empty_vec(rayforce::sys::RAY_DATE as i8, 0);
+        let dates = Value::empty_vec(i8::try_from(rayforce::sys::RAY_DATE).unwrap(), 0);
         assert_eq!(dates.date_days_slice().unwrap(), &[]);
         // construct-by-slice for temporals comes via Value::vec on i32 raw later
         // date/time/timestamp readers reject a plain i64 vector

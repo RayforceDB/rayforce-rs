@@ -4,6 +4,11 @@
 //! These tests compare its `page!` list with the pages on disk, and each page's
 //! Rust blocks with the doctests rustdoc lists for it, so a page nobody wired
 //! in, or a block rustdoc cannot see (one indented under a `!!!` box), fails.
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -75,22 +80,19 @@ fn rust_blocks(markdown: &str) -> usize {
     let mut open: Option<String> = None;
     for line in markdown.lines() {
         let line = line.trim_start();
-        match &open {
-            Some(fence) => {
-                if line.trim_end() == fence {
-                    open = None;
-                }
+        if let Some(fence) = &open {
+            if line.trim_end() == fence {
+                open = None;
             }
-            None => {
-                let marker = line.chars().next().filter(|&c| c == '`' || c == '~');
-                let ticks = marker.map_or(0, |m| line.chars().take_while(|&c| c == m).count());
-                if ticks >= 3 {
-                    let info = &line[ticks..];
-                    if info.split([' ', ',']).next() == Some("rust") {
-                        count += 1;
-                    }
-                    open = Some(line[..ticks].to_owned());
+        } else {
+            let marker = line.chars().next().filter(|&c| c == '`' || c == '~');
+            let ticks = marker.map_or(0, |m| line.chars().take_while(|&c| c == m).count());
+            if ticks >= 3 {
+                let info = &line[ticks..];
+                if info.split([' ', ',']).next() == Some("rust") {
+                    count += 1;
                 }
+                open = Some(line[..ticks].to_owned());
             }
         }
     }

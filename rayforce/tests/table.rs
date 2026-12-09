@@ -1,4 +1,8 @@
 //! Phase 4: table construction, accessors, and CSV / splayed I/O.
+#![allow(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 use rayforce::{eval, Runtime, Table, Value};
 
@@ -71,7 +75,7 @@ fn all_columns() {
 fn value_table_interop() {
     Runtime::scope(|_rt| {
         let t = sample_table();
-        let v = t.clone().into_value();
+        let v = t.into_value();
         assert!(v.is_table());
         let back = v.as_table().unwrap();
         assert_eq!(back.shape(), (3, 3));

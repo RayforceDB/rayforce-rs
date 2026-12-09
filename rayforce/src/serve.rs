@@ -248,10 +248,10 @@ impl<'p> ServeIpc<'p> {
             ends: Mutex::new(Vec::new()),
             stop: AtomicBool::new(false),
         });
-        let watched = Arc::clone(&shared);
+        let for_watcher = Arc::clone(&shared);
         let watcher = thread::Builder::new()
             .name("rayforce-ipc-guard".into())
-            .spawn(move || watched.watch())
+            .spawn(move || for_watcher.watch())
             .map_err(|error| RayError::binding(format!("IPC: no watcher thread: {error}")))?;
         let ours = Installed {
             shared: Arc::clone(&shared),
@@ -384,7 +384,7 @@ struct Running {
 impl Running {
     /// The request beginning, with its [`client_socket`].
     fn new(client: Option<OwnedFd>, time_started: Instant) -> Self {
-        Running {
+        Self {
             client,
             time_started,
             stopped_by: None,

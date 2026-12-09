@@ -96,12 +96,12 @@ impl Poll {
     /// same loop, so it composes with [`crate::TcpClient`], whose `connect`
     /// installs one the same way. Since the runtime owns the loop, no handle
     /// destroys it.
-    pub fn install() -> Result<Poll> {
-        Poll::install_for("Poll::install")
+    pub fn install() -> Result<Self> {
+        Self::install_for("Poll::install")
     }
 
     /// [`Poll::install`] for the public function `api`, which a refusal names.
-    pub(crate) fn install_for(api: &str) -> Result<Poll> {
+    pub(crate) fn install_for(api: &str) -> Result<Self> {
         if !crate::runtime::loop_open() {
             return Err(RayError::binding(format!(
                 "{api} requires a live rayforce runtime on this thread, \
@@ -111,7 +111,7 @@ impl Poll {
         unsafe {
             let existing = sys::ray_runtime_get_poll();
             if !existing.is_null() {
-                return Ok(Poll {
+                return Ok(Self {
                     ptr: existing.cast(),
                     _not_send: PhantomData,
                 });
@@ -123,7 +123,7 @@ impl Poll {
             // The public header types `ray_poll_create` as `ray_poll_t*` while
             // `ray_runtime_set_poll` still takes `void*`, hence the cast.
             sys::ray_runtime_set_poll(ptr.cast());
-            Ok(Poll {
+            Ok(Self {
                 ptr,
                 _not_send: PhantomData,
             })
@@ -247,7 +247,7 @@ impl Poll {
     /// `data` compare is what makes it a disconnect signal rather than a slot
     /// probe: `ray_poll_register` hands out the first free index, so an id is
     /// reused the moment its connection goes away. `q_conn_send` guards itself
-    /// the same way (q_server.c: `sel->data != cd`).
+    /// the same way (`q_server.c`: `sel->data != cd`).
     pub(crate) fn holds(&self, id: i64, data: *mut c_void) -> bool {
         if !self.is_current() {
             return false;
