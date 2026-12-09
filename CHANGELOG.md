@@ -108,6 +108,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **Reading a symbol from a loaded column fails with `ErrorCode::Oom` when
+  the core cannot map its symbols, where it answered a wrong symbol.** A
+  column loaded from disk numbers its symbols in its own file, and the core
+  builds the table that maps them to the process's symbols on first use.
+  When that build failed, out of memory, `Value::get` read the file's number
+  as the process's own and boxed whatever symbol had that number.
+
 - **`Table::save_splayed` no longer keeps a reference to the table it
   saves.** The core answers a successful save with the table, retained, and
   the method dropped that answer without releasing it, so the table and its

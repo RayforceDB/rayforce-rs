@@ -416,19 +416,30 @@ impl Value {
     /// `self` is a `RAY_SYM` vector and `idx` is below its length.
     unsafe fn sym_at(&self, idx: usize) -> Result<Self> {
         // A cell is a *position* in the vector's symbol domain, not a
-        // runtime intern id. For the runtime domain the LUT is NULL
-        // and positions pass through; for FILE domains (loaded
-        // splayed columns) the LUT maps position -> runtime id.
+        // runtime intern id. For the runtime domain positions pass
+        // through; for FILE domains (loaded splayed columns) the LUT
+        // maps position -> runtime id.
         // SAFETY: `self` is a live symbol vector, which the core borrows, and
         // `idx` is below its length (this function's contract).
         let pos = unsafe { sys::ray_vec_get_sym_id(self.as_ptr(), raw::to_i64(idx)) };
         // SAFETY: `self` is a live `RAY_SYM` vector, what `raw::sym_domain` reads.
         let dom = unsafe { raw::sym_domain(self.as_ptr()) };
-        // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
-        let lut = unsafe { sys::ray_sym_domain_runtime_lut(dom) };
-        let id = if lut.is_null() {
+        // SAFETY: takes no argument; answers the runtime's immortal domain.
+        let runtime = unsafe { sys::ray_sym_runtime_domain() };
+        let id = if dom == runtime {
             pos
         } else {
+            // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
+            let lut = unsafe { sys::ray_sym_domain_runtime_lut(dom) };
+            // For a FILE domain NULL is a failed build: out of memory, or a
+            // vocabulary entry it could not read or intern (domain.h, and
+            // `ray_sym_domain_runtime_lut` in src/table/domain.c). The core
+            // answers `oom` for it (`dict_sym_keys_to_runtime`, src/table/dict.c).
+            if lut.is_null() {
+                RayError::check_code(sys::ray_err_t_RAY_ERR_OOM, || {
+                    "the symbol domain's id table could not be built".to_owned()
+                })?;
+            }
             // The LUT holds one id per position in the domain. The
             // loader refuses a column with a position outside it;
             // should one get through, it is corrupt, as the core
