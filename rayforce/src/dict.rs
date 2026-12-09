@@ -17,10 +17,14 @@ impl Value {
     /// when it cannot allocate the dict.
     pub fn dict(keys: Self, values: Self) -> Result<Self> {
         assert_on_runtime_thread("Value::dict");
-        unsafe {
-            let d = sys::ray_dict_new(keys.into_raw(), values.into_raw());
-            Ok(Self::from_owned(check(d)?))
-        }
+        // SAFETY: on the runtime's thread (asserted above); `into_raw` hands
+        // over each argument's owned reference, which `ray_dict_new` consumes,
+        // and it answers an owned dict or an owned error.
+        let d = unsafe { sys::ray_dict_new(keys.into_raw(), values.into_raw()) };
+        // SAFETY: `d` is the owned answer of the core call just made.
+        let d = unsafe { check(d) }?;
+        // SAFETY: an owned, non-error dict, whose reference the `Value` takes.
+        Ok(unsafe { Self::from_owned(d) })
     }
 
     /// True if this value is a dictionary.
@@ -33,7 +37,12 @@ impl Value {
         if !self.is_dict() {
             return Err(RayError::binding("dict_keys: value is not a dict"));
         }
-        unsafe { Ok(Self::from_borrowed(sys::ray_dict_keys(self.as_ptr()))) }
+        // SAFETY: `self` is a live dict (checked above) on the runtime's
+        // thread; the keys are borrowed from it.
+        let keys = unsafe { sys::ray_dict_keys(self.as_ptr()) };
+        // SAFETY: `keys` lives while `self` does; `from_borrowed` takes a
+        // reference of its own before `self` can go.
+        Ok(unsafe { Self::from_borrowed(keys) })
     }
 
     /// The values collection (borrowed view).
@@ -41,7 +50,12 @@ impl Value {
         if !self.is_dict() {
             return Err(RayError::binding("dict_values: value is not a dict"));
         }
-        unsafe { Ok(Self::from_borrowed(sys::ray_dict_vals(self.as_ptr()))) }
+        // SAFETY: `self` is a live dict (checked above) on the runtime's
+        // thread; the values are borrowed from it.
+        let vals = unsafe { sys::ray_dict_vals(self.as_ptr()) };
+        // SAFETY: `vals` lives while `self` does; `from_borrowed` takes a
+        // reference of its own before `self` can go.
+        Ok(unsafe { Self::from_borrowed(vals) })
     }
 
     /// Number of key/value pairs.
@@ -49,7 +63,9 @@ impl Value {
         if !self.is_dict() {
             return Err(RayError::binding("dict_len: value is not a dict"));
         }
-        Ok(unsafe { raw::to_usize(sys::ray_dict_len(self.as_ptr())) })
+        // SAFETY: `self` is a live dict (checked above) on the runtime's
+        // thread; the core borrows it and reads its keys' length.
+        Ok(raw::to_usize(unsafe { sys::ray_dict_len(self.as_ptr()) }))
     }
 
     /// Look up a key, returning the associated value if present.
@@ -57,15 +73,19 @@ impl Value {
         if !self.is_dict() {
             return Err(RayError::binding("dict_get: value is not a dict"));
         }
-        unsafe {
-            let r = sys::ray_dict_get(self.as_ptr(), key.as_ptr());
-            if r.is_null() {
-                return Ok(None);
-            }
-            if raw::is_err(r) {
-                return Err(RayError::from_obj(r));
-            }
-            Ok(Some(Self::from_owned(r)))
+        // SAFETY: `self` (a dict, checked above) and `key` are live on the
+        // runtime's thread; the core borrows both and answers an owned value,
+        // an owned error, or NULL for a missing key.
+        let r = unsafe { sys::ray_dict_get(self.as_ptr(), key.as_ptr()) };
+        if r.is_null() {
+            return Ok(None);
         }
+        // SAFETY: `r` is not null, and owned, so live.
+        if unsafe { raw::is_err(r) } {
+            // SAFETY: an owned error, which `from_obj` takes over and frees.
+            return Err(unsafe { RayError::from_obj(r) });
+        }
+        // SAFETY: an owned, non-error value, whose reference the `Value` takes.
+        Ok(Some(unsafe { Self::from_owned(r) }))
     }
 }
