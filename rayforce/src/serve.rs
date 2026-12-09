@@ -45,7 +45,7 @@
 
 use std::ffi::CString;
 use std::marker::PhantomData;
-use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -545,20 +545,11 @@ fn text_of(payload: &Value) -> String {
 /// be found or copied, which only costs the hang-up check.
 fn client_socket() -> Option<OwnedFd> {
     let handle = eval("(.ipc.handle)").and_then(|v| v.as_i64()).ok()?;
-    // SAFETY: the runtime's own poll, on its thread; a selector is read once,
-    // while the loop is inside this request and cannot free it.
-    let fd = unsafe {
-        let poll = sys::ray_runtime_get_poll();
-        if poll.is_null() {
-            return None;
-        }
-        let selector = sys::ray_poll_get(poll.cast(), handle);
-        if selector.is_null() {
-            return None;
-        }
-        (*selector).fd
-    };
-    let fd = RawFd::try_from(fd).ok().filter(|fd| *fd >= 0)?;
+    // The loop serving this request is the runtime's poll, so this finds it
+    // and installs none.
+    let fd = Poll::install_for("Poll::serve_ipc")
+        .ok()?
+        .selector_fd(handle)?;
     // SAFETY: the live selector's socket, which the core holds open while the
     // loop is inside this request, borrowed for the copy alone.
     let core = unsafe { BorrowedFd::borrow_raw(fd) };
