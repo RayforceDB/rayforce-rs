@@ -10,7 +10,6 @@ use crate::poll::Poll;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::ffi::CString;
 use std::mem::MaybeUninit;
@@ -55,6 +54,29 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
     }
     let ms = timeout.as_nanos().div_ceil(1_000_000);
     Ok(i64::try_from(ms).map_or(MAX_TIMEOUT_MS, |ms| ms.min(MAX_TIMEOUT_MS)))
+}
+
+/// The error for a failed `ray_ipc_connect`, which answered `code`; `os` is
+/// `errno` as the call left it, the cause of a socket error.
+fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
+    let (kind, reason) = match i32::try_from(code) {
+        Ok(sys::RAY_IPC_ERR_SOCKET) => return Error::caused(ErrorCode::Io, context, os),
+        Ok(sys::RAY_IPC_ERR_REFUSED) => (ErrorCode::Io, "connection refused"),
+        Ok(sys::RAY_IPC_ERR_TIMEOUT) => (ErrorCode::Io, "timed out"),
+        Ok(sys::RAY_IPC_ERR_HANDSHAKE) => (ErrorCode::Io, "handshake cut short"),
+        Ok(sys::RAY_IPC_ERR_TRANSPORT) => (ErrorCode::Io, "transport not available on this link"),
+        Ok(sys::RAY_IPC_ERR_UPGRADE) => (ErrorCode::Io, "transport upgrade failed"),
+        Ok(sys::RAY_IPC_ERR_AUTH_NEEDED) => (ErrorCode::Access, "server requires authentication"),
+        Ok(sys::RAY_IPC_ERR_AUTH_FAILED) => (ErrorCode::Access, "authentication failed"),
+        Ok(sys::RAY_IPC_ERR_CREDENTIALS) => (ErrorCode::Range, "user:password too long"),
+        Ok(sys::RAY_IPC_ERR_WIRE) => (ErrorCode::Version, "wire version mismatch"),
+        Ok(sys::RAY_IPC_ERR_RESOURCES) => (ErrorCode::Limit, "out of memory or connections"),
+        // Cannot happen: `connect` installs the poll first.
+        Ok(sys::RAY_IPC_ERR_NO_POLL) => (ErrorCode::Other, "no poll attached"),
+        // a future core may return a code this build has never heard of
+        _ => return Error::msg(ErrorCode::Other, format!("{context}: error {code}")),
+    };
+    Error::msg(kind, format!("{context}: {reason}"))
 }
 
 /// A synchronous IPC connection to a RayforceDB server.
@@ -124,10 +146,24 @@ impl TcpClient {
     /// Connect to `host:port`, optionally authenticating. Requires a live
     /// [`crate::Runtime`].
     ///
-    /// A failure names its cause: the server refused the connection, demanded
-    /// credentials, rejected the ones given, speaks a different wire version,
-    /// did not answer in time, or failed with some other OS error (whose text
-    /// is included). Two of those read less plainly than they look:
+    /// A failure names its cause, and its [`ErrorCode`](crate::ErrorCode)
+    /// sorts it:
+    ///
+    /// - [`Io`](crate::ErrorCode::Io): the server refused the connection, did
+    ///   not answer in time, cut the handshake short, or the socket failed
+    ///   with some other OS error, which is the error's
+    ///   [`source`](std::error::Error::source); also a transport the link
+    ///   cannot take, or a failed move off TCP.
+    /// - [`Access`](crate::ErrorCode::Access): the server demanded
+    ///   credentials or rejected the ones given.
+    /// - [`Version`](crate::ErrorCode::Version): the server speaks a
+    ///   different wire version.
+    /// - [`Range`](crate::ErrorCode::Range): `user:password` is longer than
+    ///   the 254 bytes the handshake carries.
+    /// - [`Limit`](crate::ErrorCode::Limit): the core ran out of memory or
+    ///   connections; back off and retry.
+    ///
+    /// Two of those read less plainly than they look:
     ///
     /// - `timed out` also covers a server that is alive and listening but busy
     ///   inside a long evaluation — the core folds `EAGAIN`/`EWOULDBLOCK` in
@@ -158,29 +194,12 @@ impl TcpClient {
             sys::ray_ipc_connect(host_c.as_ptr(), port, user_c.as_ptr(), pass_c.as_ptr(), 0)
         };
         if handle < 0 {
-            // Borrowed for the fixed reasons, owned only for the errno
-            // one, so the common paths do not allocate. Nothing runs
-            // between the call returning and the errno read but this
-            // match, which cannot disturb it.
-            let reason: Cow<'static, str> = match i32::try_from(handle) {
-                Ok(sys::RAY_IPC_ERR_REFUSED) => "connection refused".into(),
-                Ok(sys::RAY_IPC_ERR_AUTH_NEEDED) => "server requires authentication".into(),
-                Ok(sys::RAY_IPC_ERR_AUTH_FAILED) => "authentication failed".into(),
-                Ok(sys::RAY_IPC_ERR_WIRE) => "wire version mismatch".into(),
-                Ok(sys::RAY_IPC_ERR_TIMEOUT) => "timed out".into(),
-                Ok(sys::RAY_IPC_ERR_SOCKET) => std::io::Error::last_os_error().to_string().into(),
-                Ok(sys::RAY_IPC_ERR_TRANSPORT) => "transport not available on this link".into(),
-                Ok(sys::RAY_IPC_ERR_NO_POLL) => "no poll attached".into(),
-                Ok(sys::RAY_IPC_ERR_HANDSHAKE) => "handshake cut short".into(),
-                Ok(sys::RAY_IPC_ERR_CREDENTIALS) => "user:password too long".into(),
-                Ok(sys::RAY_IPC_ERR_RESOURCES) => "out of memory or connections".into(),
-                Ok(sys::RAY_IPC_ERR_UPGRADE) => "transport upgrade failed".into(),
-                // a future core may return a code this build has never heard of
-                _ => format!("error {handle}").into(),
-            };
-            return Err(Error::msg(
-                ErrorCode::Other,
-                format!("connect to {host}:{port} failed: {reason}"),
+            // Read first: the formatting below allocates, which may set it.
+            let os = std::io::Error::last_os_error();
+            return Err(connect_error(
+                handle,
+                os,
+                format!("connect to {host}:{port} failed"),
             ));
         }
         let Some(opened_ns) = opened_ns(handle) else {

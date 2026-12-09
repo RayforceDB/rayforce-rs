@@ -201,6 +201,11 @@ impl QConnection {
     /// A zero `timeout` or keepalive budget is refused, and so is either past
     /// `i32::MAX` milliseconds, the most the C side takes. Both are checked
     /// before anything connects.
+    ///
+    /// A failed connect gives [`ErrorCode::Io`] when the socket failed or
+    /// the connect timed out, and [`ErrorCode::Access`] when the handshake
+    /// failed: rayforce-q has one code for a rejected login and a peer that
+    /// hung up during the handshake.
     pub fn connect_opts(host: &str, port: u16, opts: &ConnectOpts<'_>) -> Result<Self> {
         assert_on_runtime_thread("QConnection::connect");
         let timeout_ms = opts
@@ -224,13 +229,14 @@ impl QConnection {
             )
         };
         if fd < 0 {
-            let reason = match fd {
-                sys::Q_ERR_TIMEOUT => "timed out",
-                sys::Q_ERR_HANDSHAKE => "handshake/auth failed",
-                _ => "connection failed",
+            let (code, reason) = match fd {
+                sys::Q_ERR_SOCKET => (ErrorCode::Io, "connection failed"),
+                sys::Q_ERR_TIMEOUT => (ErrorCode::Io, "timed out"),
+                sys::Q_ERR_HANDSHAKE => (ErrorCode::Access, "handshake/auth failed"),
+                _ => (ErrorCode::Other, "connection failed"),
             };
             return Err(Error::msg(
-                ErrorCode::Other,
+                code,
                 format!("Q: connect to {host}:{port} {reason}"),
             ));
         }

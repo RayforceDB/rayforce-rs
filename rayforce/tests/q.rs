@@ -7,7 +7,7 @@
 
 mod support;
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -659,6 +659,46 @@ fn connect_opts_refuses_a_zero_timeout() {
             err.to_string().contains("timeout"),
             "unexpected error: {err}"
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_refused_q_connect_is_io() {
+    Runtime::scope(|_rt| {
+        // A port bound and let go: nothing listens there.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let err = QConnection::connect("127.0.0.1", port).expect_err("nothing listens");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A q peer that hangs up instead of answering the login, as one that
+/// rejects the credentials does.
+fn hang_up_on_login(sock: &mut std::net::TcpStream) -> bool {
+    let mut byte = [0u8; 1];
+    while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
+    false
+}
+
+#[test]
+fn a_q_peer_that_goes_away_during_the_login_is_access() {
+    Runtime::scope(|_rt| {
+        let port = support::peer(hang_up_on_login, drop);
+        let opts = ConnectOpts {
+            user: "me",
+            password: "wrong",
+            ..ConnectOpts::default()
+        };
+        let err = QConnection::connect_opts("127.0.0.1", port, &opts).expect_err("rejected");
+        assert_eq!(err.code(), ErrorCode::Access, "{err}");
         Ok(())
     })
     .unwrap();

@@ -56,6 +56,19 @@ All notable changes to `rayforce` are documented here. This project adheres to
   A closed event loop still refuses with `Other` and a message naming the
   refusing call.
 
+  A failed connect carries a code a caller can match, where every one
+  carried `Other`. `TcpClient::connect` gives `Io` for a refused
+  connection, a timeout, a socket error (with the OS error as `source()`),
+  a handshake cut short, a transport policy refusal and a failed upgrade;
+  `Access` for a missing or rejected password; `Version` for another wire
+  version; `Range` for a `user:password` past 254 bytes; and `Limit` when
+  the core runs out of memory or connections. `QConnection::connect` and
+  its siblings give `Io` for a socket failure or a timeout, and `Access`
+  for a failed login, which rayforce-q also reports for a peer that hangs
+  up during it. Match on `ErrorCode::Io` where you matched `Other` for a
+  refused or timed-out connect, and on `ErrorCode::Access` for a rejected
+  password. `QConnection::execute`'s move to `Io` already shipped in #89.
+
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
   the same, but code that leaned on the calling thread breaks two ways. The

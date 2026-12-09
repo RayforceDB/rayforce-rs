@@ -50,19 +50,24 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-A failure names its cause rather than reporting "failed":
+A failure names its cause rather than reporting "failed", and its code sorts
+it, so a `match` on `err.code()` tells them apart without reading the text:
 
-| Message ends with | What happened |
-| --- | --- |
-| `connection refused` | Nothing is listening on the port |
-| `authentication failed` | The server rejected the credentials |
-| `wire version mismatch` | The peer speaks a serialization version this build would misparse |
-| `timed out` | No answer within the 5s budget — including from a server that is up but busy inside a long evaluation |
-| an OS error, e.g. `No route to host (os error 113)` | Anything else the socket layer reported; a host that fails to resolve arrives here |
-| `handshake cut short` | The server closed the connection before the handshake finished, or answered something this client does not know |
-| `user:password too long` | `user:password` is past the 254 bytes the handshake carries |
-| `transport not available on this link`, `transport upgrade failed` | The transport policy names one the link cannot take, or moving off TCP failed midway |
-| `no poll attached`, `out of memory or connections` | The runtime has no poll, or the poll took no more connections |
+| Code | Message ends with | What happened |
+| --- | --- | --- |
+| `Io` | `connection refused` | Nothing is listening on the port |
+| `Io` | `timed out` | No answer within the 5s budget — including from a server that is up but busy inside a long evaluation |
+| `Io` | an OS error, e.g. `No route to host (os error 113)` | Anything else the socket layer reported, which is the error's `source()`; a host that fails to resolve arrives here |
+| `Io` | `handshake cut short` | The server closed the connection before the handshake finished, or answered something this client does not know |
+| `Io` | `transport not available on this link`, `transport upgrade failed` | The transport policy names one the link cannot take, or moving off TCP failed midway |
+| `Access` | `authentication failed` | The server rejected the credentials |
+| `Version` | `wire version mismatch` | The peer speaks a serialization version this build would misparse |
+| `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries |
+| `Limit` | `out of memory or connections` | The core ran out of memory, or the poll took no more connections |
+
+A q connection answers the same way: `Io` when its socket fails or the connect
+times out, and `Access` when the login fails, which rayforce-q also reports for
+a peer that hangs up during the login.
 
 The connection is **closed on drop** — when the `TcpClient` goes out of scope the
 socket is released. You can also close it explicitly with `client.close()`.

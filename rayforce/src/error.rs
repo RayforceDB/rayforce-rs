@@ -42,11 +42,12 @@ pub enum ErrorCode {
     /// code string is `reserve`.
     Reserved,
     /// A serialized object or stored column in a format version this core
-    /// does not read or write.
+    /// does not read or write, or a peer that speaks another wire version.
     Version,
     /// Unsupported floating-point controls.
     FpEnv,
-    /// Refused in restricted mode.
+    /// Refused in restricted mode, or a connect whose credentials the peer
+    /// asked for or rejected.
     Access,
     /// Any other failure: one the bindings raise that no core code names, or
     /// a core code this crate does not map yet. Its code string is `error`,
