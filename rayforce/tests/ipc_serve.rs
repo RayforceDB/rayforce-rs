@@ -394,6 +394,51 @@ fn a_request_whose_client_sends_another_and_hangs_up_is_cancelled() {
     .unwrap();
 }
 
+/// An ASYNC request has no answer, so a client may send a write that way and
+/// hang up at once. The write is its last word, not a request left running
+/// for nobody: a hang-up must not cancel it.
+#[test]
+fn an_async_write_lands_after_its_client_hangs_up() {
+    Runtime::scope(|rt| {
+        bind_unary::<Sleep>(".test.sleep")?;
+        let poll = Poll::install()?;
+        let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
+        let port = ipc.port();
+        with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            ipc::send_async(&mut sock, "(do (.test.sleep 200) (set written 1))");
+            // Inside the write's 200 ms, so the hang-up comes while it runs.
+            thread::sleep(Duration::from_millis(50));
+        });
+        let ends = pump_until(&poll, || Some(ipc.drain()).filter(|ends| !ends.is_empty()));
+        assert_eq!(ended(&ends.unwrap_or_default()), [Ended::Answered]);
+        assert_eq!(rt.eval("written")?.as_i64()?, 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The hooks are globals, so an embedding may call one itself, from its own
+/// eval, a timer or a handler on the Q wire. That is no client's request:
+/// nothing budgets it, and nothing reports its end.
+#[test]
+fn a_hook_called_outside_a_request_runs_unbudgeted() {
+    Runtime::scope(|rt| {
+        bind_unary::<Sleep>(".test.sleep")?;
+        let poll = Poll::install()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .clock(Lapsing::new())
+            .start()?;
+        let value = rt.eval("(.ipc.on.sync \"(do (.test.sleep 100) (.test.sleep 100) 5)\")")?;
+        assert_eq!(value.as_i64()?, 5);
+        assert!(ipc.drain().is_empty(), "no request ended");
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// `(.test.sleep ms)`: hold the loop's thread for `ms` milliseconds.
 struct Sleep;
 

@@ -78,10 +78,10 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// undefined behavior with no diagnostic anywhere in the build.
 ///
 /// Everything else bindgen generates comes from the public header; this list,
-/// with the `ray_ipc_header_t` type and the `RAY_LAZY` constant allowlisted
-/// beside it in `main`, is the entire deliberate exception to that, so a core
-/// bump that renames or removes one of these fails the build rather than
-/// passing silently.
+/// with the `ray_ipc_header_t` type and the `RAY_LAZY` and `RAY_IPC_MSG_SYNC`
+/// constants allowlisted beside it in `main`, is the entire deliberate
+/// exception to that, so a core bump that renames or removes one of these
+/// fails the build rather than passing silently.
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",
@@ -120,6 +120,11 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_error_msg",
     // src/core/ipc.h — whether a handle still names a live connection
     "ray_ipc_tx_info",
+    // src/core/ipc.h — the message type of the IPC request being evaluated:
+    // RAY_IPC_MSG_SYNC or RAY_IPC_MSG_ASYNC, or -1 when none is running. The
+    // serve guard budgets only a request, and checks only a SYNC one's client
+    // for a hang-up.
+    "ray_ipc_request_kind",
     // src/core/poll.h — resolve a selector id. Returns NULL once the rx machine
     // has deregistered one, which is how a peer disconnect is observed: there is
     // no error, the id simply stops resolving. Pulls in `ray_selector` with its
@@ -333,6 +338,9 @@ fn main() {
     // src/ops/ops.h — the lazy DAG handle's type tag, so the safe crate can mirror the
     // header's static-inline `ray_is_lazy` (which bindgen does not emit).
     builder = builder.allowlist_var("RAY_LAZY");
+    // src/core/ipc.h — the SYNC message type `ray_ipc_request_kind` answers, so the
+    // safe crate tells a request that waits for its answer from the core's own value.
+    builder = builder.allowlist_var("RAY_IPC_MSG_SYNC");
 
     builder
         .generate()

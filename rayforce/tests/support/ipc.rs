@@ -50,6 +50,11 @@ pub fn send(sock: &mut TcpStream, text: &str) {
     send_payload(sock, &text_atom(text));
 }
 
+/// Send `text` as an ASYNC frame, a request the server answers nothing to.
+pub fn send_async(sock: &mut TcpStream, text: &str) {
+    sock.write_all(&frame(ASYNC, &text_atom(text))).unwrap();
+}
+
 /// `text` serialized as a string atom, the body of a request in source text.
 fn text_atom(text: &str) -> Vec<u8> {
     let mut atom = vec![STR as u8, 0];

@@ -17,9 +17,13 @@
 //!   the payload to a native function.
 //! - A watcher thread cancels the running request when it passes its budget,
 //!   or when its client has closed the connection, with the request cancel a
-//!   client's own cancel byte raises.
+//!   client's own cancel byte raises. Only a SYNC request's client is checked:
+//!   an ASYNC one, a write sent with no answer awaited, runs to its end after
+//!   its client hangs up.
 //! - The Q wire never reads these hooks, so what a writer pushes there is never
-//!   budgeted and never cancelled.
+//!   budgeted and never cancelled. Nor is a hook the embedding calls itself, from
+//!   its own eval, a timer or a handler on the Q wire: that is no client's
+//!   request, so it runs unbudgeted and has no [`RequestEnd`].
 //!
 //! A writer still waits. When the running request ends, the core takes what is
 //! ready on either wire in an order of its own, so a push can wait for the
@@ -131,7 +135,8 @@ pub enum Ended {
 pub enum By {
     /// It ran past the server's budget.
     Budget,
-    /// Its client closed the connection while it ran.
+    /// Its client closed the connection while it ran. A SYNC request only:
+    /// an ASYNC one runs on.
     Hangup,
     /// Its client asked, with the core's out-of-band cancel.
     Client,
@@ -357,18 +362,8 @@ struct Running {
 }
 
 impl Running {
-    /// The request beginning on the core's socket `fd`, -1 when there is
-    /// none. Called on the loop's thread, where the core holds `fd` open. A
-    /// copy that cannot be made only costs this request the hang-up check.
-    fn new(fd: i64, time_started: Instant) -> Self {
-        let client = RawFd::try_from(fd)
-            .ok()
-            .filter(|fd| *fd >= 0)
-            .and_then(|fd| {
-                // SAFETY: the core's open socket, borrowed for the copy alone.
-                let core = unsafe { BorrowedFd::borrow_raw(fd) };
-                core.try_clone_to_owned().ok()
-            });
+    /// The request beginning, with its [`client_socket`].
+    fn new(client: Option<OwnedFd>, time_started: Instant) -> Self {
         Running {
             client,
             time_started,
@@ -392,15 +387,16 @@ impl Running {
 }
 
 impl Shared {
-    /// Register the request about to be evaluated. False when one already is:
-    /// a query that reaches the guard again from inside itself is part of the
-    /// request that is running, not one of its own.
-    fn begin(&self, fd: i64) -> bool {
+    /// Register the request about to be evaluated, with its
+    /// [`client_socket`]. False when one already is: a query that reaches the
+    /// guard again from inside itself is part of the request that is running,
+    /// not one of its own, and its socket copy closes here, unused.
+    fn begin(&self, client: Option<OwnedFd>) -> bool {
         let mut running = lock(&self.running);
         if running.is_some() {
             return false;
         }
-        *running = Some(Running::new(fd, self.clock.now()));
+        *running = Some(Running::new(client, self.clock.now()));
         true
     }
 
@@ -476,7 +472,15 @@ impl UnaryFn for Guard {
         let Some(shared) = installed else {
             return evaluate(&payload);
         };
-        let registered = shared.begin(connection_fd());
+        // SAFETY: reads the core's state of the request being evaluated, on
+        // the loop's thread.
+        let kind = unsafe { sys::ray_ipc_request_kind() };
+        // Outside an IPC request, a hook called by the embedding itself, no
+        // client owns the request cancel, so there is nothing to budget. An
+        // ASYNC request has no answer for its client to wait for, so its
+        // client's hang-up is no reason to stop it.
+        let sync = i64::from(kind) == i64::from(sys::RAY_IPC_MSG_SYNC);
+        let registered = kind >= 0 && shared.begin(sync.then(client_socket).flatten());
         let answer = evaluate(&payload);
         if registered {
             shared.finish(text_of(&payload), &answer);
@@ -532,25 +536,28 @@ fn text_of(payload: &Value) -> String {
     }
 }
 
-/// The socket of the connection whose request this is: `.ipc.handle` names
-/// the connection while a hook runs, and the loop resolves it to its selector.
-/// -1 when it cannot be found, which only costs the hangup check.
-fn connection_fd() -> i64 {
-    let Ok(handle) = eval("(.ipc.handle)").and_then(|v| v.as_i64()) else {
-        return -1;
-    };
+/// The watcher's own copy of the socket of the connection whose request this
+/// is, made on the loop's thread: `.ipc.handle` names the connection while a
+/// hook runs, and the loop resolves it to its selector. `None` when it cannot
+/// be found or copied, which only costs the hang-up check.
+fn client_socket() -> Option<OwnedFd> {
+    let handle = eval("(.ipc.handle)").and_then(|v| v.as_i64()).ok()?;
     // SAFETY: the runtime's own poll, on its thread; a selector is read once,
     // while the loop is inside this request and cannot free it.
-    unsafe {
+    let fd = unsafe {
         let poll = sys::ray_runtime_get_poll();
         if poll.is_null() {
-            return -1;
+            return None;
         }
         let selector = sys::ray_poll_get(poll.cast(), handle);
         if selector.is_null() {
-            -1
-        } else {
-            (*selector).fd
+            return None;
         }
-    }
+        (*selector).fd
+    };
+    let fd = RawFd::try_from(fd).ok().filter(|fd| *fd >= 0)?;
+    // SAFETY: the live selector's socket, which the core holds open while the
+    // loop is inside this request, borrowed for the copy alone.
+    let core = unsafe { BorrowedFd::borrow_raw(fd) };
+    core.try_clone_to_owned().ok()
 }
