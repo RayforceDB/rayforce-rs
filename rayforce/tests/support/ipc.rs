@@ -7,6 +7,8 @@
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::fd::AsRawFd;
+use std::thread;
+use std::time::Duration;
 
 const PREFIX: u32 = 0xCEFA_DEFA;
 /// The size of a frame's header: prefix, version, flags, byte order, message
@@ -16,7 +18,9 @@ const HEADER: usize = std::mem::size_of::<rayforce::sys::ray_ipc_header_t>();
 /// error's message on the wire after its code. The server drops a peer whose
 /// handshake names any other version, and checks it in every frame header.
 const VERSION: u8 = 4;
+const ASYNC: u8 = 0;
 const SYNC: u8 = 1;
+const RESPONSE: u8 = 2;
 const STR: i8 = -13;
 const I64: i8 = -5;
 const ERROR: u8 = 127;
@@ -43,10 +47,20 @@ pub fn connect(port: u16) -> TcpStream {
 }
 
 pub fn send(sock: &mut TcpStream, text: &str) {
-    let mut payload = vec![STR as u8, 0];
-    payload.extend_from_slice(&(text.len() as i64).to_le_bytes());
-    payload.extend_from_slice(text.as_bytes());
-    send_payload(sock, &payload);
+    send_payload(sock, &text_atom(text));
+}
+
+/// Send `text` as an ASYNC frame, a request the server answers nothing to.
+pub fn send_async(sock: &mut TcpStream, text: &str) {
+    sock.write_all(&frame(ASYNC, &text_atom(text))).unwrap();
+}
+
+/// `text` serialized as a string atom, the body of a request in source text.
+fn text_atom(text: &str) -> Vec<u8> {
+    let mut atom = vec![STR as u8, 0];
+    atom.extend_from_slice(&(text.len() as i64).to_le_bytes());
+    atom.extend_from_slice(text.as_bytes());
+    atom
 }
 
 /// Send an object as a request: `serialized` is what `Value::serialize` gave
@@ -57,19 +71,31 @@ pub fn send_serialized(sock: &mut TcpStream, serialized: &[u8]) {
 
 /// Send a SYNC frame around `payload`, an object's serialized body.
 fn send_payload(sock: &mut TcpStream, payload: &[u8]) {
+    sock.write_all(&frame(SYNC, payload)).unwrap();
+}
+
+/// A frame of type `msgtype` around `payload`, an object's serialized body.
+fn frame(msgtype: u8, payload: &[u8]) -> Vec<u8> {
     let mut frame = PREFIX.to_le_bytes().to_vec();
-    frame.extend_from_slice(&[VERSION, 0, 0, SYNC]);
+    frame.extend_from_slice(&[VERSION, 0, 0, msgtype]);
     frame.extend_from_slice(&(payload.len() as i64).to_le_bytes());
     frame.extend_from_slice(payload);
-    sock.write_all(&frame).unwrap();
+    frame
+}
+
+/// Read one frame and return its body, the serialized object after the
+/// header.
+fn read_body(sock: &mut TcpStream) -> std::io::Result<Vec<u8>> {
+    let mut header = [0u8; HEADER];
+    sock.read_exact(&mut header)?;
+    let size = i64::from_le_bytes(header[8..].try_into().unwrap()) as usize;
+    let mut body = vec![0u8; size];
+    sock.read_exact(&mut body)?;
+    Ok(body)
 }
 
 pub fn reply(sock: &mut TcpStream) -> Reply {
-    let mut header = [0u8; HEADER];
-    sock.read_exact(&mut header).expect("an answer");
-    let size = i64::from_le_bytes(header[8..].try_into().unwrap()) as usize;
-    let mut body = vec![0u8; size];
-    sock.read_exact(&mut body).unwrap();
+    let body = read_body(sock).expect("an answer");
     match body[0] {
         ERROR => {
             let code = &body[1..9.min(body.len())];
@@ -96,6 +122,33 @@ pub fn cancel(sock: &TcpStream) {
     assert_eq!(sent, 1, "the urgent byte is sent");
 }
 
+/// Close `sock` the way a client that aborts does: with a linger of zero the
+/// close sends a reset, not the orderly end of the stream.
+pub fn reset(sock: TcpStream) {
+    let linger = libc::linger {
+        l_onoff: 1,
+        l_linger: 0,
+    };
+    set_socket_option(&sock, libc::SO_LINGER, &linger, "the close resets");
+}
+
+/// Set `sock`'s socket-level `option` to `value`; panics with `what` if the
+/// socket refuses it.
+#[track_caller]
+fn set_socket_option<T>(sock: &TcpStream, option: libc::c_int, value: &T, what: &str) {
+    // SAFETY: an option of an open socket, set from a value of the size given.
+    let set = unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            libc::SOL_SOCKET,
+            option,
+            std::ptr::from_ref(value).cast(),
+            std::mem::size_of_val(value) as libc::socklen_t,
+        )
+    };
+    assert_eq!(set, 0, "{what}");
+}
+
 /// The server's side of the handshake, as a server without authentication
 /// answers it. False if the client hung up first or the answer could not be
 /// written.
@@ -120,4 +173,82 @@ pub fn handshake_peer(then: impl Fn(TcpStream) + Send + Sync + 'static) -> u16 {
 /// client hangs up.
 pub fn silent_peer() -> u16 {
     handshake_peer(super::linger)
+}
+
+/// A handshake peer that answers every request 300 ms after it came, with the
+/// number of urgent bytes that came meanwhile. It never acts on them: a server
+/// without the core's out-of-band cancel, or one that ends the request before
+/// it sees the cancel. `SO_OOBINLINE` puts every urgent byte in the stream,
+/// where the count reads them; without it the kernel holds only the latest.
+pub fn late_peer() -> u16 {
+    handshake_peer(|sock| answer_late(sock, |_| {}))
+}
+
+/// A handshake peer that pushes the source `pushed` back as soon as a request
+/// comes, as an ASYNC frame on the same connection. The client's server
+/// evaluates it while the request that sent this one waits for the answer:
+/// a request nested in the other. The test binds what `pushed` calls.
+///
+/// It answers once an urgent byte comes, with their count as [`late_peer`]
+/// does, so the answer never overtakes the cancel the test waits for. With no
+/// byte it answers 0 after [`CANCEL_WAIT`].
+pub fn pushing_peer(pushed: &'static str) -> u16 {
+    handshake_peer(move |sock| {
+        answer(
+            sock,
+            |sock| {
+                let _ = sock.write_all(&frame(ASYNC, &text_atom(pushed)));
+            },
+            wait_for_urgent,
+        )
+    })
+}
+
+/// How long a [`pushing_peer`] waits for an urgent byte before it answers
+/// anyway. Far past any cancel a test expects, so only a lost one runs into it.
+pub const CANCEL_WAIT: Duration = Duration::from_secs(10);
+
+/// Wait until `sock` has something to read, an urgent byte since
+/// `SO_OOBINLINE` puts it in the stream, or [`CANCEL_WAIT`] passes. Reads
+/// nothing: the count after the wait does.
+fn wait_for_urgent(sock: &mut TcpStream) {
+    let mut fd = libc::pollfd {
+        fd: sock.as_raw_fd(),
+        events: libc::POLLIN | libc::POLLPRI,
+        revents: 0,
+    };
+    let ms = libc::c_int::try_from(CANCEL_WAIT.as_millis()).unwrap();
+    // SAFETY: one pollfd of an open socket, which poll only reads and marks.
+    unsafe { libc::poll(&raw mut fd, 1, ms) };
+}
+
+/// [`late_peer`]'s side of a connection: `first` acts on each request as it
+/// comes, and the answer follows 300 ms later.
+fn answer_late(sock: TcpStream, first: impl Fn(&mut TcpStream)) {
+    answer(sock, first, |_| thread::sleep(Duration::from_millis(300)));
+}
+
+/// A counting peer's side of a connection: `first` acts on each request as
+/// it comes, then `wait` holds the answer, the number of urgent bytes that
+/// came meanwhile.
+fn answer(mut sock: TcpStream, first: impl Fn(&mut TcpStream), wait: impl Fn(&mut TcpStream)) {
+    let on: libc::c_int = 1;
+    set_socket_option(&sock, libc::SO_OOBINLINE, &on, "urgent bytes go inline");
+    while read_body(&mut sock).is_ok() {
+        first(&mut sock);
+        wait(&mut sock);
+        // A read stops at the urgent mark, so one read can come back a
+        // byte short: read until nothing is left.
+        sock.set_nonblocking(true).unwrap();
+        let mut urgent = 0;
+        while let Ok(n @ 1..) = sock.read(&mut [0u8; 64]) {
+            urgent += n;
+        }
+        sock.set_nonblocking(false).unwrap();
+        let mut count = vec![I64 as u8, 0];
+        count.extend_from_slice(&(urgent as i64).to_le_bytes());
+        if sock.write_all(&frame(RESPONSE, &count)).is_err() {
+            return;
+        }
+    }
 }

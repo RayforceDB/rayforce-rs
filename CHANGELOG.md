@@ -71,6 +71,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
   manifests, the README and the installation page now say 1.83, and CI
   compiles the workspace with it on every pull request.
 
+- **Breaking: a `serve_ipc` hook the embedding calls itself is no longer
+  budgeted, and has no `RequestEnd` (#92).** The guard budgeted every call
+  of `.ipc.on.sync` or `.ipc.on.async`, a call from the embedding's own
+  eval, a timer or a handler on the Q wire included, and reported each in
+  `drain`. Its cancel is now the one a client's cancel byte raises, which
+  only an IPC request answers to, so the guard budgets and reports IPC
+  requests alone. A hook the embedding calls itself runs to its end and has
+  no `RequestEnd`. Code that relied on the budget to stop such a call, or
+  counted its end in `drain`, has to bound and record it itself.
+
 ### Fixed
 
 - **A `TcpClient` whose connection the event loop closed no longer reaches a
@@ -104,6 +114,54 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `mem::forget` every later `serve_ipc` was refused and the watcher thread
   kept running, where it could cancel a later runtime's request. The
   runtime's teardown now releases the guard and stops the watcher.
+
+- **A request that closes its own connection no longer hangs the event loop
+  (#92).** A request may `.ipc.close` its own `.ipc.handle`, and the core
+  frees the socket's number there and then. The `serve_ipc` watcher went on
+  checking that number for a hang-up, so it read whatever socket the process
+  opened next. A blocking socket with nothing to read held the watcher
+  inside a lock the loop needs when the request ends, and the loop waited
+  until data arrived on that socket, possibly forever. A reused socket whose
+  peer had closed read as a hang-up instead, and cancelled the request. The
+  watcher now checks a copy of the client's socket of its own, made when a
+  SYNC request begins, and its check never waits. The copy keeps the
+  connection open until the request ends, so the client sees the close then.
+
+- **A request past its budget, or whose client hung up, is cancelled even
+  when a sync send took the cancel (#92).** The `serve_ipc` watcher raised
+  the core's process cancel once. A sync send the request was waiting in
+  (`TcpClient::execute`, `.ipc.send`) takes that cancel for itself and
+  forwards it to its server, and a server that answered anyway left the
+  request running with no cancel pending. It ran on, past its budget or for
+  a client that was gone, and was reported `Answered`. The watcher now
+  raises the core's request cancel, the one a client's own cancel byte
+  raises, and raises it again on every tick until the request ends: a
+  request the server pushes back while it holds the answer runs nested in
+  the waiting one, and its end put back the waiting one's cancel as it was
+  before. A sync send forwards the cancel to its server once and leaves it
+  set, so the request ends `Cancelled(Budget)` or `Cancelled(Hangup)` at
+  its first check after the answer, and the server gets one cancel byte per
+  sync send: a native function that sends again in a stopped request
+  forwards it again. A request nested in a stopped one is cancelled too.
+  The watcher is a stopgap until a core release has a per-request time
+  limit and a stop on a hang-up (RayforceDB/rayforce#2505), tracked on #89.
+
+- **A request whose client reset the connection, or sent another request
+  before it hung up, is cancelled as a hang-up (#92).** The `serve_ipc`
+  watcher took only a peek that read zero bytes for a hang-up. A client that
+  aborted reset the connection, which reads as an error, and one that sent
+  its next request before it closed left that request unread ahead of the
+  close. Either way the request ran to its end for a client that was gone,
+  and was reported `Answered`. The watcher now asks the core whether the
+  client is gone, which counts a reset and sees a close behind unread bytes.
+
+- **An ASYNC write whose client hung up runs to its end (#92).** A client
+  may send a write as an ASYNC message, which has no answer, and close the
+  connection at once. The `serve_ipc` watcher read the close as a hang-up
+  and cancelled the write while it ran, so it was lost, reported
+  `Cancelled(Hangup)`, and the core logged `.ipc.on.async hook raised an
+  error`. The watcher now checks for a hang-up only while a SYNC request
+  runs, as the core's own check does. The budget still bounds an ASYNC one.
 
 - **A `Subscription` kept in a `thread_local!` no longer aborts the process
   at thread exit (#81).** Its drop read the crate's registry of attached
