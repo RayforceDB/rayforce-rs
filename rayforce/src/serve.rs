@@ -25,6 +25,10 @@
 //!   its own eval, a timer or a handler on the Q wire: that is no client's
 //!   request, so it runs unbudgeted and has no [`RequestEnd`].
 //!
+//! The watcher is a stopgap. A time limit and a stop on a hang-up belong in
+//! the core, which core #2505 asks for, and the watcher goes once a core
+//! release has them (this crate's #89, the move to that release).
+//!
 //! A writer still waits. When the running request ends, the core takes what is
 //! ready on either wire in an order of its own, so a push can wait for the
 //! request being evaluated and for others queued ahead of it, each at most a
