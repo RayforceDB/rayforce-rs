@@ -226,25 +226,56 @@ impl QConnection {
     }
 
     /// Send a query string for remote evaluation; return the response decoded
-    /// into a [`Value`] (atoms, vectors, tables, …). A server-side error
-    /// surfaces as `Err`.
+    /// into a [`Value`] (atoms, vectors, tables, …).
+    ///
+    /// An error the server answers with, such as `'type`, surfaces as `Err`
+    /// with the connection still open. A send or receive that fails, the
+    /// server having gone away or the `timeout` the connection was opened with
+    /// having run out, fails with [`ErrorCode::Io`](crate::ErrorCode::Io) and
+    /// leaves the connection shut, so every later call fails with `Io` too;
+    /// connect again to carry on. A reply that arrives whole but cannot be
+    /// decoded fails with [`ErrorCode::Other`](crate::ErrorCode::Other), and
+    /// the connection stays open.
     pub fn execute(&self, query: &str) -> Result<Value> {
-        let q = Value::string(query);
-        let mut err = [0 as std::os::raw::c_char; 256];
-        // null: transport/serialization failure (reason in `err`). Otherwise an
-        // owned result, possibly a RAY_ERROR that `check` turns into `Err`.
-        let res = unsafe { sys::q_send(self.fd, q.as_ptr(), err.as_mut_ptr(), err.len()) };
-        if res.is_null() {
+        let req = encode(&Value::string(query))?;
+        self.exchange(&req)
+    }
+
+    /// Send `req`, a whole wire message, and decode the reply.
+    fn exchange(&self, req: &[u8]) -> Result<Value> {
+        let mut resp: *mut u8 = std::ptr::null_mut();
+        let mut resp_len: i64 = 0;
+        let mut compressed: c_int = 0;
+        let mut err = [0 as c_char; 256];
+        // `encode` refuses a message past 4 GiB, so the length fits.
+        let rc = unsafe {
+            sys::q_exchange(
+                self.fd,
+                req.as_ptr(),
+                req.len() as i64,
+                &mut resp,
+                &mut resp_len,
+                &mut compressed,
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        };
+        if rc < 0 {
+            // Every failure past the argument checks shuts the socket, and the
+            // fd is still ours: a later call fails its send on it, and `Drop`
+            // closes it.
             let msg = unsafe { std::ffi::CStr::from_ptr(err.as_ptr()) }.to_string_lossy();
             let msg = if msg.is_empty() {
-                "q_send failed".into()
+                "q_exchange failed".into()
             } else {
                 msg
             };
-            return Err(RayError::binding(format!("Q: {msg}")));
+            return Err(RayError::io(format!("Q: {msg}")));
         }
-        let ok = unsafe { check(res)? };
-        Ok(unsafe { Value::from_owned(ok) })
+        let res = unsafe { sys::q_decode(resp, resp_len, compressed, err.as_mut_ptr(), err.len()) };
+        // The body is malloc'd by C, and the decoded value owns none of it.
+        unsafe { libc_free(resp.cast()) };
+        unsafe { decoded(res, &err, "q_decode failed") }
     }
 }
 

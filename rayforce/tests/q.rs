@@ -8,9 +8,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q::{ConnectOpts, Keepalive};
-use rayforce::{q, q::QConnection, Runtime, Table, Value};
+use rayforce::{q, q::QConnection, ErrorCode, Runtime, Table, Value};
 use support::wire::{
-    answer_first, char_vec, dict, frame, list, long_vec, q_peer, sym_vec, RESPONSE,
+    answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, silent_q_peer, sym_vec,
+    RESPONSE,
 };
 
 // --- Q wire-format builders (server side) ---------------------------------
@@ -108,7 +109,72 @@ fn q_surfaces_server_error() {
         let port = spawn_mock(msg(&body));
 
         let conn = QConnection::connect("127.0.0.1", port).unwrap();
-        assert!(conn.execute("1+`a").is_err());
+        let err = conn.execute("1+`a").unwrap_err();
+        // The peer's answer, not a failed exchange.
+        assert_ne!(err.code, ErrorCode::Io, "{err}");
+        assert!(err.to_string().contains("type"), "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A reply arrives whole but cannot be decoded: trailing bytes after the
+/// object. The exchange read the full frame, so the connection is still in
+/// step with its server.
+#[test]
+fn execute_keeps_the_connection_after_a_reply_it_cannot_decode() {
+    Runtime::scope(|_rt| {
+        let mut garbled = long_vec(&[1]);
+        garbled.push(0);
+        let (garbled, good) = (msg(&garbled), msg(&long_vec(&[7])));
+        let port = q_peer(move |mut sock| {
+            let _ = answer_first(&mut sock, &garbled) && answer_first(&mut sock, &good);
+        });
+        let conn = QConnection::connect("127.0.0.1", port).unwrap();
+
+        let err = conn.execute("1").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Other, "{err}");
+
+        let v = conn.execute("7").unwrap();
+        assert_eq!(v.as_slice::<i64>().unwrap(), &[7]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The q server reads the request and hangs up without answering, as one that
+/// crashed or was restarted mid-exchange does.
+#[test]
+fn execute_fails_with_io_when_the_q_server_goes_away() {
+    Runtime::scope(|_rt| {
+        let port = q_peer(|mut sock| {
+            drain_one(&mut sock);
+        });
+        let conn = QConnection::connect("127.0.0.1", port).unwrap();
+
+        let err = conn.execute("1+1").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Io, "{err}");
+
+        // The failed exchange shut the socket, so the next call fails the same
+        // way rather than reading a stale reply.
+        let err = conn.execute("1+1").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn execute_fails_with_io_when_its_timeout_runs_out() {
+    Runtime::scope(|_rt| {
+        let opts = ConnectOpts {
+            timeout: Some(Duration::from_millis(200)),
+            ..ConnectOpts::default()
+        };
+        let conn = QConnection::connect_opts("127.0.0.1", silent_q_peer(), &opts).unwrap();
+
+        let err = conn.execute("1+1").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Io, "{err}");
         Ok(())
     })
     .unwrap();

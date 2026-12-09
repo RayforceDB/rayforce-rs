@@ -35,12 +35,20 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `ErrorCode::Io` where you matched `Other` or `Domain` for a send timeout and
   a server going away. A closed event loop still refuses with `Other`, and
   `Subscription::send` and `Subscription::execute` now each name themselves
-  there, where they said the subscription was closed. The blocking
-  `QConnection::execute` still fails with `Other` when its send or receive
-  times out, or its q server goes away: rayforce-q's `q_send` returns the same
-  null for those as for a message it cannot encode or a reply it cannot
-  decode, and tells them apart only in its error text, which the binding does
-  not parse.
+  there, where they said the subscription was closed.
+
+- **Breaking: `QConnection::execute` fails with `ErrorCode::Io` when its q
+  server goes away or its timeout runs out, where it failed with
+  `ErrorCode::Other` (#89).** It called rayforce-q's `q_send`, which returns
+  the same null for a failed send or receive as for a message it cannot
+  encode or a reply it cannot decode. It now calls `q_encode`, `q_exchange`
+  and `q_decode` itself, as `q.h` suggests for bindings, so a failed exchange
+  gives `Io`, as a `TcpClient` and a `Subscription` do (#86). The exchange
+  shuts the socket, so every later call on that connection fails with `Io`
+  too. Match on `ErrorCode::Io` where you matched `Other` for a q server
+  going away or a timeout. A message that cannot be encoded still fails with
+  `Other`, and so does a reply that cannot be decoded, but that reply no
+  longer shuts the connection: it arrived whole, so the next call works.
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals
