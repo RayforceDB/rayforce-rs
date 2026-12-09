@@ -52,7 +52,7 @@ fn vector_roundtrips() {
 
 /// `bytes` with the one occurrence of `b"ab"` turned into `a` and the byte
 /// `0xff`, which is not UTF-8.
-fn patch_ab(mut bytes: Vec<u8>) -> Vec<u8> {
+fn break_utf8_in_ab(mut bytes: Vec<u8>) -> Vec<u8> {
     let at: Vec<usize> = bytes
         .windows(2)
         .enumerate()
@@ -70,9 +70,9 @@ fn patch_ab(mut bytes: Vec<u8>) -> Vec<u8> {
 #[test]
 fn a_string_element_keeps_bytes_that_are_not_utf8() {
     Runtime::scope(|_rt| {
-        let frame = patch_ab(Value::str_vec(&["ab"]).serialize()?);
+        let frame = break_utf8_in_ab(Value::str_vec(&["ab"]).serialize()?);
         let element = Value::deserialize(&frame)?.get(0)?;
-        let expected = patch_ab(Value::string("ab").serialize()?);
+        let expected = break_utf8_in_ab(Value::string("ab").serialize()?);
         assert_eq!(element.serialize()?, expected);
         Ok(())
     })

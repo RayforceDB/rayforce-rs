@@ -322,9 +322,7 @@ impl Value {
                     if p.is_null() {
                         Value::string("")
                     } else {
-                        // Strings in the core are bytes: the atom takes them
-                        // as stored, UTF-8 or not.
-                        Value::from_owned(crate::error::check(sys::ray_str(p.cast(), len))?)
+                        Value::string_bytes(std::slice::from_raw_parts(p, len))
                     }
                 }
                 other => {
