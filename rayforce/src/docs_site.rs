@@ -5,6 +5,10 @@
 //! other doc example. `tests/docs_site.rs` reads the `page!` lines below: it
 //! fails on a page with Rust that is missing here, and on a page whose Rust
 //! block count differs from the doctests rustdoc lists for it.
+//!
+//! The pages sit outside the crate directory, so the published crate does not
+//! carry them: `cargo test --doc` on a packaged copy fails on the missing
+//! `include_str!`. Builds and rustdoc do not compile this module.
 
 macro_rules! page {
     ($item:ident, $path:literal) => {
