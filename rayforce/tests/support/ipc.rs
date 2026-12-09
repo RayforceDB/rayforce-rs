@@ -129,17 +129,24 @@ pub fn reset(sock: TcpStream) {
         l_onoff: 1,
         l_linger: 0,
     };
-    // SAFETY: an option of an open socket, set from a struct of the size given.
+    set_socket_option(&sock, libc::SO_LINGER, &linger, "the close resets");
+}
+
+/// Set `sock`'s socket-level `option` to `value`; panics with `what` if the
+/// socket refuses it.
+#[track_caller]
+fn set_socket_option<T>(sock: &TcpStream, option: libc::c_int, value: &T, what: &str) {
+    // SAFETY: an option of an open socket, set from a value of the size given.
     let set = unsafe {
         libc::setsockopt(
             sock.as_raw_fd(),
             libc::SOL_SOCKET,
-            libc::SO_LINGER,
-            (&raw const linger).cast(),
-            std::mem::size_of_val(&linger) as libc::socklen_t,
+            option,
+            std::ptr::from_ref(value).cast(),
+            std::mem::size_of_val(value) as libc::socklen_t,
         )
     };
-    assert_eq!(set, 0, "the close resets");
+    assert_eq!(set, 0, "{what}");
 }
 
 /// The server's side of the handshake, as a server without authentication
@@ -193,17 +200,7 @@ pub fn pushing_peer() -> u16 {
 /// comes, and the answer follows 300 ms later.
 fn answer_late(mut sock: TcpStream, first: fn(&mut TcpStream)) {
     let on: libc::c_int = 1;
-    // SAFETY: an option of an open socket, set from an int of the size given.
-    let set = unsafe {
-        libc::setsockopt(
-            sock.as_raw_fd(),
-            libc::SOL_SOCKET,
-            libc::SO_OOBINLINE,
-            (&raw const on).cast(),
-            std::mem::size_of_val(&on) as libc::socklen_t,
-        )
-    };
-    assert_eq!(set, 0, "urgent bytes go inline");
+    set_socket_option(&sock, libc::SO_OOBINLINE, &on, "urgent bytes go inline");
     while read_body(&mut sock).is_ok() {
         first(&mut sock);
         thread::sleep(Duration::from_millis(300));
