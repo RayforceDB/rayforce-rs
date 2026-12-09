@@ -17,6 +17,8 @@
 
 mod convert;
 mod dict;
+#[cfg(doctest)]
+mod docs_site;
 pub mod env;
 mod error;
 mod expr;

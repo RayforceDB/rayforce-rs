@@ -4,12 +4,17 @@ Any [`Value`](data-types/values.md) can be turned into a byte buffer and back.
 This is useful for persistence, caching, and moving data between processes — and
 it is the **same wire format** the [IPC](ipc.md) layer uses on the network.
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## :material-export: Serialize and deserialize
 
@@ -110,18 +115,19 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::RayError>(())
 ```
 
-!!! tip "Invalid input is an error, not a panic"
-    `Value::deserialize` returns `Result`. Feeding it bytes that are not a valid
-    payload yields an `Err` rather than undefined behavior:
+/// tip | Invalid input is an error, not a panic
+`Value::deserialize` returns `Result`. Feeding it bytes that are not a valid
+payload yields an `Err` rather than undefined behavior:
 
-    ```rust
-    use rayforce::{Runtime, Value};
-    Runtime::scope(|_rt| {
-        assert!(Value::deserialize(&[0u8, 1, 2, 3, 4, 5, 6, 7]).is_err());
-        Ok(())
-    })?;
-    # Ok::<(), rayforce::RayError>(())
-    ```
+```rust
+use rayforce::{Runtime, Value};
+Runtime::scope(|_rt| {
+    assert!(Value::deserialize(&[0u8, 1, 2, 3, 4, 5, 6, 7]).is_err());
+    Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## :material-arrow-right: See also
 

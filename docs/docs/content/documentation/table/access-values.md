@@ -78,10 +78,12 @@ type (one of `u8 / i16 / i32 / i64 / f32 / f64`).
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
     # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
-    let price: &[f64] = t.column("price")?.as_slice()?;
+    let price_col = t.column("price")?;
+    let price: &[f64] = price_col.as_slice()?;
     assert_eq!(price, &[101.5, 202.0, 303.25]);
 
-    let size: &[i64] = t.column_at(2)?.as_slice()?;
+    let size_col = t.column_at(2)?;
+    let size: &[i64] = size_col.as_slice()?;
     assert_eq!(size, &[10, 20, 30]);
     Ok(())
 })?;

@@ -159,6 +159,7 @@ Runtime::scope(|_rt| {
     println!("{totals}");
     Ok(())
 })?;
+# Ok::<(), rayforce::RayError>(())
 ```
 
 </div>

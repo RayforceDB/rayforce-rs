@@ -4,12 +4,17 @@
 RayforceDB's native IPC protocol. This lets you run queries on a remote (or
 local) RayforceDB instance and exchange `Value`s with it.
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, TcpClient, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, TcpClient, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## :material-server: Running a server
 
@@ -36,7 +41,7 @@ Create a client with `TcpClient::connect(host, port, user, password)`. Pass empt
 strings for `user` / `password` when the server requires no authentication. The
 call returns `Result<TcpClient>`, so a failed connection is an error you handle.
 
-```rust
+```rust no_run
 use rayforce::{Runtime, TcpClient};
 Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
@@ -67,7 +72,7 @@ socket is released. You can also close it explicitly with `client.close()`.
 `execute(query)` sends a Rayfall source string to the server, runs it there, and
 returns the result as a `Value`.
 
-```rust
+```rust no_run
 use rayforce::{Runtime, TcpClient};
 Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
@@ -86,7 +91,7 @@ Runtime::scope(|_rt| {
 
 Server-side errors come back as a `Result::Err`:
 
-```rust
+```rust no_run
 use rayforce::{Runtime, TcpClient};
 Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
@@ -102,7 +107,7 @@ Runtime::scope(|_rt| {
 To send a `Value` (rather than a source string), use `send`. It transmits the
 value to the server, waits for the response, and returns it as a `Value`:
 
-```rust
+```rust no_run
 use rayforce::{Runtime, TcpClient, Value};
 Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
@@ -120,7 +125,7 @@ Runtime::scope(|_rt| {
 use `execute_timeout` or `send_timeout` with a `Duration`. The deadline covers
 the whole round trip, sending the request included:
 
-```rust
+```rust no_run
 use rayforce::{ErrorCode, Runtime, TcpClient};
 use std::time::Duration;
 Runtime::scope(|_rt| {
@@ -153,7 +158,7 @@ because the core would read a zero timeout as no deadline at all.
 For fire-and-forget messages where you do not need a reply, `send_async` sends a
 value and returns immediately:
 
-```rust
+```rust no_run
 use rayforce::{Runtime, TcpClient, Value};
 Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
@@ -166,7 +171,7 @@ Runtime::scope(|_rt| {
 
 ## :material-code-tags: A full example
 
-```rust
+```rust no_run
 use rayforce::{Runtime, TcpClient};
 
 fn main() -> rayforce::Result<()> {
@@ -238,53 +243,56 @@ Once the peer is gone, `send` and `execute` on the subscription fail with
 on. A send that outlives the `timeout` the connection was opened with closes
 it, and fails with `ErrorCode::Io` too.
 
-!!! note "A peer that goes silent"
+/// note | A peer that goes silent
 
-    `is_alive()` turns false when the peer closes. A peer that vanishes without
-    closing, such as a VPN tunnel reaped with no FIN, sends nothing to notice,
-    so the kernel's keepalive probes it instead. `connect` arms it at the
-    core's 60 s default. To notice sooner, connect with a budget:
+`is_alive()` turns false when the peer closes. A peer that vanishes without
+closing, such as a VPN tunnel reaped with no FIN, sends nothing to notice,
+so the kernel's keepalive probes it instead. `connect` arms it at the
+core's 60 s default. To notice sooner, connect with a budget:
 
-    ```rust no_run
-    # use std::time::Duration;
-    # use rayforce::{q::{ConnectOpts, Keepalive, QConnection}, Runtime};
-    # Runtime::scope(|_rt| {
-    let opts = ConnectOpts {
-        keepalive: Keepalive::Budget(Duration::from_secs(25)),
-        ..ConnectOpts::default()
-    };
-    let conn = QConnection::connect_opts("127.0.0.1", 5010, &opts)?;
-    # Ok(())
-    # }).unwrap();
-    ```
+```rust no_run
+# use std::time::Duration;
+# use rayforce::{q::{ConnectOpts, Keepalive, QConnection}, Runtime};
+# Runtime::scope(|_rt| {
+let opts = ConnectOpts {
+    keepalive: Keepalive::Budget(Duration::from_secs(25)),
+    ..ConnectOpts::default()
+};
+let conn = QConnection::connect_opts("127.0.0.1", 5010, &opts)?;
+# Ok(())
+# }).unwrap();
+```
 
-    The budget is roughly when a silent peer counts as dead. On Linux it can be
-    up to one probe interval late, because the kernel acts on a probe tick.
+The budget is roughly when a silent peer counts as dead. On Linux it can be
+up to one probe interval late, because the kernel acts on a probe tick.
+///
 
-!!! note "A handler is a type, not a closure"
+/// note | A handler is a type, not a closure
 
-    The core takes a bare C function pointer with no user-data argument, so
-    there is nowhere to put a closure's captures. Binding a *type* sidesteps
-    that — each handler gets its own monomorphized trampoline, so the function
-    address carries the identity a data pointer normally would. State a handler
-    needs lives in statics.
+The core takes a bare C function pointer with no user-data argument, so
+there is nowhere to put a closure's captures. Binding a *type* sidesteps
+that — each handler gets its own monomorphized trampoline, so the function
+address carries the identity a data pointer normally would. State a handler
+needs lives in statics.
 
-    The trampoline owns what is easy to get wrong: it borrows the argument
-    array without taking ownership, and catches a panic before it can unwind
-    into C, replying null instead. So one malformed frame cannot wedge the
-    stream, and implementors write ordinary safe Rust.
+The trampoline owns what is easy to get wrong: it borrows the argument
+array without taking ownership, and catches a panic before it can unwind
+into C, replying null instead. So one malformed frame cannot wedge the
+stream, and implementors write ordinary safe Rust.
+///
 
-!!! note "Teardown order"
+/// note | Teardown order
 
-    Closing a selector releases engine objects held for it, so a `Subscription`
-    must die before the event loop it runs on. `Subscription` borrows its
-    `Poll`, so the compiler enforces that half for you.
+Closing a selector releases engine objects held for it, so a `Subscription`
+must die before the event loop it runs on. `Subscription` borrows its
+`Poll`, so the compiler enforces that half for you.
 
-    The other half the scope enforces. The loop belongs to the `Runtime`, and
-    both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
-    refuses to let either leave the closure. What closes when, and what a
-    `Poll` does once its loop is closed, is under *Teardown* in the
-    [`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope).
+The other half the scope enforces. The loop belongs to the `Runtime`, and
+both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
+refuses to let either leave the closure. What closes when, and what a
+`Poll` does once its loop is closed, is under *Teardown* in the
+[`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope).
+///
 
 ## :material-arrow-right: See also
 
@@ -306,7 +314,7 @@ asynchronously, `(upd; payload)`, is dispatched to whatever `upd` names in the
 global environment, a function defined in Rayfall or one bound with
 `env::bind_vary`. That is an RDB a q publisher can write into:
 
-```rust
+```rust no_run
 use rayforce::{Poll, Runtime};
 
 Runtime::scope(|rt| {
@@ -332,7 +340,7 @@ still open. Its `'close` hook sees `(.q.handle)` as -1 and cannot `.q.post`,
 so it should use the handle it gets as its argument. A hook takes the request
 as data in place of evaluating it:
 
-```rust
+```rust no_run
 use rayforce::{Poll, Runtime};
 
 Runtime::scope(|rt| {
@@ -362,7 +370,7 @@ or a sync one whose client has closed its connection. An async write, sent with
 no answer awaited, runs to its end after its client hangs up; the budget still
 bounds it. A client's own cancel works as before.
 
-```rust
+```rust no_run
 use std::time::Duration;
 use rayforce::{Poll, Runtime};
 

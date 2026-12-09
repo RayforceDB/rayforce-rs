@@ -4,14 +4,22 @@ Group rows before aggregating with `.by(name)` (group by an existing column) or
 `.by_expr(name, expr)` (group by a computed key). Each `.agg` is then evaluated
 once per group.
 
-!!! note "Assume a live runtime and the trades table"
-    ```rust
-    use rayforce::{col, sum, avg, max, Runtime, Table, Value};
-    Runtime::scope(|_rt| {
-        let t = trades(); // sym / price / size — see the Overview
-        Ok(())
-    })?;
-    ```
+/// note | Assume a live runtime and the trades table
+```rust
+use rayforce::{col, sum, avg, max, Runtime, Table, Value};
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+Runtime::scope(|_rt| {
+    let t = trades(); // sym / price / size — see the Overview
+    Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## Group by a column
 
@@ -19,12 +27,24 @@ once per group.
 first column of the result:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t
     .select()
     .agg("total", sum(col("size")))
     .by("sym")
     .execute()?;
 println!("{r}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text
@@ -45,6 +65,16 @@ println!("{r}");
 Stack `.agg` calls to compute several statistics in a single pass:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t
     .select()
     .agg("total_size", sum(col("size")))
@@ -52,6 +82,8 @@ let r = t
     .agg("hi",         max(col("price")))
     .by("sym")
     .execute()?;
+# Ok(())
+# }).unwrap();
 ```
 
 ```text
@@ -74,12 +106,24 @@ naming the new key column. Here we bucket trades by whether they are expensive
 (`price > 150`) and sum the notional in each bucket:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t
     .select()
     .agg("notional", sum(col("price") * col("size")))
     .by_expr("expensive", col("price").gt(150.0))
     .execute()?;
 println!("{r}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text

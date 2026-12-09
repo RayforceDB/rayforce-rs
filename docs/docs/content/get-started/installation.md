@@ -16,32 +16,34 @@ building, and nothing to install at runtime.
 - **`libclang`**, required by [`bindgen`](https://github.com/rust-lang/rust-bindgen)
   to generate the raw FFI bindings.
 
-!!! note "Where `bindgen` finds `libclang`"
-    On macOS, with Xcode or the Command Line Tools installed
-    (`xcode-select --install`), nothing needs setting: `bindgen` finds their
-    `libclang` on its own. On Debian and Ubuntu, install `clang` and
-    `libclang-dev`.
+/// note | Where `bindgen` finds `libclang`
+On macOS, with Xcode or the Command Line Tools installed
+(`xcode-select --install`), nothing needs setting: `bindgen` finds their
+`libclang` on its own. On Debian and Ubuntu, install `clang` and
+`libclang-dev`.
 
-    `LIBCLANG_PATH`, the directory holding the `libclang` to load, is an
-    override only: set it when `bindgen` finds no `libclang`, or to choose a
-    different one. On Debian and Ubuntu, point it at the LLVM of clang's major
-    version, the first field of what `clang -dumpversion` prints:
+`LIBCLANG_PATH`, the directory holding the `libclang` to load, is an
+override only: set it when `bindgen` finds no `libclang`, or to choose a
+different one. On Debian and Ubuntu, point it at the LLVM of clang's major
+version, the first field of what `clang -dumpversion` prints:
 
-    ```sh
-    export LIBCLANG_PATH=/usr/lib/llvm-$(clang -dumpversion | cut -d. -f1)/lib
-    ```
+```sh
+export LIBCLANG_PATH=/usr/lib/llvm-$(clang -dumpversion | cut -d. -f1)/lib
+```
+///
 
-!!! note "The core is built for the building machine's CPU"
-    The core compiles with `-march=native`, so a binary built on one machine can
-    die with `SIGILL` on another whose CPU lacks some of its instructions. To
-    build for a baseline instead, set `RAY_MARCH` to a `-march` value before
-    building: `x86-64-v3` (AVX2) on x86-64, `armv8.2-a` on 64-bit ARM. Empty
-    means unset. A change rebuilds the core, in a
-    [checkout of your own](#building-against-your-own-core-checkout) too.
+/// note | The core is built for the building machine's CPU
+The core compiles with `-march=native`, so a binary built on one machine can
+die with `SIGILL` on another whose CPU lacks some of its instructions. To
+build for a baseline instead, set `RAY_MARCH` to a `-march` value before
+building: `x86-64-v3` (AVX2) on x86-64, `armv8.2-a` on 64-bit ARM. Empty
+means unset. A change rebuilds the core, in a
+[checkout of your own](#building-against-your-own-core-checkout) too.
 
-    ```sh
-    export RAY_MARCH=x86-64-v3   # or armv8.2-a on 64-bit ARM
-    ```
+```sh
+export RAY_MARCH=x86-64-v3   # or armv8.2-a on 64-bit ARM
+```
+///
 
 ## :material-tag-outline: Which core version gets linked
 
@@ -69,16 +71,17 @@ precedence over the vendored copy, and is built in place so your incremental
 state and the version its git history reports are preserved. `RAYFORCE_Q_SRC`
 does the same for the `rayforce-q` IPC client.
 
-!!! warning "Switching core flavour or `RAY_MARCH` rebuilds your checkout from scratch"
+/// warning | Switching core flavour or `RAY_MARCH` rebuilds your checkout from scratch
 
-    The one exception to "incremental state is preserved". Release and debug
-    objects share every filename, as do objects built for two CPUs, and `make`
-    tracks headers but not flags, so flipping `RAYFORCE_CORE_DEBUG` or setting
-    or changing [`RAY_MARCH`](#prerequisites) would otherwise archive a mixed
-    library. The build script therefore drops every object under `src/` and
-    the `librayforce.a` beside them on the first build after a change, and
-    records the flags in an untracked `.stamp` file next to them. Nothing
-    tracked by git is touched.
+The one exception to "incremental state is preserved". Release and debug
+objects share every filename, as do objects built for two CPUs, and `make`
+tracks headers but not flags, so flipping `RAYFORCE_CORE_DEBUG` or setting
+or changing [`RAY_MARCH`](#prerequisites) would otherwise archive a mixed
+library. The build script therefore drops every object under `src/` and
+the `librayforce.a` beside them on the first build after a change, and
+records the flags in an untracked `.stamp` file next to them. Nothing
+tracked by git is touched.
+///
 
 ```sh
 export RAYFORCE_SRC=/path/to/rayforce
@@ -109,8 +112,13 @@ Then edit `rayforce-sys/build.rs` to match — `CORE_VERSION` is the tag without
 its leading `v`:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
 const CORE_VERSION: &str = "3.5.0";
 const CORE_COMMIT: &str = "1a2b3c4";
+# Ok(())
+# }).unwrap();
 ```
 
 And check the result:

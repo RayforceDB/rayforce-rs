@@ -4,14 +4,22 @@
 Set a column to the result of an [expression](expressions.md) with `.set`,
 optionally restrict the rows touched with `.filter`, and run with `.execute()`.
 
-!!! note "Assume a live runtime and the trades table"
-    ```rust
-    use rayforce::{col, Runtime, Table, Value};
-    Runtime::scope(|_rt| {
-        let t = trades(); // sym / price / size — see the Overview
-        Ok(())
-    })?;
-    ```
+/// note | Assume a live runtime and the trades table
+```rust
+use rayforce::{col, Runtime, Table, Value};
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+Runtime::scope(|_rt| {
+    let t = trades(); // sym / price / size — see the Overview
+    Ok(())
+})?;
+# Ok::<(), rayforce::RayError>(())
+```
+///
 
 ## Builder methods
 
@@ -27,11 +35,23 @@ optionally restrict the rows touched with `.filter`, and run with `.execute()`.
 `price * size`:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t
     .update()
     .set("notional", col("price") * col("size"))
     .execute()?;
 println!("{r}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text
@@ -55,7 +75,19 @@ Using an existing name overwrites that column in place. Here we apply a 10%
 markup to `price`:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t.update().set("price", col("price") * 1.1f64).execute()?;
+# Ok(())
+# }).unwrap();
 ```
 
 ## Conditional update
@@ -64,11 +96,23 @@ Add `.filter` to update only the matching rows. Other rows keep their original
 value:
 
 ```rust
+# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Table {
+#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
+#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# }
+# let t = trades();
 let r = t
     .update()
     .set("price", col("price") * 1.1f64)
     .filter(col("sym").eq("MSFT"))
     .execute()?;
+# Ok(())
+# }).unwrap();
 ```
 
 Continue with [Insert](insert.md) to append rows.
