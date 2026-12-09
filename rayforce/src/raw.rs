@@ -82,6 +82,11 @@ pub(crate) unsafe fn set_rc(v: Raw, rc: u32) {
 /// the core's worker threads retain and release through atomic operations, and
 /// a plain read beside them would be a data race. It reaches the field by raw
 /// pointer, not through [`hdr`], whose `&` would assert nobody writes it.
+///
+/// Call it only on the thread that owns `v`. That thread retains and releases
+/// with plain writes when `ray_rc_sync` is clear, and an atomic load on
+/// another thread would race them; a `Value` is `!Send`, so its reads stay on
+/// that thread.
 #[inline]
 pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
     let h = std::ptr::addr_of_mut!((*v).__bindgen_anon_1) as *mut sys::ray_t__bindgen_ty_1;
