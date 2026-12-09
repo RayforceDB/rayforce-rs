@@ -271,11 +271,17 @@ impl Update {
     /// Apply the update and return the new table.
     pub fn execute(&self) -> Result<Table> {
         let dict = self.compile_dict()?;
-        unsafe {
-            let mut args = [dict.as_ptr()];
-            let r = materialize(check(sys::ray_update_fn(args.as_mut_ptr(), 1))?)?;
-            Table::from_value(Value::from_owned(r))
-        }
+        let mut args = [dict.as_ptr()];
+        // SAFETY: on the runtime's thread (building `dict` asserted it). It is
+        // `ray_update`, which borrows its `n` forms (the header); `dict` is
+        // live until the call returns.
+        let r = unsafe { sys::ray_update_fn(args.as_mut_ptr(), 1) };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        let r = unsafe { check(r) }?;
+        // SAFETY: `r` is owned and not an error (checked above).
+        let r = unsafe { materialize(r) }?;
+        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
+        Table::from_value(unsafe { Value::from_owned(r) })
     }
 }
 
@@ -303,11 +309,17 @@ impl Table {
     }
 
     fn insert_data(&self, data: &Value) -> Result<Self> {
-        unsafe {
-            let mut args = [self.as_value().as_ptr(), data.as_ptr()];
-            let r = materialize(check(sys::ray_insert_fn(args.as_mut_ptr(), 2))?)?;
-            Self::from_value(Value::from_owned(r))
-        }
+        let mut args = [self.as_value().as_ptr(), data.as_ptr()];
+        // SAFETY: on the runtime's thread (building `data` asserted it). It is
+        // `ray_insert`, which borrows its `n` forms (the header); both are
+        // live until the call returns.
+        let r = unsafe { sys::ray_insert_fn(args.as_mut_ptr(), 2) };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        let r = unsafe { check(r) }?;
+        // SAFETY: `r` is owned and not an error (checked above).
+        let r = unsafe { materialize(r) }?;
+        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
+        Self::from_value(unsafe { Value::from_owned(r) })
     }
 
     /// Upsert rows column-wise, treating the first `key_columns` columns as the
@@ -315,11 +327,17 @@ impl Table {
     pub fn upsert_columns(&self, key_columns: i64, columns: &[Value]) -> Result<Self> {
         let keys = Value::i64(key_columns);
         let data = Value::list(columns);
-        unsafe {
-            let mut args = [self.as_value().as_ptr(), keys.as_ptr(), data.as_ptr()];
-            let r = materialize(check(sys::ray_upsert_fn(args.as_mut_ptr(), 3))?)?;
-            Self::from_value(Value::from_owned(r))
-        }
+        let mut args = [self.as_value().as_ptr(), keys.as_ptr(), data.as_ptr()];
+        // SAFETY: on the runtime's thread (building `keys` asserted it). It is
+        // `ray_upsert`, which borrows its `n` forms (the header); all are
+        // live until the call returns.
+        let r = unsafe { sys::ray_upsert_fn(args.as_mut_ptr(), 3) };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        let r = unsafe { check(r) }?;
+        // SAFETY: `r` is owned and not an error (checked above).
+        let r = unsafe { materialize(r) }?;
+        // SAFETY: an owned, non-error value; its reference passes to the `Value`.
+        Self::from_value(unsafe { Value::from_owned(r) })
     }
 
     /// First `n` rows.
