@@ -459,6 +459,53 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
     );
 }
 
+/// What a send on [`LateSub`]'s subscription gave, once its destructor ran.
+static LATE_SUB_SEND: Mutex<Option<rayforce::Result<()>>> = Mutex::new(None);
+
+/// A subscription kept past the closure, that sends from its destructor.
+struct LateSub(Subscription<'static>);
+
+impl Drop for LateSub {
+    fn drop(&mut self) {
+        *LATE_SUB_SEND.lock().unwrap() = Some(self.0.execute("1+1").map(drop));
+    }
+}
+
+thread_local! {
+    static LATE_SUB: RefCell<Option<LateSub>> = const { RefCell::new(None) };
+}
+
+#[test]
+fn a_subscription_kept_past_its_loop_refuses_to_send_naming_the_loop() {
+    in_child(
+        "a_subscription_kept_past_its_loop_refuses_to_send_naming_the_loop",
+        || {
+            let peer = silent_q_peer();
+            thread::spawn(move || {
+                Runtime::scope(|_| {
+                    LATE_SUB.with(|s| assert!(s.borrow().is_none()));
+                    let poll: &'static Poll = Box::leak(Box::new(Poll::install()?));
+                    let sub = QConnection::connect("127.0.0.1", peer)?.attach(poll)?;
+                    LATE_SUB.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
+                    Ok(())
+                })
+                .unwrap();
+            })
+            .join()
+            .unwrap();
+            let sent = LATE_SUB_SEND
+                .lock()
+                .unwrap()
+                .take()
+                .expect("the kept subscription was dropped");
+            // The loop's teardown closed the connection too, so only asking
+            // the loop first gives this refusal rather than a gone connection.
+            assert!(refused_by(sent.clone(), "Subscription::send"), "{sent:?}");
+            assert_eq!(sent.unwrap_err().code, ErrorCode::Other);
+        },
+    );
+}
+
 /// The global name `f.apply` binds `f` under.
 fn bound_name(f: &Fn) -> rayforce::Result<String> {
     match f.apply([col("x")])? {

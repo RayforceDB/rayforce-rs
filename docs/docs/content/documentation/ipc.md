@@ -233,6 +233,10 @@ fn main() -> rayforce::Result<()> {
 }
 ```
 
+Once the peer is gone, `send` and `execute` on the subscription fail with
+`ErrorCode::Io`, as a `TcpClient`'s calls do; connect and attach again to carry
+on.
+
 !!! note "A peer that goes silent"
 
     `is_alive()` turns false when the peer closes. A peer that vanishes without

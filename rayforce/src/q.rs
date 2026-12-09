@@ -520,17 +520,19 @@ impl Subscription<'_> {
     /// Do not call this from inside a handler: the C layer refuses a nested
     /// sync send on a busy handle, and you will get an error rather than a
     /// deadlock.
+    ///
+    /// A connection that is gone, its peer having hung up, fails with
+    /// [`ErrorCode::Io`](crate::ErrorCode::Io), the code the core gives a send
+    /// on a closed connection. A closed event loop fails with
+    /// [`ErrorCode::Other`](crate::ErrorCode::Other), naming this function.
     pub fn send(&self, msg: &Value) -> Result<Value> {
+        // The loop is asked first: from step 1 of `Runtime::scope`'s teardown
+        // on, it has closed every connection, so this one would read as gone.
+        let poll = self.poll.live_ptr("Subscription::send")?;
         if !self.is_alive() {
-            return Err(RayError::binding("Q: subscription is closed"));
+            return Err(RayError::io("Q: subscription is closed"));
         }
-        let res = unsafe {
-            sys::q_conn_send(
-                self.poll.live_ptr("Subscription::send")?,
-                self.id,
-                msg.as_ptr(),
-            )
-        };
+        let res = unsafe { sys::q_conn_send(poll, self.id, msg.as_ptr()) };
         if res.is_null() {
             return Err(RayError::binding(
                 "Q: send on the attached connection failed",

@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use rayforce::{env, q::QConnection, Poll, Runtime, Value};
+use rayforce::{env, q::QConnection, ErrorCode, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
     answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame, sym_atom,
@@ -247,8 +247,10 @@ fn subscription_notices_the_peer_going_away() {
             pump_until_holds(&poll, || !sub.is_alive()),
             "subscription still reports alive after the peer closed"
         );
-        // Sending on a dead subscription errors rather than hanging.
-        assert!(sub.execute("1+1").is_err());
+        // Sending on a dead subscription errors rather than hanging, with the
+        // code the core gives a send on a closed connection.
+        let err = sub.execute("1+1").expect_err("the peer is gone");
+        assert_eq!(err.code, ErrorCode::Io, "{err}");
         Ok(())
     })
     .unwrap();
