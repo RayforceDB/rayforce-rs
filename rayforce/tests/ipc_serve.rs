@@ -201,9 +201,9 @@ impl UnaryFn for Ask {
 }
 
 /// A request that waits in a sync send: `(.test.ask peer)`, to an
-/// [`ipc::late_peer`] or an [`ipc::pushing_peer`], which answer 300 ms
-/// later, then 100 ms more of the loop's time, then 5. Binds the two
-/// functions it calls.
+/// [`ipc::late_peer`], which answers 300 ms later, or an
+/// [`ipc::pushing_peer`], which answers once the cancel comes; then 100 ms
+/// more of the loop's time, then 5. Binds the two functions it calls.
 fn request_in_a_sync_send(peer: u16) -> rayforce::Result<String> {
     bind_unary::<Ask>(".test.ask")?;
     bind_unary::<Sleep>(".test.sleep")?;
@@ -211,8 +211,32 @@ fn request_in_a_sync_send(peer: u16) -> rayforce::Result<String> {
 }
 
 /// What an [`ipc::pushing_peer`] pushes in the nesting tests: it marks its
-/// start and its end, with 200 ms of the loop's time between them.
-const NESTED: &str = "(do (set nestedBegan 1) (.test.sleep 200) (set nestedEnded 1))";
+/// start and its end, and between them waits for its cancel. Needs
+/// `.test.await_cancel` bound.
+const NESTED: &str = "(do (set nestedBegan 1) (.test.await_cancel 10000) (set nestedEnded 1))";
+
+/// `(.test.await_cancel ms)`: hold the loop's thread until the request being
+/// evaluated is cancelled, or for `ms` milliseconds. Its end is then the
+/// cancel's, not a timer's.
+struct AwaitCancel;
+
+impl UnaryFn for AwaitCancel {
+    fn call(ms: Value) -> Value {
+        let deadline = Instant::now() + Duration::from_millis(ms.as_i64().unwrap() as u64);
+        // SAFETY: reads the core's cancel word, on the runtime's thread.
+        while !unsafe { rayforce::sys::ray_interrupted() } && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        Value::null()
+    }
+}
+
+/// [`request_in_a_sync_send`] to an [`ipc::pushing_peer`] of [`NESTED`],
+/// with what it calls bound.
+fn request_nesting() -> rayforce::Result<String> {
+    bind_unary::<AwaitCancel>(".test.await_cancel")?;
+    request_in_a_sync_send(ipc::pushing_peer(NESTED))
+}
 
 /// The [`NESTED`] request began, and was cancelled before its end.
 #[track_caller]
@@ -265,11 +289,11 @@ fn a_sync_send_forwards_the_budgets_cancel_once() {
 /// lands meanwhile must not end with it, and stops the nested request too.
 #[test]
 fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
-    /// Half of the 200 ms the nested request runs, so the cancel lands in it.
+    /// Well inside the 10 s the nested request waits, so the cancel lands in it.
     const NESTED_BUDGET: Duration = Duration::from_millis(100);
     ASKED.store(-1, Ordering::SeqCst);
     Runtime::scope(|rt| {
-        let request = request_in_a_sync_send(ipc::pushing_peer(NESTED))?;
+        let request = request_nesting()?;
         let poll = Poll::install()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
@@ -300,7 +324,12 @@ fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
 /// that is gone.
 #[test]
 fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
-    Runtime::scope(|_rt| hang_up_during_a_sync_send(ipc::late_peer())).unwrap();
+    Runtime::scope(|_rt| {
+        let request = request_in_a_sync_send(ipc::late_peer())?;
+        // Well inside the peer's 300 ms, so the request is in the send.
+        hang_up_during_a_sync_send(request, || thread::sleep(Duration::from_millis(100)))
+    })
+    .unwrap();
 }
 
 /// As [`a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send`], for
@@ -308,26 +337,26 @@ fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
 #[test]
 fn a_hang_ups_cancel_outlasts_a_request_nested_in_the_sync_send() {
     Runtime::scope(|rt| {
-        hang_up_during_a_sync_send(ipc::pushing_peer(NESTED))?;
+        let request = request_nesting()?;
+        // Well inside the 10 s the nested request waits for its cancel.
+        hang_up_during_a_sync_send(request, || thread::sleep(Duration::from_millis(100)))?;
         assert_nested_cancelled(rt);
         Ok(())
     })
     .unwrap();
 }
 
-/// The client of a [`request_in_a_sync_send`] to `peer` hangs up while the
-/// request waits in the send, and the request ends cancelled by the hang-up.
-/// Runs in the caller's scope.
-fn hang_up_during_a_sync_send(peer: u16) -> rayforce::Result<()> {
-    let request = request_in_a_sync_send(peer)?;
+/// The client of a [`request_in_a_sync_send`] hangs up once `hang_up_after`
+/// returns, while the request waits in the send, and the request ends
+/// cancelled by the hang-up. Runs in the caller's scope.
+fn hang_up_during_a_sync_send(request: String, hang_up_after: fn()) -> rayforce::Result<()> {
     let poll = Poll::install()?;
     let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
     let port = ipc.port();
     with_client(&poll, move || {
         let mut sock = ipc::connect(port);
         ipc::send(&mut sock, &request);
-        // Well inside the peer's 300 ms, so the request is in the send.
-        thread::sleep(Duration::from_millis(100));
+        hang_up_after();
     });
     let ends = pump_until(&poll, || Some(ipc.drain()).filter(|ends| !ends.is_empty()));
     assert_eq!(
