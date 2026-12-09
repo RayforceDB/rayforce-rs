@@ -111,12 +111,14 @@ impl Value {
     /// check comes before the retain, so a refused one changes no count.
     ///
     /// # Safety
-    /// `ptr` must be a valid core pointer.
+    /// `ptr` must be a valid core pointer, and the call made on the runtime's
+    /// thread, the one whose plain writes to the count `rc_atomic`'s load
+    /// must not race.
     pub(crate) unsafe fn from_borrowed(ptr: Raw) -> Self {
         // SAFETY: `ptr` is a valid core pointer (this function's contract).
         let counted = unsafe { raw::is_counted(ptr) };
-        // SAFETY: a counted `ptr` is a live object; a `Value` is only made on
-        // the runtime's thread, the one `rc_atomic` asks for.
+        // SAFETY: a counted `ptr` is a live object, and the call is on the
+        // runtime's thread (this function's contract), as `rc_atomic` asks.
         if counted && unsafe { raw::rc_atomic(ptr) } >= MAX_REFCOUNT {
             refcount_overflow();
         }
@@ -255,7 +257,7 @@ impl Value {
         // SAFETY: `s` is the owned string atom `ray_fmt` answered; the
         // pointer is borrowed from it.
         let p = unsafe { sys::ray_str_ptr(s) }.cast::<u8>();
-        // SAFETY: as above; borrows `s`.
+        // SAFETY: `s` is still the live string atom; the length is read from it.
         let n = unsafe { sys::ray_str_len(s) };
         let out = if p.is_null() || n == 0 {
             String::new()
@@ -353,7 +355,8 @@ impl Value {
         // SAFETY: a live object, on the runtime's thread (asserted above); `ray_ser`
         // borrows it and answers an owned U8 vector or an owned error.
         let ser = unsafe { sys::ray_ser(self.as_ptr()) };
-        // SAFETY: `ser` is the owned answer of the core call just made.
+        // SAFETY: the call above answered it owned, and nothing has
+        // used it: what `check` takes.
         let ser = unsafe { error::check(ser) }?;
         if ser.is_null() {
             return Err(crate::error::RayError::binding("serialize returned null"));
@@ -377,7 +380,8 @@ impl Value {
         // SAFETY: `buf` is a live U8 vector on the runtime's thread (`Value::vec`
         // asserts it); `ray_de` borrows it and answers an owned value or error.
         let de = unsafe { sys::ray_de(buf.ptr) };
-        // SAFETY: `de` is the owned answer of the core call just made.
+        // SAFETY: the call above answered it owned, and nothing has
+        // used it: what `check` takes.
         let de = unsafe { error::check(de) }?;
         if de.is_null() {
             return Err(crate::error::RayError::binding("deserialize returned null"));

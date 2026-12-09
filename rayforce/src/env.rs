@@ -83,8 +83,15 @@ impl Args<'_> {
         if ptr.is_null() {
             return None;
         }
+        // Known open soundness bug: the core's `pmap` also calls a bound
+        // handler on its worker threads, and as worker 0 on this one while
+        // the workers run, because `pmap_fnobj_ok` (src/ops/query.c) trusts
+        // a builtin by its name and a handler takes the name it is bound
+        // under. There the argument is still live for the call, but the
+        // runtime-thread claim below does not hold.
         // SAFETY: the engine holds each argument live for the call, which
-        // `'a` bounds, and the trampoline runs on the runtime's thread.
+        // `'a` bounds, and calls builtins on the runtime's thread, outside
+        // `pmap` (above).
         Some(unsafe { Value::from_borrowed(ptr) })
     }
 }
@@ -145,8 +152,15 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
         let v = if arg.is_null() {
             Value::null()
         } else {
+            // Known open soundness bug: the core's `pmap` also calls a bound
+            // handler on its worker threads, and as worker 0 on this one while
+            // the workers run, because `pmap_fnobj_ok` (src/ops/query.c) trusts
+            // a builtin by its name and a handler takes the name it is bound
+            // under. There the argument is still live for the call, but the
+            // runtime-thread claim below does not hold.
             // SAFETY: the engine's argument, live for the call; on the
-            // runtime's thread, where the engine calls builtins.
+            // runtime's thread, where the engine calls builtins outside
+            // `pmap` (above).
             unsafe { Value::from_borrowed(arg) }
         };
         H::call(v)
@@ -178,7 +192,8 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
     // SAFETY: `f` is a live function object; the binder takes a reference of
     // its own when it stores it.
     let a = unsafe { sys::ray_env_bind(id, f) };
-    // SAFETY: as above.
+    // SAFETY: `f` is still live (released only below); the flat binder
+    // also takes a reference of its own when it stores it.
     let b = unsafe { sys::ray_env_bind_flat(id, f) };
     // SAFETY: ends the reference `ray_fn_*` handed over; the bindings keep
     // their own, and `f` is not used after.
