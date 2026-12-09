@@ -82,6 +82,9 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// constants allowlisted beside it in `main`, is the entire deliberate
 /// exception to that, so a core bump that renames or removes one of these
 /// fails the build rather than passing silently.
+///
+/// The serve guard's watcher alone uses `ray_cancel_request`, `ray_ipc_request_kind` and
+/// `ray_sock_peer_closed`; they go once a core release has RayforceDB/rayforce#2505 (#89).
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",

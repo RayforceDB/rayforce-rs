@@ -547,9 +547,7 @@ fn client_socket() -> Option<OwnedFd> {
     let handle = eval("(.ipc.handle)").and_then(|v| v.as_i64()).ok()?;
     // The loop serving this request is the runtime's poll, so this finds it
     // and installs none.
-    let fd = Poll::install_for("Poll::serve_ipc")
-        .ok()?
-        .selector_fd(handle)?;
+    let fd = Poll::install_for(GUARD).ok()?.selector_fd(handle)?;
     // SAFETY: the live selector's socket, which the core holds open while the
     // loop is inside this request, borrowed for the copy alone.
     let core = unsafe { BorrowedFd::borrow_raw(fd) };
