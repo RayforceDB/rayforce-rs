@@ -292,6 +292,60 @@ fn a_request_whose_client_hangs_up_is_cancelled() {
     .unwrap();
 }
 
+/// Four 200 ms sleeps on the loop's thread, then 5: 800 ms in all, with a
+/// check for a cancel between any two. Needs `.test.sleep` bound.
+const SLEEPS: &str =
+    "(do (.test.sleep 200) (.test.sleep 200) (.test.sleep 200) (.test.sleep 200) 5)";
+
+/// The ends of the [`SLEEPS`] request `client` sends and then leaves, once
+/// the first of them is handed back.
+fn ends_of_a_request_left_by(
+    client: impl FnOnce(TcpStream) + Send + 'static,
+) -> rayforce::Result<Vec<Ended>> {
+    bind_unary::<Sleep>(".test.sleep")?;
+    let poll = Poll::install()?;
+    let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
+    let port = ipc.port();
+    with_client(&poll, move || {
+        let mut sock = ipc::connect(port);
+        ipc::send(&mut sock, SLEEPS);
+        client(sock);
+    });
+    let ends = pump_until(&poll, || Some(ipc.drain()).filter(|ends| !ends.is_empty()));
+    Ok(ended(&ends.unwrap_or_default()))
+}
+
+/// A client that aborts resets the connection rather than closing it, which
+/// reads as an error, not as the end of the stream. It is gone all the same.
+#[test]
+fn a_request_whose_client_resets_the_connection_is_cancelled() {
+    Runtime::scope(|_rt| {
+        let ends = ends_of_a_request_left_by(|sock| {
+            thread::sleep(Duration::from_millis(100));
+            ipc::reset(sock);
+        })?;
+        assert_eq!(ends.first(), Some(&Ended::Cancelled(By::Hangup)));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A client may send its next request before the running one is answered,
+/// and then hang up. The request it sent waits unread ahead of the hang-up,
+/// and must not hide it.
+#[test]
+fn a_request_whose_client_sends_another_and_hangs_up_is_cancelled() {
+    Runtime::scope(|_rt| {
+        let ends = ends_of_a_request_left_by(|mut sock| {
+            ipc::send(&mut sock, "(+ 1 2)");
+            thread::sleep(Duration::from_millis(100));
+        })?;
+        assert_eq!(ends.first(), Some(&Ended::Cancelled(By::Hangup)));
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// `(.test.sleep ms)`: hold the loop's thread for `ms` milliseconds.
 struct Sleep;
 

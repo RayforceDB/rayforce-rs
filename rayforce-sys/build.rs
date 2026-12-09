@@ -64,6 +64,7 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
     "core/runtime.h",
     "core/ipc.h",
     "core/poll.h",
+    "core/sock.h",
     "lang/env.h",
     "mem/heap.h",
     "store/enccol.h",
@@ -126,6 +127,11 @@ const INTERNAL_FNS: &[&str] = &[
     // as that connection's identity, and a layout copied by hand is exactly the
     // kind of thing that goes wrong silently.
     "ray_poll_get",
+    // src/core/sock.h — whether a connected socket's peer has closed its end,
+    // reset it, or the connection failed; 1 gone, 0 open or not known. A
+    // poll(2) with no wait and a one-byte peek: it consumes nothing and keeps
+    // no state, so the serve guard's watcher calls it on its own thread.
+    "ray_sock_peer_closed",
     // src/lang/env.h — wrap a native function as a callable ray_t, and bind it
     // into the global environment so a pushed frame naming it dispatches there.
     // Both binders are needed: ray_env_bind walks the dotted-segment dicts,

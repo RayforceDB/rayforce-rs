@@ -373,23 +373,18 @@ impl Running {
         }
     }
 
-    /// Whether the client has closed its end, which reads as zero bytes. The
-    /// peek never waits, so a client with nothing sent answers at once.
+    /// Whether the client has closed its end or reset the connection, as the
+    /// core judges it. A request it sent ahead of its close, still unread,
+    /// does not hide the close. The check never waits, so a client with
+    /// nothing sent answers at once.
     fn peer_gone(&self) -> bool {
         let Some(client) = &self.client else {
             return false;
         };
-        let mut byte = 0u8;
-        // SAFETY: a socket this owns, and a buffer of the one byte asked for.
-        let read = unsafe {
-            libc::recv(
-                client.as_raw_fd(),
-                (&raw mut byte).cast(),
-                1,
-                libc::MSG_PEEK | libc::MSG_DONTWAIT,
-            )
-        };
-        read == 0
+        // SAFETY: a socket this owns, open until `finish` drops it. The core
+        // only polls it with no wait and peeks a byte, consuming nothing and
+        // keeping no state, so it is safe off the loop's thread.
+        unsafe { sys::ray_sock_peer_closed(client.as_raw_fd()) == 1 }
     }
 }
 

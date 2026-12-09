@@ -81,6 +81,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the request ends `Cancelled(Budget)` or `Cancelled(Hangup)` at its first
   check after the answer, and the server gets one cancel byte.
 
+- **A request whose client reset the connection, or sent another request
+  before it hung up, is cancelled as a hang-up (#92).** The `serve_ipc`
+  watcher took only a peek that read zero bytes for a hang-up. A client that
+  aborted reset the connection, which reads as an error, and one that sent
+  its next request before it closed left that request unread ahead of the
+  close. Either way the request ran to its end for a client that was gone,
+  and was reported `Answered`. The watcher now asks the core whether the
+  client is gone, which counts a reset and sees a close behind unread bytes.
+
 - **A `Subscription` kept in a `thread_local!` no longer aborts the process
   at thread exit (#81).** Its drop read the crate's registry of attached
   connections after that registry was destroyed, and the panic inside a

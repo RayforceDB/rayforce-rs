@@ -111,6 +111,26 @@ pub fn cancel(sock: &TcpStream) {
     assert_eq!(sent, 1, "the urgent byte is sent");
 }
 
+/// Close `sock` the way a client that aborts does: with a linger of zero the
+/// close sends a reset, not the orderly end of the stream.
+pub fn reset(sock: TcpStream) {
+    let linger = libc::linger {
+        l_onoff: 1,
+        l_linger: 0,
+    };
+    // SAFETY: an option of an open socket, set from a struct of the size given.
+    let set = unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_LINGER,
+            (&raw const linger).cast(),
+            std::mem::size_of_val(&linger) as libc::socklen_t,
+        )
+    };
+    assert_eq!(set, 0, "the close resets");
+}
+
 /// Bind a listener that completes the handshake as a server without
 /// authentication does, then hands each connection to `then` on a thread of
 /// its own. Returns the port.
