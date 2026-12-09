@@ -121,14 +121,19 @@ impl Value {
     /// A typed null atom for the given canonical type id (e.g. [`sys::RAY_I64`]).
     ///
     /// # Errors
-    /// When `abs_type` is not an atom type: a list, a table, a negative code.
+    /// [`ErrorCode::Type`](crate::ErrorCode::Type), the core's code for it,
+    /// when `abs_type` names no atom type, such as a list, a dict, a function
+    /// or a negative code.
     pub fn typed_null(abs_type: i8) -> Result<Value> {
         assert_on_runtime_thread("Value::typed_null");
-        if !raw::is_vector_type(abs_type) {
-            return Err(RayError::binding(format!(
-                "typed_null: {abs_type} is not an atom type"
-            )));
-        }
+        // An atom type is a vector type negated. The core refuses only a code
+        // >= 0, and would build an atom with any other negative tag.
+        let refused = if raw::is_vector_type(abs_type) {
+            sys::ray_err_t_RAY_OK
+        } else {
+            sys::ray_err_t_RAY_ERR_TYPE
+        };
+        RayError::check_code(refused, || format!("typed_null({abs_type})"))?;
         // The core takes the atom's own tag, the negated id.
         unsafe { Ok(own(sys::ray_typed_null(-abs_type))) }
     }

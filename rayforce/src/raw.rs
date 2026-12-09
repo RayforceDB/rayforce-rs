@@ -87,14 +87,15 @@ pub(crate) unsafe fn is_atom(v: Raw) -> bool {
     t < 0 || t >= sys::RAY_LAMBDA as i8
 }
 
+/// Mirrors the header's `ray_is_vec`.
 #[inline]
 pub(crate) unsafe fn is_vec(v: Raw) -> bool {
     is_vector_type(type_code(v))
 }
 
 /// Mirrors the header's inline `ray_is_vector_type`: the contiguous run of
-/// vector types, plus `RAY_TIMESPAN` (16), which sits past the run. These are
-/// also the atom types, negated.
+/// vector types, plus `RAY_TIMESPAN` (16), which sits past the run. Negated,
+/// these are the scalar atom types, the ones that have a typed null.
 #[inline]
 pub(crate) fn is_vector_type(t: i8) -> bool {
     (t >= sys::RAY_BOOL as i8 && t <= sys::RAY_STR as i8) || t == sys::RAY_TIMESPAN as i8

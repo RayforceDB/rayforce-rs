@@ -1,6 +1,6 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
-use rayforce::{eval, Guid, Runtime, Str, ToValue, Value};
+use rayforce::{eval, sys, ErrorCode, Guid, Runtime, Str, ToValue, Value};
 
 #[test]
 fn integer_roundtrips() {
@@ -74,7 +74,6 @@ fn typed_nulls() {
 // refuses, and panicked on the refusal for every type.
 #[test]
 fn typed_null_of_each_atom_type_is_null() {
-    use rayforce::sys;
     Runtime::scope(|_rt| {
         for t in [
             sys::RAY_BOOL,
@@ -103,15 +102,16 @@ fn typed_null_of_each_atom_type_is_null() {
 
 #[test]
 fn typed_null_of_a_code_that_is_no_atom_type_is_an_error() {
-    use rayforce::sys;
     Runtime::scope(|_rt| {
         for t in [
             sys::RAY_LIST as i8,
+            // The gap between RAY_STR (13) and RAY_TIMESPAN (16).
             14,
             sys::RAY_TABLE as i8,
             -(sys::RAY_I64 as i8),
         ] {
-            assert!(Value::typed_null(t).is_err(), "type {t}");
+            let err = Value::typed_null(t).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Type, "type {t}: {err}");
         }
         Ok(())
     })
