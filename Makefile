@@ -72,9 +72,12 @@ tools: ## Install the cargo tools the Pins block names, at their pinned versions
 tool-spec: ## Print a pinned tool's install spec, name@version: TOOL=cargo-deny
 	@$(if $(PIN_$(TOOL)),echo '$(TOOL)@$(PIN_$(TOOL))',echo "TOOL is '$(TOOL)', expected one of: $(TOOLS)" >&2; exit 1)
 
+# clippy runs with and without default features: the lint table must hold
+# in both builds, and chrono gates code only one of them compiles.
 check: ## Formatting, clippy and rustdoc, with warnings denied
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
+	cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
 	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 
 test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go to cargo test
