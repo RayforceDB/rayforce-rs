@@ -38,21 +38,22 @@ All notable changes to `rayforce` are documented here. This project adheres to
   there, where they said the subscription was closed.
 
 - **Breaking: `QConnection::execute` fails with `ErrorCode::Io` when its q
-  server goes away or its timeout runs out, where it failed with
-  `ErrorCode::Other` (#89).** It called rayforce-q's `q_send`, which returns
-  the same null for a failed send or receive as for a message it cannot
-  encode or a reply it cannot decode. It now calls `q_encode`, `q_exchange`
-  and `q_decode` itself, as `q.h` suggests for bindings, so a failed exchange
-  gives `Io`, as a `TcpClient` and a `Subscription` do (#86). The exchange
-  shuts the socket, so every later call on that connection fails with `Io`
-  too. Match on `ErrorCode::Io` where you matched `Other` for a q server
-  going away or a timeout. A reply that is not a well-formed response frame,
-  such as an async message the server pushed or a body of 2 GiB or more, is
-  a failed exchange too: it gives `Io` where it gave `Other`, and may come
-  back on a new connection. A reply that arrives whole but cannot be decoded
-  no longer shuts the connection, so the next call works. A message that
-  cannot be encoded still fails with `Other`. A server's own error, such as
-  `'io`, leaves the connection open, so `Io` alone does not mean it is shut.
+  server goes away, its timeout runs out or its reply is not a well-formed
+  response frame, where it failed with `ErrorCode::Other` (#89).** It called
+  rayforce-q's `q_send`, which returns the same null for a failed send or
+  receive as for a message it cannot encode or a reply it cannot decode. It
+  now calls `q_encode`, `q_exchange` and `q_decode` itself, as `q.h` suggests
+  for bindings, so a failed exchange gives `Io`, as a `TcpClient` and a
+  `Subscription` do (#86). The exchange shuts the socket, so every later call
+  on that connection fails with `Io` too. Match on `ErrorCode::Io` where you
+  matched `Other` for a q server going away or a timeout. A reply that is not
+  a well-formed response frame, such as an async message the server pushed or
+  a body of 2 GiB or more, is a failed exchange too: it gives `Io` where it
+  gave `Other`, and may come back on a new connection. A reply that arrives
+  whole but cannot be decoded no longer shuts the connection, so the next call
+  works. A message that cannot be encoded still fails with `Other`. A server's
+  own error, such as `'io`, leaves the connection open, so `Io` alone does not
+  mean it is shut.
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals

@@ -278,9 +278,17 @@ impl QConnection {
             let msg = c_reason(&err, "q_exchange failed");
             return Err(RayError::io(format!("Q: {msg}")));
         }
-        // On success the body is malloc'd by C, non-null and non-empty, and the
-        // decoded value owns none of it.
-        let body = unsafe { std::slice::from_raw_parts(resp, resp_len as usize) };
+        // q.c never succeeds without a body, but q.h does not promise one, so
+        // the slice below does not rest on it. `free(NULL)` does nothing.
+        let len = usize::try_from(resp_len).unwrap_or(0);
+        if resp.is_null() || len == 0 {
+            unsafe { libc_free(resp.cast()) };
+            return Err(RayError::io("Q: empty reply"));
+        }
+        // SAFETY: `resp` is non-null and points at the `len` bytes `q_exchange`
+        // malloc'd and filled, which stay live until the free below. The
+        // decoded value owns none of them.
+        let body = unsafe { std::slice::from_raw_parts(resp, len) };
         let res = decode_body(body, compressed);
         unsafe { libc_free(resp.cast()) };
         res
