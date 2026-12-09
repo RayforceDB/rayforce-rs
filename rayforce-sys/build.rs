@@ -78,8 +78,8 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// undefined behavior with no diagnostic anywhere in the build.
 ///
 /// Everything else bindgen generates comes from the public header; this list,
-/// with the `ray_ipc_header_t` type and the `RAY_LAZY` and `RAY_IPC_MSG_SYNC`
-/// constants allowlisted beside it in `main`, is the entire deliberate
+/// with the `ray_ipc_header_t` type and the `RAY_LAZY`, `RAY_IPC_MSG_SYNC` and
+/// `RAY_ATTR_ARENA` constants allowlisted beside it in `main`, is the entire deliberate
 /// exception to that, so a core bump that renames or removes one of these
 /// fails the build rather than passing silently.
 ///
@@ -344,6 +344,10 @@ fn main() {
     // src/core/ipc.h — the SYNC message type `ray_ipc_request_kind` answers, so the
     // safe crate tells a request that waits for its answer from the core's own value.
     builder = builder.allowlist_var("RAY_IPC_MSG_SYNC");
+    // src/mem/heap.h — the attribute bit of an arena object, whose count `ray_retain`
+    // and `ray_release` leave alone, so the safe crate's guard on a retain skips the
+    // objects the core skips.
+    builder = builder.allowlist_var("RAY_ATTR_ARENA");
 
     builder
         .generate()
