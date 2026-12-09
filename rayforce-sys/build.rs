@@ -64,6 +64,7 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
     "core/runtime.h",
     "core/ipc.h",
     "core/poll.h",
+    "core/sock.h",
     "lang/env.h",
     "mem/heap.h",
     "store/enccol.h",
@@ -77,10 +78,13 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// undefined behavior with no diagnostic anywhere in the build.
 ///
 /// Everything else bindgen generates comes from the public header; this list,
-/// with the `ray_ipc_header_t` type and the `RAY_LAZY` constant allowlisted
-/// beside it in `main`, is the entire deliberate exception to that, so a core
-/// bump that renames or removes one of these fails the build rather than
-/// passing silently.
+/// with the `ray_ipc_header_t` type and the `RAY_LAZY` and `RAY_IPC_MSG_SYNC`
+/// constants allowlisted beside it in `main`, is the entire deliberate
+/// exception to that, so a core bump that renames or removes one of these
+/// fails the build rather than passing silently.
+///
+/// The serve guard's watcher alone uses `ray_cancel_request`, `ray_ipc_request_kind` and
+/// `ray_sock_peer_closed`; they go once a core release has RayforceDB/rayforce#2505 (#89).
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",
@@ -96,6 +100,13 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_get_parted_fn",
     // src/ops/ops.h — materialize a lazy DAG result
     "ray_lazy_materialize",
+    // src/ops/ops.h — cancel the IPC request being evaluated, as its client's
+    // cancel byte does; async-signal-safe, so callable from any thread. The
+    // serve guard's watcher cancels with it for a budget or a hang-up, rather
+    // than with `ray_request_interrupt`: a sync send the request waits in
+    // forwards this cancel to its server once and leaves it set, whereas a sync
+    // send takes the process cancel for itself and the request runs on.
+    "ray_cancel_request",
     // src/store/serde.h — serialize / deserialize a U8 vector with IPC header
     "ray_ser",
     "ray_de",
@@ -112,6 +123,11 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_error_msg",
     // src/core/ipc.h — whether a handle still names a live connection
     "ray_ipc_tx_info",
+    // src/core/ipc.h — the message type of the IPC request being evaluated:
+    // RAY_IPC_MSG_SYNC or RAY_IPC_MSG_ASYNC, or -1 when none is running. The
+    // serve guard budgets only a request, and checks only a SYNC one's client
+    // for a hang-up.
+    "ray_ipc_request_kind",
     // src/core/poll.h — resolve a selector id. Returns NULL once the rx machine
     // has deregistered one, which is how a peer disconnect is observed: there is
     // no error, the id simply stops resolving. Pulls in `ray_selector` with its
@@ -119,6 +135,11 @@ const INTERNAL_FNS: &[&str] = &[
     // as that connection's identity, and a layout copied by hand is exactly the
     // kind of thing that goes wrong silently.
     "ray_poll_get",
+    // src/core/sock.h — whether a connected socket's peer has closed its end,
+    // reset it, or the connection failed; 1 gone, 0 open or not known. A
+    // poll(2) with no wait and a one-byte peek: it consumes nothing and keeps
+    // no state, so the serve guard's watcher calls it on its own thread.
+    "ray_sock_peer_closed",
     // src/lang/env.h — wrap a native function as a callable ray_t, and bind it
     // into the global environment so a pushed frame naming it dispatches there.
     // Both binders are needed: ray_env_bind walks the dotted-segment dicts,
@@ -320,6 +341,9 @@ fn main() {
     // src/ops/ops.h — the lazy DAG handle's type tag, so the safe crate can mirror the
     // header's static-inline `ray_is_lazy` (which bindgen does not emit).
     builder = builder.allowlist_var("RAY_LAZY");
+    // src/core/ipc.h — the SYNC message type `ray_ipc_request_kind` answers, so the
+    // safe crate tells a request that waits for its answer from the core's own value.
+    builder = builder.allowlist_var("RAY_IPC_MSG_SYNC");
 
     builder
         .generate()

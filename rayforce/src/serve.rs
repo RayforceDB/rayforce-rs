@@ -15,10 +15,19 @@
 //!   each request's payload in place of evaluating it. The core takes a hook
 //!   only when it is a Rayfall lambda, so the hook is a one-line lambda handing
 //!   the payload to a native function.
-//! - A watcher thread calls `ray_request_interrupt` when the running request
-//!   passes its budget, or when its client has closed the connection.
+//! - A watcher thread cancels the running request when it passes its budget,
+//!   or when its client has closed the connection, with the request cancel a
+//!   client's own cancel byte raises. Only a SYNC request's client is checked:
+//!   an ASYNC one, a write sent with no answer awaited, runs to its end after
+//!   its client hangs up.
 //! - The Q wire never reads these hooks, so what a writer pushes there is never
-//!   budgeted and never cancelled.
+//!   budgeted and never cancelled. Nor is a hook the embedding calls itself, from
+//!   its own eval, a timer or a handler on the Q wire: that is no client's
+//!   request, so it runs unbudgeted and has no [`RequestEnd`].
+//!
+//! The watcher is a stopgap. A time limit and a stop on a hang-up belong in
+//! the core, which RayforceDB/rayforce#2505 asks for, and the watcher goes
+//! once a core release has them (this crate's #89, the move to that release).
 //!
 //! A writer still waits. When the running request ends, the core takes what is
 //! ready on either wire in an order of its own, so a push can wait for the
@@ -36,6 +45,7 @@
 
 use std::ffi::CString;
 use std::marker::PhantomData;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -129,7 +139,8 @@ pub enum Ended {
 pub enum By {
     /// It ran past the server's budget.
     Budget,
-    /// Its client closed the connection while it ran.
+    /// Its client closed the connection while it ran. A SYNC request only:
+    /// an ASYNC one runs on.
     Hangup,
     /// Its client asked, with the core's out-of-band cancel.
     Client,
@@ -327,46 +338,73 @@ impl Drop for IpcServer<'_> {
 struct Shared {
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
-    /// The request being evaluated. Behind a lock the watcher takes too, so an
-    /// interrupt can only land while a request is registered: `finish` clears
-    /// the core's flag under the same lock, and a flag left set would cancel
-    /// whatever the loop evaluates next, a write on the Q wire included.
+    /// The request being evaluated. Behind a lock the watcher takes too, so a
+    /// cancel can only land while a request is registered. The core clears
+    /// the request cancel when the request returns, so it never reaches what
+    /// the loop evaluates next. A request nested in this one clears it too:
+    /// when it returns, the core puts back the cancel this one had when the
+    /// nested one began, which is why `check` raises it again on every tick
+    /// until `finish`. One that lands after the answer, before
+    /// `finish`, goes unseen: the hook's lambda returns the answer with no
+    /// check of its own, and the end is `Answered`, as the client sees it.
     running: Mutex<Option<Running>>,
     ends: Mutex<Vec<RequestEnd>>,
     stop: AtomicBool,
 }
 
 struct Running {
-    fd: i64,
+    /// The watcher's own copy of the client's socket, `None` when there is
+    /// none to check. Not the core's number: a request may `.ipc.close` its
+    /// own connection, and the number is then free for whatever socket the
+    /// process opens next. The copy keeps the connection open until the
+    /// request ends, and closes with this `Running`, when `finish` takes it.
+    client: Option<OwnedFd>,
     time_started: Instant,
     stopped_by: Option<By>,
 }
 
+impl Running {
+    /// The request beginning, with its [`client_socket`].
+    fn new(client: Option<OwnedFd>, time_started: Instant) -> Self {
+        Running {
+            client,
+            time_started,
+            stopped_by: None,
+        }
+    }
+
+    /// Whether the client has closed its end or reset the connection, as the
+    /// core judges it. A request it sent ahead of its close, still unread,
+    /// does not hide the close. The check never waits, so a client with
+    /// nothing sent answers at once.
+    fn peer_gone(&self) -> bool {
+        let Some(client) = &self.client else {
+            return false;
+        };
+        // SAFETY: a socket this owns, open until `finish` drops it. The core
+        // only polls it with no wait and peeks a byte, consuming nothing and
+        // keeping no state, so it is safe off the loop's thread.
+        unsafe { sys::ray_sock_peer_closed(client.as_raw_fd()) == 1 }
+    }
+}
+
 impl Shared {
-    /// Register the request about to be evaluated. False when one already is:
-    /// a query that reaches the guard again from inside itself is part of the
-    /// request that is running, not one of its own.
-    fn begin(&self, fd: i64) -> bool {
+    /// Register the request about to be evaluated, with its
+    /// [`client_socket`]. False when one already is: a query that reaches the
+    /// guard again from inside itself is part of the request that is running,
+    /// not one of its own, and its socket copy closes here, unused.
+    fn begin(&self, client: Option<OwnedFd>) -> bool {
         let mut running = lock(&self.running);
         if running.is_some() {
             return false;
         }
-        *running = Some(Running {
-            fd,
-            time_started: self.clock.now(),
-            stopped_by: None,
-        });
+        *running = Some(Running::new(client, self.clock.now()));
         true
     }
 
     /// Unregister the request and keep how it ended.
     fn finish(&self, text: String, answer: &Value) {
-        let Some(run) = ({
-            let mut running = lock(&self.running);
-            // SAFETY: the core's cancel flags are atomics, safe from any thread.
-            unsafe { sys::ray_clear_interrupt() };
-            running.take()
-        }) else {
+        let Some(run) = ({ lock(&self.running).take() }) else {
             return;
         };
         let duration = self.clock.now().saturating_duration_since(run.time_started);
@@ -393,53 +431,39 @@ impl Shared {
         }
     }
 
-    /// Stop the running request if it is past its budget or its client is gone.
+    /// Stop the running request if it is past its budget or its client is
+    /// gone. The first cause is the one reported.
+    ///
+    /// Either way it raises the request cancel, as the client's own cancel
+    /// byte does, and raises it again on every tick until the request ends. A
+    /// sync send the request waits in forwards that cancel to its server once
+    /// and leaves it set, so the request stops at its first check after the
+    /// answer, and the server gets one cancel byte per sync send: a native
+    /// function that sends again in a stopped request forwards it again. A
+    /// request the send's peer pushes back meanwhile runs nested in this one,
+    /// and its end puts back the cancel this one had when the nested one
+    /// began, so a raise can be lost; the next tick's raise makes up for it.
+    /// A nested request that runs once this one is stopped is cancelled too.
     fn check(&self) {
         let mut running = lock(&self.running);
-        let Some(run) = running.as_mut().filter(|run| run.stopped_by.is_none()) else {
+        let Some(run) = running.as_mut() else {
             return;
         };
-        let elapsed = self.clock.now().saturating_duration_since(run.time_started);
-        let by = if self.budget.is_some_and(|budget| elapsed >= budget) {
-            Some(By::Budget)
-        } else if peer_gone(run.fd) {
-            Some(By::Hangup)
-        } else {
-            None
-        };
-        if let Some(by) = by {
+        if run.stopped_by.is_none() {
+            let elapsed = self.clock.now().saturating_duration_since(run.time_started);
+            let by = if self.budget.is_some_and(|budget| elapsed >= budget) {
+                By::Budget
+            } else if run.peer_gone() {
+                By::Hangup
+            } else {
+                return;
+            };
             run.stopped_by = Some(by);
-            // SAFETY: documented as callable from a cancellation thread
-            // (include/rayforce.h); it only stores to the core's atomics.
-            unsafe { sys::ray_request_interrupt() };
         }
+        // SAFETY: async-signal-safe (src/ops/ops.h); it only stores to the
+        // core's atomics, and acts on the request being evaluated.
+        unsafe { sys::ray_cancel_request() };
     }
-}
-
-/// Whether the client on `fd` has closed its end. The core's sockets are
-/// non-blocking, so a peek with nothing to read is `WouldBlock`, and only an
-/// orderly close reads as zero bytes. Called under the `running` lock, so the
-/// loop's thread, busy with the request, cannot close the socket meanwhile.
-#[cfg(unix)]
-fn peer_gone(fd: i64) -> bool {
-    use std::mem::ManuallyDrop;
-    use std::net::TcpStream;
-    use std::os::fd::FromRawFd;
-
-    let Ok(fd) = i32::try_from(fd) else {
-        return false;
-    };
-    if fd < 0 {
-        return false;
-    }
-    // SAFETY: the socket stays the core's: ManuallyDrop never closes it.
-    let sock = ManuallyDrop::new(unsafe { TcpStream::from_raw_fd(fd) });
-    matches!(sock.peek(&mut [0u8; 1]), Ok(0))
-}
-
-#[cfg(not(unix))]
-fn peer_gone(_fd: i64) -> bool {
-    false
 }
 
 /// The native function the hooks call with each request's payload.
@@ -451,7 +475,15 @@ impl UnaryFn for Guard {
         let Some(shared) = installed else {
             return evaluate(&payload);
         };
-        let registered = shared.begin(connection_fd());
+        // SAFETY: reads the core's state of the request being evaluated, on
+        // the loop's thread.
+        let kind = unsafe { sys::ray_ipc_request_kind() };
+        // Outside an IPC request, a hook called by the embedding itself, no
+        // client owns the request cancel, so there is nothing to budget. An
+        // ASYNC request has no answer for its client to wait for, so its
+        // client's hang-up is no reason to stop it.
+        let sync = i64::from(kind) == i64::from(sys::RAY_IPC_MSG_SYNC);
+        let registered = kind >= 0 && shared.begin(sync.then(client_socket).flatten());
         let answer = evaluate(&payload);
         if registered {
             shared.finish(text_of(&payload), &answer);
@@ -507,25 +539,17 @@ fn text_of(payload: &Value) -> String {
     }
 }
 
-/// The socket of the connection whose request this is: `.ipc.handle` names
-/// the connection while a hook runs, and the loop resolves it to its selector.
-/// -1 when it cannot be found, which only costs the hangup check.
-fn connection_fd() -> i64 {
-    let Ok(handle) = eval("(.ipc.handle)").and_then(|v| v.as_i64()) else {
-        return -1;
-    };
-    // SAFETY: the runtime's own poll, on its thread; a selector is read once,
-    // while the loop is inside this request and cannot free it.
-    unsafe {
-        let poll = sys::ray_runtime_get_poll();
-        if poll.is_null() {
-            return -1;
-        }
-        let selector = sys::ray_poll_get(poll.cast(), handle);
-        if selector.is_null() {
-            -1
-        } else {
-            (*selector).fd
-        }
-    }
+/// The watcher's own copy of the socket of the connection whose request this
+/// is, made on the loop's thread: `.ipc.handle` names the connection while a
+/// hook runs, and the loop resolves it to its selector. `None` when it cannot
+/// be found or copied, which only costs the hang-up check.
+fn client_socket() -> Option<OwnedFd> {
+    let handle = eval("(.ipc.handle)").and_then(|v| v.as_i64()).ok()?;
+    // The loop serving this request is the runtime's poll, so this finds it
+    // and installs none.
+    let fd = Poll::install_for(GUARD).ok()?.selector_fd(handle)?;
+    // SAFETY: the live selector's socket, which the core holds open while the
+    // loop is inside this request, borrowed for the copy alone.
+    let core = unsafe { BorrowedFd::borrow_raw(fd) };
+    core.try_clone_to_owned().ok()
 }

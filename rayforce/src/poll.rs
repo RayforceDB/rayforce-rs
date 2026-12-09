@@ -21,6 +21,7 @@
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::os::fd::RawFd;
 
 use rayforce_sys as sys;
 
@@ -262,5 +263,21 @@ impl Poll {
         } else {
             Some(unsafe { (*sel).data })
         }
+    }
+
+    /// The socket of selector `id`, if it resolves. The core owns it and
+    /// closes it with the connection, and a closed number is handed to the
+    /// next socket opened, so a caller that keeps it copies it first.
+    pub(crate) fn selector_fd(&self, id: i64) -> Option<RawFd> {
+        if !self.is_current() {
+            return None;
+        }
+        let sel = unsafe { sys::ray_poll_get(self.ptr, id) };
+        if sel.is_null() {
+            return None;
+        }
+        RawFd::try_from(unsafe { (*sel).fd })
+            .ok()
+            .filter(|fd| *fd >= 0)
     }
 }
