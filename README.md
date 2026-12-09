@@ -100,7 +100,7 @@ links `librayforce.a`.
 rayforce = { git = "https://github.com/RayforceDB/rayforce-rs" }
 ```
 
-Requirements: a C toolchain (`make`, `clang`) and `libclang` for `bindgen`.
+Requirements: Linux or macOS, a C toolchain (`make`, `clang`) and `libclang` for `bindgen`.
 
 ### Working on the bindings
 

@@ -1,0 +1,758 @@
+//! Every handle belongs to the runtime of the scope it was made in.
+//!
+//! The `Send` bounds on `Runtime::scope` stop a handle leaving by return or
+//! capture, but not one kept in a `thread_local!`, the usual "compile it once"
+//! cache. The core unmaps the heap at teardown whatever the refcounts say, and
+//! the next runtime's heap lands at the same addresses, so such a handle read,
+//! freed or closed the next runtime's objects. These tests are what an
+//! embedder relies on instead: a cache works within its scope and starts empty
+//! in the next one, teardown can run the embedder's code, and the process
+//! stays up.
+//!
+//! The cases that crashed the process run in a child (`support::in_child`).
+
+mod support;
+
+use std::cell::RefCell;
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
+use std::sync::Mutex;
+use std::thread;
+use std::time::Duration;
+
+use rayforce::env::{bind_unary, UnaryFn};
+use rayforce::{col, eval, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
+use rayforce::{TcpClient, Value};
+use support::ipc::{self, silent_peer, Reply};
+use support::wire::q_login;
+use support::{
+    free_port, in_child, in_child_with_env, panic_message, with_client, LIFECYCLE_PORTS,
+};
+
+/// A q peer that logs the client in and then never answers.
+fn silent_q_peer() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    thread::spawn(move || {
+        let Ok((mut sock, _)) = listener.accept() else {
+            return;
+        };
+        q_login(&mut sock);
+        let _ = std::io::copy(&mut sock, &mut std::io::sink());
+    });
+    port
+}
+
+/// Calls of [`OnClose`].
+static CLOSES: AtomicUsize = AtomicUsize::new(0);
+/// The sum [`Kept`]'s destructor read back from the values it held, -1 until
+/// it runs.
+static KEPT_SUM: AtomicI64 = AtomicI64::new(-1);
+/// Whether [`Kept`]'s destructor ran on the runtime's thread.
+static KEPT_ON_RUNTIME_THREAD: AtomicBool = AtomicBool::new(false);
+
+/// What the close hook was handed. Its destructor reads every value back.
+struct Kept(Vec<Value>);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let sum = self
+            .0
+            .iter()
+            .map(|v| v.as_slice::<i64>().unwrap().iter().sum::<i64>())
+            .sum();
+        KEPT_SUM.store(sum, Ordering::SeqCst);
+        KEPT_ON_RUNTIME_THREAD.store(rayforce::on_runtime_thread(), Ordering::SeqCst);
+    }
+}
+
+thread_local! {
+    /// First touched by the close hook, so while the runtime is being torn
+    /// down. Thread-locals are dropped newest first (the `runtime` module
+    /// docs say where), so a destructor registered that late runs before
+    /// every earlier one, the runtime's included.
+    static KEPT: RefCell<Kept> = const { RefCell::new(Kept(Vec::new())) };
+}
+
+/// The native side of the `.ipc.on.close` hook [`hooked_client`] installs: it
+/// keeps its argument in [`KEPT`], as a hook logging closed connections would.
+struct OnClose;
+
+impl UnaryFn for OnClose {
+    fn call(arg: Value) -> Value {
+        CLOSES.fetch_add(1, Ordering::SeqCst);
+        KEPT.with(|k| k.borrow_mut().0.push(arg));
+        Value::null()
+    }
+}
+
+/// `(til 1000)`, the value the close hook hands [`OnClose`], summed.
+const HOOK_ARG_SUM: i64 = 499_500;
+
+/// A client of `port` whose connection runs a close hook when it goes away.
+fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<TcpClient> {
+    bind_unary::<OnClose>("onclose")?;
+    rt.eval("(set .ipc.on.close (fn [h] (onclose (til 1000))))")?;
+    TcpClient::connect("127.0.0.1", port, "", "")
+}
+
+thread_local! {
+    static SQUARE: Fn = Fn::new("(fn [x] (* x x))").unwrap();
+}
+
+fn square(x: i64) -> rayforce::Result<i64> {
+    SQUARE.with(|f| f.call(&[Value::i64(x)])?.as_i64())
+}
+
+#[test]
+fn a_fn_cached_in_a_thread_local_is_built_again_in_the_next_scope() {
+    in_child(
+        "a_fn_cached_in_a_thread_local_is_built_again_in_the_next_scope",
+        || {
+            assert_eq!(Runtime::scope(|_| square(3)).unwrap(), 9);
+            assert_eq!(Runtime::scope(|_| square(4)).unwrap(), 16);
+        },
+    );
+}
+
+thread_local! {
+    static CACHED: RefCell<Option<Value>> = const { RefCell::new(None) };
+}
+
+#[test]
+fn a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends() {
+    in_child(
+        "a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends",
+        || {
+            thread::spawn(|| {
+                Runtime::scope(|_| {
+                    CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
+                    let others: Vec<Value> = (0..64).map(|i| Value::vec(&[i; 3])).collect();
+                    CACHED.with(|c| {
+                        let c = c.borrow();
+                        assert_eq!(c.as_ref().unwrap().as_slice::<i64>().unwrap(), &[1, 2, 3]);
+                    });
+                    drop(others);
+                    Ok(())
+                })
+                .unwrap();
+                // The cache is dropped when this thread exits.
+            })
+            .join()
+            .unwrap();
+            let next = Runtime::scope(|_| {
+                let mine = Value::vec(&[7i64, 8, 9]);
+                Ok((mine.ref_count(), mine.as_slice::<i64>()?.to_vec()))
+            });
+            assert_eq!(next.unwrap(), (1, vec![7, 8, 9]));
+        },
+    );
+}
+
+#[test]
+fn a_value_cached_in_one_scope_is_gone_in_the_next() {
+    in_child("a_value_cached_in_one_scope_is_gone_in_the_next", || {
+        Runtime::scope(|_| {
+            CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
+            Ok(())
+        })
+        .unwrap();
+        Runtime::scope(|_| {
+            let mine = Value::vec(&[7i64, 8, 9]);
+            let stale = CACHED.with(|c| c.borrow_mut().take());
+            assert!(
+                stale.is_none(),
+                "the cache still holds a value of the previous runtime"
+            );
+            drop(stale);
+            assert_eq!(mine.ref_count(), 1);
+            assert_eq!(mine.as_slice::<i64>()?, &[7, 8, 9]);
+            Ok(())
+        })
+        .unwrap();
+    });
+}
+
+#[test]
+fn a_close_hook_can_keep_its_argument_in_a_thread_local() {
+    in_child(
+        "a_close_hook_can_keep_its_argument_in_a_thread_local",
+        || {
+            let peer = silent_peer();
+            thread::spawn(move || {
+                Runtime::scope(|rt| {
+                    // Still open when the closure returns, so teardown closes it.
+                    std::mem::forget(hooked_client(rt, peer)?);
+                    Ok(())
+                })
+                .unwrap();
+            })
+            .join()
+            .unwrap();
+            assert_eq!(CLOSES.load(Ordering::SeqCst), 1, "the close hook ran once");
+            assert_eq!(KEPT_SUM.load(Ordering::SeqCst), HOOK_ARG_SUM);
+            assert!(KEPT_ON_RUNTIME_THREAD.load(Ordering::SeqCst));
+            assert_eq!(
+                Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64()).unwrap(),
+                2
+            );
+        },
+    );
+}
+
+#[test]
+fn a_panic_in_the_closure_closes_its_connections_and_propagates() {
+    in_child(
+        "a_panic_in_the_closure_closes_its_connections_and_propagates",
+        || {
+            let peer = silent_peer();
+            let caught = thread::spawn(move || {
+                std::panic::catch_unwind(|| {
+                    Runtime::scope(|rt| -> rayforce::Result<()> {
+                        std::mem::forget(hooked_client(rt, peer)?);
+                        panic!("deliberate");
+                    })
+                })
+                .map(drop)
+            })
+            .join()
+            .unwrap();
+            let payload = caught.expect_err("the panic propagates");
+            assert_eq!(panic_message(&*payload), "deliberate");
+            assert_eq!(CLOSES.load(Ordering::SeqCst), 1, "the close hook ran once");
+            assert_eq!(KEPT_SUM.load(Ordering::SeqCst), HOOK_ARG_SUM);
+            assert_eq!(
+                Runtime::scope(|rt| rt.eval("(+ 2 2)")?.as_i64()).unwrap(),
+                4
+            );
+        },
+    );
+}
+
+#[test]
+fn the_next_scope_starts_on_another_thread_as_soon_as_one_returns() {
+    for i in 0..200 {
+        let here = Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64());
+        assert_eq!(here.unwrap(), 2, "round {i}, this thread");
+        let there = thread::spawn(|| Runtime::scope(|rt| rt.eval("(+ 2 2)")?.as_i64()))
+            .join()
+            .unwrap();
+        assert_eq!(there.unwrap(), 4, "round {i}, another thread");
+    }
+}
+
+/// What [`LateLoop`]'s destructor saw, each line a check and whether it held.
+static LATE_CALLS: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
+
+/// Event-loop handles kept past the closure, in a `thread_local!`.
+struct LateLoop {
+    poll: Poll,
+    client: Option<TcpClient>,
+    peer: u16,
+}
+
+impl Drop for LateLoop {
+    fn drop(&mut self) {
+        let client = self.client.take().unwrap();
+        let seen = vec![
+            ("the poll is not current", !self.poll.is_current()),
+            ("run_for fails", self.poll.run_for(1).is_err()),
+            (
+                "set_restricted fails",
+                self.poll.set_restricted(true).is_err(),
+            ),
+            ("Poll::install fails", Poll::install().is_err()),
+            (
+                "TcpClient::connect fails",
+                TcpClient::connect("127.0.0.1", self.peer, "", "").is_err(),
+            ),
+            (
+                "a send on the kept client fails",
+                client.execute_timeout("1", Duration::from_secs(1)).is_err(),
+            ),
+            (
+                "eval still works",
+                eval("(+ 1 1)").and_then(|v| v.as_i64()).ok() == Some(2),
+            ),
+        ];
+        drop(client);
+        LATE_CALLS.lock().unwrap().extend(seen);
+    }
+}
+
+thread_local! {
+    static LATE_LOOP: RefCell<Option<LateLoop>> = const { RefCell::new(None) };
+}
+
+#[test]
+fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
+    in_child(
+        "a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it",
+        || {
+            let peer = silent_peer();
+            thread::spawn(move || {
+                Runtime::scope(|_| {
+                    let late = LateLoop {
+                        poll: Poll::install()?,
+                        client: Some(TcpClient::connect("127.0.0.1", peer, "", "")?),
+                        peer,
+                    };
+                    LATE_LOOP.with(|l| *l.borrow_mut() = Some(late));
+                    Ok(())
+                })
+                .unwrap();
+            })
+            .join()
+            .unwrap();
+            let seen = LATE_CALLS.lock().unwrap();
+            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
+            for (check, held) in seen.iter() {
+                assert!(held, "{check}");
+            }
+            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
+        },
+    );
+}
+
+/// The panic `f` raised on a thread with no runtime.
+fn refusal_off_the_runtime<T: Send + 'static>(f: fn() -> T) -> String {
+    let payload = thread::spawn(f)
+        .join()
+        .err()
+        .expect("refused rather than run");
+    panic_message(&*payload).to_owned()
+}
+
+#[test]
+fn format_serialize_and_frame_len_need_the_runtimes_thread() {
+    assert!(!rayforce::on_runtime_thread());
+    for (what, refusal) in [
+        ("format", refusal_off_the_runtime(|| Value::null().format())),
+        (
+            "serialize",
+            refusal_off_the_runtime(|| Value::null().serialize().map(drop).ok()),
+        ),
+        (
+            "frame_len",
+            refusal_off_the_runtime(|| Value::null().frame_len().ok()),
+        ),
+    ] {
+        assert!(
+            refusal.contains(what) && refusal.contains("requires a live Runtime"),
+            "{what}: {refusal}"
+        );
+    }
+}
+
+#[test]
+fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
+    Runtime::scope(|_| {
+        let poll = Poll::install()?;
+        std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
+        Ok(())
+    })
+    .unwrap();
+    Runtime::scope(|_| {
+        let poll = Poll::install()?;
+        let port = free_port(LIFECYCLE_PORTS);
+        let _server = poll.serve_ipc(port).start()?;
+        let answer = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
+        assert_eq!(answer, Reply::Long(3));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The threads this process runs.
+fn thread_count() -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        std::fs::read_dir("/proc/self/task")
+            .expect("procfs lists this process's threads")
+            .count()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: plain data, for which all zeroes is a valid value.
+        let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+        let pid = std::process::id() as libc::c_int;
+        // SAFETY: a pointer to a live `proc_taskinfo` and its size.
+        let n = unsafe {
+            libc::proc_pidinfo(pid, libc::PROC_PIDTASKINFO, 0, (&raw mut info).cast(), size)
+        };
+        assert_eq!(n, size, "proc_pidinfo describes this process");
+        usize::try_from(info.pti_threadnum).unwrap()
+    }
+}
+
+#[test]
+fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
+    in_child(
+        "a_forgotten_ipc_servers_watcher_ends_with_its_scope",
+        || {
+            let before = thread_count();
+            Runtime::scope(|_| {
+                let poll = Poll::install()?;
+                std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
+                Ok(())
+            })
+            .unwrap();
+            // The scope's own thread has been joined, but the OS may count it a
+            // moment longer.
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            while thread_count() > before && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(thread_count(), before, "a thread outlived the scope");
+        },
+    );
+}
+
+thread_local! {
+    static SUBSCRIPTION: RefCell<Option<Subscription<'static>>> = const { RefCell::new(None) };
+}
+
+#[test]
+fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
+    in_child(
+        "a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit",
+        || {
+            let peer = silent_q_peer();
+            thread::spawn(move || {
+                Runtime::scope(|_| {
+                    // Touched before the attach, so its destructor runs after
+                    // those of anything the attach touches first.
+                    SUBSCRIPTION.with(|s| assert!(s.borrow().is_none()));
+                    // A `Subscription` borrows its poll, so a kept one needs a
+                    // poll that lives forever.
+                    let poll: &'static Poll = Box::leak(Box::new(Poll::install()?));
+                    let sub = QConnection::connect("127.0.0.1", peer)?.attach(poll)?;
+                    assert!(sub.is_alive());
+                    SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(sub));
+                    Ok(())
+                })
+                .unwrap();
+            })
+            .join()
+            .unwrap();
+            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
+        },
+    );
+}
+
+/// The global name `f.apply` binds `f` under.
+fn bound_name(f: &Fn) -> rayforce::Result<String> {
+    match f.apply([col("x")])? {
+        Expr::Call(name, _) => Ok(name),
+        _ => panic!("apply builds a call by name"),
+    }
+}
+
+#[test]
+fn a_lambda_name_from_one_scope_is_undefined_in_another() {
+    let escaped =
+        thread::spawn(|| Runtime::scope(|_| bound_name(&Fn::new("(fn [x] (* x x))")?)).unwrap())
+            .join()
+            .unwrap();
+    let reused = thread::spawn(move || {
+        Runtime::scope(|rt| {
+            bound_name(&Fn::new("(fn [x] (- 0 x))")?)?;
+            Ok(rt.eval(&format!("({escaped} 3)")).map(|v| v.format()))
+        })
+        .unwrap()
+    })
+    .join()
+    .unwrap();
+    let err = reused.expect_err("the name escaped its runtime");
+    assert_eq!(err.code, ErrorCode::Name, "{err}");
+}
+
+#[test]
+fn process_exit_inside_a_scope_exits_without_teardown() {
+    let Some(out) = in_child("process_exit_inside_a_scope_exits_without_teardown", || {
+        let peer = silent_peer();
+        let _ = Runtime::scope(|rt| -> rayforce::Result<()> {
+            CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
+            std::mem::forget(hooked_client(rt, peer)?);
+            println!("exiting from inside the scope");
+            std::process::exit(0);
+        });
+    }) else {
+        return;
+    };
+    assert!(out.contains("exiting from inside the scope"), "{out}");
+    assert!(
+        !out.contains("test result"),
+        "the test ran to its end:\n{out}"
+    );
+}
+
+/// A close hook that ends the process, as a fatal-error handler might.
+struct ExitOnClose;
+
+impl UnaryFn for ExitOnClose {
+    fn call(_: Value) -> Value {
+        // SAFETY: registers a plain `extern "C" fn` that takes nothing.
+        unsafe { libc::atexit(report_runtime_at_exit) };
+        println!("exiting from a close hook");
+        std::process::exit(0);
+    }
+}
+
+/// Runs inside `exit`, after the exiting thread's thread-locals are dropped,
+/// so it sees whether dropping the runtime tore it down. Written with
+/// `write(2)`, as `exit` is already under way.
+extern "C" fn report_runtime_at_exit() {
+    let line = format!(
+        "runtime still live at exit: {}\n",
+        rayforce::on_runtime_thread()
+    );
+    // SAFETY: a valid buffer and its length.
+    unsafe { libc::write(1, line.as_ptr().cast(), line.len()) };
+}
+
+#[test]
+fn process_exit_from_a_close_hook_exits_without_teardown() {
+    let Some(out) = in_child(
+        "process_exit_from_a_close_hook_exits_without_teardown",
+        || {
+            let peer = silent_peer();
+            let _ = Runtime::scope(|rt| {
+                CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
+                bind_unary::<ExitOnClose>("exitonclose")?;
+                rt.eval("(set .ipc.on.close (fn [h] (exitonclose h)))")?;
+                // Closed by teardown, so the hook runs while the loop is
+                // being destroyed.
+                std::mem::forget(TcpClient::connect("127.0.0.1", peer, "", "")?);
+                Ok(())
+            });
+        },
+    ) else {
+        return;
+    };
+    assert!(out.contains("exiting from a close hook"), "{out}");
+    assert!(
+        !out.contains("test result"),
+        "the test ran to its end:\n{out}"
+    );
+    // The hook ran inside the loop's destroy, so the runtime must not be
+    // torn down under it.
+    assert!(
+        out.contains("runtime still live at exit: true"),
+        "the runtime was torn down inside exit:\n{out}"
+    );
+}
+
+/// The process stack limit, the one that sizes the main thread, unless it is
+/// unlimited.
+fn stack_limit() -> Option<usize> {
+    let limit = stack_rlimit();
+    if limit.rlim_cur == libc::RLIM_INFINITY {
+        return None;
+    }
+    usize::try_from(limit.rlim_cur).ok()
+}
+
+fn stack_rlimit() -> libc::rlimit {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: a valid resource and a pointer to a live `rlimit`.
+    assert_eq!(
+        unsafe { libc::getrlimit(libc::RLIMIT_STACK, &mut limit) },
+        0
+    );
+    limit
+}
+
+/// Set the soft stack limit, within the hard one, for the scopes this
+/// process starts from here on. macOS caps the hard limit at 64 MiB, so there
+/// a soft limit past that, unlimited included, fails.
+fn set_stack_limit(soft: libc::rlim_t) -> std::io::Result<()> {
+    let limit = libc::rlimit {
+        rlim_cur: soft,
+        ..stack_rlimit()
+    };
+    // SAFETY: a valid resource and a pointer to a live `rlimit`.
+    if unsafe { libc::setrlimit(libc::RLIMIT_STACK, &limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+const FRAME: usize = 16 * 1024;
+const MIB: usize = 1024 * 1024;
+
+/// The most stack a scope's thread takes from the stack limit: the value of
+/// `runtime::MAX_SCOPE_STACK`, which is private. A test recursing as deep as
+/// the scope's stack allows stays under it, or it overflows and aborts.
+const MAX_SCOPE_STACK: usize = 1024 * MIB;
+
+/// Recurse `depth` frames of at least [`FRAME`] bytes each.
+#[inline(never)]
+fn recurse(depth: usize) -> usize {
+    let mut frame = [0u8; FRAME];
+    std::hint::black_box(&mut frame);
+    if depth == 0 {
+        return usize::from(frame[0]);
+    }
+    recurse(depth - 1) + 1 + usize::from(frame[depth % FRAME])
+}
+
+/// Recurse `depth` frames on a scope's thread, and assert it got to the end.
+fn assert_scope_recurses(depth: usize) {
+    assert_eq!(Runtime::scope(|_| Ok(recurse(depth))).unwrap(), depth);
+}
+
+/// The stack limit a test recurses past, with `RUST_MIN_STACK` at twice it.
+/// Unlimited, 8 MiB stands in for it, since `RUST_MIN_STACK` sizes the
+/// scope's thread there too. `None`, and the test skipped, past 64 MiB.
+fn stack_limit_to_recurse_past() -> Option<usize> {
+    let limit = stack_limit().unwrap_or(8 * MIB);
+    if limit > 64 * MIB {
+        println!("skipped: a stack limit of {limit} bytes is too deep to recurse past");
+        return None;
+    }
+    Some(limit)
+}
+
+#[test]
+fn a_scope_recurses_as_deep_as_the_main_thread() {
+    // Unlimited, the scope's thread gets Rust's default stack, so there is no
+    // main-thread depth to compare with.
+    let Some(limit) = stack_limit() else {
+        return;
+    };
+    in_child("a_scope_recurses_as_deep_as_the_main_thread", || {
+        assert_scope_recurses(limit.min(MAX_SCOPE_STACK) / 2 / FRAME);
+    });
+}
+
+#[test]
+fn a_scope_runs_under_an_unlimited_stack_limit() {
+    in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
+        if let Err(why) = set_stack_limit(libc::RLIM_INFINITY) {
+            println!("skipped: the stack limit cannot be made unlimited: {why}");
+            return;
+        }
+        // Inside Rust's default 2 MiB thread stack.
+        assert_scope_recurses(MIB / FRAME);
+    });
+}
+
+#[test]
+fn a_scope_runs_under_a_stack_limit_past_the_address_space() {
+    in_child(
+        "a_scope_runs_under_a_stack_limit_past_the_address_space",
+        || {
+            // 256 TiB, more than a 64-bit process can map, so a thread asking
+            // for that stack would not start.
+            if let Err(why) = set_stack_limit(1 << 48) {
+                // The only test of the scope stack's cap, so CI must run it.
+                assert!(
+                    !(cfg!(target_os = "linux") && std::env::var_os("GITHUB_ACTIONS").is_some()),
+                    "the runner's hard stack limit must be unlimited for the \
+                     scope stack cap's test to run: {why}"
+                );
+                println!("skipped: the stack limit cannot be raised: {why}");
+                return;
+            }
+            assert_scope_recurses(MIB / FRAME);
+        },
+    );
+}
+
+#[test]
+fn rust_min_stack_sizes_a_scope_past_the_stack_limit() {
+    // The child inherits this limit.
+    let Some(limit) = stack_limit_to_recurse_past() else {
+        return;
+    };
+    let min_stack = (2 * limit).to_string();
+    in_child_with_env(
+        "rust_min_stack_sizes_a_scope_past_the_stack_limit",
+        &[("RUST_MIN_STACK", &min_stack)],
+        || assert_scope_recurses(limit / 2 * 3 / FRAME),
+    );
+}
+
+#[test]
+fn a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit() {
+    let Some(limit) = stack_limit() else {
+        return;
+    };
+    in_child_with_env(
+        "a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit",
+        &[("RUST_MIN_STACK", "8M")],
+        || assert_scope_recurses(limit.min(MAX_SCOPE_STACK) / 2 / FRAME),
+    );
+}
+
+#[test]
+fn rust_min_stack_set_after_a_thread_has_started_sizes_the_scope() {
+    let Some(limit) = stack_limit_to_recurse_past() else {
+        return;
+    };
+    in_child(
+        "rust_min_stack_set_after_a_thread_has_started_sizes_the_scope",
+        || {
+            // std reads RUST_MIN_STACK at its first default-size spawn and
+            // keeps that value for the life of the process.
+            thread::spawn(|| {}).join().unwrap();
+            std::env::set_var("RUST_MIN_STACK", (2 * limit).to_string());
+            assert_scope_recurses(limit / 2 * 3 / FRAME);
+        },
+    );
+}
+
+thread_local! {
+    /// The client [`SendOnClose`] sends on, its own connection's.
+    static HOOK_CLIENT: RefCell<Option<TcpClient>> = const { RefCell::new(None) };
+}
+
+/// What the send from [`SendOnClose`] returned, once it ran.
+static HOOK_SEND: Mutex<Option<Result<(), String>>> = Mutex::new(None);
+
+/// A close hook that sends on the kept client whose connection is closing,
+/// as a hook saying goodbye to the server might.
+struct SendOnClose;
+
+impl UnaryFn for SendOnClose {
+    fn call(_: Value) -> Value {
+        let sent = HOOK_CLIENT.with(|c| {
+            let c = c.borrow();
+            let client = c.as_ref().expect("the client is kept");
+            client.execute_timeout("1", Duration::from_millis(50))
+        });
+        *HOOK_SEND.lock().unwrap() = Some(sent.map(drop).map_err(|e| e.to_string()));
+        Value::null()
+    }
+}
+
+#[test]
+fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
+    in_child(
+        "a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes",
+        || {
+            let peer = silent_peer();
+            Runtime::scope(|rt| {
+                bind_unary::<SendOnClose>("sendonclose")?;
+                rt.eval("(set .ipc.on.close (fn [h] (sendonclose h)))")?;
+                let client = TcpClient::connect("127.0.0.1", peer, "", "")?;
+                HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));
+                Ok(())
+            })
+            .unwrap();
+            let sent = HOOK_SEND
+                .lock()
+                .unwrap()
+                .take()
+                .expect("the close hook ran");
+            let refusal = sent.expect_err("the send was refused");
+            assert!(refusal.contains("event loop is closed"), "{refusal}");
+            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
+        },
+    );
+}

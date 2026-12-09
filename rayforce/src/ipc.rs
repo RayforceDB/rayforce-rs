@@ -6,6 +6,7 @@
 //! the crate.
 
 use crate::error::{check, materialize, RayError, Result};
+use crate::poll::Poll;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -15,17 +16,6 @@ use std::ffi::CString;
 use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::time::Duration;
-
-/// Ensure the runtime has a poll object (required before connecting).
-unsafe fn ensure_poll() {
-    if sys::ray_runtime_get_poll().is_null() {
-        // Since core v2.5.8 the public header types `ray_poll_create` as
-        // `ray_poll_t*`, while `ray_runtime_set_poll` still takes `void*` —
-        // so the handle needs an explicit cast on the way through.
-        let p = sys::ray_poll_create();
-        sys::ray_runtime_set_poll(p.cast());
-    }
-}
 
 /// Whether `handle` names a live connection in the runtime's poll.
 ///
@@ -67,6 +57,10 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 /// runs on drop and reaches into the runtime, so the heap has to still be mapped
 /// then. Being `!Send` is what keeps it inside — the bounds on `Runtime::scope`
 /// are spelled in terms of `Send`.
+///
+/// Its connection lives in the runtime's event loop, which closes when the
+/// scope's closure returns. From then on a client kept in a `thread_local!`
+/// refuses every send, one from an `.ipc.on.close` hook included.
 ///
 /// # Safety
 ///
@@ -119,12 +113,14 @@ impl TcpClient {
     /// rejects as a bad credential instead.
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<TcpClient> {
         assert_on_runtime_thread("TcpClient::connect");
+        // The connection lives in the loop. The runtime owns the loop, so the
+        // handle is not needed.
+        Poll::install()?;
         let host_c = CString::new(host).map_err(|_| RayError::binding("host contains NUL"))?;
         let user_c = CString::new(user).map_err(|_| RayError::binding("user contains NUL"))?;
         let pass_c =
             CString::new(password).map_err(|_| RayError::binding("password contains NUL"))?;
         unsafe {
-            ensure_poll();
             // engine added a 5th arg (timeout_ms) after commit a7294066; 0 = block.
             let handle =
                 sys::ray_ipc_connect(host_c.as_ptr(), port, user_c.as_ptr(), pass_c.as_ptr(), 0);
@@ -220,8 +216,17 @@ impl TcpClient {
         }
     }
 
-    /// The handle, unless the core has closed the connection.
+    /// The handle, unless the core has closed the connection or the loop it
+    /// lives in is closed. From phase 1 of teardown on, the loop's destroy
+    /// closes every connection, so the handle's slot may be another's, or
+    /// gone: a send from a close hook would free the selector the destroy is
+    /// still walking.
     fn live_handle(&self) -> Result<i64> {
+        if !crate::runtime::loop_open() {
+            return Err(RayError::binding(
+                "TcpClient: the runtime's event loop is closed",
+            ));
+        }
         match self.handle.get() {
             CLOSED => Err(RayError::binding(
                 "TcpClient: the connection is closed (a send timed out, or the \
@@ -248,9 +253,9 @@ impl Drop for TcpClient {
     fn drop(&mut self) {
         // Closing a connection releases engine objects held for it, so this
         // has to run while the heap is still mapped. It does: a client cannot
-        // leave the scope that owns the heap.
-        let handle = self.handle.get();
-        if handle != CLOSED {
+        // leave its scope's thread, which drops it before the runtime. Once
+        // the loop is closed, the loop's teardown closes the connection.
+        if let Ok(handle) = self.live_handle() {
             unsafe { sys::ray_ipc_close(handle) }
         }
     }

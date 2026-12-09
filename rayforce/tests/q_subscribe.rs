@@ -18,8 +18,8 @@ use std::time::Duration;
 use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
-    char_vec, dict, drain_one, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec,
-    ASYNC, RESPONSE, SYNC,
+    char_vec, dict, drain_one, frame, list, long_atom, long_vec, q_login, read_frame, sym_atom,
+    sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
     free_port, install_recording_sync_hook, pump_until, refusal, with_client, CREATE_SEEN,
@@ -64,11 +64,7 @@ fn spawn_publisher(
 /// subscribe) with `ack`. `None` if it hung up before asking.
 fn accept_subscriber(listener: &TcpListener, ack: &[u8]) -> Option<TcpStream> {
     let (mut sock, _) = listener.accept().ok()?;
-    // Handshake: the client sends "user:pass" + capability + NUL (just
-    // {0x03, 0x00} when anonymous); the server replies with one byte.
-    let mut byte = [0u8; 1];
-    while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
-    let _ = sock.write_all(&[3u8]);
+    q_login(&mut sock);
     if !drain_one(&mut sock) {
         return None;
     }
@@ -150,33 +146,29 @@ fn a_second_install_survives_the_first_being_dropped() {
 }
 
 thread_local! {
-    /// The one way a handle gets out of a scope. A closure that stashes into a
-    /// `thread_local!` captures nothing, so it still satisfies
-    /// `Runtime::scope`'s `Send` bound — the hole documented on `scope` itself.
-    static ESCAPED: RefCell<Option<Poll>> = const { RefCell::new(None) };
+    /// A `thread_local!` stash captures nothing, so it satisfies
+    /// `Runtime::scope`'s `Send` bound. What keeps the poll in it from
+    /// outliving its loop is that the stash is the scope thread's own.
+    static STASHED: RefCell<Option<Poll>> = const { RefCell::new(None) };
 }
 
 #[test]
-fn a_poll_smuggled_out_of_its_scope_is_inert() {
-    // Returning a `Poll` from the closure does not compile — that is the
-    // `compile_fail` doctest on `Poll`. This is the case the type system cannot
-    // see, so it is the one `is_current()` exists for: the handle survives, and
-    // every method on it must refuse rather than touch a destroyed loop.
+fn a_poll_stashed_in_a_thread_local_stays_on_its_scope_thread() {
+    // Returning a `Poll` from the closure does not compile: that is the
+    // `compile_fail` doctest on `Poll`. A `thread_local!` is the route the type
+    // system cannot see, and it ends with the scope's thread.
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
-        ESCAPED.with(|e| *e.borrow_mut() = Some(poll));
+        STASHED.with(|s| *s.borrow_mut() = Some(poll));
         Ok(())
     })
     .unwrap();
-
-    ESCAPED.with(|e| {
-        let e = e.borrow();
-        let poll = e.as_ref().expect("stashed while the scope was open");
-        assert!(!poll.is_current());
-        assert!(poll.run_for(1).is_err());
-        assert!(poll.set_restricted(true).is_err());
-        poll.exit(0); // must not touch the freed loop
-    });
+    STASHED.with(|s| assert!(s.borrow().is_none(), "the poll left its scope"));
+    Runtime::scope(|_rt| {
+        STASHED.with(|s| assert!(s.borrow().is_none(), "the poll reached the next scope"));
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]

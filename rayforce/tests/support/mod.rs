@@ -6,7 +6,10 @@
 pub mod ipc;
 pub mod wire;
 
+use std::any::Any;
+use std::io::Read;
 use std::net::TcpListener;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,6 +24,110 @@ use wire::{frame, RESPONSE};
 pub const Q_SERVE_PORTS: u16 = 21000;
 pub const IPC_SERVE_PORTS: u16 = 23000;
 pub const Q_SUBSCRIBE_PORTS: u16 = 24000;
+pub const LIFECYCLE_PORTS: u16 = 25000;
+
+/// Names the test a re-run of this test binary is the child for.
+const CHILD: &str = "RAYFORCE_TEST_CHILD";
+
+/// How long [`in_child`] waits for its child. Far past any child's run, so
+/// only one that hangs runs into it.
+const CHILD_WAIT: Duration = Duration::from_secs(60);
+
+/// Run this test binary again with only `test` selected and `env` added. For
+/// a case that can segfault, abort or hang, so a failure fails its own test,
+/// not the whole binary.
+///
+/// What the child printed if it ran `test` and exited 0, else the failure:
+/// how it ended (killed if it was still running after `wait`) and its output.
+/// A name that selects no test runs nothing and exits 0 as well, so that is a
+/// failure too.
+///
+/// The child does not inherit `RUST_MIN_STACK`, which sizes every scope's
+/// stack, so a value the runner exports cannot change what a stack test
+/// measures. A test that needs it passes it in `env`.
+pub fn run_child(test: &str, env: &[(&str, &str)], wait: Duration) -> Result<String, String> {
+    let exe = std::env::current_exe().expect("the test binary's path");
+    let mut child = Command::new(exe)
+        .args([test, "--exact", "--nocapture", "--test-threads=1"])
+        .env_remove("RUST_MIN_STACK")
+        .envs(env.iter().copied())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the test binary runs again");
+    // Read on threads, so a child that prints more than a pipe holds does not
+    // block on it while this one waits.
+    let stdout = drain(child.stdout.take().expect("piped"));
+    let stderr = drain(child.stderr.take().expect("piped"));
+    let deadline = Instant::now() + wait;
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the child can be waited on") {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(2));
+    };
+    let stdout = stdout.join().expect("the reader thread");
+    let ended = match status {
+        Some(status) if status.success() && stdout.contains("running 1 test") => {
+            return Ok(stdout);
+        }
+        Some(status) if status.success() => format!("`{test}` selected no test"),
+        Some(status) => format!("the child running `{test}` ended with {status}"),
+        None => format!("the child running `{test}` was killed after {wait:?}"),
+    };
+    let stderr = stderr.join().expect("the reader thread");
+    Err(format!(
+        "{ended}\n--- stdout\n{stdout}\n--- stderr\n{stderr}"
+    ))
+}
+
+/// Read `pipe` to its end on a thread of its own.
+fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        let mut out = Vec::new();
+        let _ = pipe.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    })
+}
+
+/// Run `body` in a child process: [`run_child`], with [`CHILD`] naming
+/// `test` so the child runs `body`.
+///
+/// In the parent, asserts the child ran `test` and exited 0, and returns what
+/// it printed. In the child, runs `body` and returns `None`, so the test
+/// returns at once.
+pub fn in_child(test: &str, body: impl FnOnce()) -> Option<String> {
+    in_child_with_env(test, &[], body)
+}
+
+/// [`in_child`], with `env` added to the child's environment, for a variable
+/// that must be set before the child starts.
+pub fn in_child_with_env(test: &str, env: &[(&str, &str)], body: impl FnOnce()) -> Option<String> {
+    if std::env::var(CHILD).is_ok_and(|child| child == test) {
+        body();
+        return None;
+    }
+    let env: Vec<_> = [(CHILD, test)]
+        .into_iter()
+        .chain(env.iter().copied())
+        .collect();
+    Some(run_child(test, &env, CHILD_WAIT).unwrap_or_else(|failure| panic!("{failure}")))
+}
+
+/// The text a panic carried, empty when it carried neither a `String` nor a
+/// `&str`.
+pub fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("")
+}
 
 /// A port for a listener, counted up from `base`, one of the ranges above.
 /// `serve_q` refuses 0, so the number is chosen here: no two calls in this

@@ -269,14 +269,20 @@ fn claim_selector(id: i64) -> u64 {
     token
 }
 
+/// False once [`ATTACHED`] is destroyed at thread exit, which happens before a
+/// `Subscription` kept in a thread-local touched earlier is dropped. By then
+/// the loop that held the selector is gone too.
 fn selector_is_claimed_by(id: i64, token: u64) -> bool {
-    ATTACHED.with(|a| a.borrow().get(&id) == Some(&token))
+    ATTACHED
+        .try_with(|a| a.borrow().get(&id) == Some(&token))
+        .unwrap_or(false)
 }
 
 /// Give up this handle's claim, so the map does not grow with each reconnect.
 /// Only clears the entry if it is still ours — a successor may already own it.
+/// Nothing to release once [`ATTACHED`] is destroyed at thread exit.
 fn release_selector(id: i64, token: u64) {
-    ATTACHED.with(|a| {
+    let _ = ATTACHED.try_with(|a| {
         let mut a = a.borrow_mut();
         if a.get(&id) == Some(&token) {
             a.remove(&id);
@@ -291,6 +297,8 @@ impl QConnection {
     /// it directly is illegal, so there is no way to hold both handles at once.
     pub fn attach(self, poll: &Poll) -> Result<Subscription<'_>> {
         assert_on_runtime_thread("QConnection::attach");
+        // Before the fd is handed over: refused here, `self` still closes it.
+        let poll_ptr = poll.live_ptr()?;
         let fd = self.fd;
         // The poll takes the fd on success; suppress our `q_close`.
         std::mem::forget(self);
@@ -298,8 +306,8 @@ impl QConnection {
         // hand back — what keeps engine objects inside their scope is that the
         // types are `!Send`, so `Runtime::scope`'s bound refuses to let one
         // leave. The `Subscription` reaches the engine only through `Poll`,
-        // which checks `on_runtime_thread()` before every call.
-        let id = unsafe { sys::q_conn_attach(poll.as_ptr(), fd) };
+        // which checks that its loop is open before every call.
+        let id = unsafe { sys::q_conn_attach(poll_ptr, fd) };
         if id < 0 {
             // Attach failed, so the fd is still ours to close.
             unsafe { sys::q_close(fd) };
@@ -309,7 +317,7 @@ impl QConnection {
         // allocated. Hold on to it: ids are slot indices and get reused, so it
         // is the only way to tell our connection from its successor.
         let Some(data) = poll.selector_data(id) else {
-            unsafe { sys::q_conn_close(poll.as_ptr(), id) };
+            unsafe { sys::q_conn_close(poll_ptr, id) };
             return Err(RayError::binding("Q: attached selector did not resolve"));
         };
         let token = claim_selector(id);
@@ -356,7 +364,7 @@ impl Poll {
     /// ```
     pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
         assert_on_runtime_thread("Poll::serve_q");
-        let id = unsafe { sys::q_serve(self.as_ptr(), i32::from(port)) };
+        let id = unsafe { sys::q_serve(self.live_ptr()?, i32::from(port)) };
         if id < 0 {
             return Err(RayError::binding(format!(
                 "Q: could not listen on port {port}"
@@ -516,7 +524,7 @@ impl Subscription<'_> {
         if !self.is_alive() {
             return Err(RayError::binding("Q: subscription is closed"));
         }
-        let res = unsafe { sys::q_conn_send(self.poll.as_ptr(), self.id, msg.as_ptr()) };
+        let res = unsafe { sys::q_conn_send(self.poll.live_ptr()?, self.id, msg.as_ptr()) };
         if res.is_null() {
             return Err(RayError::binding(
                 "Q: send on the attached connection failed",
@@ -558,7 +566,9 @@ impl Drop for Subscription<'_> {
         // cannot deregister a connection that inherited our id after the peer
         // went away — nor touch a poll whose runtime is already gone.
         if self.is_alive() {
-            unsafe { sys::q_conn_close(self.poll.as_ptr(), self.id) };
+            if let Ok(poll) = self.poll.live_ptr() {
+                unsafe { sys::q_conn_close(poll, self.id) };
+            }
         }
         release_selector(self.id, self.token);
     }

@@ -54,10 +54,11 @@ such a handle is never produced; see below.
 The RayforceDB core runs on a single thread with a thread-local VM and permits
 **one live `Runtime` per process**. To make this safe in Rust:
 
-- `Runtime::scope(|rt| …)` is the only way in. It creates the runtime, hands
-  your closure a `&Runtime` — which you cannot drop or move out of — and tears
-  it down when the closure returns, on the error path and on unwind alike.
-  Values built inside are dropped first, because the closure's locals go first.
+- `Runtime::scope(|rt| …)` is the only way in. It starts a thread, creates
+  the runtime on it, and runs your closure there with a `&Runtime`, which you
+  cannot drop or move out of. It returns once that thread has ended and taken
+  the runtime with it, on the error path and on unwind alike. Everything built
+  inside, values kept in a `thread_local!` included, is dropped first.
 - `Value`, `Table`, `TcpClient` and `QConnection` are **`!Send`** and
   **`!Sync`**. They cannot be moved or shared across threads, which statically
   prevents you from touching the engine from a thread other than the one that
@@ -97,9 +98,31 @@ assert_eq!(sum, 2);
 ```
 
 Both rejections read `required by a bound in Runtime::scope`. The cost is that
-an unrelated `!Send` capture — an `Rc`, a `RefCell` borrow — is refused too,
-with a diagnostic about threads when no thread is involved; construct such
-values inside the closure, or move them in.
+an unrelated `!Send` capture, an `Rc` or a `RefCell` borrow, is refused too,
+since the closure runs on another thread; construct such values inside the
+closure, or move them in.
+
+The closure does not see the calling thread's thread-locals, and each scope
+costs one thread start, about 20 µs. A `thread_local!` cache inside the
+closure, a compiled `Fn` for instance, works for the whole scope and starts
+empty in the next one.
+
+Other things that belonged to the calling thread no longer apply either:
+
+- A reentrant lock the caller holds is not reentrant from the closure. Hold
+  `io::stdout().lock()` across `Runtime::scope` and `println!` inside, and
+  the closure waits for the lock while the caller waits for the closure, so
+  `scope` never returns. The same goes for an `io::stderr().lock()` with an
+  `eprintln!` or a custom panic hook that writes to stderr, and for a
+  `ReentrantMutex`. Release the lock before the call.
+- The thread's stack is the size the process stack limit gives the main
+  thread, up to 1 GiB. `RUST_MIN_STACK`, when set to a number, sizes it
+  instead. The first scope reads it, and later scopes keep that value. When
+  the limit is unlimited, the thread gets Rust's default, 2 MiB. The calling
+  thread's own stack size plays no part.
+- On nightly, a thread spawn hook (`std::thread::add_spawn_hook`) runs on the
+  scope's thread before the closure. A thread-local it touches is dropped
+  after the runtime, so a handle the closure later keeps there outlives it.
 
 Calling `eval` or a constructor with no scope open panics rather than working
 against a runtime nobody owns, and a nested `Runtime::scope` returns an error

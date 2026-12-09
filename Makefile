@@ -2,7 +2,7 @@
 # .github/workflows/ call these targets, so a local `make ci` is the same
 # check. `make` alone lists them.
 .DEFAULT_GOAL := help
-.PHONY: help setup tools tool-spec check test coverage msrv deny semver \
+.PHONY: help setup tools tool-spec check test fuzz coverage msrv deny semver \
 	vendored-pin packaged-crate ci docs docs-build bump-core release ship
 
 # Pins. A tool's version is written once: in the tool's own file if it reads
@@ -81,6 +81,14 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	core="$$(./scripts/core-server.sh)" && \
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
 	  cargo test --workspace --locked $(ARGS)
+
+# A pull request's `make test` runs the property-based lifecycle test at a few
+# hundred cases; this is the weekly run's count. CORE=debug arms the detector,
+# and core-server.sh checks the archive is that flavour, as it does for `test`.
+CASES ?= 20000
+fuzz: ## The property-based lifecycle test at CASES cases, 20000 by default
+	./scripts/core-server.sh >/dev/null && \
+	PROPTEST_CASES=$(CASES) cargo test -p rayforce --test lifecycle_fuzz --locked
 
 coverage: ## Test coverage of the rayforce crate, printed as a table
 	core="$$(./scripts/core-server.sh)" && \

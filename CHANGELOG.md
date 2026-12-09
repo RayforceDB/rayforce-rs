@@ -7,6 +7,31 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Changed
 
+- **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
+  returns once that thread and its runtime are gone (#78).** The signature is
+  the same, but code that leaned on the calling thread breaks two ways. The
+  closure no longer sees the calling thread's thread-locals, a tracing span
+  for one. And a reentrant lock the caller holds is no longer reentrant from
+  the closure. Hold `io::stdout().lock()` across the call and `println!`
+  inside, and the scope hangs. Each scope costs one thread start, about
+  20 µs. The thread's stack is the size the process stack limit gives the
+  main thread, up to 1 GiB. `RUST_MIN_STACK`, when set to a number, sizes it
+  instead, and an unlimited limit gives Rust's default, 2 MiB. Teardown
+  closes the event loop first, when the closure returns or unwinds, so
+  `.ipc.on.close` hooks run with everything alive; then drops the thread's
+  thread-locals; then destroys the runtime. From the moment the loop closes,
+  `Poll`'s methods return errors, `Poll::install` and `TcpClient::connect`
+  refuse, a kept `TcpClient` refuses to send, a close hook's send included,
+  and dropping one leaves the connections alone.
+
+- **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
+  `thread_local!` is safe because the scope's thread drops its thread-locals
+  newest first, the runtime last. `std` leaves that order unspecified. glibc
+  keeps it, and on musl and macOS `std`'s own destructor list does. Other
+  targets failed to build before as well, in the C build. Now the crate
+  refuses them itself, with an error that names the assumption. No build
+  that worked breaks.
+
 - **The minimum supported Rust is 1.83, where the manifests said 1.74.** The
   crates have not built on 1.74 for some releases: `rayforce-sys` generates its
   bindings with bindgen 0.73, whose output for the core's header has a
@@ -16,6 +41,37 @@ All notable changes to `rayforce` are documented here. This project adheres to
   compiles the workspace with it on every pull request.
 
 ### Fixed
+
+- **A handle kept in a `thread_local!` no longer outlives its runtime (#78).**
+  The usual "compile it once" cache let a `Value`, `Fn`, `Poll` or
+  `TcpClient` survive its scope. The core unmaps the heap at teardown whatever
+  the refcounts say, and the next runtime's heap lands at the same addresses,
+  so the handle read, freed or closed that runtime's objects, with nothing
+  reported. A cached `Fn` called in the next scope failed with `head is not
+  callable, got LIST`. The cache now belongs to the scope's thread, so it
+  works for the whole scope and starts empty in the next.
+
+- **A forgotten `IpcServer` no longer blocks `serve_ipc` in later runtimes
+  (#80).** Only its `Drop` released the process's guard, so after a
+  `mem::forget` every later `serve_ipc` was refused and the watcher thread
+  kept running, where it could cancel a later runtime's request. The
+  runtime's teardown now releases the guard and stops the watcher.
+
+- **A `Subscription` kept in a `thread_local!` no longer aborts the process
+  at thread exit (#81).** Its drop read the crate's registry of attached
+  connections after that registry was destroyed, and the panic inside a
+  destructor aborted the process.
+
+- **`Value::format`, `Value::serialize` and `Value::frame_len` panic off the
+  runtime's thread, as the constructors do (#79).** With no runtime on the
+  thread they allocated anyway, and the core mapped a heap for that thread
+  that nothing destroyed. Each such thread took one of the core's 1024 heap
+  ids, and after about a thousand of them `format` returned an empty string.
+
+- **Lambda names that `Fn::apply` generates are unique across the process
+  (#82).** The counter was per thread, so a name copied out of one scope as
+  a `String` could run a different lambda in a runtime on another thread. It
+  now fails there as undefined.
 
 - **A `RAY_MARCH` change rebuilds the core rather than archiving objects
   built for two CPUs.** The core compiles for `-march=$(RAY_MARCH)`, `native`

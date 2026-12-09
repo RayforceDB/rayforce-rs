@@ -2,7 +2,7 @@
 //! the protocol on a raw socket: the publisher a `Subscription` listens to, or
 //! the client a `QListener` serves. No `q` binary and no `rayforce -q` needed.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::net::TcpStream;
 
 pub const ASYNC: u8 = 0;
@@ -79,6 +79,15 @@ pub fn frame(msgtype: u8, body: &[u8]) -> Vec<u8> {
     b.extend_from_slice(&size.to_le_bytes());
     b.extend_from_slice(body);
     b
+}
+
+/// The server's side of the q handshake: read the client's
+/// "user:pass" + capability + NUL (just {0x03, 0x00} when anonymous) and
+/// accept it with capability 3.
+pub fn q_login(sock: &mut TcpStream) {
+    let mut byte = [0u8; 1];
+    while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
+    let _ = sock.write_all(&[3u8]);
 }
 
 /// Read one complete wire message and return its type byte and body, or
