@@ -81,6 +81,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   no `RequestEnd`. Code that relied on the budget to stop such a call, or
   counted its end in `drain`, has to bound and record it itself.
 
+- **Breaking: `Value::typed_null` builds the typed null it is asked for, and
+  returns `Result<Value>`.** It passed the positive type code its docs ask
+  for to the core, which takes only the negative atom tag, and panicked on
+  the refusal, so every call panicked. It now negates the code, and a code
+  that is no atom type, such as a list's or a table's, is an error rather
+  than a panic. No call could succeed before, so only the build breaks:
+  add `?` or `.unwrap()` where you call it.
+
 ### Fixed
 
 - **A `TcpClient` whose connection the event loop closed no longer reaches a

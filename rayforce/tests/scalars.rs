@@ -70,6 +70,54 @@ fn typed_nulls() {
     .unwrap();
 }
 
+// typed_null passed the positive code its docs ask for, which the core
+// refuses, and panicked on the refusal for every type.
+#[test]
+fn typed_null_of_each_atom_type_is_null() {
+    use rayforce::sys;
+    Runtime::scope(|_rt| {
+        for t in [
+            sys::RAY_BOOL,
+            sys::RAY_U8,
+            sys::RAY_I16,
+            sys::RAY_I32,
+            sys::RAY_I64,
+            sys::RAY_F32,
+            sys::RAY_F64,
+            sys::RAY_DATE,
+            sys::RAY_TIME,
+            sys::RAY_TIMESTAMP,
+            sys::RAY_GUID,
+            sys::RAY_SYM,
+            sys::RAY_STR,
+            sys::RAY_TIMESPAN,
+        ] {
+            let null = Value::typed_null(t as i8)?;
+            assert_eq!(null.type_code(), -(t as i8), "type {t}");
+            assert!(null.is_atom_null(), "type {t}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn typed_null_of_a_code_that_is_no_atom_type_is_an_error() {
+    use rayforce::sys;
+    Runtime::scope(|_rt| {
+        for t in [
+            sys::RAY_LIST as i8,
+            14,
+            sys::RAY_TABLE as i8,
+            -(sys::RAY_I64 as i8),
+        ] {
+            assert!(Value::typed_null(t).is_err(), "type {t}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn temporal_raw_roundtrips() {
     Runtime::scope(|_rt| {
