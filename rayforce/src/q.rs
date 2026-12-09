@@ -721,7 +721,7 @@ unsafe fn libc_free(p: *mut std::ffi::c_void) {
     extern "C" {
         fn free(p: *mut std::ffi::c_void);
     }
-    free(p);
+    unsafe { free(p) };
 }
 
 /// Decode a complete Q response message (8-byte wire header + body) that was
@@ -979,8 +979,8 @@ unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Resul
         let msg = c_reason(err, fallback);
         return Err(RayError::binding(format!("Q: {msg}")));
     }
-    let ok = check(res)?;
-    Ok(Value::from_owned(ok))
+    let ok = unsafe { check(res) }?;
+    Ok(unsafe { Value::from_owned(ok) })
 }
 
 /// The reason a rayforce-q call wrote to its `err` buffer, or `fallback` when

@@ -16,31 +16,31 @@ pub(crate) type Raw = *mut sys::ray_t;
 /// The 32-byte allocated-object header view (`ray_t`'s first union arm).
 #[inline]
 pub(crate) unsafe fn hdr<'a>(v: Raw) -> &'a sys::ray_t__bindgen_ty_1 {
-    (*v).__bindgen_anon_1.as_ref()
+    unsafe { (*v).__bindgen_anon_1.as_ref() }
 }
 
 /// The value-payload union (bytes 24..32): scalar value, `obj`, SSO string, or
 /// vector length.
 #[inline]
 unsafe fn val<'a>(v: Raw) -> &'a sys::ray_t__bindgen_ty_1__bindgen_ty_2 {
-    &hdr(v).__bindgen_anon_2
+    unsafe { &hdr(v).__bindgen_anon_2 }
 }
 
 #[inline]
 pub(crate) unsafe fn type_code(v: Raw) -> i8 {
-    hdr(v).type_
+    unsafe { hdr(v).type_ }
 }
 
 #[inline]
 pub(crate) unsafe fn attrs(v: Raw) -> u8 {
-    hdr(v).attrs
+    unsafe { hdr(v).attrs }
 }
 
 /// Overwrite the attribute byte. Used to turn a quoted symbol literal into a
 /// name reference (clear `ATTR_QUOTED`) for the query compiler.
 #[inline]
 pub(crate) unsafe fn set_attrs(v: Raw, a: u8) {
-    (*v).__bindgen_anon_1.as_mut().attrs = a;
+    unsafe { (*v).__bindgen_anon_1.as_mut().attrs = a };
 }
 
 /// Resolution domain of a `RAY_SYM` vector (mirrors the engine's static-inline
@@ -51,16 +51,16 @@ pub(crate) unsafe fn set_attrs(v: Raw, a: u8) {
 /// and must be mapped via `ray_sym_domain_runtime_lut`.
 #[inline]
 pub(crate) unsafe fn sym_domain(v: Raw) -> *mut sys::ray_sym_domain_s {
-    let h = hdr(v);
+    let h = unsafe { hdr(v) };
     if h.attrs & sys::RAY_ATTR_SLICE as u8 != 0 {
-        let parent = h.__bindgen_anon_1.__bindgen_anon_1.slice_parent;
+        let parent = unsafe { h.__bindgen_anon_1.__bindgen_anon_1.slice_parent };
         if !parent.is_null() {
-            return sym_domain(parent);
+            return unsafe { sym_domain(parent) };
         }
     }
-    let d = h.__bindgen_anon_1.__bindgen_anon_3.sym_domain;
+    let d = unsafe { h.__bindgen_anon_1.__bindgen_anon_3.sym_domain };
     if d.is_null() {
-        sys::ray_sym_runtime_domain()
+        unsafe { sys::ray_sym_runtime_domain() }
     } else {
         d
     }
@@ -68,14 +68,14 @@ pub(crate) unsafe fn sym_domain(v: Raw) -> *mut sys::ray_sym_domain_s {
 
 #[inline]
 pub(crate) unsafe fn rc(v: Raw) -> u32 {
-    hdr(v).rc
+    unsafe { hdr(v).rc }
 }
 
 /// Overwrite the reference count. For a test that puts a count where no
 /// number of handles could.
 #[cfg(test)]
 pub(crate) unsafe fn set_rc(v: Raw, rc: u32) {
-    (*v).__bindgen_anon_1.as_mut().rc = rc;
+    unsafe { (*v).__bindgen_anon_1.as_mut().rc = rc };
 }
 
 /// The reference count, read as one atomic load. While `ray_rc_sync` is set
@@ -89,21 +89,22 @@ pub(crate) unsafe fn set_rc(v: Raw, rc: u32) {
 /// that thread.
 #[inline]
 pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
-    let h = std::ptr::addr_of_mut!((*v).__bindgen_anon_1) as *mut sys::ray_t__bindgen_ty_1;
-    AtomicU32::from_ptr(std::ptr::addr_of_mut!((*h).rc)).load(Ordering::Relaxed)
+    let h =
+        unsafe { std::ptr::addr_of_mut!((*v).__bindgen_anon_1) } as *mut sys::ray_t__bindgen_ty_1;
+    unsafe { AtomicU32::from_ptr(std::ptr::addr_of_mut!((*h).rc)) }.load(Ordering::Relaxed)
 }
 
 /// True if `ray_retain` counts a reference on `v`: it skips a null pointer, an
 /// error object and an arena object (`RAY_NULL_OBJ` among them).
 #[inline]
 pub(crate) unsafe fn is_counted(v: Raw) -> bool {
-    !v.is_null() && !is_err(v) && attrs(v) & sys::RAY_ATTR_ARENA as u8 == 0
+    !v.is_null() && !unsafe { is_err(v) } && unsafe { attrs(v) } & sys::RAY_ATTR_ARENA as u8 == 0
 }
 
 /// `|type|` — canonical type id (atoms are negative, vectors positive).
 #[inline]
 pub(crate) unsafe fn abs_type(v: Raw) -> i8 {
-    let t = type_code(v);
+    let t = unsafe { type_code(v) };
     if t < 0 {
         -t
     } else {
@@ -113,14 +114,14 @@ pub(crate) unsafe fn abs_type(v: Raw) -> i8 {
 
 #[inline]
 pub(crate) unsafe fn is_atom(v: Raw) -> bool {
-    let t = type_code(v);
+    let t = unsafe { type_code(v) };
     t < 0 || t >= sys::RAY_LAMBDA as i8
 }
 
 /// Mirrors the header's `ray_is_vec`.
 #[inline]
 pub(crate) unsafe fn is_vec(v: Raw) -> bool {
-    is_vector_type(type_code(v))
+    is_vector_type(unsafe { type_code(v) })
 }
 
 /// Mirrors the header's inline `ray_is_vector_type`: the contiguous run of
@@ -134,46 +135,46 @@ pub(crate) fn is_vector_type(t: i8) -> bool {
 /// Vector / list element count (reads the `len` arm of the value union).
 #[inline]
 pub(crate) unsafe fn len(v: Raw) -> i64 {
-    val(v).len
+    unsafe { val(v).len }
 }
 
 #[inline]
 pub(crate) unsafe fn as_i64(v: Raw) -> i64 {
-    val(v).i64_
+    unsafe { val(v).i64_ }
 }
 #[inline]
 pub(crate) unsafe fn as_i32(v: Raw) -> i32 {
-    val(v).i32_
+    unsafe { val(v).i32_ }
 }
 #[inline]
 pub(crate) unsafe fn as_i16(v: Raw) -> i16 {
-    val(v).i16_
+    unsafe { val(v).i16_ }
 }
 #[inline]
 pub(crate) unsafe fn as_u8(v: Raw) -> u8 {
-    val(v).u8_
+    unsafe { val(v).u8_ }
 }
 #[inline]
 pub(crate) unsafe fn as_b8(v: Raw) -> bool {
-    val(v).b8 != 0
+    unsafe { val(v).b8 != 0 }
 }
 #[inline]
 pub(crate) unsafe fn as_f64(v: Raw) -> f64 {
-    val(v).f64_
+    unsafe { val(v).f64_ }
 }
 /// Child object pointer (long strings / GUID payload).
 #[inline]
 pub(crate) unsafe fn child_obj(v: Raw) -> Raw {
-    val(v).obj
+    unsafe { val(v).obj }
 }
 
 /// Pointer to the element data of a vector, transparently following slices.
 #[inline]
 pub(crate) unsafe fn data(v: Raw) -> *mut u8 {
-    if attrs(v) & sys::RAY_ATTR_SLICE as u8 != 0 {
-        sys::ray_data_slice_path(v) as *mut u8
+    if unsafe { attrs(v) } & sys::RAY_ATTR_SLICE as u8 != 0 {
+        unsafe { sys::ray_data_slice_path(v) as *mut u8 }
     } else {
-        hdr(v).data.as_ptr() as *mut u8
+        unsafe { hdr(v).data.as_ptr() as *mut u8 }
     }
 }
 
@@ -191,19 +192,21 @@ pub(crate) fn is_null_singleton(v: Raw) -> bool {
 /// True if `v` is a `RAY_ERROR` object. Mirrors the header's `RAY_IS_ERR`.
 #[inline]
 pub(crate) unsafe fn is_err(v: Raw) -> bool {
-    !v.is_null() && (v as usize) > 31 && type_code(v) == sys::RAY_ERROR as i8
+    !v.is_null() && (v as usize) > 31 && unsafe { type_code(v) } == sys::RAY_ERROR as i8
 }
 
 /// True if `v` is a lazy DAG handle. Mirrors the header's static-inline `ray_is_lazy`.
 #[inline]
 pub(crate) unsafe fn is_lazy(v: Raw) -> bool {
-    !v.is_null() && !is_err(v) && i64::from(type_code(v)) == i64::from(sys::RAY_LAZY)
+    !v.is_null()
+        && !unsafe { is_err(v) }
+        && i64::from(unsafe { type_code(v) }) == i64::from(sys::RAY_LAZY)
 }
 
 /// SSO string length byte (valid only for `-RAY_STR` atoms).
 #[inline]
 unsafe fn sso_len(v: Raw) -> u8 {
-    val(v).__bindgen_anon_1.slen
+    unsafe { val(v).__bindgen_anon_1.slen }
 }
 
 /// Copy the 16-byte GUID payload of a `-RAY_GUID` atom, if present.
@@ -213,11 +216,11 @@ unsafe fn sso_len(v: Raw) -> u8 {
 /// reference drops.
 #[inline]
 pub(crate) unsafe fn guid_bytes(v: Raw) -> Option<[u8; 16]> {
-    let obj = child_obj(v);
+    let obj = unsafe { child_obj(v) };
     if obj.is_null() {
         return None;
     }
-    Some(*(data(obj) as *const [u8; 16]))
+    Some(unsafe { *(data(obj) as *const [u8; 16]) })
 }
 
 /// Atom null predicate. Reimplements the header's inline `ray_atom_is_null_fn`
@@ -227,23 +230,23 @@ pub(crate) unsafe fn atom_is_null(v: Raw) -> bool {
     if is_null_singleton(v) {
         return true;
     }
-    let t = type_code(v);
+    let t = unsafe { type_code(v) };
     if t >= 0 {
         return false;
     }
     match (-t) as u32 {
-        sys::RAY_F64 => as_f64(v).is_nan(),
-        sys::RAY_F32 => (as_f64(v) as f32).is_nan(),
-        sys::RAY_I64 | sys::RAY_TIMESTAMP | sys::RAY_TIMESPAN => as_i64(v) == i64::MIN,
-        sys::RAY_I32 | sys::RAY_DATE | sys::RAY_TIME => as_i32(v) == i32::MIN,
-        sys::RAY_I16 => as_i16(v) == i16::MIN,
-        sys::RAY_SYM => as_i64(v) == 0,
-        sys::RAY_STR => sso_len(v) == 0 && child_obj(v).is_null(),
-        sys::RAY_GUID => match guid_bytes(v) {
+        sys::RAY_F64 => unsafe { as_f64(v).is_nan() },
+        sys::RAY_F32 => (unsafe { as_f64(v) } as f32).is_nan(),
+        sys::RAY_I64 | sys::RAY_TIMESTAMP | sys::RAY_TIMESPAN => unsafe { as_i64(v) == i64::MIN },
+        sys::RAY_I32 | sys::RAY_DATE | sys::RAY_TIME => unsafe { as_i32(v) == i32::MIN },
+        sys::RAY_I16 => unsafe { as_i16(v) == i16::MIN },
+        sys::RAY_SYM => unsafe { as_i64(v) == 0 },
+        sys::RAY_STR => unsafe { sso_len(v) == 0 && child_obj(v).is_null() },
+        sys::RAY_GUID => match unsafe { guid_bytes(v) } {
             None => true,
             Some(b) => b.iter().all(|&x| x == 0),
         },
         // BOOL/U8 and anything else: the aux[0] low bit set by ray_typed_null.
-        _ => hdr(v).__bindgen_anon_1.aux[0] & 1 != 0,
+        _ => unsafe { hdr(v).__bindgen_anon_1.aux[0] & 1 != 0 },
     }
 }

@@ -113,10 +113,10 @@ impl Value {
     /// # Safety
     /// `ptr` must be a valid core pointer.
     pub(crate) unsafe fn from_borrowed(ptr: Raw) -> Value {
-        if raw::is_counted(ptr) && raw::rc_atomic(ptr) >= MAX_REFCOUNT {
+        if unsafe { raw::is_counted(ptr) && raw::rc_atomic(ptr) >= MAX_REFCOUNT } {
             refcount_overflow();
         }
-        sys::ray_retain(ptr);
+        unsafe { sys::ray_retain(ptr) };
         Value {
             ptr,
             _not_send: PhantomData,

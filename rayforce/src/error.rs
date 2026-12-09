@@ -137,11 +137,11 @@ impl RayError {
     /// # Safety
     /// `err` must be a valid `RAY_ERROR` pointer (see [`raw::is_err`]).
     pub(crate) unsafe fn from_obj(err: Raw) -> Self {
-        let code = ErrorCode::from_err_t(sys::ray_err_from_obj(err));
-        let code_str = cstr_to_string(sys::ray_err_code(err));
-        let message = cstr_to_string(sys::ray_error_msg());
+        let code = ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) });
+        let code_str = unsafe { cstr_to_string(sys::ray_err_code(err)) };
+        let message = unsafe { cstr_to_string(sys::ray_error_msg()) };
         // ray_release is a no-op for error objects; free explicitly.
-        sys::ray_error_free(err);
+        unsafe { sys::ray_error_free(err) };
         RayError {
             code,
             code_str,
@@ -157,7 +157,7 @@ impl RayError {
 /// # Safety
 /// `err` must be a valid `RAY_ERROR` pointer (see [`raw::is_err`]).
 pub(crate) unsafe fn code_of(err: Raw) -> ErrorCode {
-    ErrorCode::from_err_t(sys::ray_err_from_obj(err))
+    ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) })
 }
 
 impl fmt::Display for RayError {
@@ -184,7 +184,7 @@ unsafe fn cstr_to_string(p: *const std::os::raw::c_char) -> String {
     if p.is_null() {
         String::new()
     } else {
-        CStr::from_ptr(p).to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
     }
 }
 
@@ -194,8 +194,8 @@ unsafe fn cstr_to_string(p: *const std::os::raw::c_char) -> String {
 /// # Safety
 /// `v` must be an owned pointer just returned by a core call (or null).
 pub(crate) unsafe fn check(v: Raw) -> Result<Raw> {
-    if raw::is_err(v) {
-        Err(RayError::from_obj(v))
+    if unsafe { raw::is_err(v) } {
+        Err(unsafe { RayError::from_obj(v) })
     } else {
         Ok(v)
     }
@@ -207,15 +207,15 @@ pub(crate) unsafe fn check(v: Raw) -> Result<Raw> {
 /// # Safety
 /// `v` must be an owned, non-error pointer (post-[`check`]).
 pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
-    if !raw::is_lazy(v) {
+    if !unsafe { raw::is_lazy(v) } {
         return Ok(v);
     }
-    let m = sys::ray_lazy_materialize(v);
+    let m = unsafe { sys::ray_lazy_materialize(v) };
     if m.is_null() {
         return Err(RayError::binding("lazy materialization failed"));
     }
-    if raw::is_err(m) {
-        return Err(RayError::from_obj(m));
+    if unsafe { raw::is_err(m) } {
+        return Err(unsafe { RayError::from_obj(m) });
     }
     Ok(m)
 }

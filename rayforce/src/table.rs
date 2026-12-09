@@ -276,15 +276,15 @@ fn normalize_type_token(t: &str) -> String {
 
 /// Resolve a symbol id to an owned `String` via the global intern table.
 unsafe fn sym_id_to_string(id: i64) -> String {
-    let s = sys::ray_sym_str(id);
+    let s = unsafe { sys::ray_sym_str(id) };
     if s.is_null() {
         return String::new();
     }
-    let p = sys::ray_str_ptr(s).cast::<u8>();
-    let n = sys::ray_str_len(s);
+    let p = unsafe { sys::ray_str_ptr(s) }.cast::<u8>();
+    let n = unsafe { sys::ray_str_len(s) };
     if p.is_null() || n == 0 {
         String::new()
     } else {
-        String::from_utf8_lossy(std::slice::from_raw_parts(p, n)).into_owned()
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned()
     }
 }

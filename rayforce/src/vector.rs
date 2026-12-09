@@ -457,7 +457,8 @@ impl Value {
         if result.is_null() {
             RayError::check_code(sys::ray_err_t_RAY_ERR_OOM, String::new)?;
         }
-        self.replace_ptr_consumed(check(result)?);
+        let result = unsafe { check(result) }?;
+        unsafe { self.replace_ptr_consumed(result) };
         Ok(())
     }
 
@@ -466,7 +467,7 @@ impl Value {
     /// # Safety
     /// As for [`Value::try_install`].
     pub(crate) unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
-        self.try_install(result).map_err(|e| e.context(op))
+        unsafe { self.try_install(result) }.map_err(|e| e.context(op))
     }
 
     /// [`Value::try_install`] for a builder, which panics on an error.
@@ -475,7 +476,7 @@ impl Value {
     /// # Safety
     /// As for [`Value::try_install`].
     pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, op: &str) {
-        if let Err(e) = self.try_install(result) {
+        if let Err(e) = unsafe { self.try_install(result) } {
             panic!("rayforce: {op}: {e}");
         }
     }

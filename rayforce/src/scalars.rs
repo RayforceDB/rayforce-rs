@@ -16,8 +16,8 @@ unsafe fn own(ptr: Raw) -> Value {
     // Atom constructors only fail on hard OOM (returning RAY_OOM_OBJ), which is
     // unrecoverable. Panic with the detail rather than silently substituting a
     // null — masking it would corrupt downstream type checks.
-    match check(ptr) {
-        Ok(p) => Value::from_owned(p),
+    match unsafe { check(ptr) } {
+        Ok(p) => unsafe { Value::from_owned(p) },
         Err(e) => panic!("rayforce: failed to construct atom: {e}"),
     }
 }
@@ -253,11 +253,11 @@ impl Value {
 
 /// Read the bytes of a `-RAY_STR` atom into an owned `String`.
 unsafe fn read_str_atom(p: Raw) -> String {
-    let ptr = sys::ray_str_ptr(p).cast::<u8>();
-    let n = sys::ray_str_len(p);
+    let ptr = unsafe { sys::ray_str_ptr(p) }.cast::<u8>();
+    let n = unsafe { sys::ray_str_len(p) };
     if ptr.is_null() || n == 0 {
         String::new()
     } else {
-        String::from_utf8_lossy(std::slice::from_raw_parts(ptr, n)).into_owned()
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, n) }).into_owned()
     }
 }
