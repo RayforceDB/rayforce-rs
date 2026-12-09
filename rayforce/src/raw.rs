@@ -192,9 +192,13 @@ pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
 /// error object and an arena object (`RAY_NULL_OBJ` among them).
 #[inline]
 pub(crate) unsafe fn is_counted(v: Raw) -> bool {
-    // SAFETY: `v` is not null past the first test, so live by the module's
-    // contract; `is_err` takes it either way.
-    !v.is_null() && !unsafe { is_err(v) } && unsafe { attrs(v) } & flag(sys::RAY_ATTR_ARENA) == 0
+    if v.is_null() {
+        return false;
+    }
+    // SAFETY: `v` is not null, so live by the module's contract.
+    let err = unsafe { is_err(v) };
+    // SAFETY: as above, for `attrs`.
+    !err && unsafe { attrs(v) } & flag(sys::RAY_ATTR_ARENA) == 0
 }
 
 /// `|type|` — canonical type id (atoms are negative, vectors positive).
@@ -235,7 +239,8 @@ pub(crate) fn is_vector_type(t: i8) -> bool {
 #[inline]
 pub(crate) unsafe fn len(v: Raw) -> i64 {
     // SAFETY: `v` is live (the module's contract), and the `len` arm is
-    // initialised for every type; it is the count for a vector, list or dict.
+    // initialised for every type; it is the count for a vector or list, and
+    // 2, its slot count, for a dict or table.
     unsafe { val(v).len }
 }
 

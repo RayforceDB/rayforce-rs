@@ -52,7 +52,10 @@ vec_elem!([u8; 16], sys::RAY_GUID);
 ///
 /// # Safety
 /// `base` is the payload of a live vector whose cells are `T`, and `idx` is
-/// below its length. The core aligns a payload to its cell width.
+/// below its length. The core aligns a payload to its cell width: it starts
+/// 32 bytes into a block or file mapping that is at least 32-aligned (heap,
+/// direct and arena blocks, mapped columns), and a slice starts its parent's
+/// payload plus a whole number of cells.
 unsafe fn cell<T: Copy>(base: *const u8, idx: usize) -> T {
     // SAFETY: `idx` is below the length, so the cell is inside the payload.
     let p = unsafe { base.cast::<T>().add(idx) };

@@ -40,7 +40,9 @@ impl Value {
         // SAFETY: `self` is a live dict (checked above) on the runtime's
         // thread; the keys are borrowed from it.
         let keys = unsafe { sys::ray_dict_keys(self.as_ptr()) };
-        // SAFETY: `keys` lives while `self` does; `from_borrowed` takes a
+        // SAFETY: never NULL for a live dict, whose producers all store both
+        // slots (src/table/dict.c, src/store/serde.c); `keys` lives while
+        // `self` does, and `from_borrowed` takes a
         // reference of its own before `self` can go.
         Ok(unsafe { Self::from_borrowed(keys) })
     }
@@ -53,7 +55,9 @@ impl Value {
         // SAFETY: `self` is a live dict (checked above) on the runtime's
         // thread; the values are borrowed from it.
         let vals = unsafe { sys::ray_dict_vals(self.as_ptr()) };
-        // SAFETY: `vals` lives while `self` does; `from_borrowed` takes a
+        // SAFETY: never NULL for a live dict, whose producers all store both
+        // slots (src/table/dict.c, src/store/serde.c); `vals` lives while
+        // `self` does, and `from_borrowed` takes a
         // reference of its own before `self` can go.
         Ok(unsafe { Self::from_borrowed(vals) })
     }

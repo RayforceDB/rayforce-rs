@@ -33,8 +33,9 @@ fn opened_ns(handle: i64) -> Option<i64> {
     // SAFETY: `info` is a valid place for the core to write; an unknown
     // `handle` is answered `RAY_ERR_IO`, not dereferenced.
     let rc = unsafe { sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) };
-    // SAFETY: on `RAY_OK` the core has written every field (`ray_ipc_tx_info`
-    // in src/core/ipc.c); `info` is read only then.
+    // SAFETY: on `RAY_OK` the core has written every field. No header
+    // promises it: the one `RAY_OK` path of `ray_ipc_tx_info`'s body
+    // (src/core/ipc.c) does, at this core version. `info` is read only then.
     (rc == sys::ray_err_t_RAY_OK).then(|| unsafe { info.assume_init() }.opened_ns)
 }
 

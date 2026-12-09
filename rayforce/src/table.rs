@@ -192,9 +192,9 @@ impl Table {
         let schema = Value::sym_vec(&upper);
         let path_v = Value::string(path);
         let mut args = [schema.as_ptr(), path_v.as_ptr()];
-        // SAFETY: on the runtime's thread (asserted above). A variadic builtin
-        // borrows its `n` arguments, as the evaluator calls one
-        // (`call_vary_values`); both are live until the call returns.
+        // SAFETY: on the runtime's thread (asserted above). The builtin only
+        // reads its `n` arguments and keeps none (`ray_read_csv_fn`,
+        // src/ops/builtins.c); both are live until the call returns.
         let r = unsafe { sys::ray_read_csv_fn(args.as_mut_ptr(), 2) };
         // SAFETY: `r` is the owned answer of the core call just made.
         let r = unsafe { check(r) }?;
@@ -206,9 +206,10 @@ impl Table {
     pub fn write_csv(&self, path: &str) -> Result<()> {
         let path_v = Value::string(path);
         let mut args = [self.value.as_ptr(), path_v.as_ptr()];
-        // SAFETY: on the runtime's thread (`Value::string` asserted it). A
-        // variadic builtin borrows its `n` arguments, as the evaluator calls
-        // one (`call_vary_values`); both are live until the call returns.
+        // SAFETY: on the runtime's thread (`Value::string` asserted it). The
+        // builtin only reads its `n` arguments and keeps none
+        // (`ray_write_csv_fn`, src/ops/builtins.c); both are live until the
+        // call returns.
         let r = unsafe { sys::ray_write_csv_fn(args.as_mut_ptr(), 2) };
         // SAFETY: `r` is the owned answer of the core call just made.
         let r = unsafe { check(r) }?;
@@ -225,9 +226,10 @@ impl Table {
         let sym_v = sym_path.map(Value::string);
         let r = if let Some(s) = &sym_v {
             let mut args = [dir_v.as_ptr(), self.value.as_ptr(), s.as_ptr()];
-            // SAFETY: on the runtime's thread (`Value::string` asserted it). A
-            // variadic builtin borrows its `n` arguments, as the evaluator
-            // calls one (`call_vary_values`); all are live until it returns.
+            // SAFETY: on the runtime's thread (`Value::string` asserted it). The
+            // builtin only reads its `n` arguments, and keeps the table only by
+            // a reference it takes (`ray_set_splayed_fn`, src/ops/system.c);
+            // all are live until it returns.
             unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 3) }
         } else {
             let mut args = [dir_v.as_ptr(), self.value.as_ptr()];
@@ -249,9 +251,9 @@ impl Table {
         let sym_v = sym_path.map(Value::string);
         let r = if let Some(s) = &sym_v {
             let mut args = [dir_v.as_ptr(), s.as_ptr()];
-            // SAFETY: on the runtime's thread (asserted above). A variadic
-            // builtin borrows its `n` arguments, as the evaluator calls one
-            // (`call_vary_values`); both are live until the call returns.
+            // SAFETY: on the runtime's thread (asserted above). The builtin
+            // only reads its `n` arguments and keeps none (`ray_get_splayed_fn`,
+            // src/ops/system.c); both are live until the call returns.
             unsafe { sys::ray_get_splayed_fn(args.as_mut_ptr(), 2) }
         } else {
             let mut args = [dir_v.as_ptr()];
@@ -270,9 +272,9 @@ impl Table {
         let root_v = Value::string(root);
         let name_v = Value::sym(name);
         let mut args = [root_v.as_ptr(), name_v.as_ptr()];
-        // SAFETY: on the runtime's thread (asserted above). A variadic builtin
-        // borrows its `n` arguments, as the evaluator calls one
-        // (`call_vary_values`); both are live until the call returns.
+        // SAFETY: on the runtime's thread (asserted above). The builtin only
+        // reads its `n` arguments and keeps none (`ray_get_parted_fn`,
+        // src/ops/system.c); both are live until the call returns.
         let r = unsafe { sys::ray_get_parted_fn(args.as_mut_ptr(), 2) };
         // SAFETY: `r` is the owned answer of the core call just made.
         let r = unsafe { check(r) }?;

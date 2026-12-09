@@ -125,9 +125,9 @@ impl Poll {
         }
         // The public header types `ray_poll_create` as `ray_poll_t*` while
         // `ray_runtime_set_poll` still takes `void*`, hence the cast.
-        // SAFETY: `ptr` is the live poll just made, and the runtime borrows it
-        // from here: its teardown detaches and destroys it (runtime.rs), so
-        // the runtime owns it from now on.
+        // SAFETY: `ptr` is the live poll just made. The core keeps the pointer
+        // without taking it; the binding's teardown detaches and destroys it
+        // (`Runtime::close_loop`), so the runtime owns it from here on.
         unsafe { sys::ray_runtime_set_poll(ptr.cast()) };
         Ok(Self {
             ptr,
