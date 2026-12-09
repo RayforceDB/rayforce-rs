@@ -1,4 +1,8 @@
 //! Phase 7: serialization round-trips.
+#![allow(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 use std::cell::RefCell;
 
@@ -7,7 +11,7 @@ use rayforce::{get_global, sys, ErrorCode, Runtime, Table, Value};
 
 fn roundtrip(v: &Value) -> Value {
     let bytes = v.serialize().unwrap();
-    assert!(!bytes.is_empty());
+    assert_ne!(bytes, [] as [u8; 0]);
     Value::deserialize(&bytes).unwrap()
 }
 
@@ -15,8 +19,8 @@ fn roundtrip(v: &Value) -> Value {
 fn scalar_roundtrips() {
     Runtime::scope(|_rt| {
         assert_eq!(
-            roundtrip(&Value::i64(123456789)).as_i64().unwrap(),
-            123456789
+            roundtrip(&Value::i64(123_456_789)).as_i64().unwrap(),
+            123_456_789
         );
         assert_eq!(roundtrip(&Value::f64(123.456)).as_f64().unwrap(), 123.456);
         assert_eq!(roundtrip(&Value::sym("hello")).as_sym().unwrap(), "hello");

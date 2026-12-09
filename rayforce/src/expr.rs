@@ -14,18 +14,18 @@ use crate::value::Value;
 use crate::Result;
 
 /// A node in the query expression tree.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Expr {
     /// A column / global-env name reference.
     Col(String),
     /// A literal value.
     Lit(Value),
     /// An operation applied to operands.
-    Op(Operation, Vec<Expr>),
+    Op(Operation, Vec<Self>),
     /// A call to a named, env-bound function (e.g. a user [`crate::Fn`] lambda)
     /// applied to operands. Compiles just like [`Expr::Op`] but with an
     /// arbitrary function name in head position.
-    Call(String, Vec<Expr>),
+    Call(String, Vec<Self>),
 }
 
 /// Anything convertible into an [`Expr`] operand: another `Expr`, a literal
@@ -91,112 +91,112 @@ pub fn lit(v: impl ToValue) -> Expr {
 
 impl Expr {
     /// Build an operation node.
-    pub fn op(op: Operation, operands: Vec<Expr>) -> Expr {
-        Expr::Op(op, operands)
+    pub fn op(op: Operation, operands: Vec<Self>) -> Self {
+        Self::Op(op, operands)
     }
 
-    fn binary(self, op: Operation, rhs: impl IntoExpr) -> Expr {
-        Expr::Op(op, vec![self, rhs.into_expr()])
+    fn binary(self, op: Operation, rhs: impl IntoExpr) -> Self {
+        Self::Op(op, vec![self, rhs.into_expr()])
     }
-    fn unary(self, op: Operation) -> Expr {
-        Expr::Op(op, vec![self])
+    fn unary(self, op: Operation) -> Self {
+        Self::Op(op, vec![self])
     }
 
     // ---- comparisons (methods: `==`/`<` can't return Expr in Rust) ----
-    pub fn eq(self, rhs: impl IntoExpr) -> Expr {
+    pub fn eq(self, rhs: impl IntoExpr) -> Self {
         self.binary(Operation::Equals, rhs)
     }
-    pub fn ne(self, rhs: impl IntoExpr) -> Expr {
+    pub fn ne(self, rhs: impl IntoExpr) -> Self {
         self.binary(Operation::NotEquals, rhs)
     }
-    pub fn lt(self, rhs: impl IntoExpr) -> Expr {
+    pub fn lt(self, rhs: impl IntoExpr) -> Self {
         self.binary(Operation::LessThan, rhs)
     }
-    pub fn le(self, rhs: impl IntoExpr) -> Expr {
+    pub fn le(self, rhs: impl IntoExpr) -> Self {
         self.binary(Operation::LessEqual, rhs)
     }
-    pub fn gt(self, rhs: impl IntoExpr) -> Expr {
+    pub fn gt(self, rhs: impl IntoExpr) -> Self {
         self.binary(Operation::GreaterThan, rhs)
     }
-    pub fn ge(self, rhs: impl IntoExpr) -> Expr {
+    pub fn ge(self, rhs: impl IntoExpr) -> Self {
         self.binary(Operation::GreaterEqual, rhs)
     }
-    pub fn like(self, pattern: impl IntoExpr) -> Expr {
+    pub fn like(self, pattern: impl IntoExpr) -> Self {
         self.binary(Operation::Like, pattern)
     }
-    pub fn is_in(self, set: impl IntoExpr) -> Expr {
+    pub fn is_in(self, set: impl IntoExpr) -> Self {
         self.binary(Operation::In, set)
     }
-    pub fn within(self, range: impl IntoExpr) -> Expr {
+    pub fn within(self, range: impl IntoExpr) -> Self {
         self.binary(Operation::Within, range)
     }
 
     // ---- logical ----
-    pub fn and(self, rhs: impl IntoExpr) -> Expr {
+    pub fn and(self, rhs: impl IntoExpr) -> Self {
         self.binary(Operation::And, rhs)
     }
-    pub fn or(self, rhs: impl IntoExpr) -> Expr {
+    pub fn or(self, rhs: impl IntoExpr) -> Self {
         self.binary(Operation::Or, rhs)
     }
 
     // ---- aggregations / reductions ----
-    pub fn sum(self) -> Expr {
+    pub fn sum(self) -> Self {
         self.unary(Operation::Sum)
     }
-    pub fn avg(self) -> Expr {
+    pub fn avg(self) -> Self {
         self.unary(Operation::Avg)
     }
-    pub fn count(self) -> Expr {
+    pub fn count(self) -> Self {
         self.unary(Operation::Count)
     }
-    pub fn min(self) -> Expr {
+    pub fn min(self) -> Self {
         self.unary(Operation::Min)
     }
-    pub fn max(self) -> Expr {
+    pub fn max(self) -> Self {
         self.unary(Operation::Max)
     }
-    pub fn first(self) -> Expr {
+    pub fn first(self) -> Self {
         self.unary(Operation::First)
     }
-    pub fn last(self) -> Expr {
+    pub fn last(self) -> Self {
         self.unary(Operation::Last)
     }
-    pub fn median(self) -> Expr {
+    pub fn median(self) -> Self {
         self.unary(Operation::Median)
     }
-    pub fn deviation(self) -> Expr {
+    pub fn deviation(self) -> Self {
         self.unary(Operation::Deviation)
     }
-    pub fn std(self) -> Expr {
+    pub fn std(self) -> Self {
         self.unary(Operation::Stddev)
     }
-    pub fn distinct(self) -> Expr {
+    pub fn distinct(self) -> Self {
         self.unary(Operation::Distinct)
     }
 
     // ---- math ----
-    pub fn ceil(self) -> Expr {
+    pub fn ceil(self) -> Self {
         self.unary(Operation::Ceil)
     }
-    pub fn floor(self) -> Expr {
+    pub fn floor(self) -> Self {
         self.unary(Operation::Floor)
     }
-    pub fn round(self) -> Expr {
+    pub fn round(self) -> Self {
         self.unary(Operation::Round)
     }
 
     // ---- collection ----
     /// Keep elements where `mask` is true.
-    pub fn filter(self, mask: impl IntoExpr) -> Expr {
+    pub fn filter(self, mask: impl IntoExpr) -> Self {
         self.binary(Operation::Filter, mask)
     }
 
     /// Lower this expression to a `Value` AST.
     pub fn compile(&self) -> Value {
         match self {
-            Expr::Col(name) => Value::name_ref(name),
-            Expr::Lit(v) => v.clone(),
-            Expr::Op(op, operands) => {
+            Self::Col(name) => Value::name_ref(name),
+            Self::Lit(v) => v.clone(),
+            Self::Op(op, operands) => {
                 let mut items = Vec::with_capacity(operands.len() + 1);
                 // Head is a name reference to the builtin (as the parser emits);
                 // `ray_eval` resolves and applies it. Aggregations return a lazy
@@ -207,7 +207,7 @@ impl Expr {
                 }
                 Value::list(&items)
             }
-            Expr::Call(name, operands) => {
+            Self::Call(name, operands) => {
                 // Same shape as `Op`, but the head is a reference to a named
                 // env binding (a user lambda bound by `Fn::apply`).
                 let mut items = Vec::with_capacity(operands.len() + 1);
@@ -247,14 +247,14 @@ bin_op!(BitAnd, bitand, Operation::And);
 bin_op!(BitOr, bitor, Operation::Or);
 
 impl std::ops::Neg for Expr {
-    type Output = Expr;
-    fn neg(self) -> Expr {
+    type Output = Self;
+    fn neg(self) -> Self {
         self.unary(Operation::Negate)
     }
 }
 impl std::ops::Not for Expr {
-    type Output = Expr;
-    fn not(self) -> Expr {
+    type Output = Self;
+    fn not(self) -> Self {
         self.unary(Operation::Not)
     }
 }

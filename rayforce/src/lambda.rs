@@ -105,13 +105,13 @@ impl Fn {
     ///
     /// Errors if the source is not a `(fn …)` expression or does not evaluate
     /// to a lambda. Requires a live [`crate::Runtime`].
-    pub fn new(source: &str) -> Result<Fn> {
+    pub fn new(source: &str) -> Result<Self> {
         if !starts_with_fn_form(source) {
             return Err(RayError::binding(
                 "Fn::new: source must be a `(fn …)` expression",
             ));
         }
-        let mut f = Fn::from_value(eval(source)?)?;
+        let mut f = Self::from_value(eval(source)?)?;
         f.source = Some(source.to_string());
         Ok(f)
     }
@@ -121,8 +121,8 @@ impl Fn {
     ///
     /// Errors if the name is unbound or does not resolve to a lambda. Requires
     /// a live [`crate::Runtime`].
-    pub fn from_global(name: &str) -> Result<Fn> {
-        let f = Fn::from_value(get_global(name)?)?;
+    pub fn from_global(name: &str) -> Result<Self> {
+        let f = Self::from_value(get_global(name)?)?;
         // Reuse the existing binding rather than generating a fresh one in
         // `apply`: it already resolves by this name.
         *f.bound_name.borrow_mut() = Some(name.to_string());
@@ -132,14 +132,14 @@ impl Fn {
     /// Wrap an existing lambda [`Value`] (e.g. one returned by [`crate::eval`]).
     ///
     /// Errors if `value` is not a `RAY_LAMBDA`.
-    pub fn from_value(value: Value) -> Result<Fn> {
-        if value.type_code() != sys::RAY_LAMBDA as i8 {
+    pub fn from_value(value: Value) -> Result<Self> {
+        if value.type_code() != crate::raw::type_id(sys::RAY_LAMBDA) {
             return Err(RayError::binding(format!(
                 "Fn::from_value: expected a lambda, got type {}",
                 value.type_code()
             )));
         }
-        Ok(Fn {
+        Ok(Self {
             value,
             source: None,
             bound_name: RefCell::new(None),
@@ -220,9 +220,9 @@ fn starts_with_fn_form(source: &str) -> bool {
 }
 
 impl Clone for Fn {
-    fn clone(&self) -> Fn {
+    fn clone(&self) -> Self {
         // A clone shares the same env binding (if any) — it is the same lambda.
-        Fn {
+        Self {
             value: self.value.clone(),
             source: self.source.clone(),
             bound_name: RefCell::new(self.bound_name.borrow().clone()),

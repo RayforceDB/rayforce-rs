@@ -2,9 +2,21 @@
 //! own crate, so anything two of them need lives here and is pulled in with
 //! `mod support;`. Each test crate uses a different subset, hence the allow.
 #![allow(dead_code)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "S04c (unsafe hygiene) gives every unsafe block a SAFETY comment and \
+              one unsafe operation, then removes this allowance"
+)]
 
-pub mod ipc;
-pub mod wire;
+pub(crate) mod ipc;
+pub(crate) mod wire;
 
 use std::any::Any;
 use std::io::Read;
@@ -23,11 +35,11 @@ use wire::{frame, RESPONSE};
 /// Where each test file's listener ports start, one range per file, all below
 /// every ephemeral range. Each file is its own process with its own counter,
 /// so the ranges keep two files that run at once off each other's ports.
-pub const Q_SERVE_PORTS: u16 = 21000;
-pub const IPC_PORTS: u16 = 22000;
-pub const IPC_SERVE_PORTS: u16 = 23000;
-pub const Q_SUBSCRIBE_PORTS: u16 = 24000;
-pub const LIFECYCLE_PORTS: u16 = 25000;
+pub(crate) const Q_SERVE_PORTS: u16 = 21000;
+pub(crate) const IPC_PORTS: u16 = 22000;
+pub(crate) const IPC_SERVE_PORTS: u16 = 23000;
+pub(crate) const Q_SUBSCRIBE_PORTS: u16 = 24000;
+pub(crate) const LIFECYCLE_PORTS: u16 = 25000;
 
 /// Names the test a re-run of this test binary is the child for.
 const CHILD: &str = "RAYFORCE_TEST_CHILD";
@@ -49,7 +61,11 @@ const CHILD_WAIT: Duration = Duration::from_secs(60);
 /// The child does not inherit `RUST_MIN_STACK`, which sizes every scope's
 /// stack, so a value the runner exports cannot change what a stack test
 /// measures. A test that needs it passes it in `env`.
-pub fn run_child(test: &str, env: &[(&str, &str)], wait: Duration) -> Result<String, String> {
+pub(crate) fn run_child(
+    test: &str,
+    env: &[(&str, &str)],
+    wait: Duration,
+) -> Result<String, String> {
     let exe = std::env::current_exe().expect("the test binary's path");
     let mut child = Command::new(exe)
         .args([
@@ -111,13 +127,17 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<String> {
 /// In the parent, asserts the child ran `test` and exited 0, and returns what
 /// it printed. In the child, runs `body` and returns `None`, so the test
 /// returns at once.
-pub fn in_child(test: &str, body: impl FnOnce()) -> Option<String> {
+pub(crate) fn in_child(test: &str, body: impl FnOnce()) -> Option<String> {
     in_child_with_env(test, &[], body)
 }
 
 /// [`in_child`], with `env` added to the child's environment, for a variable
 /// that must be set before the child starts.
-pub fn in_child_with_env(test: &str, env: &[(&str, &str)], body: impl FnOnce()) -> Option<String> {
+pub(crate) fn in_child_with_env(
+    test: &str,
+    env: &[(&str, &str)],
+    body: impl FnOnce(),
+) -> Option<String> {
     if std::env::var(CHILD).is_ok_and(|child| child == test) {
         body();
         return None;
@@ -130,7 +150,7 @@ pub fn in_child_with_env(test: &str, env: &[(&str, &str)], body: impl FnOnce()) 
 }
 
 /// Swallow what the peer sends until it hangs up, then close.
-pub fn linger(mut sock: TcpStream) {
+pub(crate) fn linger(mut sock: TcpStream) {
     let _ = std::io::copy(&mut sock, &mut std::io::sink());
 }
 
@@ -138,7 +158,7 @@ pub fn linger(mut sock: TcpStream) {
 /// answers the client's handshake as a server does and says whether it
 /// completed, and only a client whose handshake completed goes on to `then`.
 /// Returns the port.
-pub fn peer(
+pub(crate) fn peer(
     handshake: fn(&mut TcpStream) -> bool,
     then: impl Fn(TcpStream) + Send + Sync + 'static,
 ) -> u16 {
@@ -160,7 +180,7 @@ pub fn peer(
 
 /// A [`peer`] whose `then` serves the first client whose handshake completes.
 /// A later one is dropped once its handshake completes.
-pub fn one_client_peer(
+pub(crate) fn one_client_peer(
     handshake: fn(&mut TcpStream) -> bool,
     then: impl FnOnce(TcpStream) + Send + 'static,
 ) -> u16 {
@@ -175,7 +195,7 @@ pub fn one_client_peer(
 
 /// The text a panic carried, empty when it carried neither a `String` nor a
 /// `&str`.
-pub fn panic_message(payload: &(dyn Any + Send)) -> &str {
+pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> &str {
     payload
         .downcast_ref::<String>()
         .map(String::as_str)
@@ -187,7 +207,7 @@ pub fn panic_message(payload: &(dyn Any + Send)) -> &str {
 /// `serve_q` refuses 0, so the number is chosen here: no two calls in this
 /// process share one, and the bind skips a port another process on the box
 /// already holds.
-pub fn free_port(base: u16) -> u16 {
+pub(crate) fn free_port(base: u16) -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     loop {
         let port = base + NEXT.fetch_add(1, Ordering::Relaxed);
@@ -199,16 +219,16 @@ pub fn free_port(base: u16) -> u16 {
 
 /// A hook that takes every request it is handed as data and inserts it, which
 /// a restricted request may not do on its own.
-pub const RECORDING_HOOK: &str = "(fn [r] (insert 'seen (list (first r) (count r))))";
+pub(crate) const RECORDING_HOOK: &str = "(fn [r] (insert 'seen (list (first r) (count r))))";
 
 /// The statement that creates `seen`, the table `RECORDING_HOOK` inserts
 /// into, with one placeholder row.
-pub const CREATE_SEEN: &str = "(set seen (table [head n] (list ['none] [0])))";
+pub(crate) const CREATE_SEEN: &str = "(set seen (table [head n] (list ['none] [0])))";
 
 /// Install `RECORDING_HOOK` as the `.q.on` sync hook, answering 42 once it
 /// has recorded the request, so a test can tell the hook's reply from any
 /// other.
-pub fn install_recording_sync_hook(rt: &Runtime) -> rayforce::Result<()> {
+pub(crate) fn install_recording_sync_hook(rt: &Runtime) -> rayforce::Result<()> {
     rt.eval(&format!(
         "(.q.on 'sync (fn [r] (do ({RECORDING_HOOK} r) 42)))"
     ))
@@ -217,14 +237,18 @@ pub fn install_recording_sync_hook(rt: &Runtime) -> rayforce::Result<()> {
 
 /// Bind `H` as the native function `name`, and set `.ipc.on.close` to a hook
 /// that calls it with `arg`, Rayfall in which `h` is the closing handle.
-pub fn set_close_hook<H: UnaryFn>(rt: &Runtime, name: &str, arg: &str) -> rayforce::Result<()> {
+pub(crate) fn set_close_hook<H: UnaryFn>(
+    rt: &Runtime,
+    name: &str,
+    arg: &str,
+) -> rayforce::Result<()> {
     bind_unary::<H>(name)?;
     rt.eval(&format!("(set .ipc.on.close (fn [h] ({name} {arg})))"))
         .map(drop)
 }
 
 /// Pump the loop until `f` yields or the budget runs out.
-pub fn pump_until<T>(poll: &Poll, mut f: impl FnMut() -> Option<T>) -> Option<T> {
+pub(crate) fn pump_until<T>(poll: &Poll, mut f: impl FnMut() -> Option<T>) -> Option<T> {
     for _ in 0..100 {
         if let Some(v) = f() {
             return Some(v);
@@ -241,7 +265,7 @@ const CLIENT_WAIT: Duration = Duration::from_secs(60);
 /// Run `client` on a helper thread and the loop on this one until it is done.
 /// Panics after [`CLIENT_WAIT`], so a server that never answers fails its test
 /// in place of hanging the run.
-pub fn with_client<T: Send + 'static>(
+pub(crate) fn with_client<T: Send + 'static>(
     poll: &Poll,
     client: impl FnOnce() -> T + Send + 'static,
 ) -> T {
@@ -258,7 +282,7 @@ pub fn with_client<T: Send + 'static>(
 }
 
 /// The error a q peer read in `reply`, or a panic naming the value it read.
-pub fn refusal(reply: Option<(u8, Vec<u8>)>) -> String {
+pub(crate) fn refusal(reply: Option<(u8, Vec<u8>)>) -> String {
     let (msgtype, body) = reply.expect("the request should be answered");
     assert_eq!(msgtype, RESPONSE);
     q::decode_response(&frame(RESPONSE, &body))

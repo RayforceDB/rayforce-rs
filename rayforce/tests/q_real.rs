@@ -5,7 +5,7 @@
 //! Start a server first, e.g.:
 //!   QHOME=~/lynx/q/m64 ~/lynx/q/m64/m64/q fixsrv.q -q
 //! then:
-//!   RAYFORCE_Q_ADDR=127.0.0.1:5010 cargo test -p rayforce --test q_real -- --nocapture
+//!   `RAYFORCE_Q_ADDR=127.0.0.1:5010` cargo test -p rayforce --test `q_real` -- --nocapture
 
 use rayforce::{q::QConnection, Runtime, Table};
 

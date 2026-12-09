@@ -12,12 +12,16 @@ use crate::value::Value;
 use rayforce_sys as sys;
 
 #[inline]
+#[expect(
+    clippy::panic,
+    reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
+)]
 unsafe fn own(ptr: Raw) -> Value {
     // Atom constructors only fail on hard OOM (returning RAY_OOM_OBJ), which is
     // unrecoverable. Panic with the detail rather than silently substituting a
     // null — masking it would corrupt downstream type checks.
-    match check(ptr) {
-        Ok(p) => Value::from_owned(p),
+    match unsafe { check(ptr) } {
+        Ok(p) => unsafe { Value::from_owned(p) },
         Err(e) => panic!("rayforce: failed to construct atom: {e}"),
     }
 }
@@ -26,69 +30,69 @@ impl Value {
     // ---- constructors ----
 
     /// A boolean atom (`-RAY_BOOL`).
-    pub fn bool(v: bool) -> Value {
+    pub fn bool(v: bool) -> Self {
         assert_on_runtime_thread("Value::bool");
         unsafe { own(sys::ray_bool(v)) }
     }
     /// An unsigned byte atom (`-RAY_U8`).
-    pub fn u8(v: u8) -> Value {
+    pub fn u8(v: u8) -> Self {
         assert_on_runtime_thread("Value::u8");
         unsafe { own(sys::ray_u8(v)) }
     }
     /// A 16-bit signed integer atom (`-RAY_I16`).
-    pub fn i16(v: i16) -> Value {
+    pub fn i16(v: i16) -> Self {
         assert_on_runtime_thread("Value::i16");
         unsafe { own(sys::ray_i16(v)) }
     }
     /// A 32-bit signed integer atom (`-RAY_I32`).
-    pub fn i32(v: i32) -> Value {
+    pub fn i32(v: i32) -> Self {
         assert_on_runtime_thread("Value::i32");
         unsafe { own(sys::ray_i32(v)) }
     }
     /// A 64-bit signed integer atom (`-RAY_I64`).
-    pub fn i64(v: i64) -> Value {
+    pub fn i64(v: i64) -> Self {
         assert_on_runtime_thread("Value::i64");
         unsafe { own(sys::ray_i64(v)) }
     }
     /// A 32-bit float atom (`-RAY_F32`).
-    pub fn f32(v: f32) -> Value {
+    pub fn f32(v: f32) -> Self {
         assert_on_runtime_thread("Value::f32");
         unsafe { own(sys::ray_f32(v)) }
     }
     /// A 64-bit float atom (`-RAY_F64`).
-    pub fn f64(v: f64) -> Value {
+    pub fn f64(v: f64) -> Self {
         assert_on_runtime_thread("Value::f64");
         unsafe { own(sys::ray_f64(v)) }
     }
 
     /// A symbol atom (`-RAY_SYM`): interns `s` in the global table.
-    pub fn sym(s: &str) -> Value {
+    pub fn sym(s: &str) -> Self {
         assert_on_runtime_thread("Value::sym");
         unsafe {
-            let id = sys::ray_sym_intern(s.as_ptr() as *const _, s.len());
+            let id = sys::ray_sym_intern(s.as_ptr().cast(), s.len());
             own(sys::ray_sym(id))
         }
     }
 
     /// A string atom (`-RAY_STR`).
-    pub fn string(s: &str) -> Value {
-        Value::string_bytes(s.as_bytes())
+    pub fn string(s: &str) -> Self {
+        Self::string_bytes(s.as_bytes())
     }
 
     /// A string atom holding `bytes` exactly, UTF-8 or not: strings in the
     /// core are bytes.
-    pub(crate) fn string_bytes(bytes: &[u8]) -> Value {
+    pub(crate) fn string_bytes(bytes: &[u8]) -> Self {
         assert_on_runtime_thread("Value::string");
-        unsafe { own(sys::ray_str(bytes.as_ptr() as *const _, bytes.len())) }
+        unsafe { own(sys::ray_str(bytes.as_ptr().cast(), bytes.len())) }
     }
 
     /// A symbol atom used as a **name reference** (column / global-env lookup):
     /// the `ATTR_QUOTED` flag is cleared so the query compiler resolves it by
     /// name rather than treating it as a literal symbol.
-    pub fn name_ref(name: &str) -> Value {
+    pub fn name_ref(name: &str) -> Self {
         assert_on_runtime_thread("Value::name_ref");
         unsafe {
-            let id = sys::ray_sym_intern(name.as_ptr() as *const _, name.len());
+            let id = sys::ray_sym_intern(name.as_ptr().cast(), name.len());
             let v = own(sys::ray_sym(id));
             raw::set_attrs(v.as_ptr(), 0);
             v
@@ -96,30 +100,30 @@ impl Value {
     }
 
     /// A date atom: raw days since 2000-01-01.
-    pub fn date_days(days: i32) -> Value {
+    pub fn date_days(days: i32) -> Self {
         assert_on_runtime_thread("Value::date_days");
-        unsafe { own(sys::ray_date(days as i64)) }
+        unsafe { own(sys::ray_date(i64::from(days))) }
     }
     /// A time atom: raw milliseconds since midnight.
-    pub fn time_millis(ms: i32) -> Value {
+    pub fn time_millis(ms: i32) -> Self {
         assert_on_runtime_thread("Value::time_millis");
-        unsafe { own(sys::ray_time(ms as i64)) }
+        unsafe { own(sys::ray_time(i64::from(ms))) }
     }
     /// A timestamp atom: raw nanoseconds since 2000-01-01 UTC.
-    pub fn timestamp_nanos(ns: i64) -> Value {
+    pub fn timestamp_nanos(ns: i64) -> Self {
         assert_on_runtime_thread("Value::timestamp_nanos");
         unsafe { own(sys::ray_timestamp(ns)) }
     }
     /// A timespan atom: a signed duration in raw nanoseconds, what subtracting
     /// two timestamps yields and how a q timespan decodes. `i64::MIN` is its
     /// null.
-    pub fn timespan_nanos(ns: i64) -> Value {
+    pub fn timespan_nanos(ns: i64) -> Self {
         assert_on_runtime_thread("Value::timespan_nanos");
         unsafe { own(sys::ray_timespan(ns)) }
     }
 
     /// A GUID atom from 16 raw bytes.
-    pub fn guid(bytes: &[u8; 16]) -> Value {
+    pub fn guid(bytes: &[u8; 16]) -> Self {
         assert_on_runtime_thread("Value::guid");
         unsafe { own(sys::ray_guid(bytes.as_ptr())) }
     }
@@ -130,7 +134,7 @@ impl Value {
     /// [`ErrorCode::Type`](crate::ErrorCode::Type), the core's code for it,
     /// when `abs_type` names no atom type, such as a list, a dict, a function
     /// or a negative code.
-    pub fn typed_null(abs_type: i8) -> Result<Value> {
+    pub fn typed_null(abs_type: i8) -> Result<Self> {
         assert_on_runtime_thread("Value::typed_null");
         // An atom type is a vector type negated. The core refuses only a code
         // >= 0, and would build an atom with any other negative tag.
@@ -179,6 +183,10 @@ impl Value {
         Ok(unsafe { raw::as_i64(self.as_ptr()) })
     }
     /// Read an `f32` atom.
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the core keeps an f32 atom widened in its f64 slot, so narrowing it back is exact"
+    )]
     pub fn as_f32(&self) -> Result<f32> {
         self.expect_atom(sys::RAY_F32)?;
         Ok(unsafe { raw::as_f64(self.as_ptr()) as f32 })
@@ -237,9 +245,8 @@ impl Value {
 
     /// Verify this is an atom of the given canonical type id.
     fn expect_atom(&self, abs: u32) -> Result<()> {
-        // Compare in i32 to avoid any wrap in `abs as i8` (all atom tags are
-        // small, but keep the comparison exact regardless).
-        if self.type_code() as i32 == -(abs as i32) {
+        // Compare in i64, where neither side can wrap.
+        if i64::from(self.type_code()) == -i64::from(abs) {
             Ok(())
         } else {
             Err(RayError::binding(format!(
@@ -253,11 +260,11 @@ impl Value {
 
 /// Read the bytes of a `-RAY_STR` atom into an owned `String`.
 unsafe fn read_str_atom(p: Raw) -> String {
-    let ptr = sys::ray_str_ptr(p).cast::<u8>();
-    let n = sys::ray_str_len(p);
+    let ptr = unsafe { sys::ray_str_ptr(p) }.cast::<u8>();
+    let n = unsafe { sys::ray_str_len(p) };
     if ptr.is_null() || n == 0 {
         String::new()
     } else {
-        String::from_utf8_lossy(std::slice::from_raw_parts(ptr, n)).into_owned()
+        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, n) }).into_owned()
     }
 }

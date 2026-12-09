@@ -166,7 +166,7 @@ impl FromValue for String {
 }
 impl FromValue for Guid {
     fn from_value(v: &Value) -> Result<Self> {
-        Ok(Guid(v.as_guid()?))
+        Ok(Self(v.as_guid()?))
     }
 }
 impl<T: FromValue> FromValue for Option<T> {
@@ -181,7 +181,7 @@ impl<T: FromValue> FromValue for Option<T> {
 
 impl Value {
     /// Convenience: build a `Value` from any [`ToValue`].
-    pub fn new<T: ToValue>(v: T) -> Value {
+    pub fn new<T: ToValue>(v: T) -> Self {
         v.to_value()
     }
 
@@ -195,30 +195,41 @@ impl Value {
 
 #[cfg(feature = "chrono")]
 mod chrono_impls {
-    use super::*;
+    use super::{FromValue, RayError, Result, ToValue, Value};
     use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Timelike, Utc};
 
-    fn date_epoch() -> NaiveDate {
-        NaiveDate::from_ymd_opt(2000, 1, 1).unwrap()
-    }
+    /// Day 0 of the engine's dates, and midnight of it in UTC, its timestamps'.
+    const DATE_EPOCH: NaiveDate = match NaiveDate::from_ymd_opt(2000, 1, 1) {
+        Some(d) => d,
+        None => unreachable!(),
+    };
+    const EPOCH: DateTime<Utc> = DATE_EPOCH.and_time(NaiveTime::MIN).and_utc();
 
     impl ToValue for NaiveDate {
         fn to_value(&self) -> Value {
-            let days = self.signed_duration_since(date_epoch()).num_days() as i32;
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "chrono's dates span under 2^31 days either side of the epoch"
+            )]
+            let days = self.signed_duration_since(DATE_EPOCH).num_days() as i32;
             Value::date_days(days)
         }
     }
     impl ToValue for NaiveTime {
         fn to_value(&self) -> Value {
-            let ms = self.num_seconds_from_midnight() as i64 * 1000
-                + (self.nanosecond() as i64 / 1_000_000);
-            Value::time_millis(ms as i32)
+            let ms = i64::from(self.num_seconds_from_midnight()) * 1000
+                + (i64::from(self.nanosecond()) / 1_000_000);
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "a time of day, leap second included, is under 2^31 ms"
+            )]
+            let ms = ms as i32;
+            Value::time_millis(ms)
         }
     }
     impl ToValue for DateTime<Utc> {
         fn to_value(&self) -> Value {
-            let epoch = date_epoch().and_hms_opt(0, 0, 0).unwrap().and_utc();
-            let delta = self.signed_duration_since(epoch);
+            let delta = self.signed_duration_since(EPOCH);
             // The engine timestamp is i64 nanoseconds (±~292 years from the
             // epoch). Dates outside that range can't be represented; saturate
             // toward the limit rather than silently collapsing to the epoch.
@@ -239,13 +250,11 @@ mod chrono_impls {
     /// saturates toward the limit, never reaching `i64::MIN`, the null.
     impl ToValue for chrono::Duration {
         fn to_value(&self) -> Value {
-            let ns = self
-                .num_nanoseconds()
-                .unwrap_or(if *self < chrono::Duration::zero() {
-                    i64::MIN + 1
-                } else {
-                    i64::MAX
-                });
+            let ns = self.num_nanoseconds().unwrap_or(if *self < Self::zero() {
+                i64::MIN + 1
+            } else {
+                i64::MAX
+            });
             Value::timespan_nanos(ns)
         }
     }
@@ -253,23 +262,23 @@ mod chrono_impls {
     impl FromValue for NaiveDate {
         fn from_value(v: &Value) -> Result<Self> {
             let days = v.as_date_days()?;
-            date_epoch()
-                .checked_add_signed(chrono::Duration::days(days as i64))
+            DATE_EPOCH
+                .checked_add_signed(chrono::Duration::days(i64::from(days)))
                 .ok_or_else(|| RayError::binding("date out of range"))
         }
     }
     impl FromValue for NaiveTime {
         fn from_value(v: &Value) -> Result<Self> {
-            let ms = v.as_time_millis()? as u32;
-            NaiveTime::from_num_seconds_from_midnight_opt(ms / 1000, (ms % 1000) * 1_000_000)
+            let ms = u32::try_from(v.as_time_millis()?)
+                .map_err(|_| RayError::binding("time out of range"))?;
+            Self::from_num_seconds_from_midnight_opt(ms / 1000, (ms % 1000) * 1_000_000)
                 .ok_or_else(|| RayError::binding("time out of range"))
         }
     }
     impl FromValue for DateTime<Utc> {
         fn from_value(v: &Value) -> Result<Self> {
             let ns = v.as_timestamp_nanos()?;
-            let epoch = date_epoch().and_hms_opt(0, 0, 0).unwrap().and_utc();
-            epoch
+            EPOCH
                 .checked_add_signed(chrono::Duration::nanoseconds(ns))
                 .ok_or_else(|| RayError::binding("timestamp out of range"))
         }
@@ -279,7 +288,7 @@ mod chrono_impls {
     /// as the untyped null, which is `None` there and an `Err` here.
     impl FromValue for chrono::Duration {
         fn from_value(v: &Value) -> Result<Self> {
-            Ok(chrono::Duration::nanoseconds(v.as_timespan_nanos()?))
+            Ok(Self::nanoseconds(v.as_timespan_nanos()?))
         }
     }
 

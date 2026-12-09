@@ -4,6 +4,16 @@
 //!
 //! The server runs on the test thread; clients are raw sockets on helper
 //! threads, for the reason `support::ipc` gives.
+#![allow(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "S04c (unsafe hygiene) gives every unsafe block a SAFETY comment and \
+              one unsafe operation, then removes this allowance"
+)]
 
 mod support;
 
@@ -227,7 +237,8 @@ struct AwaitCancel;
 impl UnaryFn for AwaitCancel {
     fn call(ms: Value) -> Value {
         NESTED_WAITS.store(true, Ordering::SeqCst);
-        let deadline = Instant::now() + Duration::from_millis(ms.as_i64().unwrap() as u64);
+        let deadline =
+            Instant::now() + Duration::from_millis(u64::try_from(ms.as_i64().unwrap()).unwrap());
         // SAFETY: reads the core's cancel word, on the runtime's thread.
         while !unsafe { rayforce::sys::ray_interrupted() } && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(1));
@@ -549,7 +560,9 @@ struct Sleep;
 
 impl UnaryFn for Sleep {
     fn call(ms: Value) -> Value {
-        thread::sleep(Duration::from_millis(ms.as_i64().unwrap() as u64));
+        thread::sleep(Duration::from_millis(
+            u64::try_from(ms.as_i64().unwrap()).unwrap(),
+        ));
         Value::null()
     }
 }
@@ -907,7 +920,7 @@ fn a_connection_accepted_before_restricting_keeps_its_mode() {
 
 /// rayforce-q registers each `.q.*` verb that connects, sends, posts, lists
 /// connections or installs a hook `RAY_FN_RESTRICTED` (its
-/// embed/rayforce_q.c, `q_env_register`), so restricting the poll keeps a
+/// `embed/rayforce_q.c`, `q_env_register`), so restricting the poll keeps a
 /// client from replacing an embedder's `.q.on` hooks.
 #[test]
 fn a_restricted_client_cannot_install_a_q_hook() {
@@ -927,7 +940,7 @@ fn a_restricted_client_cannot_install_a_q_hook() {
 }
 
 /// rayforce-q registers `.q.dispatch_sync` unrestricted, and it runs the q
-/// sync hook trusted (its q_server.c, `q_hook_apply`). So a restricted client
+/// sync hook trusted (its `q_server.c`, `q_hook_apply`). So a restricted client
 /// hands the embedder's hook a call list of its own choosing, and the hook's
 /// insert lands where the client's own insert is refused. Checking the head is
 /// the hook's job (rayforce-q's README, "Restricted connections").

@@ -150,6 +150,14 @@ pub struct QConnection {
     _not_send: PhantomData<*mut ()>,
 }
 
+impl std::fmt::Debug for QConnection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QConnection")
+            .field("fd", &self.fd)
+            .finish_non_exhaustive()
+    }
+}
+
 impl QConnection {
     /// Open a TCP connection and perform the Q login handshake (no auth).
     pub fn connect(host: &str, port: u16) -> Result<Self> {
@@ -220,7 +228,7 @@ impl QConnection {
                 "Q: connect to {host}:{port} {reason}"
             )));
         }
-        Ok(QConnection {
+        Ok(Self {
             fd,
             _not_send: PhantomData,
         })
@@ -263,10 +271,10 @@ impl QConnection {
             sys::q_exchange(
                 self.fd,
                 req.as_ptr(),
-                req.len() as i64,
-                &mut resp,
-                &mut resp_len,
-                &mut compressed,
+                crate::raw::to_i64(req.len()),
+                &raw mut resp,
+                &raw mut resp_len,
+                &raw mut compressed,
                 err.as_mut_ptr(),
                 err.len(),
             )
@@ -465,6 +473,14 @@ pub struct QListener<'p> {
     _not_send: PhantomData<*mut ()>,
 }
 
+impl std::fmt::Debug for QListener<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("QListener")
+            .field("port", &self.port)
+            .finish_non_exhaustive()
+    }
+}
+
 impl QListener<'_> {
     /// The port being served.
     pub fn port(&self) -> u16 {
@@ -554,6 +570,14 @@ pub struct Subscription<'p> {
     /// The other part. `data` alone is not enough — it is a freed-and-reused
     /// allocation, so a successor can land on the same address.
     token: u64,
+}
+
+impl std::fmt::Debug for Subscription<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Subscription")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Subscription<'_> {
@@ -698,8 +722,8 @@ pub fn encode(msg: &Value) -> Result<Vec<u8>> {
     let rc = unsafe {
         sys::q_encode(
             msg.as_ptr(),
-            &mut buf,
-            &mut len,
+            &raw mut buf,
+            &raw mut len,
             err.as_mut_ptr(),
             err.len(),
         )
@@ -709,7 +733,7 @@ pub fn encode(msg: &Value) -> Result<Vec<u8>> {
         return Err(RayError::binding(format!("Q: {reason}")));
     }
     // The buffer is malloc'd by C; copy it out and hand it straight back.
-    let out = unsafe { std::slice::from_raw_parts(buf, len as usize) }.to_vec();
+    let out = unsafe { std::slice::from_raw_parts(buf, crate::raw::to_usize(len)) }.to_vec();
     unsafe { libc_free(buf.cast()) };
     Ok(out)
 }
@@ -721,7 +745,7 @@ unsafe fn libc_free(p: *mut std::ffi::c_void) {
     extern "C" {
         fn free(p: *mut std::ffi::c_void);
     }
-    free(p);
+    unsafe { free(p) };
 }
 
 /// Decode a complete Q response message (8-byte wire header + body) that was
@@ -803,8 +827,8 @@ pub fn decode_response_cols<S: AsRef<str>>(msg: &[u8], cols: &[S]) -> Result<Val
     // only reads them.
     let res = unsafe {
         sys::q_decode_cols(
-            body.as_ptr() as *mut u8,
-            body.len() as i64,
+            body.as_ptr().cast_mut(),
+            crate::raw::to_i64(body.len()),
             compressed,
             ptrs.as_ptr(),
             ncols,
@@ -831,13 +855,15 @@ pub fn decode_response_cols<S: AsRef<str>>(msg: &[u8], cols: &[S]) -> Result<Val
 /// holds none, so this is a no-op once rayforce-q converts the projected
 /// columns itself.
 fn projected_str_columns(v: Value) -> Result<Value> {
-    if v.type_code() == sys::RAY_TABLE as i8 {
+    if v.type_code() == crate::raw::type_id(sys::RAY_TABLE) {
         return Ok(str_columns(&v)?.unwrap_or(v));
     }
     if v.is_list() && v.len() == 2 {
         let key = v.get(0)?;
         let val = v.get(1)?;
-        if key.type_code() == sys::RAY_TABLE as i8 && val.type_code() == sys::RAY_TABLE as i8 {
+        if key.type_code() == crate::raw::type_id(sys::RAY_TABLE)
+            && val.type_code() == crate::raw::type_id(sys::RAY_TABLE)
+        {
             if let Some(val) = str_columns(&val)? {
                 return Ok(Value::list(&[key, val]));
             }
@@ -852,7 +878,7 @@ fn projected_str_columns(v: Value) -> Result<Value> {
 fn str_columns(tbl: &Value) -> Result<Option<Value>> {
     let t = tbl.as_ptr();
     let ncols = unsafe { sys::ray_table_ncols(t) };
-    let mut cols = Vec::with_capacity(ncols.max(0) as usize);
+    let mut cols = Vec::with_capacity(crate::raw::to_usize(ncols));
     let mut converted = false;
     for i in 0..ncols {
         let col = unsafe { sys::ray_table_get_col_idx(t, i) };
@@ -879,7 +905,7 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
             // ray_table_add_col retains `col`, and on error releases `out`.
             out = check(sys::ray_table_add_col(
                 out,
-                sys::ray_table_col_name(t, i as i64),
+                sys::ray_table_col_name(t, crate::raw::to_i64(i)),
                 col.as_ptr(),
             ))?;
         }
@@ -896,14 +922,19 @@ fn str_vector(col: &Value) -> Result<Option<Value>> {
     let n = col.len();
     let mut items = Vec::with_capacity(n);
     for i in 0..n {
-        let item = unsafe { sys::ray_list_get(col.as_ptr(), i as i64) };
-        if item.is_null() || unsafe { crate::raw::type_code(item) } != -(sys::RAY_STR as i8) {
+        let item = unsafe { sys::ray_list_get(col.as_ptr(), crate::raw::to_i64(i)) };
+        if item.is_null()
+            || unsafe { crate::raw::type_code(item) } != -(crate::raw::type_id(sys::RAY_STR))
+        {
             return Ok(None);
         }
         items.push(item);
     }
     unsafe {
-        let mut out = Value::from_owned(check(sys::ray_vec_new(sys::RAY_STR as i8, n as i64))?);
+        let mut out = Value::from_owned(check(sys::ray_vec_new(
+            crate::raw::type_id(sys::RAY_STR),
+            crate::raw::to_i64(n),
+        ))?);
         for item in items {
             // `col` holds `item` alive.
             let r = sys::ray_str_vec_append(
@@ -957,8 +988,8 @@ fn decode_body(body: &[u8], compressed: c_int) -> Result<Value> {
     let mut err = [0 as c_char; 256];
     let res = unsafe {
         sys::q_decode(
-            body.as_ptr() as *mut u8,
-            body.len() as i64,
+            body.as_ptr().cast_mut(),
+            crate::raw::to_i64(body.len()),
             compressed,
             err.as_mut_ptr(),
             err.len(),
@@ -979,8 +1010,8 @@ unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Resul
         let msg = c_reason(err, fallback);
         return Err(RayError::binding(format!("Q: {msg}")));
     }
-    let ok = check(res)?;
-    Ok(Value::from_owned(ok))
+    let ok = unsafe { check(res) }?;
+    Ok(unsafe { Value::from_owned(ok) })
 }
 
 /// The reason a rayforce-q call wrote to its `err` buffer, or `fallback` when

@@ -14,6 +14,24 @@
 //! })
 //! # .unwrap();
 //! ```
+#![allow(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release) writes the docs and settles \
+              the public signatures these ask to change, then removes this allowance"
+)]
+#![allow(
+    clippy::undocumented_unsafe_blocks,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "S04c (unsafe hygiene) gives every unsafe block a SAFETY comment and \
+              one unsafe operation, then removes this allowance"
+)]
 
 mod convert;
 mod dict;

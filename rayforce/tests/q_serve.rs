@@ -6,6 +6,11 @@
 //! Driven by raw TCP peers on helper threads. A `QConnection` on the runtime
 //! thread could not be the peer: its `execute` blocks for a response that only
 //! the poll can produce, and the poll runs on the same thread.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 mod support;
 
@@ -120,7 +125,7 @@ fn a_restricted_listener_refuses_source_text() {
 }
 
 /// rayforce-q registers `.q.dispatch_sync` unrestricted (its
-/// embed/rayforce_q.c, `q_env_register`), so a restricted peer can call it as
+/// `embed/rayforce_q.c`, `q_env_register`), so a restricted peer can call it as
 /// `(.q.dispatch_sync; "text")`. With no sync hook installed it answers a
 /// string from a restricted caller with `access`, as it answers a string
 /// request (its README, "Restricted connections"), so no source text runs
@@ -152,7 +157,7 @@ fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
 }
 
 /// With a `.q.on 'sync` hook installed, rayforce-q evaluates every sync
-/// request as `(.q.dispatch_sync (quote <request>))` (its q_server.c,
+/// request as `(.q.dispatch_sync (quote <request>))` (its `q_server.c`,
 /// `eval_request`). So `.q.dispatch_sync` gets the peer's whole request, a
 /// list, and hands it to the hook with the string still inside. It refuses
 /// only a string passed as its argument itself, which is why a hook must

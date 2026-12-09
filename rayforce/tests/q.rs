@@ -1,5 +1,9 @@
 //! Verify the `rayforce-q` Q IPC client against a mock Q server (raw TCP that
 //! speaks the Q wire protocol). No `q` binary required.
+#![allow(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 mod support;
 
@@ -22,7 +26,7 @@ use support::wire::{
 /// Float (f64) vector: type 9, attrs, int32 len, data.
 fn float_vec(vals: &[f64]) -> Vec<u8> {
     let mut b = vec![9u8, 0u8];
-    b.extend_from_slice(&(vals.len() as i32).to_le_bytes());
+    b.extend_from_slice(&i32::try_from(vals.len()).unwrap().to_le_bytes());
     for v in vals {
         b.extend_from_slice(&v.to_le_bytes());
     }
@@ -33,7 +37,7 @@ fn float_vec(vals: &[f64]) -> Vec<u8> {
 /// decodes to a `RAY_TIMESPAN` vector; before, `q_decode` refused it.
 fn timespan_vec(vals: &[i64]) -> Vec<u8> {
     let mut b = vec![16u8, 0u8];
-    b.extend_from_slice(&(vals.len() as i32).to_le_bytes());
+    b.extend_from_slice(&i32::try_from(vals.len()).unwrap().to_le_bytes());
     for v in vals {
         b.extend_from_slice(&v.to_le_bytes());
     }
@@ -59,7 +63,7 @@ fn msg(body: &[u8]) -> Vec<u8> {
 }
 
 fn msg_big_endian(body: &[u8]) -> Vec<u8> {
-    let size = (8 + body.len()) as u32;
+    let size = u32::try_from(8 + body.len()).unwrap();
     let mut b = vec![0u8, 2u8, 0u8, 0u8]; // big-endian, response, uncompressed
     b.extend_from_slice(&size.to_be_bytes());
     b.extend_from_slice(body);
@@ -104,7 +108,7 @@ fn q_pulls_a_table() {
 fn q_surfaces_server_error() {
     Runtime::scope(|_rt| {
         // Q error frame: type -128 then a NUL-terminated message.
-        let mut body = vec![(-128i8) as u8];
+        let mut body = vec![(-128i8).to_le_bytes()[0]];
         body.extend_from_slice(b"type\0");
         let port = spawn_mock(msg(&body));
 
@@ -292,7 +296,10 @@ fn decode_response_cols_keeps_the_named_columns_in_order() {
         assert_eq!(sym.get(1).unwrap().as_sym().unwrap(), "MSFT");
         let note = t.column("note").unwrap();
         // A string vector, as `decode_response` gives it, not a list.
-        assert_eq!(note.type_code(), rayforce::sys::RAY_STR as i8);
+        assert_eq!(
+            note.type_code(),
+            i8::try_from(rayforce::sys::RAY_STR).unwrap()
+        );
         assert_eq!(note.get(0).unwrap().as_string().unwrap(), "a");
         assert_eq!(note.get(1).unwrap().as_string().unwrap(), "bc");
         assert_eq!(note.get(2).unwrap().as_string().unwrap(), "");
@@ -336,7 +343,10 @@ fn decode_response_decodes_a_timespan_column() {
             &[timespan_vec(&[1_500, i64::MIN, -7])],
         )))?)?;
         let span = t.column("span")?;
-        assert_eq!(span.type_code(), rayforce::sys::RAY_TIMESPAN as i8);
+        assert_eq!(
+            span.type_code(),
+            i8::try_from(rayforce::sys::RAY_TIMESPAN).unwrap()
+        );
         assert!(span.is_vec());
         assert_eq!(span.len(), 3);
         assert_eq!(span.timespan_nanos_slice()?, &[1_500, i64::MIN, -7]);
@@ -388,7 +398,7 @@ fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_doe
         let val = Table::from_value(kept.get(1)?)?;
         assert_eq!(
             val.column("note")?.type_code(),
-            rayforce::sys::RAY_STR as i8
+            i8::try_from(rayforce::sys::RAY_STR).unwrap()
         );
         Ok(())
     })
@@ -409,7 +419,7 @@ fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q
         ));
         let whole = Table::from_value(q::decode_response(&m)?)?;
         let c = whole.column("c")?;
-        assert_eq!(c.type_code(), rayforce::sys::RAY_STR as i8);
+        assert_eq!(c.type_code(), i8::try_from(rayforce::sys::RAY_STR).unwrap());
         assert_eq!(c.get(2)?.as_string()?, "c");
 
         let err = q::decode_response_cols(&m, &["c"]).unwrap_err();
@@ -469,7 +479,7 @@ fn decode_response_cols_without_a_table_or_names_is_decode_response() {
         assert_eq!(t.column_names(), ["seq", "sym"]);
 
         // A server error is an error either way.
-        let mut body = vec![(-128i8) as u8];
+        let mut body = vec![(-128i8).to_le_bytes()[0]];
         body.extend_from_slice(b"type\0");
         let err = q::decode_response_cols(&msg(&body), &["seq"]).unwrap_err();
         assert!(err.to_string().contains("type"), "unexpected error: {err}");
@@ -584,8 +594,7 @@ fn connect_opts_times_out_on_the_timeout_not_the_keepalive() {
         };
         let started = Instant::now();
         let err = QConnection::connect_opts("127.0.0.1", port, &opts)
-            .err()
-            .expect("a silent peer cannot complete the handshake");
+            .expect_err("a silent peer cannot complete the handshake");
         assert!(
             started.elapsed() < Duration::from_secs(10),
             "took {:?}: {err}",
@@ -606,8 +615,7 @@ fn connect_opts_refuses_a_zero_keepalive_budget() {
             ..ConnectOpts::default()
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
-            .err()
-            .expect("a zero budget is refused before connecting");
+            .expect_err("a zero budget is refused before connecting");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -626,8 +634,7 @@ fn connect_opts_refuses_a_keepalive_budget_past_the_c_int() {
             ..ConnectOpts::default()
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
-            .err()
-            .expect("a budget past i32::MAX ms is refused before connecting");
+            .expect_err("a budget past i32::MAX ms is refused before connecting");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -647,8 +654,7 @@ fn connect_opts_refuses_a_zero_timeout() {
             ..ConnectOpts::default()
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
-            .err()
-            .expect("a zero timeout is refused before connecting");
+            .expect_err("a zero timeout is refused before connecting");
         assert!(
             err.to_string().contains("timeout"),
             "unexpected error: {err}"

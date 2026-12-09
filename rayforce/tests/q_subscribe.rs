@@ -3,6 +3,10 @@
 //!
 //! Driven by a raw-TCP mock that speaks the Q wire protocol, so no `q` binary
 //! and no `rayforce -q` server is needed. The builders are in `support::wire`.
+#![allow(
+    clippy::unwrap_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
 mod support;
 
@@ -36,11 +40,11 @@ use support::{
 /// response leaves `q_conn_send` reporting `connection closed` rather than the
 /// response it had already received, which is a race no live peer creates.
 fn spawn_publisher(
-    ack: Vec<u8>,
+    ack: &[u8],
     pushes: Vec<Vec<u8>>,
     close_after: Option<std::time::Duration>,
 ) -> u16 {
-    let ack = frame(RESPONSE, &ack);
+    let ack = frame(RESPONSE, ack);
     one_client_peer(q_login, move |mut sock| {
         if !answer_first(&mut sock, &ack) {
             return;
@@ -71,7 +75,7 @@ struct OnUpd;
 impl env::VaryFn for OnUpd {
     fn call(args: env::Args<'_>) -> Value {
         UPD_CALLS.fetch_add(1, Ordering::SeqCst);
-        UPD_LAST_ARITY.store(args.len() as i64, Ordering::SeqCst);
+        UPD_LAST_ARITY.store(i64::try_from(args.len()).unwrap(), Ordering::SeqCst);
         Value::null()
     }
 }
@@ -185,9 +189,9 @@ fn subscription_receives_pushed_frames() {
 
         // The dict-form shape: one argument, a dict keyed by table name.
         let payload = dict(sym_vec(&["trade"]), list(&[long_vec(&[10, 11, 12])]));
-        let push = list(&[sym_atom("upd"), payload.clone()]);
+        let push = list(&[sym_atom("upd"), payload]);
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
-        let port = spawn_publisher(ack, vec![push.clone(), push.clone(), push], None);
+        let port = spawn_publisher(&ack, vec![push.clone(), push.clone(), push], None);
 
         let poll = Poll::install().unwrap();
         env::bind_vary::<OnUpd>("upd").unwrap();
@@ -227,7 +231,7 @@ fn subscription_notices_the_peer_going_away() {
         let push = list(&[sym_atom("upd"), long_vec(&[1])]);
         // Close 300 ms after the push, well after `execute` has its response.
         let port = spawn_publisher(
-            long_vec(&[]),
+            &long_vec(&[]),
             vec![push],
             Some(std::time::Duration::from_millis(300)),
         );
@@ -288,7 +292,7 @@ fn a_stale_subscription_does_not_close_its_successor() {
         let poll = Poll::install().unwrap();
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
 
-        let port1 = spawn_publisher(ack.clone(), vec![], Some(Duration::from_millis(50)));
+        let port1 = spawn_publisher(&ack, vec![], Some(Duration::from_millis(50)));
         let first = QConnection::connect("127.0.0.1", port1)
             .unwrap()
             .attach(&poll)
@@ -301,7 +305,7 @@ fn a_stale_subscription_does_not_close_its_successor() {
             "publisher 1 should have gone away"
         );
 
-        let port2 = spawn_publisher(ack, vec![], None);
+        let port2 = spawn_publisher(&ack, vec![], None);
         let second = QConnection::connect("127.0.0.1", port2)
             .unwrap()
             .attach(&poll)
@@ -351,7 +355,7 @@ fn a_refused_binding_reports_the_cores_code() {
 #[test]
 fn dropping_a_subscription_leaves_the_poll_usable() {
     Runtime::scope(|_rt| {
-        let port = spawn_publisher(long_vec(&[]), vec![], None);
+        let port = spawn_publisher(&long_vec(&[]), vec![], None);
         let poll = Poll::install().unwrap();
         let sub = QConnection::connect("127.0.0.1", port)
             .unwrap()
@@ -376,7 +380,7 @@ fn attaching_leaves_the_next_scope_startable() {
     Runtime::scope(|_rt| {
         let poll = Poll::install()?;
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
-        let port = spawn_publisher(ack, vec![], Some(Duration::from_millis(50)));
+        let port = spawn_publisher(&ack, vec![], Some(Duration::from_millis(50)));
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
         drop(sub);
         Ok(())
@@ -398,7 +402,7 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
 
         let source = char_vec("(set leaked 1)");
         let call = list(&[sym_atom("upd"), long_vec(&[1])]);
-        let port = spawn_publisher(long_vec(&[]), vec![source, call], None);
+        let port = spawn_publisher(&long_vec(&[]), vec![source, call], None);
 
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
@@ -464,7 +468,7 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
 
         // Nothing binds `upd`, so evaluating the push would fail with `name`.
         let call = list(&[sym_atom("upd"), long_vec(&[1, 2, 3])]);
-        let port = spawn_publisher(long_vec(&[]), vec![call], None);
+        let port = spawn_publisher(&long_vec(&[]), vec![call], None);
         let poll = Poll::install()?;
         poll.set_restricted(true)?;
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
@@ -484,7 +488,7 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
 }
 
 /// rayforce-q answers a sync frame, once a sync hook is set, by evaluating
-/// `(.q.dispatch_sync (quote <request>))` (its q_server.c, `eval_request`),
+/// `(.q.dispatch_sync (quote <request>))` (its `q_server.c`, `eval_request`),
 /// so the verb has to exist in the runtime for the hook to be reached.
 #[test]
 fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
@@ -574,7 +578,7 @@ impl env::UnaryFn for Pump {
 }
 
 /// `(eval <call>)` as a q request. rayforce-q quotes a request's arguments
-/// (its q_server.c, `q_journal_form`), so a `let` sent as a call gets a
+/// (its `q_server.c`, `q_journal_form`), so a `let` sent as a call gets a
 /// quoted name and fails with `type`. Handed to `eval`, the quoted call is
 /// evaluated as written, with the request's restriction.
 fn evaluated(call: &[Vec<u8>]) -> Vec<u8> {
@@ -582,7 +586,7 @@ fn evaluated(call: &[Vec<u8>]) -> Vec<u8> {
 }
 
 /// rayforce-q evaluates a restricted q frame with the core's
-/// `ray_eval_restrict_enter` (its q_server.c, `q_read_body`), which records
+/// `ray_eval_restrict_enter` (its `q_server.c`, `q_read_body`), which records
 /// the frames already open as not the request's. So a peer's `let` is refused
 /// in the frame the embedder has open while it runs the poll, as it is in the
 /// global frame.
