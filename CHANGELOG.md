@@ -25,6 +25,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and dropping one leaves the connections alone. Each refusal names the API
   that refused.
 
+- **Breaking: a `TcpClient` whose connection is gone fails with
+  `ErrorCode::Io`, where it failed with `ErrorCode::Other` (#86).** After a
+  send timed out, or the server went away mid-exchange, every later call on
+  the client gave a `binding` error. It now gives the `io` error the core
+  gives a send on a closed connection. Match on `ErrorCode::Io` where you
+  matched `Other` for a send timeout and a server going away. A closed event
+  loop still refuses with `Other`.
+
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals
   newest first, the runtime last. `std` leaves that order unspecified. glibc
@@ -51,12 +59,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   next. The client now remembers when its connection was opened and checks
   that before each use, so a stale one fails with "the connection is closed"
   and `ErrorCode::Io`, the code the core gives a send on a closed connection.
-  A client whose send timed out, or whose server went away mid-exchange, now
-  fails its later calls with that `io` error too, where it gave a `binding`
-  one (`ErrorCode::Other`). Once a client has found its connection gone, it
-  stays closed. Two cases still pass, both on a coarse wall clock: the event
-  loop closed the connection and nothing asked the client before the next
-  connection took the slot; or a frame the server pushed during an exchange
+  Once a client has found its connection gone, it stays closed. Two cases
+  still pass, both on a coarse wall clock: the event loop closed the
+  connection and nothing asked the client before the next connection took
+  the slot; or a frame the server pushed during an exchange
   closed this connection and opened another in its slot. A connection opened
   within the clock tick the stale one was opened in looks like it, so the
   client reaches it. A connection id the core never reuses, requested
