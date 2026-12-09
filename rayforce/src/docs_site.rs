@@ -31,7 +31,7 @@ page!(Integers, "content/documentation/data-types/integers.md");
 page!(Float, "content/documentation/data-types/float.md");
 page!(Boolean, "content/documentation/data-types/boolean.md");
 page!(Symbol, "content/documentation/data-types/symbol.md");
-page!(String, "content/documentation/data-types/string.md");
+page!(StringType, "content/documentation/data-types/string.md");
 page!(
     Temporal,
     "content/documentation/data-types/temporal.md",

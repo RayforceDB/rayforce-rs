@@ -22,7 +22,7 @@ struct Page {
 impl Page {
     /// Whether this test binary was built with the page's feature, so the
     /// doctest run it starts includes the page.
-    fn included(&self) -> bool {
+    fn in_this_build(&self) -> bool {
         match self.feature.as_deref() {
             None => true,
             Some("chrono") => cfg!(feature = "chrono"),
@@ -66,9 +66,10 @@ fn included_pages() -> Vec<Page> {
         .collect()
 }
 
-/// The fenced blocks rustdoc reads as Rust: an info string whose first token
-/// is `rust`. A bare fence is Rust to rustdoc too; the docs mark every
-/// non-Rust block (`text`, `sh`), so rustdoc's count then exceeds this one.
+/// The fenced blocks rustdoc reads as Rust: a backtick or tilde fence whose
+/// info string's first token is `rust`. A bare fence is Rust to rustdoc too;
+/// the docs mark every non-Rust block (`text`, `sh`), so rustdoc's count then
+/// exceeds this one.
 fn rust_blocks(markdown: &str) -> usize {
     let mut count = 0;
     let mut open: Option<String> = None;
@@ -81,7 +82,8 @@ fn rust_blocks(markdown: &str) -> usize {
                 }
             }
             None => {
-                let ticks = line.chars().take_while(|&c| c == '`').count();
+                let marker = line.chars().next().filter(|&c| c == '`' || c == '~');
+                let ticks = marker.map_or(0, |m| line.chars().take_while(|&c| c == m).count());
                 if ticks >= 3 {
                     let info = &line[ticks..];
                     if info.split([' ', ',']).next() == Some("rust") {
@@ -125,7 +127,8 @@ fn pages_with_rust() -> BTreeMap<String, usize> {
 fn listed_doctests() -> BTreeMap<String, usize> {
     let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).parent().unwrap();
     let mut cmd = Command::new(env!("CARGO"));
-    cmd.args(["test", "-p", "rayforce", "--doc", "--no-default-features"]);
+    cmd.args(["test", "-p", "rayforce", "--doc", "--locked"]);
+    cmd.arg("--no-default-features");
     cmd.arg("--target-dir").arg(target_dir);
     if cfg!(feature = "chrono") {
         cmd.args(["--features", "chrono"]);
@@ -178,7 +181,7 @@ fn every_rust_block_is_a_doctest() {
     let mut mismatched = Vec::new();
     for page in &pages {
         let markdown = fs::read_to_string(docs_dir().join(&page.path)).unwrap();
-        let blocks = if page.included() {
+        let blocks = if page.in_this_build() {
             rust_blocks(&markdown)
         } else {
             0
