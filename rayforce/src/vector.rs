@@ -48,6 +48,19 @@ vec_elem!(f32, sys::RAY_F32);
 vec_elem!(f64, sys::RAY_F64);
 vec_elem!([u8; 16], sys::RAY_GUID);
 
+/// Cell `idx` of a vector payload whose cells are `T`.
+///
+/// # Safety
+/// `base` is the payload of a live vector whose cells are `T`, and `idx` is
+/// below its length. The core aligns a payload to its cell width.
+unsafe fn cell<T: Copy>(base: *const u8, idx: usize) -> T {
+    // SAFETY: `idx` is below the length, so the cell is inside the payload.
+    let p = unsafe { base.cast::<T>().add(idx) };
+    // SAFETY: an initialised, aligned cell of a live payload, and the callers'
+    // `T` (integers, floats, byte arrays) takes any bit pattern.
+    unsafe { p.read() }
+}
+
 impl Value {
     // ---- construction ----
 
@@ -60,16 +73,22 @@ impl Value {
     )]
     pub fn vec<T: VecElem>(data: &[T]) -> Self {
         assert_on_runtime_thread("Value::vec");
-        unsafe {
-            let p = check(sys::ray_vec_from_raw(
+        // SAFETY: on the runtime's thread (asserted above). The core copies
+        // `data.len()` cells of `T::RAY_TYPE`'s width out of `data`, and each
+        // sealed `VecElem` tag's cell width is `size_of::<T>()`
+        // (`ray_type_sizes`).
+        let p = unsafe {
+            sys::ray_vec_from_raw(
                 T::RAY_TYPE,
                 data.as_ptr().cast::<c_void>(),
                 raw::to_i64(data.len()),
-            ));
-            match p {
-                Ok(p) => Self::from_owned(p),
-                Err(e) => panic!("rayforce: failed to build vector: {e}"),
-            }
+            )
+        };
+        // SAFETY: `p` is the owned answer of the core call just made.
+        match unsafe { check(p) } {
+            // SAFETY: an owned, non-error vector; its reference passes to the `Value`.
+            Ok(p) => unsafe { Self::from_owned(p) },
+            Err(e) => panic!("rayforce: failed to build vector: {e}"),
         }
     }
 
@@ -88,17 +107,22 @@ impl Value {
     )]
     pub fn bool_vec(data: &[bool]) -> Self {
         assert_on_runtime_thread("Value::bool_vec");
-        unsafe {
-            // bool is a 1-byte 0/1 value — reinterpret as the byte buffer.
-            let p = check(sys::ray_vec_from_raw(
+        // bool is a 1-byte 0/1 value — reinterpret as the byte buffer.
+        // SAFETY: on the runtime's thread (asserted above). The core copies
+        // `data.len()` one-byte cells out of `data`, and a `bool` is one byte
+        // holding 0 or 1, as a `RAY_BOOL` cell does.
+        let p = unsafe {
+            sys::ray_vec_from_raw(
                 raw::type_id(sys::RAY_BOOL),
                 data.as_ptr().cast::<c_void>(),
                 raw::to_i64(data.len()),
-            ));
-            match p {
-                Ok(p) => Self::from_owned(p),
-                Err(e) => panic!("rayforce: failed to build bool vector: {e}"),
-            }
+            )
+        };
+        // SAFETY: `p` is the owned answer of the core call just made.
+        match unsafe { check(p) } {
+            // SAFETY: an owned, non-error vector; its reference passes to the `Value`.
+            Ok(p) => unsafe { Self::from_owned(p) },
+            Err(e) => panic!("rayforce: failed to build bool vector: {e}"),
         }
     }
 
@@ -109,22 +133,27 @@ impl Value {
     )]
     pub fn sym_vec<S: AsRef<str>>(items: &[S]) -> Self {
         assert_on_runtime_thread("Value::sym_vec");
-        unsafe {
-            let mut v = match check(sys::ray_sym_vec_new(
-                raw::flag(sys::RAY_SYM_W64),
-                raw::to_i64(items.len()),
-            )) {
-                Ok(v) => Self::from_owned(v),
-                Err(e) => panic!("rayforce: failed to build symbol vector: {e}"),
-            };
-            for it in items {
-                let s = it.as_ref();
-                let id = sys::ray_sym_intern(s.as_ptr().cast(), s.len());
-                let r = sys::ray_vec_append(v.as_ptr(), (&raw const id).cast::<c_void>());
-                v.grow_or_panic(r, "Value::sym_vec");
-            }
-            v
+        // SAFETY: on the runtime's thread (asserted above); answers an owned
+        // symbol vector of 8-byte cells, or an owned error.
+        let p =
+            unsafe { sys::ray_sym_vec_new(raw::flag(sys::RAY_SYM_W64), raw::to_i64(items.len())) };
+        // SAFETY: `p` is the owned answer of the core call just made.
+        let mut v = match unsafe { check(p) } {
+            // SAFETY: an owned, non-error vector; its reference passes to `v`.
+            Ok(v) => unsafe { Self::from_owned(v) },
+            Err(e) => panic!("rayforce: failed to build symbol vector: {e}"),
+        };
+        for it in items {
+            let s = it.as_ref();
+            // SAFETY: the core reads the `s.len()` bytes at `s` during the call.
+            let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
+            // SAFETY: `v` is live and its reference is the one a growing write
+            // takes; `id` is an `i64`, the width of a W64 cell, copied in.
+            let r = unsafe { sys::ray_vec_append(v.as_ptr(), (&raw const id).cast::<c_void>()) };
+            // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
+            unsafe { v.grow_or_panic(r, "Value::sym_vec") };
         }
+        v
     }
 
     /// Build a string vector (`RAY_STR`).
@@ -134,21 +163,24 @@ impl Value {
     )]
     pub fn str_vec<S: AsRef<str>>(items: &[S]) -> Self {
         assert_on_runtime_thread("Value::str_vec");
-        unsafe {
-            let mut v = match check(sys::ray_vec_new(
-                raw::type_id(sys::RAY_STR),
-                raw::to_i64(items.len()),
-            )) {
-                Ok(v) => Self::from_owned(v),
-                Err(e) => panic!("rayforce: failed to build string vector: {e}"),
-            };
-            for it in items {
-                let s = it.as_ref();
-                let r = sys::ray_str_vec_append(v.as_ptr(), s.as_ptr().cast(), s.len());
-                v.grow_or_panic(r, "Value::str_vec");
-            }
-            v
+        // SAFETY: on the runtime's thread (asserted above); answers an owned,
+        // empty string vector or an owned error.
+        let p = unsafe { sys::ray_vec_new(raw::type_id(sys::RAY_STR), raw::to_i64(items.len())) };
+        // SAFETY: `p` is the owned answer of the core call just made.
+        let mut v = match unsafe { check(p) } {
+            // SAFETY: an owned, non-error vector; its reference passes to `v`.
+            Ok(v) => unsafe { Self::from_owned(v) },
+            Err(e) => panic!("rayforce: failed to build string vector: {e}"),
+        };
+        for it in items {
+            let s = it.as_ref();
+            // SAFETY: `v` is a live string vector whose reference is the one a
+            // growing write takes; the core copies the `s.len()` bytes at `s`.
+            let r = unsafe { sys::ray_str_vec_append(v.as_ptr(), s.as_ptr().cast(), s.len()) };
+            // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
+            unsafe { v.grow_or_panic(r, "Value::str_vec") };
         }
+        v
     }
 
     /// Allocate an empty vector of the given canonical type with `capacity`.
@@ -158,11 +190,14 @@ impl Value {
     )]
     pub fn empty_vec(abs_type: i8, capacity: i64) -> Self {
         assert_on_runtime_thread("Value::empty_vec");
-        unsafe {
-            match check(sys::ray_vec_new(abs_type, capacity)) {
-                Ok(p) => Self::from_owned(p),
-                Err(e) => panic!("rayforce: failed to allocate vector: {e}"),
-            }
+        // SAFETY: on the runtime's thread (asserted above); the core checks
+        // the type and capacity, and answers an owned vector or owned error.
+        let p = unsafe { sys::ray_vec_new(abs_type, capacity) };
+        // SAFETY: `p` is the owned answer of the core call just made.
+        match unsafe { check(p) } {
+            // SAFETY: an owned, non-error vector; its reference passes to the `Value`.
+            Ok(p) => unsafe { Self::from_owned(p) },
+            Err(e) => panic!("rayforce: failed to allocate vector: {e}"),
         }
     }
 
@@ -170,14 +205,15 @@ impl Value {
 
     /// Element count, for vectors / lists / dicts.
     pub fn len(&self) -> usize {
-        unsafe {
-            if self.is_vec() || self.is_list() {
-                raw::to_usize(raw::len(self.as_ptr()))
-            } else if self.is_dict() {
-                raw::to_usize(sys::ray_dict_len(self.as_ptr()))
-            } else {
-                0
-            }
+        if self.is_vec() || self.is_list() {
+            // SAFETY: `self` is live (a `Value`'s invariant); a vector's or
+            // list's `len` arm is its element count.
+            raw::to_usize(unsafe { raw::len(self.as_ptr()) })
+        } else if self.is_dict() {
+            // SAFETY: `self` is a live dict, which the core borrows.
+            raw::to_usize(unsafe { sys::ray_dict_len(self.as_ptr()) })
+        } else {
+            0
         }
     }
 
@@ -239,14 +275,19 @@ impl Value {
                 expected
             )));
         }
-        unsafe {
-            let n = self.len();
-            if n == 0 {
-                return Ok(&[]);
-            }
-            let ptr = raw::data(self.as_ptr()) as *const T;
-            Ok(std::slice::from_raw_parts(ptr, n))
+        let n = self.len();
+        if n == 0 {
+            return Ok(&[]);
         }
+        // SAFETY: `self` is a live vector (checked above), which `raw::data` reads.
+        let ptr = unsafe { raw::data(self.as_ptr()) }.cast_const().cast::<T>();
+        // SAFETY: the payload holds `n` initialised cells of `expected`, whose
+        // width each caller pairs with `T` (`ray_type_sizes`), aligned to that
+        // width by the allocator, and every bit pattern is a valid `T` for the
+        // types the callers pass. The slice borrows `self`, which keeps the
+        // vector alive, and every write through this crate takes `&mut self`
+        // or copies a shared vector first, so nothing changes it meanwhile.
+        Ok(unsafe { std::slice::from_raw_parts(ptr, n) })
     }
 
     /// True if element `idx` is null.
@@ -269,6 +310,8 @@ impl Value {
         if !self.is_vec() || idx >= self.len() {
             return false;
         }
+        // SAFETY: `self` is a live vector, which the core borrows; `idx` is
+        // below its length (checked above).
         unsafe { sys::ray_vec_is_null(self.as_ptr(), raw::to_i64(idx)) }
     }
 
@@ -280,10 +323,6 @@ impl Value {
     /// in-band, so an empty element comes back as the empty atom:
     /// [`Value::is_atom_null`] is true for it and `Option<String>` extraction
     /// yields `None`, while plain `String` extraction still succeeds.
-    #[expect(
-        clippy::cast_ptr_alignment,
-        reason = "the core aligns a vector's data to its element width"
-    )]
     pub fn get(&self, idx: usize) -> Result<Self> {
         if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
             return Err(RayError::binding(format!(
@@ -299,10 +338,12 @@ impl Value {
         }
         // Heterogeneous list: elements are boxed values (borrowed from the list).
         if self.type_code() == raw::type_id(sys::RAY_LIST) {
-            unsafe {
-                let e = sys::ray_list_get(self.as_ptr(), raw::to_i64(idx));
-                return Ok(Self::from_borrowed(e));
-            }
+            // SAFETY: `self` is a live list, which the core borrows; `idx` is
+            // below its length (checked above), so the answer is not NULL.
+            let e = unsafe { sys::ray_list_get(self.as_ptr(), raw::to_i64(idx)) };
+            // SAFETY: `e` is the list's own reference to a live item, valid
+            // while `self` holds it; the new `Value` takes one of its own.
+            return Ok(unsafe { Self::from_borrowed(e) });
         }
         let t = u32::from(self.abs_type().unsigned_abs());
         // SYM/STR carry their null in-band (the empty symbol / empty string
@@ -313,40 +354,60 @@ impl Value {
         if !matches!(t, sys::RAY_SYM | sys::RAY_STR) && self.is_null_at(idx) {
             return Ok(Self::null());
         }
-        unsafe {
-            let base = raw::data(self.as_ptr());
-            let v = match t {
-                sys::RAY_BOOL => Self::bool(*(base.add(idx)) != 0),
-                sys::RAY_U8 => Self::u8(*base.add(idx)),
-                sys::RAY_I16 => Self::i16(*(base.add(idx * 2) as *const i16)),
-                sys::RAY_I32 => Self::i32(*(base.add(idx * 4) as *const i32)),
-                sys::RAY_I64 => Self::i64(*(base.add(idx * 8) as *const i64)),
-                sys::RAY_F32 => Self::f32(*(base.add(idx * 4) as *const f32)),
-                sys::RAY_F64 => Self::f64(*(base.add(idx * 8) as *const f64)),
-                sys::RAY_DATE => Self::date_days(*(base.add(idx * 4) as *const i32)),
-                sys::RAY_TIME => Self::time_millis(*(base.add(idx * 4) as *const i32)),
-                sys::RAY_TIMESTAMP => Self::timestamp_nanos(*(base.add(idx * 8) as *const i64)),
-                sys::RAY_TIMESPAN => Self::timespan_nanos(*(base.add(idx * 8) as *const i64)),
-                sys::RAY_GUID => Self::guid(&*(base.add(idx * 16) as *const [u8; 16])),
-                sys::RAY_SYM => self.sym_at(idx)?,
-                sys::RAY_STR => {
-                    let mut len: usize = 0;
-                    let p = sys::ray_str_vec_get(self.as_ptr(), raw::to_i64(idx), &raw mut len)
+        // SAFETY: `self` is a live vector (checked above), which `raw::data` reads.
+        let base = unsafe { raw::data(self.as_ptr()) }.cast_const();
+        // Each fixed-width arm reads cell `idx` of a payload whose cells are
+        // the type its tag names (`ray_type_sizes`); `idx` is below the length.
+        let v = match t {
+            // SAFETY: a bool vector's cells are one byte each.
+            sys::RAY_BOOL => Self::bool(unsafe { cell::<u8>(base, idx) } != 0),
+            // SAFETY: a u8 vector's cells are one byte each.
+            sys::RAY_U8 => Self::u8(unsafe { cell(base, idx) }),
+            // SAFETY: an i16 vector's cells are i16.
+            sys::RAY_I16 => Self::i16(unsafe { cell(base, idx) }),
+            // SAFETY: an i32 vector's cells are i32.
+            sys::RAY_I32 => Self::i32(unsafe { cell(base, idx) }),
+            // SAFETY: an i64 vector's cells are i64.
+            sys::RAY_I64 => Self::i64(unsafe { cell(base, idx) }),
+            // SAFETY: an f32 vector's cells are f32.
+            sys::RAY_F32 => Self::f32(unsafe { cell(base, idx) }),
+            // SAFETY: an f64 vector's cells are f64.
+            sys::RAY_F64 => Self::f64(unsafe { cell(base, idx) }),
+            // SAFETY: a date vector's cells are i32 days.
+            sys::RAY_DATE => Self::date_days(unsafe { cell(base, idx) }),
+            // SAFETY: a time vector's cells are i32 milliseconds.
+            sys::RAY_TIME => Self::time_millis(unsafe { cell(base, idx) }),
+            // SAFETY: a timestamp vector's cells are i64 nanoseconds.
+            sys::RAY_TIMESTAMP => Self::timestamp_nanos(unsafe { cell(base, idx) }),
+            // SAFETY: a timespan vector's cells are i64 nanoseconds.
+            sys::RAY_TIMESPAN => Self::timespan_nanos(unsafe { cell(base, idx) }),
+            // SAFETY: a GUID vector's cells are 16 bytes.
+            sys::RAY_GUID => Self::guid(&unsafe { cell::<[u8; 16]>(base, idx) }),
+            // SAFETY: `self` is a symbol vector and `idx` is below its length.
+            sys::RAY_SYM => unsafe { self.sym_at(idx) }?,
+            sys::RAY_STR => {
+                let mut len: usize = 0;
+                // SAFETY: `self` is a live string vector, which the core
+                // borrows; `len` is a live place for it to write.
+                let p =
+                    unsafe { sys::ray_str_vec_get(self.as_ptr(), raw::to_i64(idx), &raw mut len) }
                         .cast::<u8>();
-                    if p.is_null() {
-                        Self::string("")
-                    } else {
-                        Self::string_bytes(std::slice::from_raw_parts(p, len))
-                    }
+                if p.is_null() {
+                    Self::string("")
+                } else {
+                    // SAFETY: `p` points at the `len` bytes of string `idx`,
+                    // valid until `self` is written or released, and the copy
+                    // is made before either.
+                    Self::string_bytes(unsafe { std::slice::from_raw_parts(p, len) })
                 }
-                other => {
-                    return Err(RayError::binding(format!(
-                        "get: unsupported vector element type {other}"
-                    )))
-                }
-            };
-            Ok(v)
-        }
+            }
+            other => {
+                return Err(RayError::binding(format!(
+                    "get: unsupported vector element type {other}"
+                )))
+            }
+        };
+        Ok(v)
     }
 
     /// Box symbol element `idx`.
@@ -354,30 +415,44 @@ impl Value {
     /// # Safety
     /// `self` is a `RAY_SYM` vector and `idx` is below its length.
     unsafe fn sym_at(&self, idx: usize) -> Result<Self> {
-        unsafe {
-            // A cell is a *position* in the vector's symbol domain, not a
-            // runtime intern id. For the runtime domain the LUT is NULL
-            // and positions pass through; for FILE domains (loaded
-            // splayed columns) the LUT maps position -> runtime id.
-            let pos = sys::ray_vec_get_sym_id(self.as_ptr(), raw::to_i64(idx));
-            let dom = raw::sym_domain(self.as_ptr());
-            let lut = sys::ray_sym_domain_runtime_lut(dom);
-            let id = if lut.is_null() {
-                pos
-            } else {
-                // The LUT holds one id per position in the domain. The
-                // loader refuses a column with a position outside it;
-                // should one get through, it is corrupt, as the core
-                // says for the same check, not a read past the LUT.
-                if pos < 0 || pos >= sys::ray_sym_domain_count(dom) {
-                    RayError::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
-                        format!("symbol position {pos} is outside its domain")
-                    })?;
-                }
-                *lut.add(raw::to_usize(pos))
-            };
-            Ok(Self::from_owned(crate::error::check(sys::ray_sym(id))?))
-        }
+        // A cell is a *position* in the vector's symbol domain, not a
+        // runtime intern id. For the runtime domain the LUT is NULL
+        // and positions pass through; for FILE domains (loaded
+        // splayed columns) the LUT maps position -> runtime id.
+        // SAFETY: `self` is a live symbol vector, which the core borrows, and
+        // `idx` is below its length (this function's contract).
+        let pos = unsafe { sys::ray_vec_get_sym_id(self.as_ptr(), raw::to_i64(idx)) };
+        // SAFETY: `self` is a live `RAY_SYM` vector, what `raw::sym_domain` reads.
+        let dom = unsafe { raw::sym_domain(self.as_ptr()) };
+        // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
+        let lut = unsafe { sys::ray_sym_domain_runtime_lut(dom) };
+        let id = if lut.is_null() {
+            pos
+        } else {
+            // The LUT holds one id per position in the domain. The
+            // loader refuses a column with a position outside it;
+            // should one get through, it is corrupt, as the core
+            // says for the same check, not a read past the LUT.
+            // SAFETY: as above, `dom` is live while `self` is.
+            if pos < 0 || pos >= unsafe { sys::ray_sym_domain_count(dom) } {
+                RayError::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
+                    format!("symbol position {pos} is outside its domain")
+                })?;
+            }
+            // SAFETY: the LUT holds `ray_sym_domain_count(dom)` ids
+            // (`src/table/domain.h`), and `pos` is in `0..count` (checked
+            // above). Nothing appends to the domain between the two calls,
+            // so the count is the LUT's.
+            let slot = unsafe { lut.add(raw::to_usize(pos)) };
+            // SAFETY: an initialised id, held by the domain while `self` lives.
+            unsafe { *slot }
+        };
+        // SAFETY: takes an id and answers an owned atom or owned error.
+        let atom = unsafe { sys::ray_sym(id) };
+        // SAFETY: `atom` is the owned answer of the core call just made.
+        let atom = unsafe { crate::error::check(atom) }?;
+        // SAFETY: an owned, non-error atom; its reference passes to the `Value`.
+        Ok(unsafe { Self::from_owned(atom) })
     }
 
     /// Collect all elements, converting each via [`crate::FromValue`].
@@ -413,14 +488,18 @@ impl Value {
                 "set: index {idx} out of range for length {n}"
             )));
         }
-        unsafe {
-            let r = sys::ray_vec_set(
+        // SAFETY: `self` is a live vector of `T` cells (checked above) whose
+        // reference is the one a growing write takes; the core copies one cell
+        // of `size_of::<T>()` bytes from `elem`, and `idx` is in range.
+        let r = unsafe {
+            sys::ray_vec_set(
                 self.as_ptr(),
                 raw::to_i64(idx),
                 (&raw const elem).cast::<c_void>(),
-            );
-            self.install_mutation(r, "set")
-        }
+            )
+        };
+        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+        unsafe { self.install_mutation(r, "set") }
     }
 
     /// Append a fixed-width value.
@@ -428,10 +507,12 @@ impl Value {
         if self.abs_type() != T::RAY_TYPE {
             return Err(RayError::binding("push: element type mismatch"));
         }
-        unsafe {
-            let r = sys::ray_vec_append(self.as_ptr(), (&raw const elem).cast::<c_void>());
-            self.install_mutation(r, "push")
-        }
+        // SAFETY: `self` is live and its reference is the one a growing write
+        // takes. The core refuses anything but a vector, and for a vector of
+        // `T` cells (checked above) copies `size_of::<T>()` bytes from `elem`.
+        let r = unsafe { sys::ray_vec_append(self.as_ptr(), (&raw const elem).cast::<c_void>()) };
+        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+        unsafe { self.install_mutation(r, "push") }
     }
 
     /// Mark element `idx` as null: writes the type's sentinel into the payload
@@ -463,28 +544,39 @@ impl Value {
             sys::ray_err_t_RAY_OK
         };
         RayError::check_code(refused, op)?;
-        unsafe {
-            // The core's setter writes in place and leaves the copy to us.
-            self.install_mutation(sys::ray_cow(self.as_ptr()), "set_null")?;
-            let e = sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), is_null);
-            RayError::check_code(e, op)
-        }
+        // The core's setter writes in place and leaves the copy to us.
+        // SAFETY: `self` is live and holds the reference `ray_cow` releases
+        // when it copies; it answers `self`, a copy, NULL or an error.
+        let r = unsafe { sys::ray_cow(self.as_ptr()) };
+        // SAFETY: `r` is what `ray_cow` answered for `self.as_ptr()`.
+        unsafe { self.install_mutation(r, "set_null") }?;
+        // SAFETY: after `ray_cow`, `self` holds the vector's only reference,
+        // which the in-place setter asks for; it is a vector, not a slice,
+        // and `idx` is in range (all checked above).
+        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), is_null) };
+        RayError::check_code(e, op)
     }
 
     /// A zero-copy sub-range view `[offset, offset+len)`.
     pub fn slice(&self, offset: i64, len: i64) -> Result<Self> {
-        unsafe {
-            let r = check(sys::ray_vec_slice(self.as_ptr(), offset, len))?;
-            Ok(Self::from_owned(r))
-        }
+        // SAFETY: `self` is live, and the core borrows it; it checks the range
+        // and answers an owned view (retaining the vector) or an owned error.
+        let r = unsafe { sys::ray_vec_slice(self.as_ptr(), offset, len) };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        let r = unsafe { check(r) }?;
+        // SAFETY: an owned, non-error view; its reference passes to the `Value`.
+        Ok(unsafe { Self::from_owned(r) })
     }
 
     /// Concatenate two vectors into a new one.
     pub fn concat(&self, other: &Self) -> Result<Self> {
-        unsafe {
-            let r = check(sys::ray_vec_concat(self.as_ptr(), other.as_ptr()))?;
-            Ok(Self::from_owned(r))
-        }
+        // SAFETY: both are live, and the core borrows both; it answers an owned
+        // new vector or an owned error.
+        let r = unsafe { sys::ray_vec_concat(self.as_ptr(), other.as_ptr()) };
+        // SAFETY: `r` is the owned answer of the core call just made.
+        let r = unsafe { check(r) }?;
+        // SAFETY: an owned, non-error vector; its reference passes to the `Value`.
+        Ok(unsafe { Self::from_owned(r) })
     }
 
     /// Install the answer of a growing write on `self`, or answer its error as
@@ -502,7 +594,11 @@ impl Value {
         if result.is_null() {
             RayError::check_code(sys::ray_err_t_RAY_ERR_OOM, String::new)?;
         }
+        // SAFETY: `result` is the owned answer of a growing write or `ray_cow`
+        // (this function's contract), NULL excluded above.
         let result = unsafe { check(result) }?;
+        // SAFETY: on success a growing write or `ray_cow` took `self`'s old
+        // reference, and `result` is the owned vector that replaces it.
         unsafe { self.replace_ptr_consumed(result) };
         Ok(())
     }
@@ -512,6 +608,7 @@ impl Value {
     /// # Safety
     /// As for [`Value::try_install`].
     pub(crate) unsafe fn install_mutation(&mut self, result: Raw, op: &str) -> Result<()> {
+        // SAFETY: `result` is what `try_install` asks for (this function's contract).
         unsafe { self.try_install(result) }.map_err(|e| e.context(op))
     }
 
@@ -525,6 +622,7 @@ impl Value {
         reason = "a builder has no Result to return; a failed growing write is an allocation failure and panics"
     )]
     pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, op: &str) {
+        // SAFETY: `result` is what `try_install` asks for (this function's contract).
         if let Err(e) = unsafe { self.try_install(result) } {
             panic!("rayforce: {op}: {e}");
         }
@@ -566,10 +664,11 @@ mod tests {
     fn a_failed_install_keeps_the_core_error_and_the_value() {
         Runtime::scope(|_rt| {
             let mut out = Value::str_vec(&["kept"]);
-            let err = unsafe {
-                let r = sys::ray_error(c"range".as_ptr(), std::ptr::null());
-                out.install_mutation(r, "str_vector").unwrap_err()
-            };
+            // SAFETY: a NUL-terminated code and no format; answers an owned error.
+            let r = unsafe { sys::ray_error(c"range".as_ptr(), std::ptr::null()) };
+            // SAFETY: an owned error is one of the answers a growing write
+            // gives, and `install_mutation` frees it.
+            let err = unsafe { out.install_mutation(r, "str_vector") }.unwrap_err();
             assert_eq!(err.code, ErrorCode::Range, "{err}");
             assert_eq!(err.code_str, "range");
             assert!(err.message.starts_with("str_vector"), "{err}");
@@ -586,10 +685,12 @@ mod tests {
         Runtime::scope(|_rt| {
             let mut v = Value::vec(&[1i64, 2, 3]);
             let held = v.as_ptr();
+            // SAFETY: NULL is `ray_cow`'s answer for a failed copy.
             let r = unsafe { v.try_install(std::ptr::null_mut()) };
             let kept = v.as_ptr() == held;
             if !kept {
                 // Put the reference back before anything reads or drops `v`.
+                // SAFETY: `held` is the live vector whose reference `v` owned.
                 unsafe { v.replace_ptr_consumed(held) };
             }
             let err = r.expect_err("try_install(NULL) answered Ok");
