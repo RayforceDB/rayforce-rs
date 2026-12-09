@@ -2,8 +2,9 @@
 /target/
 **/*.rs.bk
 
-# MkDocs build output
+# MkDocs build output, and the bytecode of its hooks
 /docs/site/
+__pycache__/
 
 # macOS
 .DS_Store

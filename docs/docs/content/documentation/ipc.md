@@ -196,7 +196,7 @@ a connection to it means the loop owns the reads and routes each frame by
 message type — a response wakes the call parked on it, and anything else is
 dispatched to the function the publisher named. You bind that name.
 
-```rust,no_run
+```rust no_run
 use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 
 // The push handler. A q tickerplant sends `(`upd;`trade;tbl)` — two
@@ -245,7 +245,7 @@ it, and fails with `ErrorCode::Io` too.
     so the kernel's keepalive probes it instead. `connect` arms it at the
     core's 60 s default. To notice sooner, connect with a budget:
 
-    ```rust,no_run
+    ```rust no_run
     # use std::time::Duration;
     # use rayforce::{q::{ConnectOpts, Keepalive, QConnection}, Runtime};
     # Runtime::scope(|_rt| {
