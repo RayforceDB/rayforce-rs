@@ -358,8 +358,9 @@ hook has to check.
 `TcpClient` speaks, from a runtime, with every request guarded. The server
 evaluates one request at a time, so a request that runs for minutes holds every
 other client for minutes. The guard cancels a request that runs past the budget,
-or whose client has closed its connection. A client's own cancel works as
-before.
+or a sync one whose client has closed its connection. An async write, sent with
+no answer awaited, runs to its end after its client hangs up; the budget still
+bounds it. A client's own cancel works as before.
 
 ```rust
 use std::time::Duration;
@@ -399,5 +400,16 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   restricted mode does on each wire.
 - As with the Q listener, the socket closes only with the runtime. Dropping the
   `IpcServer` stops the guard, not the serving.
+- Only a client's request is guarded. A hook the embedding calls itself, from
+  its own eval, a timer or a handler on the Q wire, runs to its end with no
+  budget, and `drain` does not report it.
+- A sync request that closes its own connection, `.ipc.close` of
+  `.ipc.handle`, keeps it open until the request ends; the client sees the
+  close then.
 - A zero budget, which would cancel every request, and port 0 are refused.
   `clock` sets the clock the budget is measured on, for a test that moves time.
+- The budget and the hang-up check are a stopgap until a core release has a
+  time limit per request and a stop on a hang-up, asked for in
+  [RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505).
+  The move to that release is tracked on
+  [#89](https://github.com/RayforceDB/rayforce-rs/issues/89).
