@@ -568,7 +568,8 @@ pub fn get_global(name: &str) -> Result<Value> {
         return Err(RayError::binding(op()));
     }
     // SAFETY: the binding's value, live until the name is rebound, which no
-    // code runs to do before this retain.
+    // code runs to do before this retain; on the runtime's thread (asserted
+    // above).
     Ok(unsafe { Value::from_borrowed(v) })
 }
 
@@ -581,11 +582,8 @@ pub fn eval(source: &str) -> Result<Value> {
     // SAFETY: on the runtime's thread (asserted above); `c` is NUL-terminated.
     // The answer is owned.
     let r = unsafe { sys::ray_eval_str(c.as_ptr()) };
-    if r.is_null() {
-        return Ok(Value::null());
-    }
-    // SAFETY: the evaluation's owned answer, not null, on this thread: what
-    // `owned_materialized` takes.
+    // SAFETY: the evaluation's owned answer (NULL for void), on this thread:
+    // what `owned_materialized` takes.
     unsafe { owned_materialized(r) }
 }
 
@@ -596,10 +594,7 @@ pub fn eval_value(obj: &Value) -> Result<Value> {
     // SAFETY: on the runtime's thread (asserted above); `obj` is live and
     // borrowed. The answer is owned.
     let r = unsafe { sys::ray_eval(obj.as_ptr()) };
-    if r.is_null() {
-        return Ok(Value::null());
-    }
-    // SAFETY: the evaluation's owned answer, not null, on this thread: what
-    // `owned_materialized` takes.
+    // SAFETY: the evaluation's owned answer (NULL for void), on this thread:
+    // what `owned_materialized` takes.
     unsafe { owned_materialized(r) }
 }

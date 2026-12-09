@@ -248,12 +248,16 @@ pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
     Ok(m)
 }
 
-/// An owned core answer as a [`Value`], or `Err` for an error.
+/// An owned core answer as a [`Value`]: `Err` for an error, and the null
+/// singleton for a bare NULL, which no value the core answers should be.
 ///
 /// # Safety
-/// `v` is the owned answer of a core call made on the runtime's thread, and
-/// not null: a value or an error, whose reference passes to this function.
+/// `v` is the owned answer of a core call made on the runtime's thread: a
+/// value or an error whose reference passes to this function, or NULL.
 pub(crate) unsafe fn owned(v: Raw) -> Result<Value> {
+    if v.is_null() {
+        return Ok(Value::null());
+    }
     // SAFETY: owned (this function's contract), what `check` takes.
     let v = unsafe { check(v) }?;
     // SAFETY: owned, not null and not an error, what `from_owned` takes.
@@ -265,22 +269,28 @@ pub(crate) unsafe fn owned(v: Raw) -> Result<Value> {
 /// # Safety
 /// As for [`owned`].
 pub(crate) unsafe fn owned_materialized(v: Raw) -> Result<Value> {
+    if v.is_null() {
+        return Ok(Value::null());
+    }
     // SAFETY: owned (this function's contract), what `check` takes.
     let v = unsafe { check(v) }?;
     // SAFETY: owned and not an error, what `materialize` takes.
     let v = unsafe { materialize(v) }?;
-    // SAFETY: `materialize` answers an owned, non-error value.
+    // SAFETY: `materialize` answers an owned, non-error value, never NULL
+    // (`ray_lazy_materialize` answers a value or an error).
     Ok(unsafe { Value::from_owned(v) })
 }
 
 /// As [`owned`], panicking on an error: for a constructor that has no
-/// `Result` to answer, whose one failure is allocation.
+/// `Result` to answer, whose failures are allocation and, for `empty_vec` and
+/// `empty_list`, a type or capacity the core refuses.
 ///
 /// # Safety
 /// As for [`owned`].
 #[expect(
     clippy::panic,
-    reason = "allocation failure is unrecoverable: a constructor panics rather than return a null"
+    reason = "a constructor has no Result: allocation failure, or a type or capacity the core \
+              refuses, panics rather than return a null"
 )]
 pub(crate) unsafe fn owned_or_panic(v: Raw, what: &str) -> Value {
     // SAFETY: as for `owned`, which is this function's contract.
