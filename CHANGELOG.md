@@ -58,13 +58,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
   manifests, the README and the installation page now say 1.83, and CI
   compiles the workspace with it on every pull request.
 
-- **A `serve_ipc` hook the embedding calls itself is no longer budgeted
-  (#92).** The guard budgeted every call of `.ipc.on.sync` or
-  `.ipc.on.async`, a call from the embedding's own eval, a timer or a
-  handler on the Q wire included, and reported each in `drain`. Its cancel
-  is now the one a client's cancel byte raises, which only an IPC request
-  answers to, so the guard budgets and reports IPC requests alone. A hook
-  the embedding calls itself runs to its end and has no `RequestEnd`.
+- **Breaking: a `serve_ipc` hook the embedding calls itself is no longer
+  budgeted, and has no `RequestEnd` (#92).** The guard budgeted every call
+  of `.ipc.on.sync` or `.ipc.on.async`, a call from the embedding's own
+  eval, a timer or a handler on the Q wire included, and reported each in
+  `drain`. Its cancel is now the one a client's cancel byte raises, which
+  only an IPC request answers to, so the guard budgets and reports IPC
+  requests alone. A hook the embedding calls itself runs to its end and has
+  no `RequestEnd`. Code that relied on the budget to stop such a call, or
+  counted its end in `drain`, has to bound and record it itself.
 
 ### Fixed
 
