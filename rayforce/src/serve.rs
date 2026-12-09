@@ -427,8 +427,12 @@ impl Shared {
         };
         let duration = self.clock.now().saturating_duration_since(run.time_started);
         let raw = answer.as_ptr();
-        // SAFETY: the answer is an owned core object, or null.
-        let code = unsafe { (!raw.is_null() && raw::is_err(raw)).then(|| code_of(raw)) };
+        // SAFETY: `answer` is live on the runtime's thread (a `Value`'s
+        // invariant); `is_err` takes it, null or not.
+        let failed = unsafe { raw::is_err(raw) };
+        // SAFETY: `raw` is a live `RAY_ERROR` object here, which `code_of` reads
+        // and leaves to `answer`.
+        let code = failed.then(|| unsafe { code_of(raw) });
         let ended = match (code, run.stopped_by) {
             (Some(ErrorCode::Cancel), Some(by)) => Ended::Cancelled(by),
             (Some(ErrorCode::Cancel), None) => Ended::Cancelled(By::Client),
