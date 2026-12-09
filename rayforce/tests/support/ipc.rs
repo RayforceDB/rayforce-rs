@@ -18,6 +18,7 @@ const HEADER: usize = std::mem::size_of::<rayforce::sys::ray_ipc_header_t>();
 /// error's message on the wire after its code. The server drops a peer whose
 /// handshake names any other version, and checks it in every frame header.
 const VERSION: u8 = 4;
+const ASYNC: u8 = 0;
 const SYNC: u8 = 1;
 const RESPONSE: u8 = 2;
 const STR: i8 = -13;
@@ -46,10 +47,15 @@ pub fn connect(port: u16) -> TcpStream {
 }
 
 pub fn send(sock: &mut TcpStream, text: &str) {
-    let mut payload = vec![STR as u8, 0];
-    payload.extend_from_slice(&(text.len() as i64).to_le_bytes());
-    payload.extend_from_slice(text.as_bytes());
-    send_payload(sock, &payload);
+    send_payload(sock, &text_atom(text));
+}
+
+/// `text` serialized as a string atom, the body of a request in source text.
+fn text_atom(text: &str) -> Vec<u8> {
+    let mut atom = vec![STR as u8, 0];
+    atom.extend_from_slice(&(text.len() as i64).to_le_bytes());
+    atom.extend_from_slice(text.as_bytes());
+    atom
 }
 
 /// Send an object as a request: `serialized` is what `Value::serialize` gave
@@ -170,34 +176,51 @@ pub fn silent_peer() -> u16 {
 /// it sees the cancel. `SO_OOBINLINE` puts every urgent byte in the stream,
 /// where the count reads them; without it the kernel holds only the latest.
 pub fn late_peer() -> u16 {
-    handshake_peer(|mut sock| {
-        let on: libc::c_int = 1;
-        // SAFETY: an option of an open socket, set from an int of the size given.
-        let set = unsafe {
-            libc::setsockopt(
-                sock.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_OOBINLINE,
-                (&raw const on).cast(),
-                std::mem::size_of_val(&on) as libc::socklen_t,
-            )
-        };
-        assert_eq!(set, 0, "urgent bytes go inline");
-        while read_body(&mut sock).is_ok() {
-            thread::sleep(Duration::from_millis(300));
-            // A read stops at the urgent mark, so one read can come back a
-            // byte short: read until nothing is left.
-            sock.set_nonblocking(true).unwrap();
-            let mut urgent = 0;
-            while let Ok(n @ 1..) = sock.read(&mut [0u8; 64]) {
-                urgent += n;
-            }
-            sock.set_nonblocking(false).unwrap();
-            let mut count = vec![I64 as u8, 0];
-            count.extend_from_slice(&(urgent as i64).to_le_bytes());
-            if sock.write_all(&frame(RESPONSE, &count)).is_err() {
-                return;
-            }
-        }
+    handshake_peer(|sock| answer_late(sock, |_| {}))
+}
+
+/// A [`late_peer`] that pushes `(.test.sleep 200)` back as soon as a request
+/// comes, as an ASYNC frame on the same connection. The client's server
+/// evaluates it while the request that sent this one waits for the answer:
+/// a request nested in the other. The test binds `.test.sleep`.
+pub fn pushing_peer() -> u16 {
+    handshake_peer(|sock| {
+        answer_late(sock, |sock| {
+            let _ = sock.write_all(&frame(ASYNC, &text_atom("(.test.sleep 200)")));
+        })
     })
+}
+
+/// [`late_peer`]'s side of a connection: `first` acts on each request as it
+/// comes, and the answer follows 300 ms later.
+fn answer_late(mut sock: TcpStream, first: fn(&mut TcpStream)) {
+    let on: libc::c_int = 1;
+    // SAFETY: an option of an open socket, set from an int of the size given.
+    let set = unsafe {
+        libc::setsockopt(
+            sock.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_OOBINLINE,
+            (&raw const on).cast(),
+            std::mem::size_of_val(&on) as libc::socklen_t,
+        )
+    };
+    assert_eq!(set, 0, "urgent bytes go inline");
+    while read_body(&mut sock).is_ok() {
+        first(&mut sock);
+        thread::sleep(Duration::from_millis(300));
+        // A read stops at the urgent mark, so one read can come back a
+        // byte short: read until nothing is left.
+        sock.set_nonblocking(true).unwrap();
+        let mut urgent = 0;
+        while let Ok(n @ 1..) = sock.read(&mut [0u8; 64]) {
+            urgent += n;
+        }
+        sock.set_nonblocking(false).unwrap();
+        let mut count = vec![I64 as u8, 0];
+        count.extend_from_slice(&(urgent as i64).to_le_bytes());
+        if sock.write_all(&frame(RESPONSE, &count)).is_err() {
+            return;
+        }
+    }
 }

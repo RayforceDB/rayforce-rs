@@ -195,13 +195,13 @@ impl UnaryFn for Ask {
     }
 }
 
-/// A request that waits in a sync send: `(.test.ask port)` to a fresh
-/// [`ipc::late_peer`], which answers 300 ms later, then 100 ms more of the
-/// loop's time, then 5. Binds the two functions it calls.
-fn request_in_a_sync_send() -> rayforce::Result<String> {
+/// A request that waits in a sync send: `(.test.ask peer)`, to an
+/// [`ipc::late_peer`] or an [`ipc::pushing_peer`], which answer 300 ms
+/// later, then 100 ms more of the loop's time, then 5. Binds the two
+/// functions it calls.
+fn request_in_a_sync_send(peer: u16) -> rayforce::Result<String> {
     bind_unary::<Ask>(".test.ask")?;
     bind_unary::<Sleep>(".test.sleep")?;
-    let peer = ipc::late_peer();
     Ok(format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"))
 }
 
@@ -209,7 +209,7 @@ fn request_in_a_sync_send() -> rayforce::Result<String> {
 /// answer, and is cancelled by that budget.
 fn ask_past_the_budget() {
     Runtime::scope(|_rt| {
-        let request = request_in_a_sync_send()?;
+        let request = request_in_a_sync_send(ipc::late_peer())?;
         let poll = Poll::install()?;
         assert_cancelled_by_budget(&poll, move |sock| ipc::send(sock, &request))
     })
@@ -238,14 +238,62 @@ fn a_sync_send_forwards_the_budgets_cancel_once() {
     );
 }
 
+/// The peer of a sync send may push a request back while it holds the
+/// answer, and the core evaluates it nested in the request that waits. The
+/// nested request starts with no cancel of its own and, when it ends, puts
+/// back the one the waiting request had when it began. A budget's cancel that
+/// lands meanwhile must not end with it.
+#[test]
+fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
+    /// Half of the 200 ms the nested request runs, so the cancel lands in it.
+    const NESTED_BUDGET: Duration = Duration::from_millis(100);
+    ASKED.store(-1, Ordering::SeqCst);
+    Runtime::scope(|_rt| {
+        let request = request_in_a_sync_send(ipc::pushing_peer())?;
+        let poll = Poll::install()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(NESTED_BUDGET)
+            .start()?;
+        let port = ipc.port();
+        let reply = with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            ipc::send(&mut sock, &request);
+            ipc::reply(&mut sock)
+        });
+        assert_eq!(reply, Reply::Error("cancel".into()));
+        assert_eq!(ended(&ipc.drain()), [Ended::Cancelled(By::Budget)]);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        ASKED.load(Ordering::SeqCst),
+        1,
+        "urgent bytes the server got"
+    );
+}
+
 /// A hang-up cancels the request as the budget does, so it outlasts a sync
 /// send the request waits in: the send forwards it to its server, and a
 /// server that answers anyway must not leave the request running for a client
 /// that is gone.
 #[test]
 fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
+    hang_up_during_a_sync_send(ipc::late_peer);
+}
+
+/// As [`a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send`], for
+/// the cancel a hang-up raises.
+#[test]
+fn a_hang_ups_cancel_outlasts_a_request_nested_in_the_sync_send() {
+    hang_up_during_a_sync_send(ipc::pushing_peer);
+}
+
+/// The client of a [`request_in_a_sync_send`] to `peer` hangs up while the
+/// request waits in the send, and the request ends cancelled by the hang-up.
+fn hang_up_during_a_sync_send(peer: fn() -> u16) {
     Runtime::scope(|_rt| {
-        let request = request_in_a_sync_send()?;
+        let request = request_in_a_sync_send(peer())?;
         let poll = Poll::install()?;
         let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
         let port = ipc.port();

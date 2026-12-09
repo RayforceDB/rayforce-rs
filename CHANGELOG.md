@@ -77,9 +77,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   request running with no cancel pending. It ran on, past its budget or for
   a client that was gone, and was reported `Answered`. The watcher now
   raises the core's request cancel, the one a client's own cancel byte
-  raises. A sync send forwards it to its server once and leaves it set, so
-  the request ends `Cancelled(Budget)` or `Cancelled(Hangup)` at its first
-  check after the answer, and the server gets one cancel byte.
+  raises, and raises it again on every tick until the request ends: a
+  request the server pushes back while it holds the answer runs nested in
+  the waiting one, and its end put back the waiting one's cancel as it was
+  before. A sync send forwards the cancel to its server once and leaves it
+  set, so the request ends `Cancelled(Budget)` or `Cancelled(Hangup)` at
+  its first check after the answer, and the server gets one cancel byte.
+  A request nested in a stopped one is cancelled too.
 
 - **A request whose client reset the connection, or sent another request
   before it hung up, is cancelled as a hang-up (#92).** The `serve_ipc`

@@ -334,7 +334,10 @@ struct Shared {
     /// The request being evaluated. Behind a lock the watcher takes too, so a
     /// cancel can only land while a request is registered. The core clears
     /// the request cancel when the request returns, so it never reaches what
-    /// the loop evaluates next. One that lands after the answer, before
+    /// the loop evaluates next. A request nested in this one clears it too:
+    /// when it returns, the core puts back the cancel this one had when the
+    /// nested one began, which is why `check` raises it again on every tick
+    /// until `finish`. One that lands after the answer, before
     /// `finish`, goes unseen: the hook's lambda returns the answer with no
     /// check of its own, and the end is `Answered`, as the client sees it.
     running: Mutex<Option<Running>>,
@@ -430,27 +433,34 @@ impl Shared {
         }
     }
 
-    /// Stop the running request, once, if it is past its budget or its client
-    /// is gone.
+    /// Stop the running request if it is past its budget or its client is
+    /// gone. The first cause is the one reported.
     ///
     /// Either way it raises the request cancel, as the client's own cancel
-    /// byte does. A sync send the request waits in forwards that cancel to its
-    /// server once and leaves it set, so the request stops at its first check
-    /// after the answer, and one raise is enough.
+    /// byte does, and raises it again on every tick until the request ends. A
+    /// sync send the request waits in forwards that cancel to its server once
+    /// and leaves it set, so the request stops at its first check after the
+    /// answer, and the server gets one cancel byte. A request the send's peer
+    /// pushes back meanwhile runs nested in this one, and its end puts back
+    /// the cancel this one had when the nested one began, so a raise can be
+    /// lost; the next tick's raise makes up for it. A nested request that
+    /// runs once this one is stopped is cancelled too.
     fn check(&self) {
         let mut running = lock(&self.running);
-        let Some(run) = running.as_mut().filter(|run| run.stopped_by.is_none()) else {
+        let Some(run) = running.as_mut() else {
             return;
         };
-        let elapsed = self.clock.now().saturating_duration_since(run.time_started);
-        let by = if self.budget.is_some_and(|budget| elapsed >= budget) {
-            By::Budget
-        } else if run.peer_gone() {
-            By::Hangup
-        } else {
-            return;
-        };
-        run.stopped_by = Some(by);
+        if run.stopped_by.is_none() {
+            let elapsed = self.clock.now().saturating_duration_since(run.time_started);
+            let by = if self.budget.is_some_and(|budget| elapsed >= budget) {
+                By::Budget
+            } else if run.peer_gone() {
+                By::Hangup
+            } else {
+                return;
+            };
+            run.stopped_by = Some(by);
+        }
         // SAFETY: async-signal-safe (src/ops/ops.h); it only stores to the
         // core's atomics, and acts on the request being evaluated.
         unsafe { sys::ray_cancel_request() };
