@@ -231,7 +231,11 @@ static LATE_CALLS: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
 
 /// Whether `result` is the refusal of a closed loop, naming `api`.
 fn refused_by<T>(result: rayforce::Result<T>, api: &str) -> bool {
-    result.is_err_and(|e| e.message.starts_with(api) && e.message.contains("event loop is closed"))
+    result.is_err_and(|e| {
+        e.code == ErrorCode::Other
+            && e.message.starts_with(api)
+            && e.message.contains("event loop is closed")
+    })
 }
 
 /// Event-loop handles kept past the closure, in a `thread_local!`.
@@ -427,8 +431,20 @@ fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
     );
 }
 
+/// What a send on [`LateSub`]'s subscription gave, once its destructor ran.
+static LATE_SUB_SEND: Mutex<Option<rayforce::Result<()>>> = Mutex::new(None);
+
+/// A subscription kept past the closure, that sends from its destructor.
+struct LateSub(Subscription<'static>);
+
+impl Drop for LateSub {
+    fn drop(&mut self) {
+        *LATE_SUB_SEND.lock().unwrap() = Some(self.0.execute("1+1").map(drop));
+    }
+}
+
 thread_local! {
-    static SUBSCRIPTION: RefCell<Option<Subscription<'static>>> = const { RefCell::new(None) };
+    static SUBSCRIPTION: RefCell<Option<LateSub>> = const { RefCell::new(None) };
 }
 
 #[test]
@@ -447,46 +463,7 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
                     let poll: &'static Poll = Box::leak(Box::new(Poll::install()?));
                     let sub = QConnection::connect("127.0.0.1", peer)?.attach(poll)?;
                     assert!(sub.is_alive());
-                    SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(sub));
-                    Ok(())
-                })
-                .unwrap();
-            })
-            .join()
-            .unwrap();
-            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
-        },
-    );
-}
-
-/// What a send on [`LateSub`]'s subscription gave, once its destructor ran.
-static LATE_SUB_SEND: Mutex<Option<rayforce::Result<()>>> = Mutex::new(None);
-
-/// A subscription kept past the closure, that sends from its destructor.
-struct LateSub(Subscription<'static>);
-
-impl Drop for LateSub {
-    fn drop(&mut self) {
-        *LATE_SUB_SEND.lock().unwrap() = Some(self.0.execute("1+1").map(drop));
-    }
-}
-
-thread_local! {
-    static LATE_SUB: RefCell<Option<LateSub>> = const { RefCell::new(None) };
-}
-
-#[test]
-fn a_subscription_kept_past_its_loop_refuses_to_send_naming_the_loop() {
-    in_child(
-        "a_subscription_kept_past_its_loop_refuses_to_send_naming_the_loop",
-        || {
-            let peer = silent_q_peer();
-            thread::spawn(move || {
-                Runtime::scope(|_| {
-                    LATE_SUB.with(|s| assert!(s.borrow().is_none()));
-                    let poll: &'static Poll = Box::leak(Box::new(Poll::install()?));
-                    let sub = QConnection::connect("127.0.0.1", peer)?.attach(poll)?;
-                    LATE_SUB.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
+                    SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
                     Ok(())
                 })
                 .unwrap();
@@ -498,10 +475,11 @@ fn a_subscription_kept_past_its_loop_refuses_to_send_naming_the_loop() {
                 .unwrap()
                 .take()
                 .expect("the kept subscription was dropped");
-            // The loop's teardown closed the connection too, so only asking
-            // the loop first gives this refusal rather than a gone connection.
+            // The loop closed before the thread-locals dropped, and `is_alive`
+            // asks it too, so it reads false there: only asking the loop first
+            // gives this refusal rather than a gone connection's.
             assert!(refused_by(sent.clone(), "Subscription::send"), "{sent:?}");
-            assert_eq!(sent.unwrap_err().code, ErrorCode::Other);
+            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
         },
     );
 }
