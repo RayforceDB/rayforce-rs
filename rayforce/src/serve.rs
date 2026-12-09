@@ -330,10 +330,12 @@ impl Drop for IpcServer<'_> {
 struct Shared {
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
-    /// The request being evaluated. Behind a lock the watcher takes too, so an
-    /// interrupt can only land while a request is registered: `finish` clears
-    /// the core's flag under the same lock, and a flag left set would cancel
-    /// whatever the loop evaluates next, a write on the Q wire included.
+    /// The request being evaluated. Behind a lock the watcher takes too, so a
+    /// cancel can only land while a request is registered. `finish` clears
+    /// the process cancel under the same lock, and one left set would cancel
+    /// whatever the loop evaluates next, a write on the Q wire included. The
+    /// request cancel ends with the request: the core clears it once the hook
+    /// returns.
     running: Mutex<Option<Running>>,
     ends: Mutex<Vec<RequestEnd>>,
     stop: AtomicBool,
@@ -348,6 +350,9 @@ struct Running {
     client: Option<OwnedFd>,
     time_started: Instant,
     stopped_by: Option<By>,
+    /// Whether the budget's cancel has been raised. Apart from `stopped_by`,
+    /// which a hang-up may have set first.
+    budget_spent: bool,
 }
 
 impl Running {
@@ -367,6 +372,7 @@ impl Running {
             client,
             time_started,
             stopped_by: None,
+            budget_spent: false,
         }
     }
 
@@ -437,30 +443,36 @@ impl Shared {
         }
     }
 
-    /// Stop the running request if it is past its budget or its client is gone.
+    /// Stop the running request if it is past its budget or its client is
+    /// gone, once for each. The first cause is the one reported.
     ///
-    /// Past its budget, the cancel is raised again on every tick until the
-    /// request ends. A sync send the request waits in takes the cancel for
-    /// itself and forwards it to its server, and a server that answers anyway
-    /// leaves the request running with no cancel pending. A hang-up is raised
-    /// once. The first cause is the one reported.
+    /// The budget raises the request cancel, as the client's own cancel byte
+    /// does. A sync send the request waits in forwards that cancel to its
+    /// server once and leaves it set, so the request stops at its first check
+    /// after the answer. The process cancel a hang-up raises is taken by such
+    /// a send instead, and a server that answers anyway leaves the request
+    /// running, until its budget if it has one.
     fn check(&self) {
         let mut running = lock(&self.running);
         let Some(run) = running.as_mut() else {
             return;
         };
-        let elapsed = self.clock.now().saturating_duration_since(run.time_started);
-        let by = if self.budget.is_some_and(|budget| elapsed >= budget) {
-            By::Budget
-        } else if run.stopped_by.is_none() && run.peer_gone() {
-            By::Hangup
-        } else {
-            return;
+        let over_budget = || {
+            let elapsed = self.clock.now().saturating_duration_since(run.time_started);
+            self.budget.is_some_and(|budget| elapsed >= budget)
         };
-        run.stopped_by.get_or_insert(by);
-        // SAFETY: documented as callable from a cancellation thread
-        // (include/rayforce.h); it only stores to the core's atomics.
-        unsafe { sys::ray_request_interrupt() };
+        if !run.budget_spent && over_budget() {
+            run.budget_spent = true;
+            run.stopped_by.get_or_insert(By::Budget);
+            // SAFETY: async-signal-safe (src/ops/ops.h); it only stores to
+            // the core's atomics, and acts on the request being evaluated.
+            unsafe { sys::ray_cancel_request() };
+        } else if run.stopped_by.is_none() && run.peer_gone() {
+            run.stopped_by = Some(By::Hangup);
+            // SAFETY: documented as callable from a cancellation thread
+            // (include/rayforce.h); it only stores to the core's atomics.
+            unsafe { sys::ray_request_interrupt() };
+        }
     }
 }
 

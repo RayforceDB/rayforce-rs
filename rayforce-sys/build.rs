@@ -96,6 +96,12 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_get_parted_fn",
     // src/ops/ops.h — materialize a lazy DAG result
     "ray_lazy_materialize",
+    // src/ops/ops.h — cancel the IPC request being evaluated, as its client's
+    // cancel byte does; async-signal-safe, so callable from any thread. The
+    // serve guard's budget uses it rather than `ray_request_interrupt`: a sync
+    // send the request waits in forwards this cancel to its server once and
+    // leaves it set, where it takes the process cancel and the request runs on.
+    "ray_cancel_request",
     // src/store/serde.h — serialize / deserialize a U8 vector with IPC header
     "ray_ser",
     "ray_de",

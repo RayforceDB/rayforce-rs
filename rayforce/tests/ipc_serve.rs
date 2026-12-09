@@ -10,7 +10,7 @@ mod support;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
 use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -176,6 +176,9 @@ fn an_expression_whose_value_is_lazy_is_cancelled_past_its_budget() {
     .unwrap();
 }
 
+/// What the last `(.test.ask port)` was answered, -1 before one is.
+static ASKED: AtomicI64 = AtomicI64::new(-1);
+
 /// `(.test.ask port)`: send `1` to the peer on `port` through a `TcpClient`,
 /// and answer what it answers.
 struct Ask;
@@ -184,16 +187,15 @@ impl UnaryFn for Ask {
     fn call(port: Value) -> Value {
         let port = u16::try_from(port.as_i64().unwrap()).unwrap();
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
-        client.execute("1").unwrap()
+        let answer = client.execute("1").unwrap();
+        ASKED.store(answer.as_i64().unwrap(), Ordering::SeqCst);
+        answer
     }
 }
 
-/// The watcher stops a request with the core's process cancel, which a sync
-/// send waiting for its answer takes for itself and forwards to its server.
-/// A server that answers anyway leaves the request running with no cancel
-/// pending, so the budget has to cancel it again.
-#[test]
-fn a_request_past_its_budget_is_cancelled_once_its_sync_send_returns() {
+/// The request `(.test.ask port)` makes of a [`ipc::late_peer`] runs past its
+/// budget while it waits for the answer, and is cancelled by that budget.
+fn ask_past_the_budget() {
     Runtime::scope(|_rt| {
         bind_unary::<Ask>(".test.ask")?;
         bind_unary::<Sleep>(".test.sleep")?;
@@ -207,6 +209,28 @@ fn a_request_past_its_budget_is_cancelled_once_its_sync_send_returns() {
         })
     })
     .unwrap();
+}
+
+/// A sync send the request waits in forwards the budget's cancel to its
+/// server. A server that answers anyway must not leave the request running
+/// past its budget with no cancel pending.
+#[test]
+fn a_request_past_its_budget_is_cancelled_once_its_sync_send_returns() {
+    ask_past_the_budget();
+}
+
+/// The cancel reaches the server of a sync send as one urgent byte. On Linux
+/// a second one turns the first into stream data, which breaks the next frame
+/// on that connection, so the budget's cancel must not be sent again.
+#[test]
+fn a_sync_send_forwards_the_budgets_cancel_once() {
+    ASKED.store(-1, Ordering::SeqCst);
+    ask_past_the_budget();
+    assert_eq!(
+        ASKED.load(Ordering::SeqCst),
+        1,
+        "urgent bytes the server got"
+    );
 }
 
 #[test]

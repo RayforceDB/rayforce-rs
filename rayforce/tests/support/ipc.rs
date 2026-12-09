@@ -137,11 +137,25 @@ pub fn silent_peer() -> u16 {
     })
 }
 
-/// A handshake peer that answers every request with 7, 300 ms after it came,
-/// and never reads urgent data: a server without the core's out-of-band
-/// cancel, or one that ends the request before it sees the cancel.
+/// A handshake peer that answers every request 300 ms after it came, with the
+/// number of urgent bytes that came meanwhile. It never acts on them: a server
+/// without the core's out-of-band cancel, or one that ends the request before
+/// it sees the cancel. `SO_OOBINLINE` puts every urgent byte in the stream,
+/// where the count reads them; without it the kernel holds only the latest.
 pub fn late_peer() -> u16 {
     handshake_peer(|mut sock| {
+        let on: libc::c_int = 1;
+        // SAFETY: an option of an open socket, set from an int of the size given.
+        let set = unsafe {
+            libc::setsockopt(
+                sock.as_raw_fd(),
+                libc::SOL_SOCKET,
+                libc::SO_OOBINLINE,
+                (&raw const on).cast(),
+                std::mem::size_of_val(&on) as libc::socklen_t,
+            )
+        };
+        assert_eq!(set, 0, "urgent bytes go inline");
         let mut header = [0u8; HEADER];
         while sock.read_exact(&mut header).is_ok() {
             let size = i64::from_le_bytes(header[8..].try_into().unwrap()) as usize;
@@ -149,9 +163,12 @@ pub fn late_peer() -> u16 {
                 return;
             }
             thread::sleep(Duration::from_millis(300));
-            let mut seven = vec![I64 as u8, 0];
-            seven.extend_from_slice(&7i64.to_le_bytes());
-            if sock.write_all(&frame(RESPONSE, &seven)).is_err() {
+            sock.set_nonblocking(true).unwrap();
+            let urgent = sock.read(&mut [0u8; 64]).unwrap_or(0);
+            sock.set_nonblocking(false).unwrap();
+            let mut count = vec![I64 as u8, 0];
+            count.extend_from_slice(&(urgent as i64).to_le_bytes());
+            if sock.write_all(&frame(RESPONSE, &count)).is_err() {
                 return;
             }
         }
