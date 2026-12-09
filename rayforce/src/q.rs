@@ -208,6 +208,8 @@ impl QConnection {
             CString::new(opts.user).map_err(|_| RayError::binding("Q user contains NUL"))?;
         let pass_c = CString::new(opts.password)
             .map_err(|_| RayError::binding("Q password contains NUL"))?;
+        // SAFETY: the three strings are NUL-terminated and outlive the call,
+        // which only reads them; the fd it answers is ours to close.
         let fd = unsafe {
             sys::q_connect_opts(
                 host_c.as_ptr(),
@@ -267,6 +269,9 @@ impl QConnection {
         let mut compressed: c_int = 0;
         let mut err = [0 as c_char; 256];
         // `encode` refuses a message past 4 GiB, so the length fits.
+        // SAFETY: `self.fd` is this connection's open socket, which it owns
+        // until `Drop`; `req` is read for its own length; the out-parameters
+        // and `err`, with its length, are valid places for the call to write.
         let rc = unsafe {
             sys::q_exchange(
                 self.fd,
@@ -290,6 +295,8 @@ impl QConnection {
         // the slice below does not rest on it. `free(NULL)` does nothing.
         let len = usize::try_from(resp_len).unwrap_or(0);
         if resp.is_null() || len == 0 {
+            // SAFETY: on success `resp` is null or the body `q_exchange`
+            // malloc'd for us, freed once here and not read.
             unsafe { libc_free(resp.cast()) };
             return Err(RayError::io("Q: empty reply"));
         }
@@ -298,6 +305,8 @@ impl QConnection {
         // decoded value owns none of them.
         let body = unsafe { std::slice::from_raw_parts(resp, len) };
         let res = decode_body(body, compressed);
+        // SAFETY: the body `q_exchange` malloc'd for us; `body`, its last
+        // reader, is gone, and nothing reads it after.
         unsafe { libc_free(resp.cast()) };
         res
     }
@@ -363,9 +372,14 @@ impl QConnection {
         // types are `!Send`, so `Runtime::scope`'s bound refuses to let one
         // leave. The `Subscription` reaches the engine only through `Poll`,
         // which checks that its loop is open before every call.
+        // SAFETY: `poll_ptr` is the runtime's live poll (`live_ptr` held on this
+        // thread), and `fd` a connected, handshaken `q_connect` fd that `self`
+        // owned and now hands over.
         let id = unsafe { sys::q_conn_attach(poll_ptr, fd) };
         if id < 0 {
             // Attach failed, so the fd is still ours to close.
+            // SAFETY: a failed attach registers nothing and leaves `fd` open
+            // and ours (q_server.c); it is closed once and not used after.
             unsafe { sys::q_close(fd) };
             return Err(RayError::binding("Q: could not attach to the event loop"));
         }
@@ -373,6 +387,8 @@ impl QConnection {
         // allocated. Hold on to it: ids are slot indices and get reused, so it
         // is the only way to tell our connection from its successor.
         let Some(data) = poll.selector_data(id) else {
+            // SAFETY: `id` is the connection just attached to the live poll;
+            // closing it releases the state the attach made, once.
             unsafe { sys::q_conn_close(poll_ptr, id) };
             return Err(RayError::binding("Q: attached selector did not resolve"));
         };
@@ -391,6 +407,8 @@ impl Drop for QConnection {
         // Closing releases engine objects held for the connection, so this has
         // to run while the heap is still mapped. It does: a connection cannot
         // leave the scope that owns the heap.
+        // SAFETY: `self.fd` is the socket this connection owns (`attach`
+        // forgets `self` instead of dropping it); it is closed once, here.
         unsafe { sys::q_close(self.fd) };
     }
 }
@@ -420,7 +438,10 @@ impl Poll {
     /// ```
     pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
         assert_on_runtime_thread("Poll::serve_q");
-        let id = unsafe { sys::q_serve(self.live_ptr("Poll::serve_q")?, i32::from(port)) };
+        let poll = self.live_ptr("Poll::serve_q")?;
+        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
+        // thread), which owns the listener the call registers.
+        let id = unsafe { sys::q_serve(poll, i32::from(port)) };
         if id < 0 {
             return Err(RayError::binding(format!(
                 "Q: could not listen on port {port}"
@@ -618,6 +639,9 @@ impl Subscription<'_> {
     /// function the caller called.
     fn send_as(&self, msg: &Value, api: &str) -> Result<Value> {
         let poll = self.live_poll(api)?;
+        // SAFETY: `poll` is the runtime's live poll and `self.id` still this
+        // subscription's connection (`live_poll`); `msg` is live on this thread
+        // (a `Value`'s invariant), and the send borrows it. The answer is owned.
         let res = unsafe { sys::q_conn_send(poll, self.id, msg.as_ptr()) };
         if res.is_null() {
             return Err(RayError::binding(
@@ -628,6 +652,7 @@ impl Subscription<'_> {
         // the core's own, some of which close it: a timed-out send gives the
         // code string "timeout", which reads as `domain`. Only the connection
         // tells them apart, as a peer can answer with any error.
+        // SAFETY: `res` is the owned answer of the send just made.
         let ok = unsafe { check(res) }.map_err(|e| {
             if self.is_alive() {
                 e
@@ -635,6 +660,7 @@ impl Subscription<'_> {
                 RayError::io(e.message)
             }
         })?;
+        // SAFETY: `check` passed `ok` on as owned and not an error.
         Ok(unsafe { Value::from_owned(ok) })
     }
 
@@ -676,6 +702,9 @@ impl Drop for Subscription<'_> {
         // this cannot deregister a connection that inherited our id after the
         // peer went away — nor touch a poll whose runtime is already gone.
         if let Ok(poll) = self.live_poll("Subscription::drop") {
+            // SAFETY: `poll` is the runtime's live poll and `self.id` still this
+            // subscription's connection (`live_poll` checked its identity);
+            // dropped once, so closed once.
             unsafe { sys::q_conn_close(poll, self.id) };
         }
         release_selector(self.id, self.token);
@@ -719,6 +748,9 @@ pub fn encode(msg: &Value) -> Result<Vec<u8>> {
     let mut buf: *mut u8 = std::ptr::null_mut();
     let mut len: i64 = 0;
     let mut err = [0 as std::os::raw::c_char; 256];
+    // SAFETY: `msg` is live on the runtime's thread (a `Value`'s invariant), so
+    // the symbol table the encoder reads is this thread's; the out-parameters
+    // and `err`, with its length, are valid places for the call to write.
     let rc = unsafe {
         sys::q_encode(
             msg.as_ptr(),
@@ -733,7 +765,11 @@ pub fn encode(msg: &Value) -> Result<Vec<u8>> {
         return Err(RayError::binding(format!("Q: {reason}")));
     }
     // The buffer is malloc'd by C; copy it out and hand it straight back.
+    // SAFETY: on success `buf` is the request `q_encode` malloc'd and filled,
+    // `len` bytes of it (at most 4 GiB, q.c refuses more), live until the free.
     let out = unsafe { std::slice::from_raw_parts(buf, crate::raw::to_usize(len)) }.to_vec();
+    // SAFETY: `buf` came from C's malloc; `out` is a copy, and nothing reads
+    // `buf` after.
     unsafe { libc_free(buf.cast()) };
     Ok(out)
 }
@@ -741,10 +777,15 @@ pub fn encode(msg: &Value) -> Result<Vec<u8>> {
 /// `free(3)`, for the buffers rayforce-q allocates with `malloc`: the request
 /// `q_encode` builds and the response body `q_exchange` reads. They must go
 /// back to the same allocator rather than through Rust's.
+///
+/// # Safety
+/// `p` must be null or a block C's `malloc` returned and nothing freed yet,
+/// and it must not be used after.
 unsafe fn libc_free(p: *mut std::ffi::c_void) {
     extern "C" {
         fn free(p: *mut std::ffi::c_void);
     }
+    // SAFETY: `p` is null or a live `malloc` block, by this function's contract.
     unsafe { free(p) };
 }
 
@@ -823,8 +864,11 @@ pub fn decode_response_cols<S: AsRef<str>>(msg: &[u8], cols: &[S]) -> Result<Val
     let ncols =
         c_int::try_from(ptrs.len()).map_err(|_| RayError::binding("Q: too many column names"))?;
     let mut err = [0 as c_char; 256];
-    // `names` owns the strings `ptrs` points into and outlives the call, which
-    // only reads them.
+    // SAFETY: `names` owns the strings `ptrs` points into and outlives the
+    // call, which only reads them, as it reads `body` (q.c writes neither;
+    // a compressed body is inflated into a buffer of its own); `err`, with its
+    // length, is a valid place to write. On the runtime's thread (asserted
+    // above), whose symbol table the decoder interns into.
     let res = unsafe {
         sys::q_decode_cols(
             body.as_ptr().cast_mut(),
@@ -836,6 +880,7 @@ pub fn decode_response_cols<S: AsRef<str>>(msg: &[u8], cols: &[S]) -> Result<Val
             err.len(),
         )
     };
+    // SAFETY: `res` is null or the decoder's owned answer, and `err` its buffer.
     let v = unsafe { decoded(res, &err, "q_decode_cols failed") }?;
     projected_str_columns(v)
 }
@@ -877,16 +922,22 @@ fn projected_str_columns(v: Value) -> Result<Value> {
 /// with `tbl`, not copied.
 fn str_columns(tbl: &Value) -> Result<Option<Value>> {
     let t = tbl.as_ptr();
+    // SAFETY: `tbl` is live on the runtime's thread (a `Value`'s invariant);
+    // the call borrows it.
     let ncols = unsafe { sys::ray_table_ncols(t) };
     let mut cols = Vec::with_capacity(crate::raw::to_usize(ncols));
     let mut converted = false;
     for i in 0..ncols {
+        // SAFETY: `tbl` is live and `i` below its column count; the answer is
+        // borrowed from `tbl`, or NULL.
         let col = unsafe { sys::ray_table_get_col_idx(t, i) };
         // As `Table::column_at`: a column that does not resolve leaves the
         // table as it was decoded.
+        // SAFETY: a non-null `col` is a column `tbl` holds, live while it does.
         if col.is_null() || unsafe { crate::raw::is_err(col) } {
             return Ok(None);
         }
+        // SAFETY: as above; the retain gives the `Value` a reference of its own.
         let col = unsafe { Value::from_borrowed(col) };
         match str_vector(&col)? {
             Some(s) => {
@@ -899,18 +950,23 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
     if !converted {
         return Ok(None);
     }
-    unsafe {
-        let mut out = check(sys::ray_table_new(ncols))?;
-        for (i, col) in cols.iter().enumerate() {
-            // ray_table_add_col retains `col`, and on error releases `out`.
-            out = check(sys::ray_table_add_col(
-                out,
-                sys::ray_table_col_name(t, crate::raw::to_i64(i)),
-                col.as_ptr(),
-            ))?;
-        }
-        Ok(Some(Value::from_owned(out)))
+    // SAFETY: on the runtime's thread (`tbl` is a `Value` there); answers an
+    // owned table or an owned error.
+    let out = unsafe { sys::ray_table_new(ncols) };
+    // SAFETY: `out` is the owned answer of the core call just made.
+    let mut out = unsafe { check(out) }?;
+    for (i, col) in cols.iter().enumerate() {
+        // SAFETY: `tbl` is live and `i` below its column count.
+        let name = unsafe { sys::ray_table_col_name(t, crate::raw::to_i64(i)) };
+        // ray_table_add_col retains `col`, and on error releases `out`.
+        // SAFETY: `out` is the owned table, whose reference the call takes on
+        // every path; `col` is live (`cols` holds it) and borrowed.
+        let added = unsafe { sys::ray_table_add_col(out, name, col.as_ptr()) };
+        // SAFETY: `added` is the owned answer of the core call just made.
+        out = unsafe { check(added) }?;
     }
+    // SAFETY: `out` is owned and not an error (`check` passed it).
+    Ok(Some(unsafe { Value::from_owned(out) }))
 }
 
 /// `col` as a `RAY_STR` vector when it is a non-empty list of string atoms,
@@ -922,30 +978,39 @@ fn str_vector(col: &Value) -> Result<Option<Value>> {
     let n = col.len();
     let mut items = Vec::with_capacity(n);
     for i in 0..n {
+        // SAFETY: `col` is a live list (a `Value`'s invariant, and `is_list`
+        // above) and `i` below its length; the answer is borrowed from `col`.
         let item = unsafe { sys::ray_list_get(col.as_ptr(), crate::raw::to_i64(i)) };
-        if item.is_null()
-            || unsafe { crate::raw::type_code(item) } != -(crate::raw::type_id(sys::RAY_STR))
-        {
+        if item.is_null() {
+            return Ok(None);
+        }
+        // SAFETY: a non-null `item` is an element `col` holds, live while it does.
+        if unsafe { crate::raw::type_code(item) } != -(crate::raw::type_id(sys::RAY_STR)) {
             return Ok(None);
         }
         items.push(item);
     }
-    unsafe {
-        let mut out = Value::from_owned(check(sys::ray_vec_new(
-            crate::raw::type_id(sys::RAY_STR),
-            crate::raw::to_i64(n),
-        ))?);
-        for item in items {
-            // `col` holds `item` alive.
-            let r = sys::ray_str_vec_append(
-                out.as_ptr(),
-                sys::ray_str_ptr(item),
-                sys::ray_str_len(item),
-            );
-            out.install_mutation(r, "str_vector")?;
-        }
-        Ok(Some(out))
+    // SAFETY: on the runtime's thread (`col` is a `Value` there); answers an
+    // owned vector or an owned error.
+    let out = unsafe { sys::ray_vec_new(crate::raw::type_id(sys::RAY_STR), crate::raw::to_i64(n)) };
+    // SAFETY: `out` is the owned answer of the core call just made.
+    let out = unsafe { check(out) }?;
+    // SAFETY: `out` is owned and not an error; its reference passes to the `Value`.
+    let mut out = unsafe { Value::from_owned(out) };
+    for item in items {
+        // `col` holds `item` alive.
+        // SAFETY: `item` is a live string atom; the bytes are borrowed from it.
+        let ptr = unsafe { sys::ray_str_ptr(item) };
+        // SAFETY: as above; borrows `item`.
+        let len = unsafe { sys::ray_str_len(item) };
+        // SAFETY: `out` is a live string vector this function holds the only
+        // reference to; the call copies the `len` bytes at `ptr`, which `item`
+        // keeps alive.
+        let r = unsafe { sys::ray_str_vec_append(out.as_ptr(), ptr, len) };
+        // SAFETY: `r` is what that growing write answered for `out`.
+        unsafe { out.install_mutation(r, "str_vector") }?;
     }
+    Ok(Some(out))
 }
 
 /// Check the 8-byte wire header of a complete Q response message and return
@@ -986,6 +1051,10 @@ fn response_body(msg: &[u8]) -> Result<(&[u8], c_int)> {
 /// says.
 fn decode_body(body: &[u8], compressed: c_int) -> Result<Value> {
     let mut err = [0 as c_char; 256];
+    // SAFETY: the decoder reads `body` for its own length and never writes it
+    // (q.c; a compressed body is inflated into a buffer of its own); `err`,
+    // with its length, is a valid place to write. Every caller is on the
+    // runtime's thread, whose symbol table the decoder interns into.
     let res = unsafe {
         sys::q_decode(
             body.as_ptr().cast_mut(),
@@ -995,6 +1064,7 @@ fn decode_body(body: &[u8], compressed: c_int) -> Result<Value> {
             err.len(),
         )
     };
+    // SAFETY: `res` is null or the decoder's owned answer, and `err` its buffer.
     unsafe { decoded(res, &err, "q_decode failed") }
 }
 
@@ -1010,7 +1080,9 @@ unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Resul
         let msg = c_reason(err, fallback);
         return Err(RayError::binding(format!("Q: {msg}")));
     }
+    // SAFETY: `res` is non-null here, so the decoder's owned answer.
     let ok = unsafe { check(res) }?;
+    // SAFETY: `check` passed `ok` on as owned and not an error.
     Ok(unsafe { Value::from_owned(ok) })
 }
 
