@@ -259,40 +259,28 @@ impl Poll {
     /// reused the moment its connection goes away. `q_conn_send` guards itself
     /// the same way (`q_server.c`: `sel->data != cd`).
     pub(crate) fn holds(&self, id: i64, data: *mut c_void) -> bool {
-        if !self.is_current() {
-            return false;
-        }
-        // SAFETY: the loop is open on this thread, so `self.ptr` is the
-        // runtime's live poll; an `id` out of range answers NULL.
-        let sel = unsafe { sys::ray_poll_get(self.ptr, id) };
-        // SAFETY: a non-null selector is registered in the live poll, which
-        // owns it until a deregister, and none runs during this read.
-        !sel.is_null() && unsafe { (*sel).data } == data
+        self.selector(id).is_some_and(|(_, held)| held == data)
     }
 
     /// The `data` pointer the rx machine holds for selector `id`, if it
     /// resolves. This is the per-connection state `q_conn_attach` allocated,
     /// and doubles as that connection's identity.
     pub(crate) fn selector_data(&self, id: i64) -> Option<*mut c_void> {
-        if !self.is_current() {
-            return None;
-        }
-        // SAFETY: the loop is open on this thread, so `self.ptr` is the
-        // runtime's live poll; an `id` out of range answers NULL.
-        let sel = unsafe { sys::ray_poll_get(self.ptr, id) };
-        if sel.is_null() {
-            None
-        } else {
-            // SAFETY: a non-null selector is registered in the live poll,
-            // which owns it until a deregister, and none runs during this read.
-            Some(unsafe { (*sel).data })
-        }
+        self.selector(id).map(|(_, data)| data)
     }
 
     /// The socket of selector `id`, if it resolves. The core owns it and
     /// closes it with the connection, and a closed number is handed to the
     /// next socket opened, so a caller that keeps it copies it first.
     pub(crate) fn selector_fd(&self, id: i64) -> Option<RawFd> {
+        self.selector(id)
+            .and_then(|(fd, _)| RawFd::try_from(fd).ok())
+            .filter(|fd| *fd >= 0)
+    }
+
+    /// Selector `id`'s socket and `data`, copied out, if the loop is open on
+    /// this thread and `id` resolves.
+    fn selector(&self, id: i64) -> Option<(i64, *mut c_void)> {
         if !self.is_current() {
             return None;
         }
@@ -303,9 +291,8 @@ impl Poll {
             return None;
         }
         // SAFETY: a non-null selector is registered in the live poll, which
-        // owns it until a deregister, and none runs during this read.
-        RawFd::try_from(unsafe { (*sel).fd })
-            .ok()
-            .filter(|fd| *fd >= 0)
+        // owns it until a deregister, and none runs during this copy.
+        let sel = unsafe { &*sel };
+        Some((sel.fd, sel.data))
     }
 }
