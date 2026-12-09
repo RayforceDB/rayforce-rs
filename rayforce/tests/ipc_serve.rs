@@ -195,20 +195,23 @@ impl UnaryFn for Ask {
     }
 }
 
-/// The request `(.test.ask port)` makes of a [`ipc::late_peer`] runs past its
-/// budget while it waits for the answer, and is cancelled by that budget.
+/// A request that waits in a sync send: `(.test.ask port)` to a fresh
+/// [`ipc::late_peer`], which answers 300 ms later, then 100 ms more of the
+/// loop's time, then 5. Binds the two functions it calls.
+fn request_in_a_sync_send() -> rayforce::Result<String> {
+    bind_unary::<Ask>(".test.ask")?;
+    bind_unary::<Sleep>(".test.sleep")?;
+    let peer = ipc::late_peer();
+    Ok(format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"))
+}
+
+/// A [`request_in_a_sync_send`] runs past its budget while it waits for the
+/// answer, and is cancelled by that budget.
 fn ask_past_the_budget() {
     Runtime::scope(|_rt| {
-        bind_unary::<Ask>(".test.ask")?;
-        bind_unary::<Sleep>(".test.sleep")?;
-        let peer = ipc::late_peer();
+        let request = request_in_a_sync_send()?;
         let poll = Poll::install()?;
-        assert_cancelled_by_budget(&poll, move |sock| {
-            ipc::send(
-                sock,
-                &format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"),
-            );
-        })
+        assert_cancelled_by_budget(&poll, move |sock| ipc::send(sock, &request))
     })
     .unwrap();
 }
@@ -242,18 +245,13 @@ fn a_sync_send_forwards_the_budgets_cancel_once() {
 #[test]
 fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
     Runtime::scope(|_rt| {
-        bind_unary::<Ask>(".test.ask")?;
-        bind_unary::<Sleep>(".test.sleep")?;
-        let peer = ipc::late_peer();
+        let request = request_in_a_sync_send()?;
         let poll = Poll::install()?;
         let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
         let port = ipc.port();
         with_client(&poll, move || {
             let mut sock = ipc::connect(port);
-            ipc::send(
-                &mut sock,
-                &format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"),
-            );
+            ipc::send(&mut sock, &request);
             // Well inside the peer's 300 ms, so the request is in the send.
             thread::sleep(Duration::from_millis(100));
         });
