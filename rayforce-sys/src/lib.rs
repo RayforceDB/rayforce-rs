@@ -100,7 +100,9 @@ extern "C" {
     ) -> ::std::os::raw::c_int;
     /// Send a pre-encoded request on `fd` and read the raw response *body*.
     /// Pure socket I/O — the half of `q_send` that a runtime with a global lock
-    /// can perform with that lock released.
+    /// can perform with that lock released. A transport or framing failure
+    /// shuts the socket down, as the request and response boundaries may be
+    /// out of step; the caller still owns the fd and must close it.
     pub fn q_exchange(
         fd: ::std::os::raw::c_int,
         req: *const u8,
