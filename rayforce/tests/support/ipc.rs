@@ -184,26 +184,59 @@ pub fn late_peer() -> u16 {
     handshake_peer(|sock| answer_late(sock, |_| {}))
 }
 
-/// A [`late_peer`] that pushes the source `pushed` back as soon as a request
+/// A handshake peer that pushes the source `pushed` back as soon as a request
 /// comes, as an ASYNC frame on the same connection. The client's server
 /// evaluates it while the request that sent this one waits for the answer:
 /// a request nested in the other. The test binds what `pushed` calls.
+///
+/// It answers once an urgent byte comes, with their count as [`late_peer`]
+/// does, so the answer never overtakes the cancel the test waits for. With no
+/// byte it answers 0 after [`CANCEL_WAIT`].
 pub fn pushing_peer(pushed: &'static str) -> u16 {
     handshake_peer(move |sock| {
-        answer_late(sock, |sock| {
-            let _ = sock.write_all(&frame(ASYNC, &text_atom(pushed)));
-        })
+        answer(
+            sock,
+            |sock| {
+                let _ = sock.write_all(&frame(ASYNC, &text_atom(pushed)));
+            },
+            wait_for_urgent,
+        )
     })
+}
+
+/// How long a [`pushing_peer`] waits for an urgent byte before it answers
+/// anyway. Far past any cancel a test expects, so only a lost one runs into it.
+pub const CANCEL_WAIT: Duration = Duration::from_secs(10);
+
+/// Wait until `sock` has something to read, an urgent byte since
+/// `SO_OOBINLINE` puts it in the stream, or [`CANCEL_WAIT`] passes. Reads
+/// nothing: the count after the wait does.
+fn wait_for_urgent(sock: &mut TcpStream) {
+    let mut fd = libc::pollfd {
+        fd: sock.as_raw_fd(),
+        events: libc::POLLIN | libc::POLLPRI,
+        revents: 0,
+    };
+    let ms = libc::c_int::try_from(CANCEL_WAIT.as_millis()).unwrap();
+    // SAFETY: one pollfd of an open socket, which poll only reads and marks.
+    unsafe { libc::poll(&raw mut fd, 1, ms) };
 }
 
 /// [`late_peer`]'s side of a connection: `first` acts on each request as it
 /// comes, and the answer follows 300 ms later.
-fn answer_late(mut sock: TcpStream, first: impl Fn(&mut TcpStream)) {
+fn answer_late(sock: TcpStream, first: impl Fn(&mut TcpStream)) {
+    answer(sock, first, |_| thread::sleep(Duration::from_millis(300)));
+}
+
+/// A counting peer's side of a connection: `first` acts on each request as
+/// it comes, then `wait` holds the answer, the number of urgent bytes that
+/// came meanwhile.
+fn answer(mut sock: TcpStream, first: impl Fn(&mut TcpStream), wait: impl Fn(&mut TcpStream)) {
     let on: libc::c_int = 1;
     set_socket_option(&sock, libc::SO_OOBINLINE, &on, "urgent bytes go inline");
     while read_body(&mut sock).is_ok() {
         first(&mut sock);
-        thread::sleep(Duration::from_millis(300));
+        wait(&mut sock);
         // A read stops at the urgent mark, so one read can come back a
         // byte short: read until nothing is left.
         sock.set_nonblocking(true).unwrap();
