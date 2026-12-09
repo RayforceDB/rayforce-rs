@@ -72,12 +72,19 @@ fn frame(msgtype: u8, payload: &[u8]) -> Vec<u8> {
     frame
 }
 
-pub fn reply(sock: &mut TcpStream) -> Reply {
+/// Read one frame and return its body, the serialized object after the
+/// header.
+fn read_body(sock: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let mut header = [0u8; HEADER];
-    sock.read_exact(&mut header).expect("an answer");
+    sock.read_exact(&mut header)?;
     let size = i64::from_le_bytes(header[8..].try_into().unwrap()) as usize;
     let mut body = vec![0u8; size];
-    sock.read_exact(&mut body).unwrap();
+    sock.read_exact(&mut body)?;
+    Ok(body)
+}
+
+pub fn reply(sock: &mut TcpStream) -> Reply {
+    let body = read_body(sock).expect("an answer");
     match body[0] {
         ERROR => {
             let code = &body[1..9.min(body.len())];
@@ -156,15 +163,15 @@ pub fn late_peer() -> u16 {
             )
         };
         assert_eq!(set, 0, "urgent bytes go inline");
-        let mut header = [0u8; HEADER];
-        while sock.read_exact(&mut header).is_ok() {
-            let size = i64::from_le_bytes(header[8..].try_into().unwrap()) as usize;
-            if sock.read_exact(&mut vec![0u8; size]).is_err() {
-                return;
-            }
+        while read_body(&mut sock).is_ok() {
             thread::sleep(Duration::from_millis(300));
+            // A read stops at the urgent mark, so one read can come back a
+            // byte short: read until nothing is left.
             sock.set_nonblocking(true).unwrap();
-            let urgent = sock.read(&mut [0u8; 64]).unwrap_or(0);
+            let mut urgent = 0;
+            while let Ok(n @ 1..) = sock.read(&mut [0u8; 64]) {
+                urgent += n;
+            }
             sock.set_nonblocking(false).unwrap();
             let mut count = vec![I64 as u8, 0];
             count.extend_from_slice(&(urgent as i64).to_le_bytes());
