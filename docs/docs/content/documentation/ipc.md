@@ -235,7 +235,8 @@ fn main() -> rayforce::Result<()> {
 
 Once the peer is gone, `send` and `execute` on the subscription fail with
 `ErrorCode::Io`, as a `TcpClient`'s calls do; connect and attach again to carry
-on.
+on. A send that outlives the `timeout` the connection was opened with closes
+it, and fails with `ErrorCode::Io` too.
 
 !!! note "A peer that goes silent"
 

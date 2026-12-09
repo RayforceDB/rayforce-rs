@@ -14,11 +14,12 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
-use rayforce::{env, q::QConnection, ErrorCode, Poll, Runtime, Value};
+use rayforce::q::{ConnectOpts, QConnection};
+use rayforce::{env, ErrorCode, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
-    answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame, sym_atom,
-    sym_vec, ASYNC, RESPONSE, SYNC,
+    answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,
+    silent_q_peer, sym_atom, sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
     free_port, install_recording_sync_hook, linger, one_client_peer, pump_until, refusal,
@@ -251,6 +252,25 @@ fn subscription_notices_the_peer_going_away() {
         // code the core gives a send on a closed connection.
         let err = sub.execute("1+1").expect_err("the peer is gone");
         assert_eq!(err.code, ErrorCode::Io, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The send that times out closes the connection itself, so it fails with the
+/// same `io` as every later call, and as a `TcpClient`'s timed-out send.
+#[test]
+fn a_timed_out_send_fails_with_io() {
+    Runtime::scope(|_rt| {
+        let poll = Poll::install()?;
+        let opts = ConnectOpts {
+            timeout: Some(Duration::from_millis(200)),
+            ..ConnectOpts::default()
+        };
+        let sub = QConnection::connect_opts("127.0.0.1", silent_q_peer(), &opts)?.attach(&poll)?;
+        let err = sub.execute("1+1").expect_err("the peer never answers");
+        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert!(!sub.is_alive());
         Ok(())
     })
     .unwrap();

@@ -26,14 +26,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
   that refused.
 
 - **Breaking: a `TcpClient` or `Subscription` whose connection is gone fails
-  with `ErrorCode::Io`, where it failed with `ErrorCode::Other` (#86).** After
-  a send timed out, or the server went away mid-exchange, every later call on
-  a `TcpClient` gave a `binding` error, and so did `Subscription::send` once
-  its q peer hung up. Both now give the `io` error the core gives a send on a
-  closed connection. Match on `ErrorCode::Io` where you matched `Other` for a
-  send timeout and a server going away. A closed event loop still refuses
-  with `Other`, and `Subscription::send` now names itself there, where it
-  said the subscription was closed.
+  with `ErrorCode::Io`, where it failed with `ErrorCode::Other` or
+  `ErrorCode::Domain` (#86).** After a send timed out, or the server went away
+  mid-exchange, every later call on a `TcpClient` gave a `binding` error, and
+  so did `Subscription::send` once its q peer hung up. A `Subscription::send`
+  that timed out gave `Domain`, with the code string `timeout`. All now give
+  the `io` error the core gives a send on a closed connection. Match on
+  `ErrorCode::Io` where you matched `Other` or `Domain` for a send timeout and
+  a server going away. A closed event loop still refuses with `Other`, and
+  `Subscription::send` now names itself there, where it said the subscription
+  was closed.
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals

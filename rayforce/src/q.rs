@@ -521,10 +521,11 @@ impl Subscription<'_> {
     /// sync send on a busy handle, and you will get an error rather than a
     /// deadlock.
     ///
-    /// A connection that is gone, its peer having hung up, fails with
-    /// [`ErrorCode::Io`](crate::ErrorCode::Io), the code the core gives a send
-    /// on a closed connection. A closed event loop fails with
-    /// [`ErrorCode::Other`](crate::ErrorCode::Other), naming this function.
+    /// A connection that is gone, its peer having hung up or this send having
+    /// timed out, fails with [`ErrorCode::Io`](crate::ErrorCode::Io), the code
+    /// the core gives a send on a closed connection. A closed event loop fails
+    /// with [`ErrorCode::Other`](crate::ErrorCode::Other), naming this
+    /// function.
     pub fn send(&self, msg: &Value) -> Result<Value> {
         // The loop is asked first: from step 1 of `Runtime::scope`'s teardown
         // on, it has closed every connection, so this one would read as gone.
@@ -538,7 +539,17 @@ impl Subscription<'_> {
                 "Q: send on the attached connection failed",
             ));
         }
-        let ok = unsafe { check(res)? };
+        // An error is either the peer's answer, with the connection intact, or
+        // the core's own, some of which close it: a timed-out send gives the
+        // code string "timeout", which reads as `domain`. Only the connection
+        // tells them apart, as a peer can answer with any error.
+        let ok = unsafe { check(res) }.map_err(|e| {
+            if self.is_alive() {
+                e
+            } else {
+                RayError::io(e.message)
+            }
+        })?;
         Ok(unsafe { Value::from_owned(ok) })
     }
 
