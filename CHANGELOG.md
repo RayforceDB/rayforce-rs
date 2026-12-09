@@ -81,6 +81,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   no `RequestEnd`. Code that relied on the budget to stop such a call, or
   counted its end in `drain`, has to bound and record it itself.
 
+- **Breaking: `Value::dict` returns `Result<Value>`, and no longer panics on
+  input the caller controls.** Keys and values of different lengths, or a
+  side that is not a vector or a list, panicked with "failed to build dict".
+  They now return the core's error, with `ErrorCode::Domain`, as
+  `Table::new` returns an error rather than panicking. Add `?` or
+  `.unwrap()` where you call it.
+
 ### Fixed
 
 - **Reading an element of a string vector no longer rewrites bytes that are
