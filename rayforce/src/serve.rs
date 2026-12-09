@@ -36,6 +36,7 @@
 
 use std::ffi::CString;
 use std::marker::PhantomData;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -339,9 +340,54 @@ struct Shared {
 }
 
 struct Running {
-    fd: i64,
+    /// The watcher's own copy of the client's socket, `None` when there is
+    /// none to check. Not the core's number: a request may `.ipc.close` its
+    /// own connection, and the number is then free for whatever socket the
+    /// process opens next. The copy keeps the connection open until the
+    /// request ends, and closes with this `Running`, when `finish` takes it.
+    client: Option<OwnedFd>,
     time_started: Instant,
     stopped_by: Option<By>,
+}
+
+impl Running {
+    /// The request beginning on the core's socket `fd`, -1 when there is
+    /// none. Called on the loop's thread, where the core holds `fd` open. A
+    /// copy that cannot be made only costs this request the hang-up check.
+    fn new(fd: i64, time_started: Instant) -> Self {
+        let client = RawFd::try_from(fd)
+            .ok()
+            .filter(|fd| *fd >= 0)
+            .and_then(|fd| {
+                // SAFETY: the core's open socket, borrowed for the copy alone.
+                let core = unsafe { BorrowedFd::borrow_raw(fd) };
+                core.try_clone_to_owned().ok()
+            });
+        Running {
+            client,
+            time_started,
+            stopped_by: None,
+        }
+    }
+
+    /// Whether the client has closed its end, which reads as zero bytes. The
+    /// peek never waits, so a client with nothing sent answers at once.
+    fn peer_gone(&self) -> bool {
+        let Some(client) = &self.client else {
+            return false;
+        };
+        let mut byte = 0u8;
+        // SAFETY: a socket this owns, and a buffer of the one byte asked for.
+        let read = unsafe {
+            libc::recv(
+                client.as_raw_fd(),
+                (&raw mut byte).cast(),
+                1,
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        read == 0
+    }
 }
 
 impl Shared {
@@ -353,11 +399,7 @@ impl Shared {
         if running.is_some() {
             return false;
         }
-        *running = Some(Running {
-            fd,
-            time_started: self.clock.now(),
-            stopped_by: None,
-        });
+        *running = Some(Running::new(fd, self.clock.now()));
         true
     }
 
@@ -404,7 +446,7 @@ impl Shared {
         let elapsed = self.clock.now().saturating_duration_since(run.time_started);
         let by = if self.budget.is_some_and(|budget| elapsed >= budget) {
             Some(By::Budget)
-        } else if peer_gone(run.fd) {
+        } else if run.peer_gone() {
             Some(By::Hangup)
         } else {
             None
@@ -416,32 +458,6 @@ impl Shared {
             unsafe { sys::ray_request_interrupt() };
         }
     }
-}
-
-/// Whether the client on `fd` has closed its end. The core's sockets are
-/// non-blocking, so a peek with nothing to read is `WouldBlock`, and only an
-/// orderly close reads as zero bytes. Called under the `running` lock, so the
-/// loop's thread, busy with the request, cannot close the socket meanwhile.
-#[cfg(unix)]
-fn peer_gone(fd: i64) -> bool {
-    use std::mem::ManuallyDrop;
-    use std::net::TcpStream;
-    use std::os::fd::FromRawFd;
-
-    let Ok(fd) = i32::try_from(fd) else {
-        return false;
-    };
-    if fd < 0 {
-        return false;
-    }
-    // SAFETY: the socket stays the core's: ManuallyDrop never closes it.
-    let sock = ManuallyDrop::new(unsafe { TcpStream::from_raw_fd(fd) });
-    matches!(sock.peek(&mut [0u8; 1]), Ok(0))
-}
-
-#[cfg(not(unix))]
-fn peer_gone(_fd: i64) -> bool {
-    false
 }
 
 /// The native function the hooks call with each request's payload.

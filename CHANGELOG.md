@@ -57,6 +57,18 @@ All notable changes to `rayforce` are documented here. This project adheres to
   kept running, where it could cancel a later runtime's request. The
   runtime's teardown now releases the guard and stops the watcher.
 
+- **A request that closes its own connection no longer hangs the event loop
+  (#92).** A request may `.ipc.close` its own `.ipc.handle`, and the core
+  frees the socket's number there and then. The `serve_ipc` watcher went on
+  checking that number for a hang-up, so it read whatever socket the process
+  opened next. A blocking socket with nothing to read held the watcher
+  inside a lock the loop needs when the request ends, and the loop waited
+  until data arrived on that socket, possibly forever. A reused socket whose
+  peer had closed read as a hang-up instead, and cancelled the request. The
+  watcher now checks a copy of the client's socket of its own, made when the
+  request begins, and its check never waits. The copy keeps the connection
+  open until the request ends, so the client sees the close then.
+
 - **A `Subscription` kept in a `thread_local!` no longer aborts the process
   at thread exit (#81).** Its drop read the crate's registry of attached
   connections after that registry was destroyed, and the panic inside a

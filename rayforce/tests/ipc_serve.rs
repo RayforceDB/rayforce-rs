@@ -7,13 +7,16 @@
 
 mod support;
 
-use std::io::Write;
-use std::net::TcpStream;
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rayforce::{By, Clock, Ended, ErrorCode, Poll, Runtime};
+use rayforce::env::{bind_unary, UnaryFn};
+use rayforce::{By, Clock, Ended, ErrorCode, Poll, Runtime, ToValue, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{free_port, install_recording_sync_hook, with_client, CREATE_SEEN, IPC_SERVE_PORTS};
@@ -195,6 +198,118 @@ fn a_request_whose_client_hangs_up_is_cancelled() {
             ended(&ipc.drain()),
             [Ended::Cancelled(By::Hangup), Ended::Answered]
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `(.test.sleep ms)`: hold the loop's thread for `ms` milliseconds.
+struct Sleep;
+
+impl UnaryFn for Sleep {
+    fn call(ms: Value) -> Value {
+        thread::sleep(Duration::from_millis(ms.as_i64().unwrap() as u64));
+        Value::null()
+    }
+}
+
+/// `(.test.socket h)`: the socket number of the connection behind IPC handle
+/// `h`.
+struct SocketOf;
+
+impl UnaryFn for SocketOf {
+    fn call(handle: Value) -> Value {
+        // SAFETY: the runtime's own poll, on its thread, while the request
+        // runs and the handle's selector is live.
+        let fd = unsafe {
+            let poll = rayforce::sys::ray_runtime_get_poll();
+            let selector = rayforce::sys::ray_poll_get(poll.cast(), handle.as_i64().unwrap());
+            (*selector).fd
+        };
+        fd.to_value()
+    }
+}
+
+/// A blocking socket with nothing to read, opened before the request so that
+/// it holds none of the numbers the request frees.
+static SPARE: Mutex<Option<TcpStream>> = Mutex::new(None);
+
+/// [`SPARE`], on the number `.test.take` put it on.
+static TAKEN: Mutex<Option<OwnedFd>> = Mutex::new(None);
+
+/// `(.test.take fd)`: put [`SPARE`] on number `fd`, which must be free, as if
+/// it were the next socket the process opened. The kernel hands out the
+/// lowest free number, so a socket opened then takes `fd` only when nothing
+/// lower is free; `dup2` makes it certain.
+struct TakeNumber;
+
+impl UnaryFn for TakeNumber {
+    fn call(fd: Value) -> Value {
+        let fd = RawFd::try_from(fd.as_i64().unwrap()).unwrap();
+        let spare = SPARE.lock().unwrap().as_ref().unwrap().as_raw_fd();
+        // SAFETY: F_GETFD only reads the descriptor's flags.
+        assert_eq!(
+            unsafe { libc::fcntl(fd, libc::F_GETFD) },
+            -1,
+            "{fd} is free"
+        );
+        // SAFETY: `spare` is open, and `fd` is free, so dup2 closes nothing.
+        assert_eq!(unsafe { libc::dup2(spare, fd) }, fd);
+        // SAFETY: dup2 opened `fd` for this call, and nothing else owns it.
+        *TAKEN.lock().unwrap() = Some(unsafe { OwnedFd::from_raw_fd(fd) });
+        Value::null()
+    }
+}
+
+/// A request may `.ipc.close` its own connection, and the core closes the
+/// socket at once. Its number is then free for the next socket the process
+/// opens, a blocking one with nothing to read. While the request runs, the
+/// watcher's hang-up check reads for the request's client, and must not read
+/// that other socket: a blocking read there would hold the loop until data
+/// arrived on it.
+#[test]
+fn a_request_that_closes_its_own_connection_ends_when_it_is_done() {
+    /// Far past the request's 100 ms. A loop still stuck at this point is
+    /// woken by one byte on the socket that took the request's number.
+    const DEADLINE: Duration = Duration::from_secs(3);
+    Runtime::scope(|_rt| {
+        bind_unary::<Sleep>(".test.sleep")?;
+        bind_unary::<SocketOf>(".test.socket")?;
+        bind_unary::<TakeNumber>(".test.take")?;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        *SPARE.lock().unwrap() = Some(TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+        let (mut peer, _) = listener.accept().unwrap();
+        let (done, wait) = mpsc::channel::<()>();
+        let watchdog = thread::spawn(move || {
+            let stuck = wait.recv_timeout(DEADLINE).is_err();
+            if stuck {
+                peer.write_all(b"x").unwrap();
+            }
+            stuck
+        });
+
+        let poll = Poll::install()?;
+        let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
+        let port = ipc.port();
+        with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            ipc::send(
+                &mut sock,
+                "(do (set fd (.test.socket (.ipc.handle))) (.ipc.close (.ipc.handle)) \
+                 (.test.take fd) (.test.sleep 100) 1)",
+            );
+            sock.set_read_timeout(Some(DEADLINE * 2)).unwrap();
+            let _ = sock.read_to_end(&mut Vec::new());
+        });
+        let _ = done.send(());
+        let stuck = watchdog.join().unwrap();
+        TAKEN.lock().unwrap().take();
+        SPARE.lock().unwrap().take();
+        assert!(
+            !stuck,
+            "the loop was still in the request after {DEADLINE:?}"
+        );
+        assert_eq!(ended(&ipc.drain()), [Ended::Answered]);
         Ok(())
     })
     .unwrap();
