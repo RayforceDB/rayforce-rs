@@ -92,7 +92,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   as `Arc::clone` does near `isize::MAX`. The check comes before the retain,
   so the count is never changed past the limit, and it leaves half the range
   for the core's own retains, which do not check. An abort, not a panic: a
-  panic can be caught and the loop that took the references resumed.
+  panic can be caught and the loop that took the references resumed. A
+  program that held 2^31 or more references to one object ran before and
+  now aborts.
 
 - **A `TcpClient` whose connection the event loop closed no longer reaches a
   later connection (#86).** A connection's handle is its slot in the loop, and

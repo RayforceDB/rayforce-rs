@@ -71,9 +71,17 @@ pub(crate) unsafe fn rc(v: Raw) -> u32 {
     hdr(v).rc
 }
 
+/// Overwrite the reference count. For a test that puts a count where no
+/// number of handles could.
+#[cfg(test)]
+pub(crate) unsafe fn set_rc(v: Raw, rc: u32) {
+    (*v).__bindgen_anon_1.as_mut().rc = rc;
+}
+
 /// The reference count, read as one atomic load. While `ray_rc_sync` is set
 /// the core's worker threads retain and release through atomic operations, and
-/// a plain read beside them would be a data race.
+/// a plain read beside them would be a data race. It reaches the field by raw
+/// pointer, not through [`hdr`], whose `&` would assert nobody writes it.
 #[inline]
 pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
     let h = std::ptr::addr_of_mut!((*v).__bindgen_anon_1) as *mut sys::ray_t__bindgen_ty_1;

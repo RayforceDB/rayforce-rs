@@ -1,7 +1,8 @@
 //! [`Value`] — the safe, reference-counted handle to a core `ray_t` object.
 //!
 //! `Value` owns exactly one reference. `Clone` retains, `Drop` releases (both
-//! no-ops for the null singleton and error objects, per the core). It is
+//! no-ops for the null singleton, error and arena objects, per the core), and
+//! a retain at [`MAX_REFCOUNT`] aborts the process. It is
 //! deliberately `!Send`/`!Sync`: the core is single-threaded with a
 //! thread-local VM, so values must never cross threads — and that same marker
 //! is what [`crate::Runtime::scope`] leans on to keep them inside their scope.
@@ -14,8 +15,8 @@ use std::ffi::{CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
 
-/// The highest reference count a retain from this crate starts from. A clone,
-/// or a read of a borrowed object, that finds the count at or above it aborts
+/// The highest reference count a retain from this crate leaves. A clone, or a
+/// read of a borrowed object, that finds the count at or above it aborts
 /// the process, as `std::sync::Arc::clone` does near `isize::MAX`: the core's
 /// count is 32 bits, and a retain at `u32::MAX` wraps it to 0, which frees the
 /// object under every handle still holding it (#25).
@@ -26,6 +27,19 @@ use std::marker::PhantomData;
 /// found below the limit from being carried past `u32::MAX` before its
 /// increment lands.
 const MAX_REFCOUNT: u32 = i32::MAX as u32;
+
+/// End the process for a retain past [`MAX_REFCOUNT`]. An abort, not a panic:
+/// a panic can be caught and the loop that took the references resumed.
+#[cold]
+#[inline(never)]
+fn refcount_overflow() -> ! {
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "rayforce: a value's reference count reached {MAX_REFCOUNT}; aborting"
+    );
+    std::process::abort()
+}
 
 /// A handle to a RayforceDB object (atom, vector, list, dict, table, …).
 ///
@@ -89,7 +103,9 @@ impl Value {
 
     /// Wrap a borrowed pointer, taking a new reference (`ray_retain`). Use for
     /// pointers the core still owns (e.g. `ray_list_get`, `ray_dict_keys`).
-    /// Every reference this crate takes comes through here, `Clone` included.
+    /// Every `ray_retain` this crate makes is here, `Clone`'s included; the
+    /// retains the core makes for it (an append, a global) do not check, and
+    /// are what [`MAX_REFCOUNT`]'s headroom is for.
     ///
     /// Aborts the process when the count is at or above [`MAX_REFCOUNT`]. The
     /// check comes before the retain, so a refused one changes no count.
@@ -328,19 +344,6 @@ impl Clone for Value {
     }
 }
 
-/// End the process for a retain past [`MAX_REFCOUNT`]. An abort, not a panic:
-/// a panic can be caught and the loop that took the references resumed.
-#[cold]
-#[inline(never)]
-fn refcount_overflow() -> ! {
-    use std::io::Write;
-    let _ = writeln!(
-        std::io::stderr(),
-        "rayforce: a value's reference count reached {MAX_REFCOUNT}; aborting"
-    );
-    std::process::abort()
-}
-
 impl Drop for Value {
     fn drop(&mut self) {
         unsafe { sys::ray_release(self.ptr) }
@@ -369,11 +372,6 @@ mod tests {
     /// Names the test a re-run of this binary is the child for.
     const CHILD: &str = "RAYFORCE_TEST_CHILD";
 
-    /// Set the core's count on `v`'s object, through the header field.
-    unsafe fn set_rc(v: &Value, rc: u32) {
-        (*v.as_ptr()).__bindgen_anon_1.as_mut().rc = rc;
-    }
-
     // #25: a count that reaches u32::MAX wraps to 0 on the next retain, and
     // the object is freed under the handles still holding it. The core's
     // count is read through the raw header, which an integration test cannot
@@ -384,7 +382,7 @@ mod tests {
         if std::env::var(CHILD).is_ok_and(|child| child == TEST) {
             Runtime::scope(|_rt| {
                 let v = Value::vec(&[1i64, 2, 3]);
-                unsafe { set_rc(&v, MAX_REFCOUNT - 1) };
+                unsafe { raw::set_rc(v.as_ptr(), MAX_REFCOUNT - 1) };
                 let below = v.clone();
                 println!("below the limit: {}", v.ref_count());
                 let _at = below.clone();
