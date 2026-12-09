@@ -120,8 +120,11 @@ vendored-pin: ## Check the vendored core submodule matches the pin in rayforce-s
 packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; ALLOW_DIRTY=1 for a working tree
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
+# The second `test` is CI's leg without default features, which nothing
+# else compiles the crate in (chrono is the one feature).
 ci: ALLOW_DIRTY = 1
 ci: check test msrv vendored-pin packaged-crate deny ## Everything CI requires of a pull request
+	$(MAKE) test ARGS=--no-default-features
 
 docs: ## Serve the docs site locally (pip install -r docs/requirements.txt)
 	mkdocs serve -f docs/mkdocs.yml
