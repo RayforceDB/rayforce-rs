@@ -26,8 +26,8 @@
 //!   request, so it runs unbudgeted and has no [`RequestEnd`].
 //!
 //! The watcher is a stopgap. A time limit and a stop on a hang-up belong in
-//! the core, which core #2505 asks for, and the watcher goes once a core
-//! release has them (this crate's #89, the move to that release).
+//! the core, which RayforceDB/rayforce#2505 asks for, and the watcher goes
+//! once a core release has them (this crate's #89, the move to that release).
 //!
 //! A writer still waits. When the running request ends, the core takes what is
 //! ready on either wire in an order of its own, so a push can wait for the
@@ -438,11 +438,12 @@ impl Shared {
     /// byte does, and raises it again on every tick until the request ends. A
     /// sync send the request waits in forwards that cancel to its server once
     /// and leaves it set, so the request stops at its first check after the
-    /// answer, and the server gets one cancel byte. A request the send's peer
-    /// pushes back meanwhile runs nested in this one, and its end puts back
-    /// the cancel this one had when the nested one began, so a raise can be
-    /// lost; the next tick's raise makes up for it. A nested request that
-    /// runs once this one is stopped is cancelled too.
+    /// answer, and the server gets one cancel byte per sync send: a native
+    /// function that sends again in a stopped request forwards it again. A
+    /// request the send's peer pushes back meanwhile runs nested in this one,
+    /// and its end puts back the cancel this one had when the nested one
+    /// began, so a raise can be lost; the next tick's raise makes up for it.
+    /// A nested request that runs once this one is stopped is cancelled too.
     fn check(&self) {
         let mut running = lock(&self.running);
         let Some(run) = running.as_mut() else {

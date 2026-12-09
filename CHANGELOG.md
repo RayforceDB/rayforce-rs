@@ -127,10 +127,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the waiting one, and its end put back the waiting one's cancel as it was
   before. A sync send forwards the cancel to its server once and leaves it
   set, so the request ends `Cancelled(Budget)` or `Cancelled(Hangup)` at
-  its first check after the answer, and the server gets one cancel byte.
-  A request nested in a stopped one is cancelled too. The watcher is a
-  stopgap until a core release has a per-request time limit and a stop on a
-  hang-up (core #2505), tracked on #89.
+  its first check after the answer, and the server gets one cancel byte per
+  sync send: a native function that sends again in a stopped request
+  forwards it again. A request nested in a stopped one is cancelled too.
+  The watcher is a stopgap until a core release has a per-request time
+  limit and a stop on a hang-up (RayforceDB/rayforce#2505), tracked on #89.
 
 - **A request whose client reset the connection, or sent another request
   before it hung up, is cancelled as a hang-up (#92).** The `serve_ipc`
