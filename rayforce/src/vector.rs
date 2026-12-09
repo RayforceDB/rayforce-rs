@@ -328,21 +328,7 @@ impl Value {
                 sys::RAY_TIMESTAMP => Self::timestamp_nanos(*(base.add(idx * 8) as *const i64)),
                 sys::RAY_TIMESPAN => Self::timespan_nanos(*(base.add(idx * 8) as *const i64)),
                 sys::RAY_GUID => Self::guid(&*(base.add(idx * 16) as *const [u8; 16])),
-                sys::RAY_SYM => {
-                    // A cell is a *position* in the vector's symbol domain, not a
-                    // runtime intern id. For the runtime domain the LUT is NULL
-                    // and positions pass through; for FILE domains (loaded
-                    // splayed columns) the LUT maps position -> runtime id.
-                    let pos = sys::ray_vec_get_sym_id(self.as_ptr(), raw::to_i64(idx));
-                    let dom = raw::sym_domain(self.as_ptr());
-                    let lut = sys::ray_sym_domain_runtime_lut(dom);
-                    let id = if lut.is_null() {
-                        pos
-                    } else {
-                        *lut.add(raw::to_usize(pos))
-                    };
-                    Self::from_owned(crate::error::check(sys::ray_sym(id))?)
-                }
+                sys::RAY_SYM => self.sym_at(idx)?,
                 sys::RAY_STR => {
                     let mut len: usize = 0;
                     let p = sys::ray_str_vec_get(self.as_ptr(), raw::to_i64(idx), &raw mut len)
@@ -360,6 +346,37 @@ impl Value {
                 }
             };
             Ok(v)
+        }
+    }
+
+    /// Box symbol element `idx`.
+    ///
+    /// # Safety
+    /// `self` is a `RAY_SYM` vector and `idx` is below its length.
+    unsafe fn sym_at(&self, idx: usize) -> Result<Self> {
+        unsafe {
+            // A cell is a *position* in the vector's symbol domain, not a
+            // runtime intern id. For the runtime domain the LUT is NULL
+            // and positions pass through; for FILE domains (loaded
+            // splayed columns) the LUT maps position -> runtime id.
+            let pos = sys::ray_vec_get_sym_id(self.as_ptr(), raw::to_i64(idx));
+            let dom = raw::sym_domain(self.as_ptr());
+            let lut = sys::ray_sym_domain_runtime_lut(dom);
+            let id = if lut.is_null() {
+                pos
+            } else {
+                // The LUT holds one id per position in the domain. The
+                // loader refuses a column with a position outside it;
+                // should one get through, it is corrupt, as the core
+                // says for the same check, not a read past the LUT.
+                if pos < 0 || pos >= sys::ray_sym_domain_count(dom) {
+                    RayError::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
+                        format!("symbol position {pos} is outside its domain")
+                    })?;
+                }
+                *lut.add(raw::to_usize(pos))
+            };
+            Ok(Self::from_owned(crate::error::check(sys::ray_sym(id))?))
         }
     }
 
