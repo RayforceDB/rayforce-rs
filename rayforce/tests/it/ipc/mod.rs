@@ -8,7 +8,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-mod support;
+use crate::support;
 
 use rayforce::types::{Vector, I64};
 use rayforce::{ipc, ErrorCode, Runtime, Value};

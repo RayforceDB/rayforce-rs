@@ -5,6 +5,7 @@
 mod support;
 
 mod expr;
+mod ipc;
 mod runtime;
 mod text;
 mod types;
