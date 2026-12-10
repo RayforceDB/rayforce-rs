@@ -312,6 +312,11 @@ fn a_typed_null_atom_reads_as_none_through_option() {
         assert_eq!(Option::<i64>::try_from(&null(Elem::I64)?)?, None);
         assert_eq!(Option::<f32>::try_from(&null(Elem::F32)?)?, None);
         assert_eq!(Option::<f64>::try_from(&null(Elem::F64)?)?, None);
+        // A null of another type is that type, not a missing i64.
+        let err = Option::<i64>::try_from(&null(Elem::F64)?).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected i64, found f64");
+        let err = Option::<i64>::try_from(&Value::sym("")).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected i64, found sym");
         Ok(())
     })
     .unwrap();

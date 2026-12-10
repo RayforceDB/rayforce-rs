@@ -83,8 +83,12 @@ fn refcount_overflow() -> ! {
 ///   `Value<Vector<I64>>` accept a `Vec<i64>`, so `Value::try_from(xs)` alone
 ///   does not compile.
 /// - `i64::try_from(&value)` reads an atom, and `Option::<i64>::try_from(&value)`
-///   reads a null atom, typed or [`Value::null`], as `None`. Likewise `bool`,
-///   `u8`, `i16`, `i32`, `f32` and `f64`.
+///   reads [`Value::null`] or a null `i64` atom as `None`; a null atom of
+///   another type is a type mismatch, as a value of it is. Likewise `bool`,
+///   `u8`, `i16`, `i32`, `f32`, `f64`, `Guid`, and `String` from a symbol or a
+///   string atom. A plain read of a typed null answers the bits the core
+///   stores, `i64::MIN` for an `i64`: read through `Option` where a null may
+///   come.
 ///
 /// No other native number converts into a value: an `i16`, `i32`, `u8` or
 /// `f32` atom is built with its own constructor, such as [`Value::i32`], and

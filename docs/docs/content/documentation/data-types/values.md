@@ -104,9 +104,11 @@ See [Symbols](symbol.md) and [Strings](string.md) for why the two differ.
 
 ## Nulls with `Option<T>`
 
-Reading an `Option<T>` turns a null atom, typed or the untyped null, into
-`None`; reading a plain `T` from the untyped null fails. `Value::typed_null`
-builds a typed null.
+Reading an `Option<T>` turns the untyped null, or a null atom of `T`'s own
+type, into `None`; a null atom of another type is a type error, as any value of
+that type is. Reading a plain `T` from the untyped null fails, and from a typed
+null answers the bits the core stores for it, so read through `Option` where a
+null may come. `Value::typed_null` builds a typed null.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,

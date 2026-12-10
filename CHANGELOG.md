@@ -24,8 +24,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   builds a `Vector<F64>` the same way, and `bool` a `Vector<B8>` with
   `From`. `Value::<List>::try_from(values)` builds a list, and answers an
   error where `Value::list` panicked. `i64::try_from(&v)` reads an atom,
-  and `Option::<i64>::try_from(&v)` reads a null atom as `None`; likewise
-  `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
+  and `Option::<i64>::try_from(&v)` reads the untyped null or a null i64
+  atom as `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
 ### Changed
 
@@ -129,7 +129,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   - `Value::bool(b)` and `b.to_value()` to `Value::from(b)`;
   - `Value::list(&items)` to `Value::<List>::try_from(&items[..])?`;
   - `v.extract::<T>()` to `T::try_from(&v)`, and `Option<T>` the same way;
-    `to_vec::<T>()` takes any `T: TryFrom<&Value>`;
+    `to_vec::<T>()` takes any `T: TryFrom<&Value>`. An `Option<T>` read of
+    a null atom of another type, such as `Option<i64>` from an empty
+    symbol, is now a `type` error, where `extract` answered `None`;
   - `Str(s).to_value()`, `Guid(b).to_value()` and the chrono types'
     `to_value()` to `Value::from(..)`;
   - `"x".to_value()` to `Value::sym("x")`: no bare `&str` or `String`

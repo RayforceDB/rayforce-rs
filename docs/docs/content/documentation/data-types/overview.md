@@ -94,7 +94,7 @@ assert!(Value::typed_null(Elem::F64)?.is_null());
 # }).unwrap();
 ```
 
-In Rust a null atom reads as `None` through `Option<T>`, and
+In Rust a null atom reads as `None` through an `Option<T>` of its own type, and
 `Value::typed_null` builds one; `Value::try_from(i64::MIN)` is refused, so a
 number meant as data never turns into a null.
 
