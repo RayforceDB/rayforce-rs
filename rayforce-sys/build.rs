@@ -406,34 +406,36 @@ fn write_bindings(builder: bindgen::Builder, file: &str) {
 /// The version `make lib` compiles the core with. The vendored core is
 /// [`CORE_VERSION`], passed to make as `RAY_VERSION`. A `RAYFORCE_SRC`
 /// checkout gets what its Makefile picks itself: `RAY_VERSION` from the
-/// environment, else the checkout's newest `vX.Y.Z` tag, else 0.0.0. A tag
-/// made after the build does not rebuild the bindings.
+/// environment when set, else the checkout's newest `vX.Y.Z` tag, and 0.0.0
+/// for an empty answer, a set but empty `RAY_VERSION` included (make's `?=`
+/// keeps a set variable). A tag made after the build does not rebuild the
+/// bindings.
 fn core_version(core: &Path, vendored: bool) -> String {
     if vendored {
         return CORE_VERSION.to_string();
     }
     println!("cargo:rerun-if-env-changed=RAY_VERSION");
-    if let Some(v) = env::var("RAY_VERSION")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-    {
-        return v;
+    let version = env::var("RAY_VERSION").unwrap_or_else(|_| {
+        Command::new("git")
+            .args([
+                "tag",
+                "--list",
+                "v[0-9]*.[0-9]*.[0-9]*",
+                "--sort=-v:refname",
+            ])
+            .current_dir(core)
+            .output()
+            .ok()
+            .and_then(|out| {
+                let tags = String::from_utf8(out.stdout).ok()?;
+                Some(tags.lines().next()?.trim_start_matches('v').to_string())
+            })
+            .unwrap_or_default()
+    });
+    match version.trim() {
+        "" => "0.0.0".to_string(),
+        v => v.to_string(),
     }
-    Command::new("git")
-        .args([
-            "tag",
-            "--list",
-            "v[0-9]*.[0-9]*.[0-9]*",
-            "--sort=-v:refname",
-        ])
-        .current_dir(core)
-        .output()
-        .ok()
-        .and_then(|out| {
-            let tags = String::from_utf8(out.stdout).ok()?;
-            Some(tags.lines().next()?.trim_start_matches('v').to_string())
-        })
-        .unwrap_or_else(|| "0.0.0".to_string())
 }
 
 /// Types the `RAY_FN_*` constants `u8`, the `uint8_t fn_attrs` that
