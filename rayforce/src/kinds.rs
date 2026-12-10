@@ -26,7 +26,7 @@ use crate::vector::VecElem;
 use std::marker::PhantomData;
 
 pub(crate) mod sealed {
-    use crate::error::Error;
+    use crate::error::{Error, Result};
     use crate::value::Value;
     use std::fmt;
 
@@ -45,6 +45,16 @@ pub(crate) mod sealed {
         /// The error for a `v` that is not of this kind.
         fn refusal(v: &Value) -> Error {
             Error::mismatch(Self::NAME, v.ty())
+        }
+
+        /// What an empty list narrows into when it is not of this kind:
+        /// `None`, a refusal, but for a vector, whose empty value the core
+        /// answers as an empty list.
+        fn from_empty_list() -> Option<Result<Value<Self>>>
+        where
+            Self: super::Kind + Sized,
+        {
+            None
         }
     }
 }
@@ -211,6 +221,9 @@ impl<E: VecElem> sealed::Sealed for Vector<E> {
     fn holds(v: &Value) -> bool {
         v.ty() == Type::Vector(E::ELEM)
     }
+    fn from_empty_list() -> Option<Result<Value<Self>>> {
+        Some(Value::try_empty())
+    }
 }
 impl<E: VecElem> Kind for Vector<E> {}
 impl<E: VecElem> Typed for Vector<E> {}
@@ -287,8 +300,14 @@ impl Value {
         }
     }
 
-    /// Narrow to `K`: this handle, or `K`'s refusal.
+    /// Narrow to `K`: this handle, `K`'s empty value for an empty list, or
+    /// `K`'s refusal.
     fn narrow<K: Typed>(self) -> Result<Value<K>> {
+        if self.ty() == Type::List && self.len_raw() == 0 {
+            if let Some(empty) = K::from_empty_list() {
+                return empty;
+            }
+        }
         if K::holds(&self) {
             // SAFETY: `K::holds` checked the object is of kind `K`.
             Ok(unsafe { self.into_kind() })
@@ -342,49 +361,13 @@ impl<K: Kind> From<&Value<K>> for Value {
     }
 }
 
-/// Narrowing into each named kind: `Value<Dict>::try_from(value)` and its
-/// borrowed form, checking the engine's type once.
+/// Narrowing: `Value<Dict>::try_from(value)` checks the engine's type once
+/// and keeps the handle.
 ///
-/// One impl per kind, not a blanket `impl<K: Typed>`: Rust 1.83, the minimum,
-/// rejects the blanket impl (E0119); 1.96.1 accepts it. The rust-version
-/// checklist (docs/specs/v2/rust-version-checklist.md) collapses this macro
-/// into it once the minimum moves.
-macro_rules! narrowing {
-    ($($kind:ty),+ $(,)?) => {$(
-        /// The handle, narrowed after one check of the engine's type.
-        ///
-        /// # Errors
-        ///
-        /// [`ErrorCode::Type`] when the value is of another kind, naming
-        /// what was expected and what was found: `expected TABLE, found DICT`.
-        impl TryFrom<Value> for Value<$kind> {
-            type Error = Error;
-            fn try_from(v: Value) -> Result<Self> {
-                v.narrow()
-            }
-        }
-        /// The borrow, narrowed after one check of the engine's type.
-        ///
-        /// # Errors
-        ///
-        /// [`ErrorCode::Type`] when the value is of another kind, naming
-        /// what was expected and what was found.
-        impl<'a> TryFrom<&'a Value> for &'a Value<$kind> {
-            type Error = Error;
-            fn try_from(v: &'a Value) -> Result<Self> {
-                v.narrow_ref()
-            }
-        }
-    )+};
-}
-narrowing!(Table, Dict, List, Lambda, crate::q::KeyedTable);
-
-/// Narrowing into a vector. The core answers an empty untyped list where a
-/// typed vector is expected, so an empty list narrows into an empty vector
-/// of `E`s, a new one; the borrowed form cannot, as no typed object exists,
-/// and refuses it. Unlike every other narrowing, which keeps the handle, this
-/// one answers a different object: `Value::ptr_eq` with the list is false,
-/// and a write to the vector does not reach another holder of the list.
+/// The core answers an empty untyped list where a typed vector is expected,
+/// so an empty list narrows into an empty vector of `E`s, a new one: unlike
+/// every other narrowing, `Value::ptr_eq` with the list is false, and a write
+/// to the vector does not reach another holder of the list.
 ///
 /// ```
 /// use rayforce::{Runtime, Value, Vector, I64};
@@ -402,26 +385,25 @@ narrowing!(Table, Dict, List, Lambda, crate::q::KeyedTable);
 ///
 /// # Errors
 ///
-/// [`ErrorCode::Type`] when the value is not a vector of `E`s nor an empty
-/// list, naming what was expected and what was found: `expected I64, found
-/// f64`. [`ErrorCode::Oom`] when the empty vector cannot be allocated.
-impl<E: VecElem> TryFrom<Value> for Value<Vector<E>> {
+/// [`ErrorCode::Type`] when the value is of another kind, naming what was
+/// expected and what was found: `expected TABLE, found DICT`, `expected I64,
+/// found f64`. [`ErrorCode::Oom`] when an empty list's empty vector cannot be
+/// allocated.
+impl<K: Typed> TryFrom<Value> for Value<K> {
     type Error = Error;
     fn try_from(v: Value) -> Result<Self> {
-        if v.ty() == Type::List && v.len_raw() == 0 {
-            return Self::try_empty();
-        }
         v.narrow()
     }
 }
 
 /// The borrow, narrowed after one check of the engine's type. An empty list
-/// is refused, as no vector of `E`s exists to lend.
+/// does not narrow into a vector, as no vector object exists to lend.
 ///
 /// # Errors
 ///
-/// [`ErrorCode::Type`] when the value is not a vector of `E`s.
-impl<'a, E: VecElem> TryFrom<&'a Value> for &'a Value<Vector<E>> {
+/// [`ErrorCode::Type`] when the value is of another kind, naming what was
+/// expected and what was found.
+impl<'a, K: Typed> TryFrom<&'a Value> for &'a Value<K> {
     type Error = Error;
     fn try_from(v: &'a Value) -> Result<Self> {
         v.narrow_ref()
