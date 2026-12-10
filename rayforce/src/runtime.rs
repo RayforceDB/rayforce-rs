@@ -662,6 +662,11 @@ impl Runtime {
     ///
     /// A name that starts with `.` is not refused, unlike in
     /// [`Runtime::set_global`].
+    ///
+    /// Where the core prints the function, it keeps 13 bytes of `.name`, so
+    /// two handlers whose names share their first 12 bytes print the same and
+    /// their arity errors read the same: prefer short names, or ones that
+    /// differ early.
     pub fn bind_vary<H: VaryFn>(&self, name: &str) -> Result<()> {
         crate::env::bind_vary::<H>(name)
     }
@@ -701,6 +706,9 @@ impl Runtime {
     /// [`ErrorCode::Type`] for a dotted name whose prefix is no dict, and
     /// [`ErrorCode::Oom`] when the core cannot build the function, intern the
     /// name or grow the global table.
+    ///
+    /// As there, names that share their first 12 bytes print the same: prefer
+    /// short names, or ones that differ early.
     pub fn bind_unary<H: UnaryFn>(&self, name: &str) -> Result<()> {
         crate::env::bind_unary::<H>(name)
     }
