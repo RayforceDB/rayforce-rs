@@ -1,6 +1,6 @@
 //! Phase 3: vectors (zero-copy), lists, dicts.
 
-use rayforce::{eval, set_global, ErrorCode, Guid, Runtime, Value};
+use rayforce::{ErrorCode, Guid, Runtime, Value};
 
 #[test]
 fn vector_zero_copy_slice() {
@@ -310,10 +310,10 @@ fn set_out_of_range_errors_no_leak() {
 
 #[test]
 fn vector_matches_engine() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // A constructed i64 vector formats like the engine's `(til 5)` (0 1 2 3 4).
         let v = Value::vec(&[0i64, 1, 2, 3, 4]);
-        assert_eq!(v.format(), eval("(til 5)").unwrap().format());
+        assert_eq!(v.format(), rt.eval("(til 5)").unwrap().format());
         Ok(())
     })
     .unwrap();
@@ -388,20 +388,21 @@ fn guid_vector_mutation() {
 
 #[test]
 fn guid_vector_matches_engine() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // The engine's own GUID vector of the same two values, built from
         // their text: a vector built from bytes is the same vector.
         let ours = Value::guid_vec(&[G1, G2]);
-        let theirs = eval(
-            "(concat (enlist (as 'guid \"01234567-89ab-cdef-fedc-ba9876543210\")) \
+        let theirs = rt
+            .eval(
+                "(concat (enlist (as 'guid \"01234567-89ab-cdef-fedc-ba9876543210\")) \
                      (enlist (as 'guid \"a5a5a5a5-a5a5-a5a5-a5a5-a5a5a5a5a5a5\")))",
-        )
-        .unwrap();
+            )
+            .unwrap();
         assert_eq!(theirs.guid_slice().unwrap(), &[G1, G2]);
         assert_eq!(ours.format(), theirs.format());
         // and it travels through the engine's serialization whole
-        set_global("guid_vec_test", &ours).unwrap();
-        let back = eval("(de (ser guid_vec_test))").unwrap();
+        rt.set_global("guid_vec_test", &ours).unwrap();
+        let back = rt.eval("(de (ser guid_vec_test))").unwrap();
         assert_eq!(back.guid_slice().unwrap(), &[G1, G2]);
         Ok(())
     })
@@ -468,7 +469,7 @@ fn set_null_past_the_end_of_a_shared_slice_answers_type() {
 fn set_null_on_a_global_leaves_the_environment() {
     Runtime::scope(|rt| {
         rt.eval("(set set_null_cow_gx [1 2 3])")?;
-        let mut g = rt.get_global("set_null_cow_gx")?;
+        let mut g = rt.get_global("set_null_cow_gx")?.expect("bound");
         g.set_null(1, true)?;
         assert!(g.is_null_at(1));
         let bound = rt.eval("set_null_cow_gx")?;
@@ -496,9 +497,9 @@ fn set_null_refuses_an_atom_or_a_list() {
 
 #[test]
 fn set_null_on_a_quoted_symbol_keeps_its_attribute() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // The core cleared the attribute before any type check.
-        let mut quoted = eval("'abc")?;
+        let mut quoted = rt.eval("'abc")?;
         let attrs = quoted.attrs();
         assert_ne!(attrs, 0, "a quoted symbol carries its attribute");
         let err = quoted.set_null(0, false).unwrap_err();

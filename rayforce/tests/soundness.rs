@@ -78,27 +78,12 @@ fn a_refused_connection_leaves_the_scope_usable() {
     Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap();
 }
 
-// The guard the three tests below exercise is a *thread* property, not a
+// The guard the two tests below exercise is a *thread* property, not a
 // process one: the engine's VM and heap are both thread-local (`__VM` in the
 // core's src/core/runtime.c, `ray_tl_heap` in src/mem/heap.c), while creating a
-// runtime is what must stay unique process-wide.
-
-#[test]
-fn eval_off_the_runtime_thread_is_refused() {
-    Runtime::scope(|rt| {
-        // Control: the same call on the runtime's own thread works.
-        assert_eq!(rt.eval("(+ 1 1)")?.as_i64()?, 2);
-        // The value never crosses the join — `Value` is `!Send`, so returning
-        // one would not compile. What is under test is the call, not the result.
-        let off = std::thread::spawn(|| rayforce::eval("(+ 1 1)").map(|v| v.as_i64())).join();
-        assert!(
-            off.is_err(),
-            "eval off the runtime's thread must be refused, not dispatched"
-        );
-        Ok(())
-    })
-    .unwrap();
-}
+// runtime is what must stay unique process-wide. Evaluating off the runtime's
+// thread takes the runtime token, so it does not compile: a `compile_fail`
+// doctest on `Runtime` holds that.
 
 #[test]
 fn construction_off_the_runtime_thread_is_refused() {

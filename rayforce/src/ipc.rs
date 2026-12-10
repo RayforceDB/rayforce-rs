@@ -417,9 +417,9 @@ mod tests {
         // is gone, the caller connects again, and the next connection takes
         // the freed slot before the stale client drops. Copying the stamp
         // over stands in for a coarse clock, as above.
-        Runtime::scope(|_rt| {
+        Runtime::scope(|rt| {
             let mut stale = TcpClient::connect("127.0.0.1", handshake_peer(drop), "", "")?;
-            let poll = Poll::install()?;
+            let poll = rt.poll()?;
             let deadline = Instant::now() + Duration::from_secs(5);
             while opened_ns(stale.handle).is_some() {
                 assert!(Instant::now() < deadline, "the loop never read the hang-up");

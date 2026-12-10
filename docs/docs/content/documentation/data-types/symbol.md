@@ -20,7 +20,7 @@ Runtime::scope(|rt| {
 ## Atoms
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let s = Value::sym("hello");
@@ -33,7 +33,7 @@ assert_eq!(s.as_sym()?, "hello"); // as_sym -> Result<String>
 through `ToValue`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 use rayforce::ToValue;
@@ -47,7 +47,7 @@ assert_eq!("AAPL".to_value().as_sym()?, "AAPL");
 `Value::sym_vec` interns each entry and stores the ids contiguously.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let syms = Value::sym_vec(&["aaa", "bbb", "ccc"]);
@@ -61,7 +61,7 @@ Indexing is lossless and cheap: `get` boxes a symbol straight from its id with n
 string round-trip.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let syms = Value::sym_vec(&["alpha", "beta"]);

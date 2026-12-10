@@ -9,12 +9,36 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 - **Every public type implements `Debug`.** `Runtime`, `Poll`, `TcpClient`,
   `QConnection`, `QListener`, `Subscription`, `IpcServer`, `ServeIpc`,
-  `Monotonic`, `Expr`, `Select`, `Update`, `VecIter` and `env::Args` had
-  none, so a type of yours that holds one could not derive it. A handle
-  prints what it refers to, a port, an fd, a connection slot or a
-  subscription id, and never a pointer.
+  `Monotonic`, `Expr`, `Select`, `Update` and `VecIter` had none, so a
+  type of yours that holds one could not derive it. A handle prints what it
+  refers to, a port, an fd, a connection slot or a subscription id, and
+  never a pointer.
 
 ### Changed
+
+- **Breaking: engine calls that hold no handle take the runtime token.**
+  Each is a method on `Runtime` or takes an `rt: &Runtime` argument, and
+  `&Runtime` cannot reach another thread, so calling one from a thread
+  spawned inside the scope is a compile error where it was a panic at run
+  time. Move each call:
+
+  - `eval(src)`, `eval_value(ast)` and `set_global(name, v)` to
+    `rt.eval(src)`, `rt.eval_value(ast)` and `rt.set_global(name, v)`;
+  - `get_global(name)` to `rt.get_global(name)`, which returns
+    `Ok(None)` for an unbound name where it returned an error;
+  - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` to
+    `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`;
+  - `Poll::install()` to `rt.poll()`.
+
+  The free functions are gone, and so is `on_runtime_thread()`, with
+  nothing in its place. A Native handler receives the token and its
+  arguments as a slice: `VaryFn::call(rt: &Runtime, args: &[Value])` and
+  `UnaryFn::call(rt: &Runtime, arg: Value)`. `env::Args` is gone; match on
+  the slice, and clone an argument to keep it. The core's parallel map can
+  call a handler bound under a pure builtin's name (`upper`, `reverse`) on
+  its pool workers; there the handler is not run, the call answers an
+  error naming it, and the map makes that element again on the scope's
+  thread.
 
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
   `std::io::Error`.** Its fields are private: read the code with

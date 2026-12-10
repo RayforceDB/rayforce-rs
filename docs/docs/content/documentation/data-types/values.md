@@ -20,7 +20,7 @@ Runtime::scope(|rt| {
 ## Inspecting a value
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::i64(42);
@@ -40,7 +40,7 @@ The `ToValue` trait converts a native Rust value into a `Value`; `FromValue`
 goes the other way via `Value::extract`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v: Value = 42i64.to_value();        // or Value::new(42i64)
@@ -61,7 +61,7 @@ string slice becomes an **interned symbol**, while the `Str` wrapper produces a
 **string atom** (a character vector).
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert_eq!("sym".to_value().as_sym()?, "sym");       // &str  -> SYMBOL
@@ -83,7 +83,7 @@ See [Symbols](symbol.md) and [Strings](string.md) for why the two differ.
 null, and extracting an `Option<T>` turns a null back into `None`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let none: Option<i64> = None;
@@ -101,7 +101,7 @@ A 16-byte globally-unique identifier is carried by the `Guid([u8; 16])` wrapper,
 which implements both `ToValue` and `FromValue`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let g = Guid([7u8; 16]);
@@ -118,11 +118,10 @@ Values you build in Rust are bit-for-bit the same as ones the engine produces, s
 they format identically:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-use rayforce::eval;
-assert_eq!(Value::i64(2).format(), eval("(+ 1 1)")?.format());
+assert_eq!(Value::i64(2).format(), rt.eval("(+ 1 1)")?.format());
 # Ok(())
 # }).unwrap();
 ```

@@ -135,7 +135,7 @@ rather than starting a second runtime.
 
 Some operations — aggregations in particular — produce results lazily inside the
 engine. The safe API always materializes them for you before handing back a
-`Value`: by the time `execute()` or `eval()` returns, you hold a concrete value.
+`Value`: by the time `execute()` or `rt.eval()` returns, you hold a concrete value.
 You never observe an unmaterialized result.
 
 ## :material-content-copy: Zero-copy reads

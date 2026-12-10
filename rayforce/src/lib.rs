@@ -60,7 +60,7 @@ pub use ops::Operation;
 pub use poll::Poll;
 pub use q::{ConnectOpts, Keepalive, QConnection, QListener, Subscription};
 pub use query::{Select, Update};
-pub use runtime::{eval, eval_value, get_global, on_runtime_thread, set_global, Runtime};
+pub use runtime::Runtime;
 pub use serve::{By, Clock, Ended, IpcServer, Monotonic, RequestEnd, ServeIpc};
 pub use table::Table;
 pub use value::Value;

@@ -25,7 +25,7 @@ There are two leaves in every expression tree:
 - `lit(value)` — a literal `Value` folded into the tree.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -53,7 +53,7 @@ implemented for:
 - `Str(s)` for an explicit string atom
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -90,7 +90,7 @@ the right operand is any `impl IntoExpr`.
 | unary `!` | not |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -125,7 +125,7 @@ Rust's comparison operators cannot return a custom type, so comparisons are
 | `.filter(mask)` | keep only elements where the mask is true |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -145,7 +145,7 @@ assert!( r.get(3)?.as_bool()?);   // 4 > 2  -> true
 ```
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -156,7 +156,7 @@ assert!( r.get(3)?.as_bool()?);   // 4 > 2  -> true
 # }
 # let t = trades();
 // Combine masks with .and / & — both compile to the same tree.
-rayforce::set_global("v", &Value::vec(&[1i64, 5, 10, 15]))?;
+rt.set_global("v", &Value::vec(&[1i64, 5, 10, 15]))?;
 let e = col("v").gt(2i64).and(col("v").lt(12i64));
 // equivalently: col("v").gt(2i64) & col("v").lt(12i64)
 let r = e.execute()?;                 // -> [false, true, true, false]
@@ -165,7 +165,7 @@ let r = e.execute()?;                 // -> [false, true, true, false]
 ```
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -176,7 +176,7 @@ let r = e.execute()?;                 // -> [false, true, true, false]
 # }
 # let t = trades();
 // within yields the in-range mask.
-rayforce::set_global("p", &Value::vec(&[100i64, 200, 300, 150]))?;
+rt.set_global("p", &Value::vec(&[100i64, 200, 300, 150]))?;
 let r = col("p").within(Value::vec(&[150i64, 250])).execute()?;
 // -> [false, true, false, true]
 # Ok(())
@@ -207,7 +207,7 @@ Aggregations exist in two equivalent spellings: a free function and a method.
 | `.deviation()` / `.std()` | (methods) deviation / standard deviation |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -244,7 +244,7 @@ Outside a table, `col(name)` resolves against the engine's globals. Bind a
 value, reference it by name, and evaluate:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -255,7 +255,7 @@ value, reference it by name, and evaluate:
 # }
 # let t = trades();
 let xs = Value::vec(&[10i64, 20, 30]);
-rayforce::set_global("xs", &xs)?;
+rt.set_global("xs", &xs)?;
 
 let e = col("xs") + 5i64;
 assert_eq!(e.execute()?.as_slice::<i64>()?, &[15, 25, 35]);
@@ -270,7 +270,7 @@ returns the compiled `Value` tree (useful for inspection); inside builders this
 happens for you.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -293,7 +293,7 @@ For operations without a dedicated helper, assemble a node from an `Operation`
 and its operands. This is what the masked-sum rewrite uses under the hood:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -303,8 +303,8 @@ and its operands. This is what the masked-sum rewrite uses under the hood:
 #     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
 # }
 # let t = trades();
-rayforce::set_global("c", &Value::vec(&[10i64, 20, 30, 40]))?;
-rayforce::set_global("m", &Value::bool_vec(&[true, false, true, false]))?;
+rt.set_global("c", &Value::vec(&[10i64, 20, 30, 40]))?;
+rt.set_global("m", &Value::bool_vec(&[true, false, true, false]))?;
 
 // sum(filter(c, m)) keeps [10, 30] -> 40
 let e = Expr::op(Operation::Sum, vec![col("c").filter(col("m"))]);

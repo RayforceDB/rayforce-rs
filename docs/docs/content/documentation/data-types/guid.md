@@ -20,7 +20,7 @@ Runtime::scope(|rt| {
 `Value::guid` takes a `&[u8; 16]`; `as_guid` reads it back as `[u8; 16]`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let bytes = [
@@ -38,7 +38,7 @@ assert_eq!(g.as_guid()?, bytes);
 The all-zero GUID is the null:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert!(Value::guid(&[0u8; 16]).is_atom_null());
@@ -55,7 +55,7 @@ A GUID vector is contiguous 16-byte cells, so `[u8; 16]` is a `VecElem`:
 bulk.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let a = [0x11u8; 16];
@@ -72,7 +72,7 @@ The all-zero cell is the null from construction, as any sentinel handed to
 null singleton, and `Option<Guid>` sees it:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # let a = [0x11u8; 16];
@@ -87,7 +87,7 @@ assert_eq!(v.to_vec::<Option<Guid>>()?, vec![Some(Guid(a)), None, Some(Guid(b))]
 `set` and `push` take a `[u8; 16]`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # let a = [0x11u8; 16];
@@ -105,7 +105,7 @@ assert_eq!(v.guid_slice()?, &[a, b]);
 generic conversion API as well as the dedicated constructor.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 use rayforce::ToValue;

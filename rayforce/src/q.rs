@@ -444,7 +444,7 @@ impl Poll {
     /// # use rayforce::{Poll, Runtime};
     /// Runtime::scope(|rt| {
     ///     rt.eval("(set upd (fn [p] (set last p)))")?;
-    ///     let poll = Poll::install()?;
+    ///     let poll = rt.poll()?;
     ///     let _listener = poll.serve_q(5010)?;
     ///     loop {
     ///         poll.run_for(200)?;   // peers are accepted and served in here
@@ -543,21 +543,22 @@ impl QListener<'_> {
 /// Attaching the fd to the event loop moves the reads into the loop, which
 /// routes each frame by message type: a RESPONSE wakes a parked [`send`], and
 /// anything else is dispatched to the function the publisher named. Bind that
-/// name with [`crate::env::bind_vary`] and pushed data lands in your code.
+/// name with [`Runtime::bind_vary`](crate::Runtime::bind_vary) and pushed data
+/// lands in your code.
 ///
 /// ```no_run
 /// # use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
-///     fn call(args: env::Args<'_>) -> Value {
+///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
 ///         println!("batch: {} arg(s)", args.len());
 ///         Value::null()
 ///     }
 /// }
 ///
-/// Runtime::scope(|_rt| {
-///     let poll = Poll::install()?;
-///     env::bind_vary::<OnUpd>("upd")?;
+/// Runtime::scope(|rt| {
+///     let poll = rt.poll()?;
+///     rt.bind_vary::<OnUpd>("upd")?;
 ///
 ///     let sub = QConnection::connect("localhost", 5010)?.attach(&poll)?;
 ///     sub.execute(".u.sub[`trade;`]")?;
@@ -623,8 +624,9 @@ impl Subscription<'_> {
     ///
     /// Unlike a bare socket exchange this *pumps* the connection while it
     /// waits, dispatching rather than swallowing any frame that arrives before
-    /// the response — so a handler bound with [`crate::env::bind_vary`] can
-    /// fire before this call returns. A subscribe whose first batch overtakes
+    /// the response — so a handler bound with
+    /// [`Runtime::bind_vary`](crate::Runtime::bind_vary) can fire before this
+    /// call returns. A subscribe whose first batch overtakes
     /// its own acknowledgement is normal, not a race.
     ///
     /// Do not call this from inside a handler: the C layer refuses a nested

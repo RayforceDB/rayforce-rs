@@ -57,9 +57,9 @@
 //! # Lambdas loaded from a file
 //!
 //! ```no_run
-//! use rayforce::{eval, Fn, Runtime, Value};
-//! Runtime::scope(|_rt| {
-//!     eval("(load \"prelude.rfl\")").unwrap(); // defines e.g. a `sq` lambda
+//! use rayforce::{Fn, Runtime, Value};
+//! Runtime::scope(|rt| {
+//!     rt.eval("(load \"prelude.rfl\")").unwrap(); // defines e.g. a `sq` lambda
 //!     let sq = Fn::from_global("sq").unwrap();
 //!     assert_eq!(sq.call(&[Value::i64(9)]).unwrap().as_i64().unwrap(), 81);
 //!     Ok(())
@@ -123,14 +123,16 @@ impl Fn {
     /// Errors if the name is unbound or does not resolve to a lambda. Requires
     /// a live [`crate::Runtime`].
     pub fn from_global(name: &str) -> Result<Self> {
-        let f = Self::from_value(get_global(name)?)?;
+        let bound = get_global(name)?
+            .ok_or_else(|| Error::msg(ErrorCode::Other, format!("global not found: {name}")))?;
+        let f = Self::from_value(bound)?;
         // Reuse the existing binding rather than generating a fresh one in
         // `apply`: it already resolves by this name.
         *f.bound_name.borrow_mut() = Some(name.to_string());
         Ok(f)
     }
 
-    /// Wrap an existing lambda [`Value`] (e.g. one returned by [`crate::eval`]).
+    /// Wrap an existing lambda [`Value`] (e.g. one returned by [`crate::Runtime::eval`]).
     ///
     /// Errors if `value` is not a `RAY_LAMBDA`.
     pub fn from_value(value: Value) -> Result<Self> {

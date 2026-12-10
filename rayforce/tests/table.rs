@@ -4,7 +4,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{eval, Runtime, Table, Value};
+use rayforce::{Runtime, Table, Value};
 
 fn sample_table() -> Table {
     // 3 rows: sym, price (f64), size (i64)
@@ -90,12 +90,12 @@ fn value_table_interop() {
 
 #[test]
 fn matches_engine_table() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // Build the same table the engine builds via a literal, compare formatting.
         let t = sample_table();
-        let engine =
-            eval("(table 'sym (list 'AAPL 'MSFT 'GOOG) 'price 101.5 202.0 303.25 'size 10 20 30)")
-                .ok();
+        let engine = rt
+            .eval("(table 'sym (list 'AAPL 'MSFT 'GOOG) 'price 101.5 202.0 303.25 'size 10 20 30)")
+            .ok();
         // The exact literal syntax may differ across engine versions; only assert
         // our table renders non-empty and has the expected shape-derived header.
         let rendered = format!("{t}");
@@ -135,8 +135,8 @@ fn csv_roundtrip() {
 }
 
 /// The bytes the core's heap holds, as `.sys.mem` reports them.
-fn bytes_allocated() -> i64 {
-    eval("(at (.sys.mem) 'bytes-allocated)")
+fn bytes_allocated(rt: &Runtime) -> i64 {
+    rt.eval("(at (.sys.mem) 'bytes-allocated)")
         .unwrap()
         .as_i64()
         .unwrap()
@@ -144,7 +144,7 @@ fn bytes_allocated() -> i64 {
 
 #[test]
 fn write_csv_leaks_nothing() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = sample_table();
         let path =
             std::env::temp_dir().join(format!("rayforce_rs_csv_leak_{}.csv", std::process::id()));
@@ -152,12 +152,12 @@ fn write_csv_leaks_nothing() {
 
         // The first write warms whatever the writer keeps for the process.
         t.write_csv(path_str).unwrap();
-        let before = bytes_allocated();
+        let before = bytes_allocated(rt);
         for _ in 0..100 {
             t.write_csv(path_str).unwrap();
         }
         assert_eq!(
-            bytes_allocated(),
+            bytes_allocated(rt),
             before,
             "each write left its answer behind"
         );

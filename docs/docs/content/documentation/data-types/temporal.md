@@ -28,7 +28,7 @@ The raw integer forms are the lowest-level interface. They store and read the
 underlying offset directly.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert_eq!(Value::date_days(9000).as_date_days()?, 9000);
@@ -54,7 +54,7 @@ With the default `chrono` feature enabled the temporal types convert to and from
 `chrono` calendar types, with the epoch shift handled for you.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
@@ -86,7 +86,7 @@ For vectors there are dedicated zero-copy slice readers returning the raw offset
 buffers. They reject non-temporal vectors:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3]);

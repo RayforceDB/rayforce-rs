@@ -24,7 +24,7 @@ impl std::error::Error for Mine {
 
 struct Echo;
 impl env::UnaryFn for Echo {
-    fn call(arg: Value) -> Value {
+    fn call(_rt: &Runtime, arg: Value) -> Value {
         arg
     }
 }
@@ -77,8 +77,8 @@ fn a_read_past_the_end_is_range() {
 
 #[test]
 fn an_interior_nul_in_a_globals_name_is_domain_with_the_nul_error_as_source() {
-    Runtime::scope(|_rt| {
-        let err = env::bind_unary::<Echo>("ec\0ho").unwrap_err();
+    Runtime::scope(|rt| {
+        let err = rt.bind_unary::<Echo>("ec\0ho").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         let nul = err.source().and_then(|s| s.downcast_ref::<NulError>());
         assert_eq!(nul.map(NulError::nul_position), Some(2), "{err:?}");

@@ -24,7 +24,7 @@ returns `Result<Value>`. Keys and values of different lengths, or a side that is
 not a vector or a list, give an error with `ErrorCode::Domain`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
@@ -40,7 +40,7 @@ assert_eq!(d.dict_len()?, 3);
 ## Accessing keys and values
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
@@ -60,7 +60,7 @@ assert_eq!(d.dict_values()?.as_slice::<i64>()?, &[1, 2, 3]);
 when the key is absent.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);

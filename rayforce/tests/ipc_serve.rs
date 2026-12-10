@@ -19,7 +19,7 @@ use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rayforce::env::{bind_unary, UnaryFn};
+use rayforce::env::UnaryFn;
 use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, ToValue, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
@@ -119,8 +119,8 @@ fn assert_cancelled_by_budget(
 
 #[test]
 fn a_request_is_answered_and_handed_back_whole() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(BUDGET)
@@ -146,8 +146,8 @@ fn a_request_is_answered_and_handed_back_whole() {
 
 #[test]
 fn an_error_is_answered_and_handed_back_as_failed() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(BUDGET)
@@ -165,7 +165,7 @@ fn an_error_is_answered_and_handed_back_as_failed() {
 fn a_request_past_its_budget_is_cancelled() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         assert_cancelled_by_budget(&poll, |sock| ipc::send(sock, &slow()))
     })
     .unwrap();
@@ -181,7 +181,7 @@ fn an_expression_whose_value_is_lazy_is_cancelled_past_its_budget() {
         rt.eval("(set v (rand 20000000 1000000000))")?;
         let expression = rt.eval(&format!("(parse \"{}\")", lazy()))?;
         let serialized = expression.serialize()?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         assert_cancelled_by_budget(&poll, move |sock| ipc::send_serialized(sock, &serialized))
     })
     .unwrap();
@@ -195,7 +195,7 @@ static ASKED: AtomicI64 = AtomicI64::new(-1);
 struct Ask;
 
 impl UnaryFn for Ask {
-    fn call(port: Value) -> Value {
+    fn call(_rt: &Runtime, port: Value) -> Value {
         let port = u16::try_from(port.as_i64().unwrap()).unwrap();
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
         let answer = client.execute("1").unwrap();
@@ -208,9 +208,9 @@ impl UnaryFn for Ask {
 /// [`ipc::late_peer`], which answers 300 ms later, or an
 /// [`ipc::pushing_peer`], which answers once the cancel comes; then 100 ms
 /// more of the loop's time, then 5. Binds the two functions it calls.
-fn request_in_a_sync_send(peer: u16) -> rayforce::Result<String> {
-    bind_unary::<Ask>(".test.ask")?;
-    bind_unary::<Sleep>(".test.sleep")?;
+fn request_in_a_sync_send(rt: &Runtime, peer: u16) -> rayforce::Result<String> {
+    rt.bind_unary::<Ask>(".test.ask")?;
+    rt.bind_unary::<Sleep>(".test.sleep")?;
     Ok(format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"))
 }
 
@@ -229,7 +229,7 @@ static NESTED_WAITS: AtomicBool = AtomicBool::new(false);
 struct AwaitCancel;
 
 impl UnaryFn for AwaitCancel {
-    fn call(ms: Value) -> Value {
+    fn call(_rt: &Runtime, ms: Value) -> Value {
         NESTED_WAITS.store(true, Ordering::SeqCst);
         let deadline =
             Instant::now() + Duration::from_millis(u64::try_from(ms.as_i64().unwrap()).unwrap());
@@ -268,10 +268,10 @@ impl Clock for UntilNested {
 
 /// [`request_in_a_sync_send`] to an [`ipc::pushing_peer`] of [`NESTED`],
 /// with what it calls bound and [`NESTED_WAITS`] cleared.
-fn request_nesting() -> rayforce::Result<String> {
+fn request_nesting(rt: &Runtime) -> rayforce::Result<String> {
     NESTED_WAITS.store(false, Ordering::SeqCst);
-    bind_unary::<AwaitCancel>(".test.await_cancel")?;
-    request_in_a_sync_send(ipc::pushing_peer(NESTED))
+    rt.bind_unary::<AwaitCancel>(".test.await_cancel")?;
+    request_in_a_sync_send(rt, ipc::pushing_peer(NESTED))
 }
 
 /// The [`NESTED`] request began, and was cancelled before its end.
@@ -288,9 +288,9 @@ fn assert_nested_cancelled(rt: &Runtime) {
 /// A [`request_in_a_sync_send`] runs past its budget while it waits for the
 /// answer, and is cancelled by that budget.
 fn ask_past_the_budget() {
-    Runtime::scope(|_rt| {
-        let request = request_in_a_sync_send(ipc::late_peer())?;
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let request = request_in_a_sync_send(rt, ipc::late_peer())?;
+        let poll = rt.poll()?;
         assert_cancelled_by_budget(&poll, move |sock| ipc::send(sock, &request))
     })
     .unwrap();
@@ -327,8 +327,8 @@ fn a_sync_send_forwards_the_budgets_cancel_once() {
 fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
     ASKED.store(-1, Ordering::SeqCst);
     Runtime::scope(|rt| {
-        let request = request_nesting()?;
-        let poll = Poll::install()?;
+        let request = request_nesting(rt)?;
+        let poll = rt.poll()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(BUDGET)
@@ -359,10 +359,10 @@ fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
 /// that is gone.
 #[test]
 fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
-    Runtime::scope(|_rt| {
-        let request = request_in_a_sync_send(ipc::late_peer())?;
+    Runtime::scope(|rt| {
+        let request = request_in_a_sync_send(rt, ipc::late_peer())?;
         // Well inside the peer's 300 ms, so the request is in the send.
-        hang_up_during_a_sync_send(request, || thread::sleep(Duration::from_millis(100)))
+        hang_up_during_a_sync_send(rt, request, || thread::sleep(Duration::from_millis(100)))
     })
     .unwrap();
 }
@@ -372,8 +372,8 @@ fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
 #[test]
 fn a_hang_ups_cancel_outlasts_a_request_nested_in_the_sync_send() {
     Runtime::scope(|rt| {
-        let request = request_nesting()?;
-        hang_up_during_a_sync_send(request, until_the_nested_request_waits)?;
+        let request = request_nesting(rt)?;
+        hang_up_during_a_sync_send(rt, request, until_the_nested_request_waits)?;
         assert_nested_cancelled(rt);
         Ok(())
     })
@@ -383,8 +383,12 @@ fn a_hang_ups_cancel_outlasts_a_request_nested_in_the_sync_send() {
 /// The client of a [`request_in_a_sync_send`] hangs up once `hang_up_after`
 /// returns, while the request waits in the send, and the request ends
 /// cancelled by the hang-up. Runs in the caller's scope.
-fn hang_up_during_a_sync_send(request: String, hang_up_after: fn()) -> rayforce::Result<()> {
-    let poll = Poll::install()?;
+fn hang_up_during_a_sync_send(
+    rt: &Runtime,
+    request: String,
+    hang_up_after: fn(),
+) -> rayforce::Result<()> {
+    let poll = rt.poll()?;
     let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
     let port = ipc.port();
     with_client(&poll, move || {
@@ -404,7 +408,7 @@ fn hang_up_during_a_sync_send(request: String, hang_up_after: fn()) -> rayforce:
 fn a_request_whose_client_hangs_up_is_cancelled() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(BUDGET)
@@ -435,10 +439,11 @@ const SLEEPS: &str =
 /// The ends of the [`SLEEPS`] request `client` sends and then leaves, once
 /// the first of them is handed back.
 fn ends_of_a_request_left_by(
+    rt: &Runtime,
     client: impl FnOnce(TcpStream) + Send + 'static,
 ) -> rayforce::Result<Vec<Ended>> {
-    bind_unary::<Sleep>(".test.sleep")?;
-    let poll = Poll::install()?;
+    rt.bind_unary::<Sleep>(".test.sleep")?;
+    let poll = rt.poll()?;
     let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
     let port = ipc.port();
     with_client(&poll, move || {
@@ -454,8 +459,8 @@ fn ends_of_a_request_left_by(
 /// reads as an error, not as the end of the stream. It is gone all the same.
 #[test]
 fn a_request_whose_client_resets_the_connection_is_cancelled() {
-    Runtime::scope(|_rt| {
-        let ends = ends_of_a_request_left_by(|sock| {
+    Runtime::scope(|rt| {
+        let ends = ends_of_a_request_left_by(rt, |sock| {
             thread::sleep(Duration::from_millis(100));
             ipc::reset(sock);
         })?;
@@ -470,8 +475,8 @@ fn a_request_whose_client_resets_the_connection_is_cancelled() {
 /// and must not hide it.
 #[test]
 fn a_request_whose_client_sends_another_and_hangs_up_is_cancelled() {
-    Runtime::scope(|_rt| {
-        let ends = ends_of_a_request_left_by(|mut sock| {
+    Runtime::scope(|rt| {
+        let ends = ends_of_a_request_left_by(rt, |mut sock| {
             ipc::send(&mut sock, "(+ 1 2)");
             thread::sleep(Duration::from_millis(100));
         })?;
@@ -487,8 +492,8 @@ fn a_request_whose_client_sends_another_and_hangs_up_is_cancelled() {
 #[test]
 fn an_async_write_lands_after_its_client_hangs_up() {
     Runtime::scope(|rt| {
-        bind_unary::<Sleep>(".test.sleep")?;
-        let poll = Poll::install()?;
+        rt.bind_unary::<Sleep>(".test.sleep")?;
+        let poll = rt.poll()?;
         let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
         let port = ipc.port();
         with_client(&poll, move || {
@@ -509,8 +514,8 @@ fn an_async_write_lands_after_its_client_hangs_up() {
 #[test]
 fn an_async_write_past_its_budget_is_cancelled() {
     Runtime::scope(|rt| {
-        bind_unary::<Sleep>(".test.sleep")?;
-        let poll = Poll::install()?;
+        rt.bind_unary::<Sleep>(".test.sleep")?;
+        let poll = rt.poll()?;
         let ipc = serve_lapsing(&poll)?;
         let port = ipc.port();
         with_client(&poll, move || {
@@ -538,8 +543,8 @@ fn an_async_write_past_its_budget_is_cancelled() {
 #[test]
 fn a_hook_called_outside_a_request_runs_unbudgeted() {
     Runtime::scope(|rt| {
-        bind_unary::<Sleep>(".test.sleep")?;
-        let poll = Poll::install()?;
+        rt.bind_unary::<Sleep>(".test.sleep")?;
+        let poll = rt.poll()?;
         let ipc = serve_lapsing(&poll)?;
         let value = rt.eval("(.ipc.on.sync \"(do (.test.sleep 100) (.test.sleep 100) 5)\")")?;
         assert_eq!(value.as_i64()?, 5);
@@ -553,7 +558,7 @@ fn a_hook_called_outside_a_request_runs_unbudgeted() {
 struct Sleep;
 
 impl UnaryFn for Sleep {
-    fn call(ms: Value) -> Value {
+    fn call(_rt: &Runtime, ms: Value) -> Value {
         thread::sleep(Duration::from_millis(
             u64::try_from(ms.as_i64().unwrap()).unwrap(),
         ));
@@ -566,7 +571,7 @@ impl UnaryFn for Sleep {
 struct SocketOf;
 
 impl UnaryFn for SocketOf {
-    fn call(handle: Value) -> Value {
+    fn call(_rt: &Runtime, handle: Value) -> Value {
         // SAFETY: called by the engine on the runtime's thread, with the
         // runtime live; answers the poll it borrows.
         let poll = unsafe { rayforce::sys::ray_runtime_get_poll() };
@@ -596,7 +601,7 @@ static TAKEN: Mutex<Option<OwnedFd>> = Mutex::new(None);
 struct TakeNumber;
 
 impl UnaryFn for TakeNumber {
-    fn call(fd: Value) -> Value {
+    fn call(_rt: &Runtime, fd: Value) -> Value {
         let fd = RawFd::try_from(fd.as_i64().unwrap()).unwrap();
         let spare = SPARE.lock().unwrap().as_ref().unwrap().as_raw_fd();
         // SAFETY: F_GETFD only reads the descriptor's flags.
@@ -621,10 +626,10 @@ fn a_request_that_closes_its_own_connection_ends_when_it_is_done() {
     /// Far past the request's 100 ms. A loop still stuck at this point is
     /// woken by one byte on the socket that took the request's number.
     const DEADLINE: Duration = Duration::from_secs(3);
-    Runtime::scope(|_rt| {
-        bind_unary::<Sleep>(".test.sleep")?;
-        bind_unary::<SocketOf>(".test.socket")?;
-        bind_unary::<TakeNumber>(".test.take")?;
+    Runtime::scope(|rt| {
+        rt.bind_unary::<Sleep>(".test.sleep")?;
+        rt.bind_unary::<SocketOf>(".test.socket")?;
+        rt.bind_unary::<TakeNumber>(".test.take")?;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         *SPARE.lock().unwrap() = Some(TcpStream::connect(listener.local_addr().unwrap()).unwrap());
         let (mut peer, _) = listener.accept().unwrap();
@@ -637,7 +642,7 @@ fn a_request_that_closes_its_own_connection_ends_when_it_is_done() {
             stuck
         });
 
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
         let port = ipc.port();
         with_client(&poll, move || {
@@ -668,7 +673,7 @@ fn a_request_that_closes_its_own_connection_ends_when_it_is_done() {
 fn a_cancel_from_the_client_is_reported_as_the_clients() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(BUDGET)
@@ -705,7 +710,7 @@ fn a_push_is_answered_once_the_queries_ahead_of_it_end() {
     const WAKEUP: Duration = Duration::from_millis(20);
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
         let listener = poll.serve_q(free_port(IPC_SERVE_PORTS))?;
         let (ipc_port, q_port) = (ipc.port(), listener.port());
@@ -746,8 +751,8 @@ fn a_push_is_answered_once_the_queries_ahead_of_it_end() {
 
 #[test]
 fn a_zero_budget_is_refused() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         assert!(poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(Duration::ZERO)
@@ -760,8 +765,8 @@ fn a_zero_budget_is_refused() {
 
 #[test]
 fn a_second_server_in_one_process_is_refused() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         let _first = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
         assert!(
             poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start().is_err(),
@@ -788,7 +793,7 @@ const SMALL: &str = "(set t (table [a] (list (til 3))))";
 fn on_a_restricted_poll_a_read_is_answered_and_a_write_refused() {
     Runtime::scope(|rt| {
         rt.eval(SMALL)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
@@ -814,7 +819,7 @@ fn on_a_restricted_poll_a_read_is_answered_and_a_write_refused() {
 fn on_a_restricted_poll_update_runs_on_a_table_value_and_not_on_a_name() {
     Runtime::scope(|rt| {
         rt.eval(SMALL)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
@@ -837,8 +842,8 @@ fn on_a_restricted_poll_update_runs_on_a_table_value_and_not_on_a_name() {
 
 #[test]
 fn a_restricted_client_cannot_replace_the_guards_hooks() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
@@ -879,7 +884,7 @@ fn a_restricted_client_cannot_replace_the_guards_hooks() {
 fn a_request_past_its_budget_is_cancelled_on_a_restricted_poll() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         assert_cancelled_by_budget(&poll, |sock| ipc::send(sock, &slow()))
     })
@@ -892,7 +897,7 @@ fn a_request_past_its_budget_is_cancelled_on_a_restricted_poll() {
 #[test]
 fn a_connection_accepted_before_restricting_keeps_its_mode() {
     Runtime::scope(|rt| {
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
             .budget(BUDGET)
@@ -919,8 +924,8 @@ fn a_connection_accepted_before_restricting_keeps_its_mode() {
 /// client from replacing an embedder's `.q.on` hooks.
 #[test]
 fn a_restricted_client_cannot_install_a_q_hook() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
@@ -944,7 +949,7 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
     Runtime::scope(|rt| {
         rt.eval(CREATE_SEEN)?;
         install_recording_sync_hook(rt)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let ipc = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))

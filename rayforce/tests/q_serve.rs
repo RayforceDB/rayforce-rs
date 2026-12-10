@@ -19,7 +19,7 @@ use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use rayforce::{Poll, Runtime};
+use rayforce::Runtime;
 use support::wire::{
     char_vec, dict, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec, ASYNC,
     RESPONSE, SYNC,
@@ -60,8 +60,8 @@ fn send_sync(sock: &TcpStream, body: Vec<u8>) -> Receiver<(u8, Vec<u8>)> {
 
 #[test]
 fn a_sync_string_is_evaluated_and_answered() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
 
@@ -83,7 +83,7 @@ fn a_sync_string_is_evaluated_and_answered() {
 fn an_async_push_reaches_a_rayfall_function() {
     Runtime::scope(|rt| {
         rt.eval("(set upd (fn [p] (set got p)))")?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
 
@@ -93,7 +93,7 @@ fn an_async_push_reaches_a_rayfall_function() {
         sock.write_all(&frame(ASYNC, &list(&[sym_atom("upd"), payload])))
             .unwrap();
 
-        let got = pump_until(&poll, || rayforce::get_global("got").ok()).expect("upd ran");
+        let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
         assert!(got.is_dict(), "got {}", got.format());
         assert_eq!(got.dict_keys()?.get(0)?.as_sym()?, "trade");
         assert_eq!(got.dict_values()?.get(0)?.as_slice::<i64>()?, &[10, 11, 12]);
@@ -108,8 +108,8 @@ fn an_async_push_reaches_a_rayfall_function() {
 /// test sends text through `.q.dispatch_sync`, which refuses it too.
 #[test]
 fn a_restricted_listener_refuses_source_text() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
@@ -133,7 +133,7 @@ fn a_restricted_listener_refuses_source_text() {
 #[test]
 fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
     Runtime::scope(|rt| {
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
@@ -168,7 +168,7 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
     Runtime::scope(|rt| {
         rt.eval(CREATE_SEEN)?;
         install_recording_sync_hook(rt)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let port = free_port(Q_SERVE_PORTS);
         let _listener = poll.serve_q(port)?;
@@ -191,8 +191,8 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
 
 #[test]
 fn port_zero_is_refused() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         assert!(poll.serve_q(0).is_err());
         Ok(())
     })

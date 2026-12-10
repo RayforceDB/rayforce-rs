@@ -55,7 +55,9 @@ fn refcount_overflow() -> ! {
 /// [`crate::Runtime::scope`] is what never produces one: every `Value` is
 /// dropped while its heap is alive, so reads and drops need no check.
 ///
-/// A `Value` is one pointer wide, and stays so: it carries no runtime tag.
+/// A `Value` is one pointer wide, and stays so: it carries no runtime tag. It is
+/// `repr(transparent)` over that pointer, so the core's argument array lends
+/// itself to a Native handler as `&[Value]` without a copy.
 ///
 /// # Safety
 ///
@@ -77,6 +79,7 @@ fn refcount_overflow() -> ! {
 /// fn assert_exists<T>() {}
 /// assert_exists::<rayforce::Value>();
 /// ```
+#[repr(transparent)]
 pub struct Value {
     ptr: Raw,
     /// Makes `Value` `!Send` + `!Sync`.
@@ -129,6 +132,21 @@ impl Value {
             ptr,
             _not_send: PhantomData,
         }
+    }
+
+    /// Borrow an array of the core's object pointers as values, for as long as
+    /// the array is borrowed. No reference is taken, and none is released.
+    ///
+    /// # Safety
+    /// Every pointer must be a valid, non-null core pointer its owner holds
+    /// live for `'a`, on the runtime's thread.
+    pub(crate) unsafe fn borrow_slice(raw: &[Raw]) -> &[Self] {
+        // SAFETY: `Value` is `repr(transparent)` over `Raw`, its one non-zero-
+        // sized field, so a slice of one is laid out as a slice of the other;
+        // `raw` is valid for its length, and the result borrows it. The
+        // caller vouches that each pointer is a live, non-null object, and a
+        // shared borrow of a `Value` never drops it, so no count changes.
+        unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<Self>(), raw.len()) }
     }
 
     /// The value's attribute byte.
@@ -279,7 +297,7 @@ impl Value {
     /// the value, the error carries the code `serialize` gives for that refusal (an encoded
     /// column's failed decode, `oom` included, or `domain`) and a message naming `frame_len`.
     /// A lazy value fails with [`ErrorCode::Other`](crate::ErrorCode::Other) rather than being
-    /// evaluated: [`get_global`](crate::get_global), for example, can return one, and sizing
+    /// evaluated: [`get_global`](crate::Runtime::get_global), for example, can return one, and sizing
     /// it must not run its query. A total past `usize` fails with `Other` too.
     pub fn frame_len(&self) -> Result<usize> {
         assert_on_runtime_thread("Value::frame_len");

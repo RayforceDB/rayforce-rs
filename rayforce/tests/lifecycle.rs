@@ -26,7 +26,7 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::UnaryFn;
-use rayforce::{col, eval, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
+use rayforce::{col, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
 use rayforce::{TcpClient, Value};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
@@ -54,7 +54,7 @@ impl Drop for Kept {
             .map(|v| v.as_slice::<i64>().unwrap().iter().sum::<i64>())
             .sum();
         KEPT_SUM.store(sum, Ordering::SeqCst);
-        KEPT_ON_RUNTIME_THREAD.store(rayforce::on_runtime_thread(), Ordering::SeqCst);
+        KEPT_ON_RUNTIME_THREAD.store(support::runtime_on_this_thread(), Ordering::SeqCst);
     }
 }
 
@@ -71,7 +71,7 @@ thread_local! {
 struct OnClose;
 
 impl UnaryFn for OnClose {
-    fn call(arg: Value) -> Value {
+    fn call(_rt: &Runtime, arg: Value) -> Value {
         CLOSES.fetch_add(1, Ordering::SeqCst);
         KEPT.with(|k| k.borrow_mut().0.push(arg));
         Value::null()
@@ -278,7 +278,6 @@ impl Drop for LateLoop {
                     "ServeIpc::start",
                 ),
             ),
-            ("Poll::install fails", Poll::install().is_err()),
             (
                 "TcpClient::connect fails, naming itself",
                 TcpClient::connect("127.0.0.1", self.peer, "", "")
@@ -296,10 +295,7 @@ impl Drop for LateLoop {
                     "TcpClient",
                 ),
             ),
-            (
-                "eval still works",
-                eval("(+ 1 1)").and_then(|v| v.as_i64()).ok() == Some(2),
-            ),
+            ("values still build", support::runtime_on_this_thread()),
         ];
         drop(client);
         LATE_CALLS.lock().unwrap().extend(seen);
@@ -317,9 +313,9 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
         || {
             let peer = silent_peer();
             thread::spawn(move || {
-                Runtime::scope(|_| {
+                Runtime::scope(|rt| {
                     let late = LateLoop {
-                        poll: Poll::install()?,
+                        poll: rt.poll()?,
                         client: Some(TcpClient::connect("127.0.0.1", peer, "", "")?),
                         peer,
                     };
@@ -331,7 +327,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 10, "the kept handles were dropped: {seen:?}");
+            assert_eq!(seen.len(), 9, "the kept handles were dropped: {seen:?}");
             let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
             assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
@@ -350,7 +346,7 @@ fn refusal_off_the_runtime<T: Send + 'static>(f: fn() -> T) -> String {
 
 #[test]
 fn format_serialize_and_frame_len_need_the_runtimes_thread() {
-    assert!(!rayforce::on_runtime_thread());
+    assert!(!support::runtime_on_this_thread());
     for (what, refusal) in [
         ("format", refusal_off_the_runtime(|| Value::null().format())),
         (
@@ -371,14 +367,14 @@ fn format_serialize_and_frame_len_need_the_runtimes_thread() {
 
 #[test]
 fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
-    Runtime::scope(|_| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
         Ok(())
     })
     .unwrap();
-    Runtime::scope(|_| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         let port = free_port(LIFECYCLE_PORTS);
         let _server = poll.serve_ipc(port).start()?;
         let answer = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
@@ -420,8 +416,8 @@ fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
         "a_forgotten_ipc_servers_watcher_ends_with_its_scope",
         || {
             let before = thread_count();
-            Runtime::scope(|_| {
-                let poll = Poll::install()?;
+            Runtime::scope(|rt| {
+                let poll = rt.poll()?;
                 std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
                 Ok(())
             })
@@ -466,13 +462,13 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
         || {
             let peer = silent_q_peer();
             thread::spawn(move || {
-                Runtime::scope(|_| {
+                Runtime::scope(|rt| {
                     // Touched before the attach, so its destructor runs after
                     // those of anything the attach touches first.
                     SUBSCRIPTION.with(|s| assert!(s.borrow().is_none()));
                     // A `Subscription` borrows its poll, so a kept one needs a
                     // poll that lives forever.
-                    let poll: &'static Poll = Box::leak(Box::new(Poll::install()?));
+                    let poll: &'static Poll = Box::leak(Box::new(rt.poll()?));
                     let sub = QConnection::connect("127.0.0.1", peer)?.attach(poll)?;
                     assert!(sub.is_alive());
                     SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
@@ -546,7 +542,7 @@ fn process_exit_inside_a_scope_exits_without_teardown() {
 struct ExitOnClose;
 
 impl UnaryFn for ExitOnClose {
-    fn call(_: Value) -> Value {
+    fn call(_rt: &Runtime, _: Value) -> Value {
         // SAFETY: registers a plain `extern "C" fn` that takes nothing.
         unsafe { libc::atexit(report_runtime_at_exit) };
         println!("exiting from a close hook");
@@ -560,7 +556,7 @@ impl UnaryFn for ExitOnClose {
 extern "C" fn report_runtime_at_exit() {
     let line = format!(
         "runtime still live at exit: {}\n",
-        rayforce::on_runtime_thread()
+        support::runtime_on_this_thread()
     );
     // SAFETY: a valid buffer and its length.
     unsafe { libc::write(1, line.as_ptr().cast(), line.len()) };
@@ -854,7 +850,7 @@ static HOOK_SEND: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 struct SendOnClose;
 
 impl UnaryFn for SendOnClose {
-    fn call(_: Value) -> Value {
+    fn call(_rt: &Runtime, _: Value) -> Value {
         let sent = HOOK_CLIENT.with(|c| {
             let c = c.borrow();
             let client = c.as_ref().expect("the client is kept");
