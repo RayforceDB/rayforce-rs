@@ -275,6 +275,10 @@ impl Drop for LateLoop {
         let seen = vec![
             ("the poll is not current", !self.poll.is_current()),
             (
+                "the poll prints closed",
+                format!("{:?}", self.poll) == "Poll { open: false, .. }",
+            ),
+            (
                 "run_for fails, naming itself",
                 refused_by(
                     &self.poll.run_for(Duration::from_millis(1)),
@@ -342,7 +346,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
+            assert_eq!(seen.len(), 8, "the kept handles were dropped: {seen:?}");
             let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
             assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(

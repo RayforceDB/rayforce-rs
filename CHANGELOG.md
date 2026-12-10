@@ -11,8 +11,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `QConnection`, `QListener`, `Subscription`, `IpcServer`, `ServeIpc`,
   `Monotonic`, `Expr`, `Select` and `Update` had none, so a
   type of yours that holds one could not derive it. A handle prints what it
-  refers to, a port, an fd, a connection slot or a subscription id, and
-  never a pointer.
+  refers to, a host and port or a port, and whether its connection or loop
+  is open, and never a pointer or a credential.
 - **Lists and dicts iterate with `for`.** `for item in &list` yields each
   `Value`, and `for (key, value) in &dict` each pair, whether the dict
   keeps its keys in a typed vector or in a list. The iterators of a list, a
@@ -397,6 +397,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   breaking change: a `match` on one from outside the crate needs a `_` arm,
   and only the server builds a `RequestEnd`, whose fields stay public to
   read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
+
+  `{:?}` on a connection, a `Subscription`, a `Listener` or a `Server` shows
+  the host and port or the port, and `open`: whether the connection is still
+  usable or the loop still runs. `Poll` shows `open`. None shows a pointer,
+  an fd, a slot or a credential.
 
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =

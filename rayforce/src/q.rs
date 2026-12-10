@@ -109,13 +109,24 @@ impl Keepalive {
 /// ```
 pub struct Connection {
     fd: i32,
+    /// The address connected to, as given, for `Debug`; a [`Subscription`]
+    /// takes it over.
+    host: String,
+    port: u16,
+    /// Set by the first failed exchange, which shuts the socket: every later
+    /// call fails. For `Debug`; the socket itself refuses the calls.
+    shut: Cell<bool>,
     _not_send: PhantomData<*mut ()>,
 }
 
+/// The address and whether the connection is still usable, until a failed
+/// exchange shut it. Never the credentials it logged in with.
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
-            .field("fd", &self.fd)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("open", &!self.shut.get())
             .finish_non_exhaustive()
     }
 }
@@ -172,6 +183,9 @@ impl Connection {
         }
         Ok(Self {
             fd,
+            host: host.to_owned(),
+            port,
+            shut: Cell::new(false),
             _not_send: PhantomData,
         })
     }
@@ -243,6 +257,7 @@ impl Connection {
             // Every failure past the argument checks shuts the socket, and the
             // fd is still ours: a later call fails its send on it, and `Drop`
             // closes it.
+            self.shut.set(true);
             let msg = c_reason(&err, "q_exchange failed");
             return Err(Error::msg(ErrorCode::Io, format!("Q: {msg}")));
         }
@@ -316,12 +331,15 @@ impl Connection {
     /// Consumes the `Connection`: from here the poll owns the fd and closing
     /// it directly is illegal, so there is no way to hold both handles at once.
     /// The `Subscription` keeps a clone of `poll`, not a borrow.
-    pub fn attach(self, poll: &Poll) -> Result<Subscription> {
+    pub fn attach(mut self, poll: &Poll) -> Result<Subscription> {
         debug_assert_on_runtime_thread("q::Connection::attach");
         // Before the fd is handed over: refused here, `self` still closes it.
         let poll_ptr = poll.live_ptr("q::Connection::attach")?;
         let fd = self.fd;
-        // The poll takes the fd on success; suppress our `q_close`.
+        let host = std::mem::take(&mut self.host);
+        let port = self.port;
+        // The poll takes the fd on success; suppress our `q_close`. The
+        // fields left are plain data, which leak nothing.
         std::mem::forget(self);
         // Nothing else is owed here. A handle carries no heap bookkeeping to
         // hand back — what keeps engine objects inside their scope is that the
@@ -356,6 +374,8 @@ impl Connection {
         };
         let token = claim_selector(id);
         Ok(Subscription {
+            host,
+            port,
             poll: poll.clone(),
             id,
             data,
@@ -458,7 +478,7 @@ impl std::fmt::Debug for Listener {
         f.debug_struct("Listener")
             .field("port", &self.port)
             .field("open", &self.poll.is_current())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -538,6 +558,9 @@ impl Listener {
 /// assert_exists::<rayforce::q::Subscription>();
 /// ```
 pub struct Subscription {
+    /// The address of the connection it was attached from, for `Debug`.
+    host: String,
+    port: u16,
     poll: Poll,
     /// The poll selector this connection was registered under.
     id: i64,
@@ -550,10 +573,13 @@ pub struct Subscription {
     token: u64,
 }
 
+/// The address and [`is_alive`](Subscription::is_alive), as `open`.
 impl std::fmt::Debug for Subscription {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Subscription")
-            .field("id", &self.id)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("open", &self.is_alive())
             .finish_non_exhaustive()
     }
 }

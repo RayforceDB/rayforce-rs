@@ -120,6 +120,9 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
 /// assert_exists::<rayforce::ipc::Connection>();
 /// ```
 pub struct Connection {
+    /// The address connected to, as given, for `Debug`.
+    host: String,
+    port: u16,
     /// The loop the connection lives in. Every use of the connection is
     /// gated on it being open.
     poll: Poll,
@@ -143,10 +146,14 @@ pub struct Connection {
     closed: Cell<bool>,
 }
 
+/// The address and whether the connection is still usable: its loop open and
+/// its slot still holding it. Never the credentials it logged in with.
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
-            .field("handle", &self.handle)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("open", &self.live_handle().is_ok())
             .finish_non_exhaustive()
     }
 }
@@ -242,6 +249,8 @@ impl Connection {
             ));
         };
         Ok(Self {
+            host: host.to_owned(),
+            port,
             poll,
             handle,
             opened_ns,

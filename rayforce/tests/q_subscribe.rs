@@ -104,6 +104,7 @@ fn a_second_poll_adopts_the_first() {
         // A second handle must adopt the runtime's poll, not replace it — otherwise
         // it would strand every selector already registered on the first.
         let second = rt.poll().unwrap();
+        assert_eq!(format!("{second:?}"), "Poll { open: true, .. }");
         second.run_for(Duration::from_millis(1)).unwrap();
         first.run_for(Duration::from_millis(1)).unwrap();
         Ok(())
@@ -336,6 +337,10 @@ fn subscription_notices_the_peer_going_away() {
             .unwrap();
         sub.execute(".u.sub[`trade;`]").unwrap();
         assert!(sub.is_alive());
+        assert_eq!(
+            format!("{sub:?}"),
+            format!("Subscription {{ host: \"127.0.0.1\", port: {port}, open: true, .. }}")
+        );
 
         // The publisher closes after its last push. A disconnect is not an error
         // and does not interrupt the loop — the selector just stops resolving.
@@ -347,6 +352,7 @@ fn subscription_notices_the_peer_going_away() {
         // code the core gives a send on a closed connection.
         let err = sub.execute("1+1").expect_err("the peer is gone");
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert!(format!("{sub:?}").ends_with("open: false, .. }"), "{sub:?}");
         Ok(())
     })
     .unwrap();

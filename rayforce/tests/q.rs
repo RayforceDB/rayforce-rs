@@ -173,6 +173,10 @@ fn execute_fails_with_io_when_the_q_server_goes_away() {
         // The connection is shut, so the next call fails with `Io` too.
         let err = conn.execute("1+1").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert!(
+            format!("{conn:?}").ends_with("open: false, .. }"),
+            "{conn:?}"
+        );
         Ok(())
     })
     .unwrap();
@@ -809,8 +813,13 @@ fn credentials_reach_the_q_peer() {
             support::linger(sock);
         });
         let opts = ConnectOptions::default().credentials("me", "secret");
-        q::Connection::connect(rt, "127.0.0.1", port, &opts)?;
+        let conn = q::Connection::connect(rt, "127.0.0.1", port, &opts)?;
         assert_eq!(rx.recv().unwrap(), b"me:secret\x03");
+        assert_eq!(
+            format!("{conn:?}"),
+            format!("Connection {{ host: \"127.0.0.1\", port: {port}, open: true, .. }}"),
+            "the address and state, no credential"
+        );
         Ok(())
     })
     .unwrap();
