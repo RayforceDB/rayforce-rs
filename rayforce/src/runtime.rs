@@ -36,11 +36,30 @@
 //! The crate does not compile for any other target, so adding one starts with
 //! checking that order there.
 //!
+//! One hole is open, [#113]. A leaked `Value` (`Box::leak`) gives `'static`
+//! borrows of the engine's memory, such as `as_slice()`'s, that are `Send`,
+//! so they pass the bounds and outlive the runtime.
+//!
 //! A thread spawned inside the scope captures nothing engine-backed, so it is
 //! `Send`, but it has no runtime. An engine call that holds no handle takes
 //! the [runtime token](Runtime#the-runtime-token), which cannot reach that
 //! thread, so the call does not compile there. A value constructor takes no
 //! token and panics there instead, by [the panic rule](Runtime#the-panic-rule).
+//!
+//! [#113]: https://github.com/RayforceDB/rayforce-rs/issues/113
+
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
+)]
 
 use crate::env::{UnaryFn, VaryFn};
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
@@ -97,8 +116,8 @@ thread_local! {
     ///
     /// Owning the runtime is a separate question from [`LIVE`], and the one
     /// every engine call has to ask. The core's VM and heap are both
-    /// thread-local — `__VM` (`src/core/runtime.c`) and `ray_tl_heap`
-    /// (`src/mem/heap.c`) — so a call from any other thread finds them null.
+    /// thread-local, `__VM` (`src/core/runtime.c`) and `ray_tl_heap`
+    /// (`src/mem/heap.c`), so a call from any other thread finds them null.
     /// `ray_eval_str` dereferences `__VM` with no check, and `ray_alloc`
     /// quietly maps a fresh per-thread heap that no `ray_runtime_destroy` will
     /// ever unmap. Neither is caught by a process-wide flag, because by then
@@ -137,11 +156,25 @@ impl Phase {
     }
 }
 
-/// A live RayforceDB runtime. Obtained only from [`Runtime::scope`], and only as
-/// a shared reference — you cannot own one, so you cannot drop one.
+/// A live RayforceDB runtime, the token every engine entry point without a
+/// handle takes.
 ///
-/// All evaluation and object construction must happen on the thread that created
-/// the runtime; `Runtime` is `!Send`/`!Sync` to enforce this.
+/// You get one only from [`Runtime::scope`], and only as a shared reference
+/// for the closure's run. You cannot own one, so you cannot drop one. The core
+/// permits one live runtime per process, on one thread, and keeps its VM and
+/// heap on that thread. All evaluation and object construction happen there,
+/// and `Runtime` is `!Send` and `!Sync` to keep it so.
+///
+/// ```
+/// use rayforce::Runtime;
+///
+/// let answer = Runtime::scope(|rt| {
+///     rt.set_global("x", 40)?;
+///     Ok(i64::try_from(&rt.eval("(+ x 2)")?)?)
+/// })?;
+/// assert_eq!(answer, 42);
+/// # Ok::<(), rayforce::Error>(())
+/// ```
 ///
 /// # The runtime token
 ///
@@ -164,7 +197,7 @@ impl Phase {
 /// })
 /// # .unwrap();
 /// ```
-/// Control — the same call on the scope's own thread compiles:
+/// Control: the same call on the scope's own thread compiles.
 /// ```
 /// rayforce::Runtime::scope(|rt| {
 ///     std::thread::scope(|s| {
@@ -203,7 +236,8 @@ impl Phase {
 /// fn assert_sync<T: Sync>() {}
 /// assert_sync::<rayforce::Runtime>();
 /// ```
-/// Control — `compile_fail` passes on *any* build failure, a rename included:
+/// Control, since `compile_fail` passes on *any* build failure, a rename
+/// included:
 /// ```
 /// fn assert_exists<T>() {}
 /// assert_exists::<rayforce::Runtime>();
@@ -222,6 +256,11 @@ impl std::fmt::Debug for Runtime {
     }
 }
 
+#[expect(
+    clippy::unused_self,
+    reason = "the `&self` receiver is the runtime token: it proves the thread, and the state \
+              lives in the core's thread-locals"
+)]
 impl Runtime {
     /// Create the process runtime, run `f` against it, and tear it down.
     ///
@@ -238,6 +277,33 @@ impl Runtime {
     /// thread. A panic in `f` is raised again here. Scopes may run back to
     /// back, but never nested, nor two at a time: the core permits one live
     /// runtime per process, and a second `scope` returns an error.
+    ///
+    /// # Errors
+    ///
+    /// What `f` returns, and [`ErrorCode::Other`] when no runtime could start:
+    ///
+    /// - a scope is already running on this thread (a nested call);
+    /// - a scope is running on another thread;
+    /// - the core could not create the runtime;
+    /// - the thread could not start, with the OS error as the
+    ///   [`source`](std::error::Error::source). The stack-size item below
+    ///   names the usual cause.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Runtime};
+    ///
+    /// let nested = Runtime::scope(|_rt| {
+    ///     let inner = Runtime::scope(|_rt| Ok(()));
+    ///     Ok(inner.unwrap_err().code())
+    /// })?;
+    /// assert_eq!(nested, ErrorCode::Other);
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When `f` panics, with `f`'s panic, once the runtime is torn down. The
+    /// scope itself does not panic.
     ///
     /// # What the thread changes
     ///
@@ -290,8 +356,9 @@ impl Runtime {
     /// # Why the `Send` bounds
     ///
     /// Nothing engine-backed may leave the closure: the heap it points into is
-    /// unmapped on the way out. Every such type — [`Value`] of every kind,
-    /// [`crate::ipc::Connection`], [`crate::q::Connection`] — is already
+    /// unmapped on the way out. Every such type, [`Value`] of every kind,
+    /// [`crate::Poll`], [`crate::ipc::Connection`] and
+    /// [`crate::q::Connection`], is already
     /// `!Send` and `!Sync` because the core's VM is thread-local, so requiring
     /// `Send` of the return type and of the closure rejects exactly them.
     ///
@@ -316,7 +383,7 @@ impl Runtime {
     /// Runtime::scope(|rt| { out = Some(rt.eval("1")?); Ok(()) }).unwrap();
     /// ```
     ///
-    /// Control — the same shape, extracting plain data instead, must compile:
+    /// Control: the same shape, extracting plain data instead, must compile.
     ///
     /// ```
     /// # use rayforce::Runtime;
@@ -332,6 +399,12 @@ impl Runtime {
     ///
     /// # What the bounds do not cover
     ///
+    /// One hole is open, [#113]. A `Value` leaked with `Box::leak` lends
+    /// `'static` borrows of the engine's memory, such as `as_slice()`'s
+    /// `&'static [I64]`. Those are `Send`, so they leave the closure, and
+    /// reading one after the scope reads memory the runtime no longer owns.
+    /// Do not leak a `Value`.
+    ///
     /// The bounds are about values *leaving* the closure, so they say nothing
     /// about a thread spawned *inside* it. Such a closure captures nothing
     /// engine-backed, so it is `Send`. It cannot capture `rt`, as `&Runtime`
@@ -342,6 +415,8 @@ impl Runtime {
     /// A closure that keeps a value in a `thread_local!` captures nothing
     /// either, so it compiles. That is safe: the thread-local is the scope
     /// thread's, and it is dropped before the runtime is destroyed.
+    ///
+    /// [#113]: https://github.com/RayforceDB/rayforce-rs/issues/113
     pub fn scope<F, R>(f: F) -> Result<R>
     where
         F: Send + FnOnce(&Self) -> Result<R>,
@@ -425,14 +500,58 @@ impl Runtime {
 
     /// Evaluate a Rayfall source string against the global environment.
     ///
-    /// A void or null result becomes [`Value::null`]; a core error becomes
-    /// `Err`.
+    /// The source may hold several expressions, and the answer is the last
+    /// one's. A result the engine builds lazily, such as an aggregation, is
+    /// materialized before it is returned. A void or null result becomes
+    /// [`Value::null`]. What the source binds, with `set` for one, stays bound
+    /// for the rest of the scope.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(rt.eval("(+ 1 2)")?.to_string(), "3");
+    ///     assert_eq!(rt.eval("(+ 1 'a)").unwrap_err().code(), ErrorCode::Type);
+    ///     assert_eq!(rt.eval("").unwrap_err().code(), ErrorCode::Parse);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The core's error, with its code: [`ErrorCode::Parse`] for source that
+    /// does not parse, the empty string included, [`ErrorCode::Name`] for an
+    /// unbound name, [`ErrorCode::Type`] for an operation on the wrong types,
+    /// and so on. [`ErrorCode::Domain`] for source holding a NUL byte, with
+    /// the `NulError` as the [`source`](std::error::Error::source).
     pub fn eval(&self, source: &str) -> Result<Value> {
         eval(source)
     }
 
     /// Evaluate an already-built expression [`Value`], a parsed or compiled
     /// query for one, as [`Runtime::eval`] evaluates source.
+    ///
+    /// A symbol atom evaluates to what its name is bound to, any other atom
+    /// or a vector to itself, and a list is a call, whose first element names
+    /// the function and the rest are its arguments.
+    ///
+    /// ```
+    /// use rayforce::Runtime;
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let call = rt.eval("(quote (+ 1 2))")?;
+    ///     assert_eq!(rt.eval_value(&call)?.to_string(), "3");
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The core's error, with its code, as for [`Runtime::eval`]:
+    /// [`ErrorCode::Name`] for an unbound name, [`ErrorCode::Type`] for an
+    /// operation on the wrong types, and so on.
     pub fn eval_value<K: Kind>(&self, ast: &Value<K>) -> Result<Value> {
         eval_value(ast)
     }
@@ -440,13 +559,33 @@ impl Runtime {
     /// The value bound to the global `name`, or `None` when nothing is bound
     /// to it.
     ///
-    /// A binding that holds an error is `Err`.
+    /// The answer is a new handle to the bound value, which rebinding the
+    /// name later does not change. A builtin's name, such as `+`, answers the
+    /// builtin.
+    ///
+    /// ```
+    /// use rayforce::Runtime;
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert!(rt.get_global("x")?.is_none());
+    ///     rt.eval("(set x 7)")?;
+    ///     assert_eq!(rt.get_global("x")?.map(|v| v.to_string()).as_deref(), Some("7"));
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The bound error's code when the global holds an error, and
+    /// [`ErrorCode::Oom`] when the core cannot intern the name.
     pub fn get_global(&self, name: &str) -> Result<Option<Value>> {
         get_global(name)
     }
 
     /// Bind `value` to the global name `name` (the core retains it). The value
-    /// then resolves in evaluated expressions and queries.
+    /// then resolves in evaluated expressions and queries, for the rest of the
+    /// scope or until the name is bound again.
     ///
     /// `value` is anything that converts into a [`Value`], as every function
     /// taking any value accepts: see [the argument rule](Value#the-argument-rule).
@@ -462,8 +601,15 @@ impl Runtime {
     /// ```
     ///
     /// # Errors
-    /// The conversion's error, such as [`ErrorCode::Range`] for a value the
-    /// core would read as null, or the core's refusal of the name.
+    ///
+    /// - The conversion's error, such as [`ErrorCode::Range`] for a value the
+    ///   core would read as null.
+    /// - [`ErrorCode::Reserved`] for a name that starts with `.`, the system
+    ///   namespaces' prefix, except the five `.ipc.on.*` connection hooks.
+    /// - [`ErrorCode::Type`] for a dotted name whose prefix is bound to
+    ///   something other than a dict, such as `p.q` while `p` is a number.
+    /// - [`ErrorCode::Oom`] when the core cannot intern the name or grow the
+    ///   global table.
     pub fn set_global(
         &self,
         name: &str,
@@ -473,13 +619,92 @@ impl Runtime {
     }
 
     /// Bind the Native handler `H` under the global `name`, callable with any
-    /// number of arguments. See [`crate::env`].
+    /// number of arguments, none included.
+    ///
+    /// Rayfall source, a request a client sends, and a frame a q publisher
+    /// pushes all reach `H` by `name`; [`crate::env`] says how. Binding a name
+    /// again replaces what it held, a builtin's name included, so `count`
+    /// bound here calls `H`, not the builtin, for the rest of the scope. A
+    /// handler bound under a builtin's name can run on the core's worker
+    /// threads, an open bug, [#114]. See
+    /// [Reached from `pmap`](crate::env::VaryFn#reached-from-pmap).
+    ///
+    /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
+    ///
+    /// ```
+    /// use rayforce::{env::VaryFn, Runtime, Value};
+    ///
+    /// struct Count;
+    /// impl VaryFn for Count {
+    ///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
+    ///         Value::try_from(i64::try_from(args.len()).unwrap_or(i64::MAX))
+    ///             .unwrap_or_else(|_| Value::null())
+    ///     }
+    /// }
+    ///
+    /// Runtime::scope(|rt| {
+    ///     rt.bind_vary::<Count>("nargs")?;
+    ///     assert_eq!(rt.eval("(nargs 1 2 3)")?.to_string(), "3");
+    ///     assert_eq!(rt.eval("(nargs)")?.to_string(), "0");
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorCode::Other`] for an empty name.
+    /// - [`ErrorCode::Domain`] for a name holding a NUL byte, with the
+    ///   `NulError` as the [`source`](std::error::Error::source).
+    /// - [`ErrorCode::Type`] for a dotted name whose prefix is bound to
+    ///   something other than a dict, such as `p.q` while `p` is a number.
+    /// - [`ErrorCode::Oom`] when the core cannot build the function, intern
+    ///   the name or grow the global table.
+    ///
+    /// A name that starts with `.` is not refused, unlike in
+    /// [`Runtime::set_global`].
     pub fn bind_vary<H: VaryFn>(&self, name: &str) -> Result<()> {
         crate::env::bind_vary::<H>(name)
     }
 
-    /// Bind the Native handler `H` under the global `name`, called with one
-    /// argument. See [`crate::env`].
+    /// Bind the Native handler `H` under the global `name`, called with
+    /// exactly one argument.
+    ///
+    /// A call with any other number of arguments fails with
+    /// [`ErrorCode::Domain`] before `H` runs. Otherwise as
+    /// [`Runtime::bind_vary`]: binding a name again replaces what it held, a
+    /// builtin's included, and a handler under a builtin's name can run on the
+    /// core's worker threads, [#114] (see
+    /// [Reached from `pmap`](crate::env::UnaryFn#reached-from-pmap)).
+    ///
+    /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
+    ///
+    /// ```
+    /// use rayforce::{env::UnaryFn, ErrorCode, Runtime, Value};
+    ///
+    /// struct Echo;
+    /// impl UnaryFn for Echo {
+    ///     fn call(_rt: &Runtime, arg: Value) -> Value {
+    ///         arg
+    ///     }
+    /// }
+    ///
+    /// Runtime::scope(|rt| {
+    ///     rt.bind_unary::<Echo>("echo")?;
+    ///     assert_eq!(rt.eval("(echo 5)")?.to_string(), "5");
+    ///     assert_eq!(rt.eval("(echo 5 6)").unwrap_err().code(), ErrorCode::Domain);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`Runtime::bind_vary`]: [`ErrorCode::Other`] for an empty name,
+    /// [`ErrorCode::Domain`] for a name holding a NUL byte,
+    /// [`ErrorCode::Type`] for a dotted name whose prefix is no dict, and
+    /// [`ErrorCode::Oom`] when the core cannot build the function, intern the
+    /// name or grow the global table.
     pub fn bind_unary<H: UnaryFn>(&self, name: &str) -> Result<()> {
         crate::env::bind_unary::<H>(name)
     }
@@ -490,6 +715,23 @@ impl Runtime {
     /// [`crate::ipc::Connection`], whose `connect` creates it the same way. The
     /// runtime owns the loop, and no handle destroys it. Refused from step 1
     /// of [teardown](Runtime::scope) on, once the loop is closed.
+    ///
+    /// ```
+    /// use rayforce::Runtime;
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let poll = rt.poll()?;
+    ///     assert!(poll.is_current());
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Other`] once the loop is closed, as from a
+    /// `thread_local!`'s destructor at step 2 of teardown, and when the core
+    /// cannot create the loop.
     pub fn poll(&self) -> Result<Poll> {
         Poll::install_for("Runtime::poll")
     }
@@ -520,6 +762,11 @@ impl Runtime {
     ///
     /// The loop is marked closing first, so nothing can install a new one from
     /// here on, and closed once it is destroyed.
+    #[expect(
+        clippy::unused_self,
+        reason = "the receiver proves this is the runtime's thread, which the SAFETY comments \
+                  below rest on"
+    )]
     fn close_loop(&self) {
         PHASE.set(Phase::Closing);
         // The poll is detached before the destroy. Left attached, a native
@@ -634,8 +881,8 @@ fn scope_stack() -> usize {
 /// this thread may call in. True only on the thread a [`Runtime::scope`] runs
 /// its closure on, until the runtime is destroyed.
 ///
-/// A `false` result does **not** mean a runtime can be created here — one may be
-/// live on another thread, in which case [`Runtime::scope`] refuses.
+/// A `false` result does **not** mean a runtime can be created here. One may
+/// be live on another thread, in which case [`Runtime::scope`] refuses.
 pub(crate) fn on_runtime_thread() -> bool {
     PHASE.get().owns_runtime()
 }
@@ -645,7 +892,7 @@ pub(crate) fn on_runtime_thread() -> bool {
 /// The engine has no guard of its own: `ray_eval_str` dereferences the
 /// thread-local `__VM` with no null check, and the atom constructors reach
 /// `ray_alloc`, which maps a fresh per-thread heap rather than failing. This is
-/// an unconditional assertion, not a `debug_assert` — the release build has
+/// an unconditional assertion, not a `debug_assert`, as the release build has
 /// exactly the same hole.
 #[inline]
 #[expect(

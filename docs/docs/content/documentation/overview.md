@@ -1,9 +1,10 @@
 # :material-file-document: Documentation
 
 This is the reference for working with `rayforce` in depth. Everything builds on
-a single uniform handle — [`Value`](data-types/values.md) — and runs inside one
-live [`Runtime`](../get-started/overview.md). From there you assemble typed
-columns into [tables](table/overview.md), shape them with a fluent
+one handle, [`Value`](data-types/values.md), and runs inside the one live
+runtime a [`Runtime::scope`](../get-started/technical-details.md) closure
+gets. From there you assemble typed columns into [tables](table/overview.md),
+shape them with a fluent
 [query DSL](query-guide/overview.md), and move them across the wire with
 [serialization](serialization.md) and the [IPC client](ipc.md).
 
@@ -53,6 +54,14 @@ exchange `Value`s over RayforceDB's native protocol.
 
 Turn any `Value` into bytes with `Value::serialize()` and back with
 `Value::deserialize()` — the same wire format the IPC layer uses.
+
+### :material-alert-circle-outline: Errors
+
+Every fallible call returns `rayforce::Result`, whose error is
+`rayforce::Error`. Match on `err.code()`, an `ErrorCode` such as `Type`,
+`Name` or `Io`. The text is one line, `code: message`, meant for people. Each
+function's page on [docs.rs](https://docs.rs/rayforce) lists the codes it
+returns.
 
 ## :material-arrow-right: Where to start
 

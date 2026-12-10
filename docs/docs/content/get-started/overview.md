@@ -52,8 +52,11 @@ without the cost of crossing a process boundary.
 
 ## :material-run: 30-second quickstart
 
-Every program starts by creating a single live [`Runtime`](installation.md). It
-is an RAII guard: keep it alive for as long as you touch any `Value`.
+Engine work runs inside `Runtime::scope`. It starts the one runtime a process
+may have, runs your closure on a thread of its own with the runtime token `rt`,
+and tears the runtime down when the closure returns. A `Value` cannot leave the
+closure, so return plain Rust data from it.
+[Technical Details](technical-details.md) explains why.
 
 ```rust
 use rayforce::{col, sym, Runtime, Sym, Table, Value, Vector};
