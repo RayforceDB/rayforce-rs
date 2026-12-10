@@ -1,8 +1,8 @@
 # :octicons-sort-desc-24: Order By
 
 Sort a result with `.order_by([cols], order)` on the [`Select`](select.md)
-builder. The first argument is the list of columns to sort by; the second is a
-`bool` — `true` for descending, `false` for ascending.
+builder. The first argument is the list of columns to sort by; the second is
+the direction, `Order::Asc` or `Order::Desc`.
 
 /// note | Assume a live runtime and the trades table
 ```rust
@@ -61,7 +61,7 @@ println!("{r}");
 
 ## Ascending sort
 
-Pass `false` for ascending order:
+`Order::Asc` sorts smallest first:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};

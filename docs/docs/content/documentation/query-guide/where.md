@@ -184,31 +184,11 @@ let r = t.select().filter(col("sym").like(string("M*"))).execute()?;
 # }).unwrap();
 ```
 
-## `within`: range masks
+## `within`: a range
 
-`.within([lo, hi])` produces an inclusive in-range mask:
-
-```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
-# Runtime::scope(|rt| {
-# fn trades() -> Value<Table> {
-#     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
-#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
-#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
-# }
-# let t = trades();
-let mask = col("price").within([150.0, 250.0]);
-# Ok(())
-# }).unwrap();
-```
-
-/// warning | `within` is not a WHERE predicate (yet)
-`.within` evaluates fine as an [expression mask](expressions.md#comparison-methods)
-and in [conditional aggregations](select.md#conditional-aggregation), but the
-WHERE compiler behind `select().filter(..)` does not lower it yet. To filter
-a numeric range in a `select`, combine two comparisons:
+`.within([lo, hi])` keeps the rows whose value lies in the inclusive range:
+`col("price").within([150.0, 250.0])` is
+`col("price").ge(150.0).and(col("price").le(250.0))`.
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
@@ -223,12 +203,14 @@ a numeric range in a `select`, combine two comparisons:
 # let t = trades();
 let r = t
     .select()
-    .filter(col("price").ge(150.0).and(col("price").le(250.0)))
+    .col("price")
+    .filter(col("price").within([150.0, 250.0]))
     .execute()?;
+let price: Value<Vector<F64>> = r.column("price")?.unwrap().try_into()?;
+assert_eq!(price.iter().map(F64::get).collect::<Vec<_>>(), [Some(200.0), Some(210.0)]);
 # Ok(())
 # }).unwrap();
 ```
-///
 
 ## Logical combinations
 

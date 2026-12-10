@@ -3,7 +3,10 @@
 A **Lambda** is a function written in Rayfall, such as `(fn [x] (* x x))`,
 and compiled by the runtime (`Type::Lambda`). Its handle is `Value<Lambda>`,
 one more kind of [`Value`](values.md). It can be called directly or applied
-inside a [query](../query-guide/select.md).
+inside a [query](../query-guide/select.md). The API reference for
+[`call`](https://docs.rs/rayforce/latest/rayforce/struct.Value.html#method.call)
+and [`apply`](https://docs.rs/rayforce/latest/rayforce/struct.Value.html#method.apply)
+is on docs.rs.
 
 /// note | Assume a live runtime
 ```rust
