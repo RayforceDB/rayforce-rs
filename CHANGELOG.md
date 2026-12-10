@@ -409,11 +409,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `v.try_into()?`. The check that source is a `(fn ...)` form is gone with
     `new`.
   - `call` and `apply` take a tuple of up to 8, an array, a `Vec` or a slice,
-    `()` for none: `add.call(&[Value::try_from(10)?, Value::try_from(32)?])`
-    is `add.call((10i64, 32i64))`, and `add.apply((col("a"), 1i64))` mixes a
+    `()` for none: `add.call(&[Value::i64(10), Value::i64(32)])` is
+    `add.call((10i64, 32i64))`, and `add.apply((col("a"), 1i64))` mixes a
     column and a number. A `call` argument is anything a function that takes
     any value takes; an `apply` argument is anything that converts into an
     `Expr`, and no `Value`.
+  - `as_value()` is `as_any()`, as on every kind.
   - `source()` and `meta()` are gone. A lambda prints as the core prints it,
     `lambda`, where `Display` printed the source; keep the source in your
     own `String`.
@@ -784,10 +785,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   destroyed. Each such thread took one of the core's 1024 heap ids, and after
   about a thousand of them a value printed as an empty string.
 
-- **Lambda names that `Fn::apply` generates are unique across the process
-  (#82).** The counter was per thread, so a name copied out of one scope as
-  a `String` could run a different lambda in a runtime on another thread. It
-  now fails there as undefined.
+- **The global names that `apply` generates for a lambda are unique across
+  the process (#82).** The counter was per thread, so a name copied out of
+  one scope as a `String` could run a different lambda in a runtime on
+  another thread. It now fails there as undefined.
 
 - **A `RAY_MARCH` change rebuilds the core rather than archiving objects
   built for two CPUs.** The core compiles for `-march=$(RAY_MARCH)`, `native`
