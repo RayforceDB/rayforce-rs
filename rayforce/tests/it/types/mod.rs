@@ -2,6 +2,7 @@
 //! value of unknown kind to a typed handle, and widening it back.
 
 mod containers;
+mod elements;
 
 use rayforce::text::sym;
 use rayforce::types::{
