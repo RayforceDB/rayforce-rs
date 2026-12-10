@@ -18,6 +18,7 @@ use crate::types::Elem;
 use crate::value::Value;
 use crate::{Guid, Str};
 use core::ffi::c_void;
+use core::ops::{Bound, Range, RangeBounds};
 use rayforce_sys as sys;
 
 pub(crate) mod sealed {
@@ -405,11 +406,19 @@ impl<E: VecElem> Value<Vector<E>> {
         Error::check_code(e, op)
     }
 
-    /// A zero-copy sub-range view `[offset, offset+len)`.
-    pub fn slice(&self, offset: i64, len: i64) -> Result<Self> {
+    /// A zero-copy view of the elements in `range`, as `&v[range]` is for a
+    /// slice: `v.slice(1..3)`, `v.slice(2..)`, `v.slice(..)`.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Range`] when the range ends past the vector's length or
+    /// starts after its end, where a slice panics. The range is not clamped.
+    pub fn slice(&self, range: impl RangeBounds<usize>) -> Result<Self> {
+        let Range { start, end } = checked_range(range, self.len())?;
         // SAFETY: `self` is live, and the core borrows it; it checks the range
         // and answers an owned view (retaining the vector) or an owned error.
-        let r = unsafe { sys::ray_vec_slice(self.as_ptr(), offset, len) };
+        let r = unsafe {
+            sys::ray_vec_slice(self.as_ptr(), raw::to_i64(start), raw::to_i64(end - start))
+        };
         // SAFETY: `ray_vec_slice`'s answer, owned and not yet used, on this thread
         // (`self` is a `Value`): what `owned` takes.
         unsafe { owned(r) }?.try_into()
@@ -424,6 +433,35 @@ impl<E: VecElem> Value<Vector<E>> {
         // (`self` is a `Value`): what `owned` takes.
         unsafe { owned(r) }?.try_into()
     }
+}
+
+/// `range` as start and end positions in a sequence of `len`, or a range
+/// error where indexing a slice of `len` with it would panic.
+fn checked_range(range: impl RangeBounds<usize>, len: usize) -> Result<Range<usize>> {
+    let past_max = || Error::msg(ErrorCode::Range, "slice: range bound overflows usize");
+    let start = match range.start_bound() {
+        Bound::Included(&s) => s,
+        Bound::Excluded(&s) => s.checked_add(1).ok_or_else(past_max)?,
+        Bound::Unbounded => 0,
+    };
+    let end = match range.end_bound() {
+        Bound::Included(&e) => e.checked_add(1).ok_or_else(past_max)?,
+        Bound::Excluded(&e) => e,
+        Bound::Unbounded => len,
+    };
+    if start > end {
+        return Err(Error::msg(
+            ErrorCode::Range,
+            format!("slice: range starts at {start} but ends at {end}"),
+        ));
+    }
+    if end > len {
+        return Err(Error::msg(
+            ErrorCode::Range,
+            format!("slice: range ends at {end}, past the vector's length {len}"),
+        ));
+    }
+    Ok(start..end)
 }
 
 impl<E: FixedElem> Value<Vector<E>> {

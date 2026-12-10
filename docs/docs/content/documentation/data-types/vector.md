@@ -141,8 +141,9 @@ assert_eq!(v.as_slice(), &[1, 2, 3]); // unchanged
 #     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-let s = v.slice(1, 3)?; // offset 1, length 3
+let s = v.slice(1..4)?; // a view, nothing copied
 assert_eq!(s.as_slice(), &[2, 3, 4]);
+assert!(v.slice(3..6).is_err()); // past the end: a range error, not clamped
 
 let a = Value::vec(&[1i64, 2]);
 let b = Value::vec(&[3i64, 4]);

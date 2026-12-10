@@ -157,6 +157,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
     compile where it silently meant `head(2)`. `take(n)` stays an `i64`:
     a negative `n` takes the last `|n|` rows.
   - `upsert_columns(key_columns, ..)` takes a `usize`.
+  - `slice(offset, len)` is `slice(range)` over any `usize` range:
+    `v.slice(1, 3)` is `v.slice(1..4)`. A range that ends past the vector
+    or starts after its end is a `range` error, never clamped.
 
 - **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
   where it was an error, and interns nothing to find out.
