@@ -720,11 +720,12 @@ fn connect_times_out_on_the_timeout_not_the_keepalive() {
         let started = Instant::now();
         let err = q::Connection::connect(rt, "127.0.0.1", port, &opts)
             .expect_err("a silent peer cannot complete the handshake");
+        let waited = started.elapsed();
         assert!(
-            started.elapsed() < Duration::from_secs(10),
-            "took {:?}: {err}",
-            started.elapsed()
+            waited + Duration::from_millis(1) >= Duration::from_millis(200),
+            "gave up early, after {waited:?}: {err}"
         );
+        assert!(waited < Duration::from_secs(3), "took {waited:?}: {err}");
         Ok(())
     })
     .unwrap();

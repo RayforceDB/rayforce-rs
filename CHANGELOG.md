@@ -31,6 +31,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and `Option::<i64>::try_from(&v)` reads the untyped null or a null i64
   atom as `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
+- **`q::Connection` gains `send` and `close`**, so `execute`, `send` and
+  `close(self)` mean the same on `ipc::Connection`, `q::Connection` and
+  `q::Subscription`. `send` takes any value a function that takes any value
+  takes, sends it as a sync q frame and decodes the answer; `close` ends the
+  connection before the drop would.
+
 ### Changed
 
 - **Breaking: `Type` and `Elem` name the engine's types, and the raw
@@ -355,12 +361,6 @@ All notable changes to `rayforce` are documented here. This project adheres to
   keepalive for its own client. A password holding a NUL is refused with
   `domain` as before, but no longer carries the `NulError` as its source,
   whose `Debug` printed the whole password.
-
-- **`q::Connection` gains `send` and `close`**, so `execute`, `send` and
-  `close(self)` mean the same on `ipc::Connection`, `q::Connection` and
-  `q::Subscription`. `send` takes any value a function that takes any value
-  takes, sends it as a sync q frame and decodes the answer; `close` ends the
-  connection before the drop would.
 
 - **Breaking: `q::encode` takes the message type.**
   `q::encode(&msg, MsgType::Async)` stamps the header's message-type byte,

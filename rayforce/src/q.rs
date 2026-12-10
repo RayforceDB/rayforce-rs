@@ -128,10 +128,6 @@ impl Connection {
     /// has one code for a rejected login and a peer that hung up during the
     /// handshake. A zero timeout or keepalive budget, or either past
     /// `i32::MAX` milliseconds, gives [`ErrorCode::Range`].
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
         assert_on_runtime_thread("q::Connection::connect");
         // 0 is no timeout to q; `timeout_ms` refuses a zero timeout.

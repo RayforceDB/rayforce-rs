@@ -198,10 +198,6 @@ impl Connection {
     ///   Only the Unix targets are built and tested here. A `host` that fails
     ///   to resolve arrives through it as `No route to host`, because that is
     ///   the `errno` the core stamps on a name-resolution failure.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
         assert_on_runtime_thread("ipc::Connection::connect");
         if opts.keepalive_setting() != Keepalive::Auto {

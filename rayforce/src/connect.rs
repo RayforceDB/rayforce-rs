@@ -109,9 +109,9 @@ impl ConnectOptions {
     /// `connect` checks it before anything connects: zero is refused with
     /// [`Range`](ErrorCode::Range), since the two protocols read a zero
     /// timeout in opposite ways, the native core as its 5 s default and q as
-    /// no timeout at all; a value under 1 ms rounds up to 1 ms; and one past
-    /// `i32::MAX` milliseconds, the most the core takes, is refused with
-    /// `Range`.
+    /// no timeout at all; it rounds up to whole milliseconds, so one under 1 ms
+    /// is 1 ms; and one past `i32::MAX` milliseconds, the most the core takes,
+    /// is refused with `Range`.
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
@@ -155,10 +155,11 @@ impl ConnectOptions {
     }
 }
 
-/// `duration` in the whole milliseconds the C side takes, by one rule for
-/// every duration the crate hands it. Zero is refused, because the C side reads
-/// 0 as something other than zero: its default, or no limit at all. A value
-/// under 1 ms rounds up, as truncated it would become that 0. One past
+/// `duration` in the whole milliseconds the C side takes: the rule for a
+/// connect timeout and a keepalive budget. Zero is refused, because the C side
+/// reads 0 as something other than zero: its default, or no limit at all.
+/// Every value rounds up to a whole millisecond, so a limit is never shorter
+/// than asked, and one under 1 ms does not truncate to that 0. One past
 /// `c_int::MAX` milliseconds is refused. `what` names the duration in the
 /// refusal.
 pub(crate) fn millis(what: &str, duration: Duration) -> Result<c_int> {
