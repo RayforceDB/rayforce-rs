@@ -325,6 +325,35 @@ impl ConnectOptions {
         self.keepalive = keepalive;
         self
     }
+
+    /// Run what the peer pushes on this connection read-only, or not: this
+    /// protects the program from its peer, such as a tickerplant that
+    /// pushes source text. It takes hold at
+    /// [`attach`](Connection::attach), where pushes start to run; a
+    /// connection that is not attached runs nothing its peer sends. A
+    /// read-only subscription refuses the peer's writes as a read-only
+    /// server refuses its clients', and a call to a function the program
+    /// bound still runs: the table on
+    /// [`ServeOptions::read_only`](crate::ipc::ServeOptions::read_only) has
+    /// the q column.
+    ///
+    /// The runtime keeps one read-only setting for every server and
+    /// connection, as
+    /// [`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)
+    /// says, so one that asks for another than the runtime settled is
+    /// refused with [`ErrorCode::Nyi`]: at `connect`, before anything opens,
+    /// and at `attach` again, where a server started in between may have
+    /// settled it.
+    ///
+    /// ```
+    /// use rayforce::q::ConnectOptions;
+    /// let opts = ConnectOptions::default().read_only(true);
+    /// ```
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.client.set_read_only(read_only);
+        self
+    }
 }
 
 /// An open connection to a Q server, made by [`Connection::connect`]. Closed
@@ -369,6 +398,8 @@ pub struct Connection {
     /// Set by the first failed exchange, which shuts the socket: every later
     /// call fails. For `Debug`; the socket itself refuses the calls.
     shut: Cell<bool>,
+    /// The read-only setting the options asked for, applied at `attach`.
+    read_only: Option<bool>,
     _not_send: PhantomData<*mut ()>,
 }
 
@@ -426,6 +457,8 @@ impl Connection {
         let request_timeout_ms = opts.client.request_timeout_ms()?;
         let keepalive_ms = opts.keepalive.c_ms()?;
         let HostPort { host, port } = HostPort::parse("q::Connection::connect", addr)?;
+        let read_only = opts.client.read_only();
+        Poll::check_read_only("q::Connection::connect", read_only)?;
         let credentials = opts.client.c_credentials()?;
         // Null without credentials, which q.c reads as an empty name.
         let (user, password) = credentials
@@ -459,6 +492,7 @@ impl Connection {
             fd,
             addr: addr.to_owned(),
             shut: Cell::new(false),
+            read_only,
             _not_send: PhantomData,
         };
         conn.set_request_timeout(request_timeout_ms)?;
@@ -711,6 +745,7 @@ impl Connection {
         // Before the fd is handed over: refused here, `self` still closes it.
         let poll_ptr = poll.live_ptr("q::Connection::attach")?;
         let fd = self.fd;
+        let read_only = self.read_only;
         let addr = std::mem::take(&mut self.addr);
         // The poll takes the fd on success; suppress our `q_close`. The
         // fields left are plain data, which leak nothing.
@@ -720,20 +755,30 @@ impl Connection {
         // types are `!Send`, so `Runtime::scope`'s bound refuses to let one
         // leave. The `Subscription` reaches the engine only through `Poll`,
         // which checks that its loop is open before every call.
-        // SAFETY: `poll_ptr` is the runtime's live poll (`live_ptr` held on this
-        // thread), and `fd` a connected, handshaken `q_connect` fd that `self`
-        // owned and now hands over.
-        let id = unsafe { sys::q_conn_attach(poll_ptr, fd) };
-        if id < 0 {
-            // Attach failed, so the fd is still ours to close.
-            // SAFETY: a failed attach registers nothing and leaves `fd` open
-            // and ours (q_server.c); it is closed once and not used after.
-            unsafe { sys::q_close(fd) };
-            return Err(Error::msg(
-                ErrorCode::Other,
-                "Q: could not attach to the event loop",
-            ));
-        }
+        let attached = poll.connect_with("q::Connection::attach", read_only, || {
+            // SAFETY: `poll_ptr` is the runtime's live poll (`live_ptr` held
+            // on this thread), and `fd` a connected, handshaken `q_connect`
+            // fd that `self` owned and now hands over.
+            let id = unsafe { sys::q_conn_attach(poll_ptr, fd) };
+            if id < 0 {
+                return Err(Error::msg(
+                    ErrorCode::Other,
+                    "Q: could not attach to the event loop",
+                ));
+            }
+            Ok(id)
+        });
+        let id = match attached {
+            Ok(id) => id,
+            Err(e) => {
+                // Refused or failed, the fd is still ours to close.
+                // SAFETY: a refused or failed attach registers nothing and
+                // leaves `fd` open and ours (q_server.c); it is closed once
+                // and not used after.
+                unsafe { sys::q_close(fd) };
+                return Err(e);
+            }
+        };
         // The selector's `data` is the per-connection state q_conn_attach just
         // allocated. Hold on to it: ids are slot indices and get reused, so it
         // is the only way to tell our connection from its successor.
@@ -825,7 +870,7 @@ impl ServeOptions {
     /// The core keeps one password per runtime, for the servers of both
     /// wires, so [`Wire::serve`] refuses a server whose password, or
     /// [`read_only`](Self::read_only) setting, is not the one the runtime
-    /// already serves with, with [`ErrorCode::Nyi`]
+    /// already has, with [`ErrorCode::Nyi`]
     /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
     /// [`ipc::ServeOptions::password`](crate::ipc::ServeOptions::password)
     /// says how it is checked and wiped; it is the same here.

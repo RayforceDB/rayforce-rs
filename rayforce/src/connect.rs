@@ -33,6 +33,9 @@ pub(crate) struct ClientOptions {
     credentials: Option<(String, Zeroizing<String>)>,
     connect_timeout: Option<Duration>,
     request_timeout: Option<Duration>,
+    /// Whether what the peer pushes runs read-only; `None` takes the
+    /// runtime's setting.
+    read_only: Option<bool>,
 }
 
 impl ClientOptions {
@@ -46,6 +49,15 @@ impl ClientOptions {
 
     pub(crate) fn set_request_timeout(&mut self, timeout: Duration) {
         self.request_timeout = Some(timeout);
+    }
+
+    pub(crate) fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = Some(read_only);
+    }
+
+    /// The read-only setting asked for, `None` when none was.
+    pub(crate) fn read_only(&self) -> Option<bool> {
+        self.read_only
     }
 
     /// The connect timeout in the milliseconds the C side takes, checked by
@@ -82,7 +94,8 @@ impl ClientOptions {
         f.field("user", &user)
             .field("password", &password)
             .field("connect_timeout", &self.connect_timeout)
-            .field("request_timeout", &self.request_timeout);
+            .field("request_timeout", &self.request_timeout)
+            .field("read_only", &self.read_only);
     }
 }
 

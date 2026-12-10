@@ -458,6 +458,28 @@ A server that asks for the same is served. The flag also reaches the
 connections the runtime opens after the first server, an `ipc::Connection`
 or an attached q connection: there it restricts what the peer pushes back.
 
+A runtime that only connects out sets the flag on the connection itself,
+which protects the program from what its peer pushes:
+
+```rust no_run
+use rayforce::{ipc, q, Runtime};
+Runtime::scope(|rt| {
+    // What this server pushes back runs read-only.
+    let opts = ipc::ConnectOptions::default().read_only(true);
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &opts)?;
+    // So does what this tickerplant pushes, from `attach` on.
+    let opts = q::ConnectOptions::default().read_only(true);
+    let feed = q::Connection::connect(rt, "127.0.0.1:5010", &opts)?.attach(&rt.poll()?)?;
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
+It is the same one flag: the first server or connection that asks for it
+settles it, and a later one that asks for the other is refused with
+`ErrorCode::Nyi`. A q connection takes it at `attach`, where its pushes
+start to run, and is checked again there.
+
 `serve` checks the password as the core would, before anything listens: an
 empty one, which the core reads as none, and one holding a NUL are refused
 with `ErrorCode::Domain`, and one past the 253 bytes a client can send with

@@ -555,6 +555,65 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
     .unwrap();
 }
 
+/// A runtime that only connects out makes a subscription read-only through
+/// its options, with no server: pushed source is refused and a pushed call
+/// still reaches its handler, as on a read-only server's runtime.
+#[test]
+fn a_read_only_subscription_refuses_pushed_source_without_a_server() {
+    Runtime::scope(|rt| {
+        UPD_CALLS.store(0, Ordering::SeqCst);
+        let source = char_vec("(set leaked 1)");
+        let call = list(&[sym_atom("upd"), long_vec(&[1])]);
+        let port = spawn_publisher(&long_vec(&[]), vec![source, call], None);
+
+        let poll = rt.poll()?;
+        rt.bind_vary::<OnUpd>("upd")?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default().read_only(true),
+        )?
+        .attach(&poll)?;
+        sub.execute(".u.sub[`trade;`]")?;
+        assert!(
+            pump_until_holds(&poll, || UPD_CALLS.load(Ordering::SeqCst) >= 1),
+            "the pushed call should reach its handler"
+        );
+        assert!(rt.eval("leaked").is_err(), "the pushed source ran");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A q connection's read-only setting takes hold at `attach`, where its
+/// pushes start to run, so it is checked there against the runtime's: a
+/// read-only server that started between the connect and the attach
+/// refuses an attach that asked not to be read-only, with `nyi`.
+#[test]
+fn a_q_connections_read_only_setting_is_checked_at_attach() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let port = spawn_publisher(&long_vec(&[]), vec![], None);
+        let conn = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default().read_only(false),
+        )?;
+        let _server = serve_read_only(&poll)?;
+        let err = conn.attach(&poll).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        let err = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default().read_only(false),
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
 // --- rayforce-q's verbs ---------------------------------------------------
 //
 // Every runtime registers rayforce-q's `.q.*` verbs, as rayforce-q's own

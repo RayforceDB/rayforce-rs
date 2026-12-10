@@ -270,6 +270,34 @@ impl ConnectOptions {
         self.client.set_request_timeout(timeout);
         self
     }
+
+    /// Run what the server pushes on this connection read-only, or not:
+    /// this protects the program from its peer. A server can push requests
+    /// back to its client, which the runtime runs as it would a client's,
+    /// so a read-only connection refuses the peer's writes as a read-only
+    /// server refuses its clients': the table on
+    /// [`ServeOptions::read_only`] says what that refuses. A call to a
+    /// function the program bound still runs.
+    ///
+    /// The core keeps one read-only setting per runtime, which each
+    /// connection copies when it is made, and the runtime's servers share
+    /// it. So the first server or connection that asks settles it, and a
+    /// later one, on either wire, that asks for the other is refused with
+    /// [`ErrorCode::Nyi`] before anything opens, until the core keeps it per
+    /// connection
+    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// A connection that does not ask takes the runtime's setting:
+    /// read-only once a read-only server or connection came first.
+    ///
+    /// ```
+    /// use rayforce::ipc::ConnectOptions;
+    /// let opts = ConnectOptions::default().read_only(true);
+    /// ```
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.client.set_read_only(read_only);
+        self
+    }
 }
 
 /// When the connection in slot `handle` of the runtime's poll was opened, in
@@ -503,21 +531,26 @@ impl Connection {
             });
         // The connection lives in the loop, which the runtime owns.
         let poll = Poll::install_for("ipc::Connection::connect")?;
-        // SAFETY: on the runtime's thread (asserted above), with the loop
-        // `install_for` attached; `host` is NUL-terminated and `user` and
-        // `password` null or NUL-terminated, all outliving the call, which
-        // only reads them.
         let handle =
-            unsafe { sys::ray_ipc_connect(host.as_ptr(), port, user, password, timeout_ms) };
-        if handle < 0 {
-            // Read first: the formatting below allocates, which may set it.
-            let os = std::io::Error::last_os_error();
-            return Err(connect_error(
-                handle,
-                os,
-                format!("connect to {addr} failed"),
-            ));
-        }
+            poll.connect_with("ipc::Connection::connect", opts.client.read_only(), || {
+                // SAFETY: on the runtime's thread (asserted above), with the loop
+                // `install_for` attached; `host` is NUL-terminated and `user` and
+                // `password` null or NUL-terminated, all outliving the call,
+                // which only reads them.
+                let handle = unsafe {
+                    sys::ray_ipc_connect(host.as_ptr(), port, user, password, timeout_ms)
+                };
+                if handle < 0 {
+                    // Read first: the formatting below allocates, which may set it.
+                    let os = std::io::Error::last_os_error();
+                    return Err(connect_error(
+                        handle,
+                        os,
+                        format!("connect to {addr} failed"),
+                    ));
+                }
+                Ok(handle)
+            })?;
         let Some(opened_ns) = opened_ns(handle) else {
             return Err(Error::msg(
                 ErrorCode::Other,

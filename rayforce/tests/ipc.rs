@@ -883,3 +883,113 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
     })
     .unwrap();
 }
+
+// --- A read-only connection -------------------------------------------------
+
+/// How many `(mark …)` calls a peer's pushes made.
+static MARKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A bound function a peer's push calls once the pushes before it ran.
+struct Mark;
+impl rayforce::env::VaryFn for Mark {
+    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+        MARKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Value::null()
+    }
+}
+
+/// A peer that pushes `write`, then `(mark 1)`, to each client, and keeps the
+/// connection open.
+fn pushing_peer(write: &'static str) -> u16 {
+    handshake_peer(move |mut sock| {
+        support::ipc::send_async(&mut sock, write);
+        support::ipc::send_async(&mut sock, "(mark 1)");
+        support::linger(sock);
+    })
+}
+
+/// Run the poll until the peers' pushes made `n` marks.
+fn pump_until_marked(poll: &rayforce::Poll, n: usize) {
+    let marked = pump_until(poll, || {
+        (MARKS.load(std::sync::atomic::Ordering::SeqCst) >= n).then_some(())
+    });
+    assert!(marked.is_some(), "the peer's pushes never ran");
+}
+
+/// A runtime that only connects out runs what a read-only connection's peer
+/// pushes read-only: a write is refused, and a call to a bound function still
+/// runs. A connection without the setting runs the peer's write.
+#[test]
+fn a_read_only_connection_refuses_what_its_peer_pushes_to_write() {
+    Runtime::scope(|rt| {
+        MARKS.store(0, std::sync::atomic::Ordering::SeqCst);
+        rt.bind_vary::<Mark>("mark")?;
+        let poll = rt.poll()?;
+        let open = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{}", pushing_peer("(set written 1)")),
+            &ipc::ConnectOptions::default(),
+        )?;
+        pump_until_marked(&poll, 1);
+        assert_eq!(i64::try_from(&rt.eval("written")?)?, 1);
+
+        let read_only = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{}", pushing_peer("(set leaked 1)")),
+            &ipc::ConnectOptions::default().read_only(true),
+        )?;
+        pump_until_marked(&poll, 2);
+        assert!(rt.eval("leaked").is_err(), "the read-only peer's write ran");
+        drop((open, read_only));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The runtime keeps one read-only setting for its servers and connections
+/// (RayforceDB/rayforce#2601): once a connection asked for one, a connection
+/// or server asking for the other is refused with `nyi`, before anything
+/// opens; one asking for the same, or for nothing, is not.
+#[test]
+fn a_connection_asking_for_another_read_only_setting_is_refused() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let port = silent_peer();
+        let addr = format!("127.0.0.1:{port}");
+        let opts = ipc::ConnectOptions::default();
+        let _first = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(true))?;
+        let err = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(false)).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        assert!(err.to_string().contains("rayforce#2601"), "{err}");
+        let err = poll
+            .ipc()
+            .serve("127.0.0.1:0", &ipc::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        let _same = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(true))?;
+        let _unset = ipc::Connection::connect(rt, &addr, &opts)?;
+        let _server = poll
+            .ipc()
+            .serve("127.0.0.1:0", &ipc::ServeOptions::default().read_only(true))?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A read-only server settles the runtime's setting for the connections
+/// made after it too: one asking not to be read-only is refused with `nyi`.
+#[test]
+fn a_connection_after_a_read_only_server_cannot_ask_to_write() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let _server = poll
+            .ipc()
+            .serve("127.0.0.1:0", &ipc::ServeOptions::default().read_only(true))?;
+        let addr = format!("127.0.0.1:{}", silent_peer());
+        let opts = ipc::ConnectOptions::default().read_only(false);
+        let err = ipc::Connection::connect(rt, &addr, &opts).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}

@@ -228,6 +228,11 @@ else, which the compiler will not point out.
   `ServeOptions`, and a password, which needed the raw `ray_poll_auth_set`,
   → `.password(p)`. The runtime keeps one of each for every server on both
   wires, so a later server that asks for another is refused with `nyi`.
+- `poll.set_restricted(true)?` before connecting, in a runtime that serves
+  nothing → `.read_only(true)` on the connection's `ipc::ConnectOptions` or
+  `q::ConnectOptions`, which a q connection applies at `attach`. It is the
+  same one flag, so a later server or connection that asks for the other
+  is refused with `nyi`.
 - `QConnection` → `q::Connection`, `QListener` → `q::Listener`, and
   `Subscription`, `Keepalive` → `q::Subscription`, `q::Keepalive`.
 - `TcpClient::connect(host, port, "", "")` →
@@ -1068,8 +1073,17 @@ else, which the compiler will not point out.
   the password, whose copies the crate wipes. `poll.set_restricted(true)?`
   before `serve_q(port)` is
   `poll.q().serve(addr, &q::ServeOptions::default().read_only(true))?`; a
-  runtime that restricted only its outbound connections serves read-only
-  first, as the flag reaches the connections made after the first server.
+  runtime that restricted only its outbound connections sets `read_only` on
+  their `ConnectOptions`, as the next entry says.
+
+- **`ipc::ConnectOptions::read_only` and `q::ConnectOptions::read_only` run
+  what the peer pushes read-only**, which protects a program that only
+  connects out from its peer, as `Poll::set_restricted` did. The core keeps
+  the flag once per runtime and each connection copies it when it is made,
+  a q connection at `attach`, so the first server or connection that asks
+  settles it, and a later one that asks for the other is refused with
+  `nyi` before anything opens (RayforceDB/rayforce#2601). A connection that
+  does not ask takes the runtime's setting, as before.
 
 - **Breaking: a zero `send_timeout`, `execute_timeout` or server budget is
   refused with `range`**, as a zero connect or request timeout and a zero

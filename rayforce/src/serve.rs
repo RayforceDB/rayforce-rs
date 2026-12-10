@@ -283,7 +283,7 @@ impl ServeOptions {
     /// The core keeps one password per runtime, for the servers of both
     /// wires, so every server of a runtime has the same one: [`Wire::serve`]
     /// refuses a server whose password, or [`read_only`](Self::read_only)
-    /// setting, is not the one the runtime already serves with, with
+    /// setting, is not the one the runtime already has, with
     /// [`ErrorCode::Nyi`], until the core keeps them per server
     /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
     /// The first server sets both, no password and not read-only included,
@@ -350,17 +350,17 @@ impl ServeOptions {
     ///
     /// The core keeps the flag once per runtime, as it does the
     /// [`password`](Self::password), and every connection of the runtime
-    /// copies it when it is made, so the first server's setting holds for
-    /// all. Inbound, that is a connection either wire's server accepts.
+    /// copies it when it is made, so the first server's setting, or the
+    /// first connection's that asked
+    /// ([`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)),
+    /// holds for all. Inbound, that is a connection either wire's server
+    /// accepts.
     /// Outbound, it is an [`ipc::Connection`](crate::ipc::Connection) or
     /// `.ipc.open`, and a q connection from
     /// [`q::Connection::attach`](crate::q::Connection::attach) or
     /// `.q.connect`, made after the first server: there it restricts what
     /// the server pushes back. A connection made before keeps the mode it
-    /// was made with. A runtime that only connects out has no setting for
-    /// it of its own: serving read-only first, on `127.0.0.1:0`, restricts
-    /// its later outbound connections, at the cost of a read-only listener
-    /// this host's users can reach.
+    /// was made with.
     ///
     /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
     /// restricted mode)" and "Errors with the server's frames". rayforce-q's
