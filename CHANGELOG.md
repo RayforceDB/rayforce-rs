@@ -5,6 +5,243 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
+### Migrating from 1.x
+
+Each 1.x call, grouped by area, with its 2.0 form. The entries under
+*Changed* below give the reasons and the edge cases. A line marked
+*Still compiles* names code that builds unchanged on 2.0 and does something
+else, which the compiler will not point out.
+
+#### Runtime
+
+- `rayforce::eval(src)`, `eval_value(&ast)` and `set_global(name, &v)` →
+  `rt.eval(src)`, `rt.eval_value(&ast)` and `rt.set_global(name, v)`, on
+  the `rt` that `Runtime::scope` gives its closure.
+- `get_global(name)` → `rt.get_global(name)`, which answers `Ok(None)` for
+  an unbound name, where it was an error.
+- `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` →
+  `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`.
+- `VaryFn::call(args: Args)` → `VaryFn::call(rt: &Runtime, args: &[Value])`,
+  and `UnaryFn::call(arg)` → `UnaryFn::call(rt: &Runtime, arg: Value)`.
+  `env::Args` is gone: match on the slice.
+- `Poll::install()` → `rt.poll()`.
+- `on_runtime_thread()` → gone, with nothing in its place.
+- Still compiles: `Runtime::scope` runs its closure on a thread of its own.
+  The closure does not see the caller's thread-locals, and printing inside
+  it while the caller holds `io::stdout().lock()` hangs.
+- Still compiles: a handler bound as `upper` displays as `<.upper>`, and a
+  call with the wrong number of arguments fails with
+  `.upper: takes 1 argument, got 2`. The global keeps the name you bound;
+  the core keeps 13 bytes of the shown name, so a longer one shows a byte
+  shorter. `pmap` calls the handler as `map` does, on the scope's thread.
+
+#### Values
+
+- `Value` → `Value<K>`: `Value` alone is `Value<Any>`, a value of unknown
+  kind. Narrow it with `let t: Value<Table> = v.try_into()?`, try a kind
+  with `v.downcast_ref::<Table>()`, and widen back with `into_any()`.
+- `Table` → `Value<Table>`: `Table::new(names, cols)` →
+  `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()` →
+  `v.try_into()`, `as_value()` → `as_any()`, `into_value()` → `into_any()`.
+- `Value::i64(x)` and `Value::f64(x)` → `Value::try_from(x)?`, which refuses
+  `i64::MIN` and NaN; `Value::bool(b)` → `Value::from(b)`.
+- `Value::i32(x)`, `i16`, `f32`, `date_days`, `time_millis`,
+  `timestamp_nanos`, `timespan_nanos` and `guid` →
+  `Value::from(I32::try_from(x)?)`, `Value::from(Date::try_from(days)?)`,
+  `Value::from(Guid::try_from(bytes)?)` and the like, and `Value::u8(x)` →
+  `Value::from(U8::from(x))`.
+- `Value::new(x)`, `x.to_value()` and `ToValue` → `Value::try_from(x)` or
+  `Value::from(x)`; `v.extract::<T>()` and `FromValue` → `T::try_from(&v)`.
+  `Option::<i64>::try_from(&v)` of another type's null, such as an empty
+  symbol, is a `type` error, where `extract` answered `None`.
+- `v.as_i64()` and the other `as_*` readers of a number, a time or a GUID
+  → `i64::try_from(&v)?`, `I64::try_from(&v)?` or
+  `Date::try_from(&v)?.get()`. `i64::try_from` of a
+  null fails, where `as_i64` answered `i64::MIN`; read it with
+  `Option::<i64>::try_from(&v)?`.
+- `Value::vec(&[1i64, 2])` → `Value::<Vector<I64>>::try_from([1, 2])?`,
+  `Value::bool_vec(&bs)` → `Value::<Vector<B8>>::from(bs)` and
+  `Value::guid_vec(&bytes)` → `Value::<Vector<Guid>>::from(guids)`, each
+  built with `Guid::try_from(bytes)?`, which refuses the all-zero null. A column
+  with missing values is built from the newtypes:
+  `Value::<Vector<F64>>::from([F64::try_from(1.5)?, F64::NULL])`.
+- `Value::list(&items)` → `Value::<List>::try_from(&items[..])?`, and
+  `list_push(v)` → `push(v)`.
+- `Value::empty_vec(code, n)` → `Value::<Vector<I64>>::with_capacity(n)`,
+  and `Value::empty_list(n)` → `Value::<List>::with_capacity(n)`.
+- `Value::typed_null(code)` → `Value::typed_null(Elem::I64)?`, and
+  `none.to_value()` → `Value::null()` or `Value::typed_null(elem)?`.
+- `v.as_slice::<i64>()?`, `bool_slice()`, `date_days_slice()`,
+  `guid_slice()` and the other `*_slice` readers → `v.as_slice()` on the
+  typed vector, which answers `&[I64]`, `&[B8]`, `&[Date]`, `&[Guid]`; read
+  an element with `.get()`, `None` for a null.
+- `v.get(i)` on a vector, a boxed atom → `v.get(i)`, an `Option<I64>`;
+  `to_vec()` → `v.iter().map(I64::get).collect()`; `is_null_at(i)` →
+  `v[i].get().is_none()`.
+- `slice(offset, len)` → `slice(offset..offset + len)`; a range past the
+  end is a `range` error.
+- `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(k)` →
+  `keys()`, `values()`, `len()` and `get(k)` on `Value<Dict>`.
+  `Value::dict(keys, values)` returns a `Result`: add `?`.
+- `type_code()` and `abs_type()` → `ty()`, a `Type`; `is_atom()`,
+  `is_vec()`, `is_list()`, `is_dict()` and `is_table()` → `ty()` or
+  `downcast_ref`; `is_atom_null()` → `v.ty() == Type::Null`.
+- `v.format()` → `v.to_string()`; `attrs()` → gone.
+- `Value<List>::iter()` yields `Value`, where it yielded `Result<Value>`:
+  drop the `?`.
+- `table.column(name)?` answers an `Option<Value>`: `None` for a name the
+  table lacks, where that was an error.
+- `head(n)`, `tail(n)` and `upsert_columns(n, ..)` take a `usize`;
+  `take(n)` keeps its `i64`.
+- `Table::read_csv(&["SYMBOL", "F64"], path)` →
+  `Value::read_csv(rt, &[Elem::Sym, Elem::F64], path)`, and
+  `load_splayed` and `load_parted` take `rt` first. Every path is
+  `impl AsRef<Path>`.
+- `len_raw()`, `Value::name_ref`, `VecIter` and `VecElem::RAY_TYPE` →
+  gone from the public API.
+- Still compiles: `is_null()` is true for an empty string or symbol and for
+  a null atom of any type, where it was true for the untyped null alone.
+- Still compiles: `head(n)` and `tail(n)` stop at the row count, where they
+  cycled: `head(5)` of a 3-row table has 3 rows, and `head(2)` of an empty
+  table none. `take(n)` still cycles; call it for the old result.
+- Still compiles: `{:?}` of a value prints its kind, type, length and at
+  most 80 characters, `Value<Vector<I64>>(I64, len 3, "[1 2 3]")`.
+
+#### Text
+
+- `Value::sym("A")` and `"A".to_value()` → `Value::try_from(sym("A"))?`;
+  `Value::string("A")` and `Str("A").to_value()` →
+  `Value::try_from(string("A"))?`. A function that takes any value takes
+  `sym("A")` as it is: `rt.set_global("x", sym("A"))`.
+- `Value::sym_vec(&["a", "b"])` →
+  `Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?`, and
+  `Value::str_vec` the same with `string`.
+- `v.as_sym()`, `v.as_string()` and `String::try_from(&v)` →
+  `<&Text>::try_from(&v)?`, then `.as_str()?`, `.as_bytes()` or
+  `.to_string_lossy()`; `Option<String>` → `Option::<&Text>::try_from(&v)?`.
+  `as_str()` fails on bytes that are not UTF-8, where the old reads put
+  U+FFFD in their place.
+- `get(i)` on a symbol or string vector → an `Option<Option<&Text>>`,
+  `Some(None)` for the empty value.
+- `column_names()` → a `Vec<&Text>`, which compares with `&str`.
+- `Str<S>` → gone: `Str` is the string vector's marker.
+- `sym("")` and `string("")` fail with `range`: write `Sym::NULL` or
+  `Str::NULL` for the null.
+
+#### Time
+
+- The `chrono` feature is off by default and `jiff` is on: add
+  `features = ["chrono"]` to the `rayforce` dependency to keep the chrono
+  conversions.
+- `Value::from(naive_date)` → `Value::from(Date::try_from(naive_date)?)`,
+  and `NaiveDate::try_from(&v)` →
+  `Option::<NaiveDate>::try_from(Date::try_from(&v)?)?`; likewise
+  `NaiveTime` with `Time`, `DateTime<Utc>` with `Timestamp` and
+  `chrono::Duration` with `Timespan`. A timestamp or duration past the
+  core's range is a `range` error, where it saturated.
+- `date_days_slice()` and the other time `*_slice` readers →
+  `as_slice()` on `Value<Vector<Date>>` and the like.
+
+#### Expressions
+
+- `Expr`'s variants → `col`, `lit`, `sym`, `string`, the operators and the
+  methods; `Expr::Call` → `expr::call(name, args)`.
+- `IntoExpr` → `impl Into<Expr>`. A bare `"MSFT"` → `sym("MSFT")` or
+  `string("MSFT")`; an `i32`, `i16`, `u8` or `f32` →
+  `I32::try_from(x)?` and the like.
+- `lit(value)` of a `Value` → bind it with `rt.set_global(name, value)?` and
+  name it with `col(name)`.
+- `e.compile()` → gone, `{:?}` shows the tree; `e.execute()` →
+  `e.execute(rt)`.
+- `rayforce::{sum, avg, count, min, max, first, last, median, distinct}` →
+  `rayforce::expr::{sum, avg, count, min, max, first, last, med, distinct}`.
+- `.std()` → `.stddev()`, `.median()` → `.med()`, `.deviation()` → `.dev()`.
+- `order_by(cols, true)` → `order_by(cols, Order::Desc)`, and `false` →
+  `Order::Asc`.
+- `Operation::Timestamp` → `Expr::op(Operation::As, [lit(sym("timestamp")), x])`,
+  the Rayfall `(as 'timestamp x)`. `Operation::Timestamp` failed with `name`
+  whenever it ran.
+- A literal of `i64::MIN`, NaN or empty text makes `execute` fail with
+  `range`, where it became a null: write `I64::NULL` and the like.
+
+#### Lambdas
+
+- `Fn` → `Value<Lambda>`: `Fn::new(src)` → `rt.eval(src)?.try_into()?`,
+  `Fn::from_global(name)` → `rt.get_global(name)?` then `try_into()`, and
+  `Fn::from_value(v)` → `v.try_into()?`.
+- `f.call(&[Value::i64(10), Value::i64(32)])` → `f.call((10, 32))`: a
+  tuple of up to 8, an array, a `Vec` or a slice, `()` for none.
+- `f.apply(args)` → `f.apply((col("a"), 1))`, the same shapes.
+- `f.as_value()` → `f.as_any()`; `source()` and `meta()` → gone. A lambda
+  prints `lambda`: keep its source in your own `String`.
+- `call` quotes every argument, so a symbol reaches the lambda as a symbol,
+  where it was looked up as a name.
+
+#### IPC and q
+
+- `TcpClient` → `ipc::Connection`, `IpcServer` → `ipc::Server`,
+  `ServeIpc` → `ipc::ServerBuilder`, and `RequestEnd`, `Ended`, `By` →
+  `ipc::RequestEnd`, `ipc::Ended`, `ipc::By`.
+- `QConnection` → `q::Connection`, `QListener` → `q::Listener`, and
+  `Subscription`, `Keepalive` → `q::Subscription`, `q::Keepalive`.
+- `TcpClient::connect(host, port, "", "")` →
+  `ipc::Connection::connect(rt, host, port, &ConnectOptions::default())`,
+  and with a user and password
+  `&ConnectOptions::default().credentials(user, password)`.
+- `QConnection::connect(host, port)`, `connect_with(host, port, user,
+  password, ms)`, `connect_opts` and `q::ConnectOpts` →
+  `q::Connection::connect(rt, host, port, &opts)`, with
+  `ConnectOptions::default().credentials(user, password)
+  .timeout(Duration::from_millis(ms))`.
+- `q::encode(&msg)` → `q::encode(&msg, MsgType::Sync)`.
+- `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` →
+  `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg, cols)`.
+- `Subscription<'_>`, `QListener<'_>`, `ServeIpc<'_>` and `IpcServer<'_>`
+  → the same types with no lifetime.
+- `poll.run_for(200)` → `poll.run_for(Duration::from_millis(200))?`. A
+  negative slice and `Poll::exit` → gone.
+- `Clock`, `Monotonic`, `ServeIpc::clock` and `QListener::selector_id` →
+  gone.
+- A `match` on `Ended`, `By`, `RequestEnd` or `Keepalive` needs a `_` arm.
+- A keyed table from a q peer is `Value<q::KeyedTable>`: `attrs()` → its
+  `keys()` and `values()`.
+- Still compiles: a connection with no credentials offers none, so a
+  native IPC server that requires them answers `access`.
+- Still compiles: a `serve_ipc` hook the embedding calls itself, from its
+  own eval or a timer, is no longer budgeted and has no `RequestEnd`.
+
+#### Errors
+
+- `RayError` → `Error`. `err.code` → `err.code()`, `err.code_str` →
+  `err.code().as_str()`, and `err.message` → `err.to_string()`, which reads
+  `<code>: <message>`, where an error the bindings raised read
+  `rayforce error: ...`.
+- `err.clone()` and `err == other` → gone: compare `err.code()`s.
+- An error of your own → `Error::other(e)` or `Error::new(code, e)`, which
+  leaves a `Runtime::scope` closure with `?`. `err.get_ref()`, `get_mut()`
+  and `into_inner()` reach the wrapped error, such as the `NulError` of a
+  `domain` error or the OS error of a failed connect. As with
+  `std::io::Error`, `source()` is the wrapped error's own source, so a
+  report that walks `source()` (anyhow's `{:#}`) prints each cause once.
+- Still compiles, finds nothing:
+  `e.source().and_then(|s| s.downcast_ref::<io::Error>())`, and the same for
+  a `NulError`. Write `e.get_ref().and_then(|s| s.downcast_ref::<io::Error>())`.
+- Still compiles: an arm on `ErrorCode::Other` misses most errors the
+  bindings raise, which carry a code now. Match on `Type` for a value of the
+  wrong kind or element type, `Range` for an index or count out of bounds,
+  `Domain` for text holding a NUL byte, `Io` for a refused or timed-out
+  connect, a send on a connection that is gone and a failed q exchange, and
+  `Access` for a rejected password.
+
+#### Build and minimum Rust
+
+- The minimum supported Rust is 1.85, which jiff 1 needs. The 1.x
+  manifests said 1.74, though 1.x built on 1.83 and later only.
+- The default features are `jiff`; `default-features = false` builds with
+  no time library.
+- `rayforce::sys` → gone: depend on `rayforce-sys` and name
+  `rayforce_sys`.
+
 ### Added
 
 - **Every public type implements `Debug`.** `Runtime`, `Poll`,
