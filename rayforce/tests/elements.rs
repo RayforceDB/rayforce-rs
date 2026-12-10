@@ -417,9 +417,13 @@ fn jiff_conversions_round_trip() {
         );
 
         let span = SignedDuration::from_millis(-250);
-        assert_eq!(Timespan::try_from(span)?.get(), Some(-250_000_000));
+        let atom = Value::from(Timespan::try_from(span)?);
+        assert_eq!(Timespan::try_from(&atom)?.get(), Some(-250_000_000));
+        // The engine's own timespan: one timestamp minus a later one.
+        let engine = rt.eval("(- 2000.01.01D00:00:00.000000000 2000.01.01D00:00:00.250000000)")?;
+        assert_eq!(atom.to_string(), engine.to_string());
         assert_eq!(
-            Option::<SignedDuration>::try_from(Timespan::try_from(span)?)?,
+            Option::<SignedDuration>::try_from(Timespan::try_from(&atom)?)?,
             Some(span)
         );
 
