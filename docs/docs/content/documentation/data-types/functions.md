@@ -82,7 +82,7 @@ a list is never run.
 # Runtime::scope(|rt| {
 let id: Value<Lambda> = rt.eval("(fn [x] x)")?.try_into()?;
 let out = id.call((sym("A"),))?; // no global `A` needed
-assert_eq!(<&Text>::try_from(&out)?, "A");
+assert_eq!(String::try_from(&out)?, "A");
 # Ok(())
 # }).unwrap();
 ```

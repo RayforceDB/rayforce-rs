@@ -164,13 +164,13 @@ impl Value<Dict> {
     /// element of a typed vector comes boxed as an atom.
     ///
     /// ```
-    /// use rayforce::{Dict, Runtime, Text, Value};
+    /// use rayforce::{Dict, Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
     ///     let mut total = 0;
     ///     for (k, v) in d.iter() {
-    ///         assert!(<&Text>::try_from(&k).is_ok());
+    ///         assert!(String::try_from(&k).is_ok());
     ///         total += i64::try_from(&v)?;
     ///     }
     ///     assert_eq!(total, 3);

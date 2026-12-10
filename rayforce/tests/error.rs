@@ -5,7 +5,7 @@ use std::error::Error as _;
 use std::ffi::NulError;
 use std::fmt;
 
-use rayforce::{env, sym, Error, ErrorCode, Runtime, Text, Value, Vector, F64, I64};
+use rayforce::{env, sym, Error, ErrorCode, Runtime, Value, Vector, F64, I64};
 
 /// An error of the caller's own, with a cause of its own.
 #[derive(Debug)]
@@ -57,7 +57,7 @@ fn display_is_the_code_then_the_message() {
 #[test]
 fn a_type_mismatch_names_what_was_expected_and_what_was_found() {
     Runtime::scope(|_rt| {
-        let err = <&Text>::try_from(&Value::try_from(7)?).unwrap_err();
+        let err = String::try_from(&Value::try_from(7)?).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: expected sym or str, found i64");
         let err = Value::<Vector<F64>>::try_from(Value::try_from(sym("x"))?).unwrap_err();

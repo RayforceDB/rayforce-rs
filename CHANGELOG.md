@@ -82,12 +82,14 @@ else, which the compiler will not point out.
 - `Value::typed_null(code)` → `Value::typed_null(Elem::I64)?`, and
   `none.to_value()` → `Value::null()` or `Value::typed_null(elem)?`.
 - `v.as_slice::<i64>()?`, `bool_slice()`, `date_days_slice()`,
-  `guid_slice()` and the other `*_slice` readers → `v.as_slice()` on the
-  typed vector, which answers `&[I64]`, `&[B8]`, `&[Date]`, `&[Guid]`; read
-  an element with `.get()`, `None` for a null.
+  `guid_slice()` and the other `*_slice` readers → `v.with_slice(|xs| ..)`
+  on the typed vector, which lends the closure `&[I64]`, `&[B8]`, `&[Date]`,
+  `&[Guid]` for the call alone, or `v.iter()` for copies; read an element
+  with `.get()`, `None` for a null. A helper cannot return the slice: pass
+  it a closure, or copy.
 - `v.get(i)` on a vector, a boxed atom → `v.get(i)`, an `Option<I64>`;
   `to_vec()` → `v.iter().map(I64::get).collect()`; `is_null_at(i)` →
-  `v[i].get().is_none()`.
+  `v.get(i).and_then(I64::get).is_none()`.
 - `slice(offset, len)` → `slice(offset..offset + len)`; a range past the
   end is a `range` error.
 - `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(k)` →
@@ -130,14 +132,18 @@ else, which the compiler will not point out.
   `Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?`, and
   `Value::str_vec` the same with `string`.
 - `v.as_sym()`, `v.as_string()` and `v.extract::<String>()` →
-  `<&Text>::try_from(&v)?`, then `.as_str()?`, `.as_bytes()` or
-  `.to_string_lossy()`; `v.extract::<Option<String>>()` →
-  `Option::<&Text>::try_from(&v)?`. No `String::try_from(&v)` exists.
-  `as_str()` fails on bytes that are not UTF-8, where the old reads put
-  U+FFFD in their place.
-- `get(i)` on a symbol or string vector → an `Option<Option<&Text>>`,
-  `Some(None)` for the empty value.
-- `column_names()` → a `Vec<&Text>`, which compares with `&str`.
+  `String::try_from(&v)?`; `v.extract::<Option<String>>()` →
+  `Option::<String>::try_from(&v)?`. Both fail on bytes that are not UTF-8,
+  where the old reads put U+FFFD in their place; `v.with_text(|t| ..)`
+  lends the bytes as `Option<&Text>`, whose `.as_bytes()` gives them as
+  they are and `.to_string_lossy()` replaces them.
+- `get(i)` on a symbol or string vector → an `Option<Option<TextBuf>>`,
+  `Some(None)` for the empty value, and `iter()` yields `Option<TextBuf>`:
+  call `.into_string()` for a `String`, or `.to_string_lossy()` for the old
+  replacement. `with_text(i, |t| ..)` lends the element's bytes.
+- `column_names()`, a `Vec<String>` decoded with U+FFFD → a
+  `Vec<TextBuf>` of the exact bytes: `name.into_string()` or
+  `name.to_string_lossy()` for a `String`. It still compares with `&str`.
 - `Str<S>` → gone: `Str` is the string vector's marker.
 - `sym("")` and `string("")` fail with `range`: write `Sym::NULL` or
   `Str::NULL` for the null.
@@ -160,9 +166,9 @@ else, which the compiler will not point out.
   `as_timespan_nanos()` → `Date::try_from(&v)?.get()` and the like, `None`
   for a null.
 - `date_days_slice()`, `time_millis_slice()`, `timestamp_nanos_slice()` and
-  `timespan_nanos_slice()` → `as_slice()` on `Value<Vector<Date>>`,
+  `timespan_nanos_slice()` → `with_slice` on `Value<Vector<Date>>`,
   `Value<Vector<Time>>`, `Value<Vector<Timestamp>>` and
-  `Value<Vector<Timespan>>`, which answer `&[Date]` and the like. A time
+  `Value<Vector<Timespan>>`, which lend `&[Date]` and the like. A time
   vector is built from the newtypes:
   `Value::<Vector<Timestamp>>::from(stamps)`.
 
@@ -387,9 +393,15 @@ else, which the compiler will not point out.
   - `len()`, `is_empty()`, `get()` and `iter()` to the vector, list, dict
     (entry count) or table (row count) that has them;
   - `as_slice::<T>()?` and the `*_slice` readers (`bool_slice`,
-    `date_days_slice`, `guid_slice` and the rest) to `as_slice()` on the
-    vector, which cannot fail and answers the element newtypes: `&[Date]`
-    for `Vector<Date>`, `&[B8]` for `Vector<B8>`;
+    `date_days_slice`, `guid_slice` and the rest) to `with_slice` on the
+    vector, which cannot fail and lends a closure the element newtypes:
+    `&[Date]` for `Vector<Date>`, `&[B8]` for `Vector<B8>`. The slice
+    lives for that call alone, as `LocalKey::with` lends its value, so a
+    helper cannot return it and a struct cannot hold it: take a closure,
+    or copy with `iter()`. A returned slice outlived the runtime when its
+    value was leaked with `Box::leak`, being `'static` and `Send`, and was
+    read after the runtime had unmapped the memory (#113); a lent one
+    cannot leave the call;
   - `set`, `push`, `set_null`, `slice` and `concat` to `Value<Vector<E>>`;
     a `push` of the wrong element type no longer compiles. `is_null_at` and
     `to_vec` are gone (see the newtypes entry below);
@@ -477,10 +489,11 @@ else, which the compiler will not point out.
   `B8` and `U8` have no `NULL`, as their vectors hold none, and a `B8` byte
   a q peer sent as 2 reads `true` where it was a `u8` of 2. Move each call:
 
-  - `v.as_slice()` answers `&[I64]`, not `&[i64]`: read with
-    `v.iter().map(I64::get)`, `v[i]` or `for x in &v`. `v.get(i)` answers
+  - `v.with_slice(..)` lends `&[I64]`, not `&[i64]`: read with
+    `v.iter().map(I64::get)` or `for x in &v`. `v.get(i)` answers
     `Option<I64>`, `None` only past the end, where it boxed an atom;
-    `to_vec`, `is_null_at` and the public `VecIter` are gone.
+    `to_vec` and `is_null_at` are gone, and `VecIter` is `VectorIter`,
+    which yields the newtypes and is neither `Send` nor `Sync`.
   - `push`, `set`, `collect` and `extend` take the newtype and never fail
     on its value: `v.push(I64::NULL)` writes a null the core counts, where
     `push(i64::MIN)` stored bits the core read as a number until another
@@ -512,16 +525,22 @@ else, which the compiler will not point out.
 - **Breaking: `Value<List>::iter()` yields `Value`**, where it yielded
   `Result<Value>`: drop the `?` on each item.
 
-- **Breaking: text is written with `sym` and `string`, and read as `&Text`,
-  borrowed from the engine.** `sym("A")` is a symbol and `string("A")` a
+- **Breaking: text is written with `sym` and `string`, and read as its
+  exact bytes.** `sym("A")` is a symbol and `string("A")` a
   string, so the kind of text shows at every call site; `string` also takes
   raw bytes. The core reads the empty value as its text null, so writing
   `sym("")` or `string("")` fails with a `range` error naming `Sym::NULL` or
-  `Str::NULL`, which write the null. A read gives `&Text`, the stored bytes
-  with no copy, and leaves the decoding to you: `as_str()` fails on bytes that
-  are not UTF-8, where the old reads replaced them with U+FFFD, `as_bytes()`
-  gives them as they are, and `to_string_lossy()` replaces them. Move each
-  call:
+  `Str::NULL`, which write the null. `String::try_from(&v)` fails on bytes
+  that are not UTF-8, where the old reads replaced them with U+FFFD. Every
+  other read keeps the bytes: a copy is a `TextBuf`, the owned twin of
+  `Text` as `PathBuf` is of `Path`, whose `into_string()` gives a `String`
+  or the buffer back, as `OsString::into_string` does, and `with_text`
+  lends the bytes to a closure as `&Text`, with no copy, for that call
+  alone. Both leave the decoding to you: `as_str()` fails on bytes that are
+  not UTF-8, `as_bytes()` gives them as they are, and `to_string_lossy()`
+  replaces them. Both compare, hash and order by their bytes, as `OsStr`
+  and `OsString` do, so column names key a `HashSet` or a `BTreeMap`. Move
+  each call:
 
   - `Value::sym("A")` and `Value::string("A")` are
     `Value::try_from(sym("A"))?` and `Value::try_from(string("A"))?`; a
@@ -535,16 +554,16 @@ else, which the compiler will not point out.
     too. Both answer the core's error where they panicked: a string vector
     past 4 GiB is a `range` error, and a symbol the core cannot intern is
     `oom`, where it was appended as id -1.
-  - `v.as_sym()` and `v.as_string()` are `<&Text>::try_from(&v)`, which
+  - `v.as_sym()` and `v.as_string()` are `String::try_from(&v)`, which
     reads a symbol or a string atom alike and fails on a null with
-    `expected sym or str, found null`; `Option::<&Text>::try_from(&v)` reads
-    the null as `None`. `String::try_from(&v)` and `Option<String>` are gone.
-  - `get(i)` on a symbol or string vector answers `Option<Option<&Text>>`,
+    `expected sym or str, found null`; `Option::<String>::try_from(&v)`
+    reads the null as `None`.
+  - `get(i)` on a symbol or string vector answers `Option<Option<TextBuf>>`,
     `None` past the end and `Some(None)` for the empty value, where it boxed
-    an atom; `iter()` and `for t in &v` yield `Option<&Text>`, know their
-    length and run from both ends.
-  - `column_names()` answers `Vec<&Text>`, where it decoded each name
-    lossily into a `String`; `&Text` compares with `&str`, so
+    an atom; `iter()` and `for t in &v` yield `Option<TextBuf>`, know their
+    length and run from both ends. `with_text(i, f)` lends element `i`.
+  - `column_names()` answers `Vec<TextBuf>`, where it decoded each name
+    lossily into a `String`; a `TextBuf` compares with `&str`, so
     `assert_eq!(t.column_names(), ["a", "b"])` still holds.
 
 - **Breaking: an expression is plain data, built without a runtime, and a

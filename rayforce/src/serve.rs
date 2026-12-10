@@ -674,7 +674,11 @@ fn is_source(payload: &Value) -> bool {
 fn evaluate(payload: &Value) -> Value {
     let raw = if is_source(payload) {
         // The bytes as the client sent them, UTF-8 or not.
-        let text = <&Text>::try_from(payload).map_or(&[][..], Text::as_bytes);
+        let text = payload
+            .text()
+            .ok()
+            .flatten()
+            .map_or(&[][..], Text::as_bytes);
         let text = text.split(|&b| b == 0).next().unwrap_or_default();
         let source = CString::new(text).unwrap_or_default();
         // SAFETY: a NUL-terminated string, on the runtime's thread.
@@ -703,8 +707,11 @@ fn evaluate(payload: &Value) -> Value {
 /// expression formatted back to source otherwise.
 fn text_of(payload: &Value) -> String {
     if is_source(payload) {
-        <&Text>::try_from(payload)
-            .map_or_else(|_| String::new(), |t| t.to_string_lossy().into_owned())
+        payload
+            .text()
+            .ok()
+            .flatten()
+            .map_or_else(String::new, |t| t.to_string_lossy().into_owned())
     } else {
         payload.to_string()
     }

@@ -82,8 +82,9 @@ Reads go the other way. `I64::try_from(&value)` reads an i64 atom as the core's
 value, null included, and fails only on an atom of another type. The native
 reads, for `bool`, `u8`, `i16`, `i32`, `i64`, `f32` and `f64`, never answer a
 reserved value as a number: `i64::try_from` fails on a null with "expected i64,
-found null", and `Option::<i64>::try_from` reads it as `None`. `&Text` reads a
-symbol or a string atom, borrowing its bytes.
+found null", and `Option::<i64>::try_from` reads it as `None`. `String` reads
+a symbol or a string atom, copying its text, and `with_text` lends its bytes to
+a closure.
 
 A function that takes a value, such as `set_global`, takes any of these as it
 is: `rt.set_global("x", 42)?` stores an i64 atom, and
@@ -93,18 +94,19 @@ is: `rt.set_global("x", 42)?` stores an i64 atom, and
 
 No bare `&str` converts into a value, so you say which text type you mean:
 `sym("x")` is a **symbol**, interned, and `string("x")` a **string**, its
-bytes stored as they are. A read gives `&Text`, borrowed from the engine,
-whichever of the two it was.
+bytes stored as they are. A read copies the exact bytes out as a `TextBuf`,
+or lends them to a closure as `&Text`, whichever of the two it was;
+`String::try_from` is the shortcut that refuses bytes that are not UTF-8.
 
 ```rust
-# use rayforce::{string, sym, Elem, Runtime, Text, Type, Value};
+# use rayforce::{string, sym, Elem, Runtime, Type, Value};
 # Runtime::scope(|rt| {
 let s = Value::try_from(sym("sym"))?;
 let t = Value::try_from(string("str"))?;
 assert_eq!(s.ty(), Type::Atom(Elem::Sym));
 assert_eq!(t.ty(), Type::Atom(Elem::Str));
-assert_eq!(<&Text>::try_from(&s)?, "sym");
-assert_eq!(<&Text>::try_from(&t)?, "str");
+assert_eq!(String::try_from(&s)?, "sym");
+assert_eq!(String::try_from(&t)?, "str");
 # Ok(())
 # }).unwrap();
 ```

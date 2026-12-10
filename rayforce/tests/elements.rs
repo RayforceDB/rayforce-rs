@@ -8,7 +8,7 @@ use rayforce::{
 use std::collections::HashSet;
 
 /// For each nullable element type: a vector with a null set through the
-/// core reads `None` at that index through `as_slice`, indexing and
+/// core reads `None` at that index through `with_slice`, `get` and
 /// iteration alike; a vector built from a `Vec`, slice or array holding
 /// `NULL`, and a slice with `NULL` set into it, hold a null the core counts;
 /// its atom null reads as `NULL`, as `None` through the `Option` convenience
@@ -21,13 +21,13 @@ macro_rules! nullable_row {
                 let one = $e::try_from($one)?;
                 let mut v = Value::<Vector<$e>>::from([one, one, one]);
                 v.set_null(1, true)?;
-                assert_eq!(v.as_slice()[1].get(), None);
-                assert_eq!(v[1].get(), None);
+                v.with_slice(|cells| assert_eq!(cells[1].get(), None));
+                assert_eq!(v.get(1).unwrap().get(), None);
                 assert_eq!(
                     v.iter().map($e::get).collect::<Vec<_>>(),
                     [one.get(), None, one.get()]
                 );
-                assert_eq!(v[1], $e::NULL);
+                assert_eq!(v.get(1).unwrap(), $e::NULL);
 
                 let nulls_the_core_counts = |v: &Value<Vector<$e>>| -> rayforce::Result<i64> {
                     rt.set_global("row", v)?;
@@ -39,12 +39,12 @@ macro_rules! nullable_row {
                     Value::<Vector<$e>>::from(&elems[..]),
                     Value::<Vector<$e>>::from([one, $e::NULL, one]),
                 ] {
-                    assert_eq!(built[1].get(), None);
+                    assert_eq!(built.get(1).unwrap().get(), None);
                     assert_eq!(nulls_the_core_counts(&built)?, 1);
                 }
                 let mut sliced = Value::<Vector<$e>>::from([one, one, one]).slice(1..)?;
                 sliced.set(0, $e::NULL)?;
-                assert_eq!(sliced[0].get(), None);
+                assert_eq!(sliced.get(0).unwrap().get(), None);
                 assert_eq!(nulls_the_core_counts(&sliced)?, 1);
 
                 let null = Value::typed_null(Elem::$e)?;
@@ -149,9 +149,13 @@ fn a_bool_byte_of_two_reads_true() {
         assert_eq!(&frame[n - 3..], &[1, 0, 0]);
         frame[n - 3] = 2;
         let back: Value<Vector<B8>> = Value::deserialize(&frame)?.try_into()?;
-        assert_eq!(back.as_slice()[0].get(), Some(true));
+        back.with_slice(|cells| assert_eq!(cells[0].get(), Some(true)));
         assert_eq!(back.get(0).and_then(B8::get), Some(true));
-        assert_eq!(back[0], B8::from(true), "equality compares the truth value");
+        assert_eq!(
+            back.get(0).unwrap(),
+            B8::from(true),
+            "equality compares the truth value"
+        );
         Ok(())
     })
     .unwrap();
@@ -211,7 +215,7 @@ fn a_pushed_null_is_one_the_core_counts() {
     Runtime::scope(|rt| {
         let mut v = Value::<Vector<I64>>::try_from([1i64, 2])?;
         v.push(I64::NULL)?;
-        assert_eq!(v[2].get(), None);
+        assert_eq!(v.get(2).unwrap().get(), None);
         rt.set_global("pushed_null", &v)?;
         assert_eq!(i64::try_from(&rt.eval("(sum pushed_null)")?)?, 3);
         assert_eq!(
@@ -230,10 +234,13 @@ fn vector_iterators_know_their_length_and_run_both_ways() {
         let it = v.iter();
         assert_eq!(it.len(), 3);
         let back: Vec<I32> = v.iter().rev().collect();
-        assert_eq!(back, v.as_slice().iter().rev().copied().collect::<Vec<_>>());
+        assert_eq!(
+            back,
+            v.with_slice(|cells| cells.iter().rev().copied().collect::<Vec<_>>())
+        );
         let mut n = 0;
         for x in &v {
-            assert_eq!(x, v[n]);
+            assert_eq!(Some(x), v.get(n));
             n += 1;
         }
         assert_eq!(n, v.len());
@@ -241,8 +248,8 @@ fn vector_iterators_know_their_length_and_run_both_ways() {
         let mut w = Value::<Vector<I32>>::with_capacity(0);
         w.extend(v.iter());
         w.extend([I32::NULL]);
-        assert_eq!(&w.as_slice()[..3], v.as_slice());
-        assert_eq!(w[3].get(), None);
+        w.with_slice(|head| v.with_slice(|cells| assert_eq!(&head[..3], cells)));
+        assert_eq!(w.get(3).unwrap().get(), None);
         Ok(())
     })
     .unwrap();

@@ -36,9 +36,9 @@
 //! The crate does not compile for any other target, so adding one starts with
 //! checking that order there.
 //!
-//! One hole is open, [#113]. A leaked `Value` (`Box::leak`) gives `'static`
-//! borrows of the engine's memory, such as `as_slice()`'s, that are `Send`,
-//! so they pass the bounds and outlive the runtime.
+//! A borrow of the engine's memory is lent to a closure, never returned, so
+//! not even a value leaked with `Box::leak` lends one past the scope
+//! ([#113], fixed in 2.0). [`Runtime::scope`] lists the routes it closes.
 //!
 //! A thread spawned inside the scope captures nothing engine-backed, so it is
 //! `Send`, but it has no runtime. An engine call that holds no handle takes
@@ -397,13 +397,124 @@ impl Runtime {
     /// borrow, is refused too, since the closure runs on another thread. Move
     /// such values into the closure, or construct them inside.
     ///
-    /// # What the bounds do not cover
+    /// # Borrows of the engine's memory
     ///
-    /// One hole is open, [#113]. A `Value` leaked with `Box::leak` lends
-    /// `'static` borrows of the engine's memory, such as `as_slice()`'s
-    /// `&'static [I64]`. Those are `Send`, so they leave the closure, and
-    /// reading one after the scope reads memory the runtime no longer owns.
-    /// Do not leak a `Value`.
+    /// A read that lends the engine's memory without copying,
+    /// [`Value::with_slice`] on a vector and [`Value::with_text`] on text,
+    /// lends it to a closure for that call alone, as `LocalKey::with` does,
+    /// and every other read copies. So no borrow of the engine's memory
+    /// leaves the scope by any route, even from a value leaked with
+    /// `Box::leak`, which until 2.0 let `as_slice()` return a `'static`,
+    /// `Send` slice ([#113]). Each route is refused:
+    ///
+    /// ```compile_fail
+    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// // The slice, returned from the scope.
+    /// let s: &'static [I64] = Runtime::scope(|_rt| {
+    ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
+    ///     Ok(v.with_slice(|s| s))
+    /// })
+    /// .unwrap();
+    /// ```
+    /// ```compile_fail
+    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// // The slice, leaked inside the closure and returned.
+    /// let s: &'static &'static [I64] = Runtime::scope(|_rt| {
+    ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
+    ///     Ok(v.with_slice(|s| &*Box::leak(Box::new(s))))
+    /// })
+    /// .unwrap();
+    /// ```
+    /// ```compile_fail
+    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// // The slice, sent to a thread that can outlive the scope.
+    /// Runtime::scope(|_rt| {
+    ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
+    ///     v.with_slice(|s| drop(std::thread::spawn(move || s.len())));
+    ///     Ok(())
+    /// })
+    /// .unwrap();
+    /// ```
+    /// ```compile_fail
+    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// // The element iterator, returned from the scope.
+    /// let it = Runtime::scope(|_rt| {
+    ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
+    ///     Ok(v.iter())
+    /// })
+    /// .unwrap();
+    /// ```
+    /// ```compile_fail
+    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// // The iterator, leaked too and returned.
+    /// let it = Runtime::scope(|_rt| {
+    ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
+    ///     Ok(&*Box::leak(Box::new(v.iter())))
+    /// })
+    /// .unwrap();
+    /// ```
+    /// ```compile_fail
+    /// # use rayforce::{string, Runtime, Text, Value};
+    /// // An atom's text, returned from the scope.
+    /// let t: Option<&'static Text> = Runtime::scope(|_rt| {
+    ///     let v: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
+    ///     v.with_text(|t| t)
+    /// })
+    /// .unwrap();
+    /// ```
+    /// ```compile_fail
+    /// # use rayforce::{string, Runtime, Text, Value};
+    /// // An atom's text, leaked inside the closure and returned.
+    /// let t: &'static Option<&'static Text> = Runtime::scope(|_rt| {
+    ///     let v: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
+    ///     v.with_text(|t| &*Box::leak(Box::new(t)))
+    /// })
+    /// .unwrap();
+    /// ```
+    /// ```compile_fail
+    /// # use rayforce::{sym, Runtime, Text, Value, Vector, Sym};
+    /// // A text vector element, returned from the scope.
+    /// let t = Runtime::scope(|_rt| {
+    ///     let v: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
+    ///     Ok(v.with_text(0, |t| t))
+    /// })
+    /// .unwrap();
+    /// ```
+    ///
+    /// Control, since `compile_fail` passes on *any* build failure: the same
+    /// routes, each copying out instead, compile and run.
+    ///
+    /// ```
+    /// use rayforce::{string, sym, Runtime, Sym, Table, Value, Vector, I64};
+    ///
+    /// let (cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names) =
+    ///     Runtime::scope(|rt| {
+    ///         let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
+    ///         let cells: Vec<I64> = v.with_slice(<[I64]>::to_vec);
+    ///         let leaked: &'static Vec<I64> = Box::leak(Box::new(v.with_slice(<[I64]>::to_vec)));
+    ///         let n = v.with_slice(<[I64]>::len);
+    ///         let sent = std::thread::spawn(move || n).join().unwrap();
+    ///         let iterated: Vec<I64> = v.iter().collect();
+    ///         let leaked_iterated: &'static Vec<I64> = Box::leak(Box::new(v.iter().collect()));
+    ///         let a: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
+    ///         let atom = String::try_from(a)?;
+    ///         let leaked_atom: &'static Option<String> =
+    ///             Box::leak(Box::new(a.with_text(|t| t.map(|t| t.to_string_lossy().into_owned()))?));
+    ///         let s: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
+    ///         let element = s.get(0).flatten();
+    ///         let t: Value<Table> = rt.eval("(table [a] (list [1]))")?.try_into()?;
+    ///         let names = Box::leak(Box::new(t)).column_names();
+    ///         Ok((cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names))
+    ///     })?;
+    /// assert_eq!((cells.as_slice(), leaked.as_slice()), ([I64::try_from(7)?].as_slice(), cells.as_slice()));
+    /// assert_eq!((sent, iterated.len(), leaked_iterated.len()), (1, 1, 1));
+    /// assert_eq!((atom.as_str(), leaked_atom.as_deref()), ("hello", Some("hello")));
+    /// assert_eq!(element.unwrap(), "a");
+    /// assert_eq!(names, ["a"]);
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # What the bounds do not cover
     ///
     /// The bounds are about values *leaving* the closure, so they say nothing
     /// about a thread spawned *inside* it. Such a closure captures nothing

@@ -127,7 +127,7 @@ assert!(Timespan::try_from(chrono::Duration::days(300 * 365)).is_err());
 
 A temporal vector is a `Value<Vector<Date>>`, `Value<Vector<Time>>`,
 `Value<Vector<Timestamp>>` or `Value<Vector<Timespan>>`, and its zero-copy
-`as_slice()` is a slice of the type. A value of another kind is rejected when
+`with_slice` lends a slice of the type. A value of another kind is rejected when
 it is narrowed to one:
 
 ```rust

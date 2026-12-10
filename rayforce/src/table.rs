@@ -18,7 +18,7 @@ use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::kinds::{Table, Vector};
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
-use crate::text::{sym, Sym, Text};
+use crate::text::{sym, Sym, Text, TextBuf};
 use crate::types::{Elem, Type};
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -212,9 +212,10 @@ impl Value<Table> {
         self.len() == 0
     }
 
-    /// Column names in order, borrowed from the runtime's symbol table as
-    /// they are: a name that is not UTF-8 is read, not rewritten, and the
-    /// empty name is empty text. `&Text` compares with `&str`.
+    /// Column names in order, each a [`TextBuf`] of its exact bytes copied
+    /// out of the runtime's symbol table: a name that is not UTF-8 is read,
+    /// not rewritten, and the empty name is empty text. A `TextBuf` compares
+    /// with `&str`.
     ///
     /// ```
     /// use rayforce::{Runtime, Table, Value};
@@ -236,15 +237,16 @@ impl Value<Table> {
         reason = "a read with no Result: the core failing to make a symbol's text is an allocation failure"
     )]
     #[must_use]
-    pub fn column_names(&self) -> Vec<&Text> {
+    pub fn column_names(&self) -> Vec<TextBuf> {
         (0..self.ncols())
             .map(|i| {
                 // SAFETY: `self` is live, and the core borrows it; an index
                 // past the columns answers -1, not a read.
                 let id = unsafe { sys::ray_table_col_name(self.as_ptr(), raw::to_i64(i)) };
                 // SAFETY: on the runtime's thread, where `self` lives; the
-                // borrow is `self`'s, which ends before the runtime.
-                unsafe { Text::of_sym(id) }.unwrap_or_else(|e| panic!("rayforce: {e}"))
+                // text is copied before this closure returns, so the borrow
+                // ends before the runtime.
+                unsafe { Text::of_sym(id) }.map_or_else(|e| panic!("rayforce: {e}"), TextBuf::from)
             })
             .collect()
     }
