@@ -3,6 +3,7 @@
 
 mod containers;
 mod elements;
+mod scalars;
 
 use rayforce::text::sym;
 use rayforce::types::{
