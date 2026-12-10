@@ -30,3 +30,40 @@ fn eval_one_plus_one() {
         rayforce_sys::ray_runtime_destroy(rt);
     }
 }
+
+/// The header's version constants are the ones the library was compiled
+/// with: bindgen reads `rayforce.h`, whose fallback is 0.0.0 unless the
+/// version is defined on the command line, as `make lib` defines it.
+#[test]
+fn version_constants_are_the_compiled_core_version() {
+    // SAFETY: each answers a constant compiled into the library.
+    let compiled = unsafe {
+        (
+            rayforce_sys::ray_version_major(),
+            rayforce_sys::ray_version_minor(),
+            rayforce_sys::ray_version_patch(),
+        )
+    };
+    let header = (
+        rayforce_sys::RAY_VERSION_MAJOR,
+        rayforce_sys::RAY_VERSION_MINOR,
+        rayforce_sys::RAY_VERSION_PATCH,
+    );
+    assert_ne!(compiled, (0, 0, 0), "the library reports no version");
+    assert_eq!(
+        (
+            i64::from(header.0),
+            i64::from(header.1),
+            i64::from(header.2)
+        ),
+        (
+            i64::from(compiled.0),
+            i64::from(compiled.1),
+            i64::from(compiled.2)
+        )
+    );
+    assert_eq!(
+        rayforce_sys::RAY_VERSION_NUMBER,
+        header.0 * 10000 + header.1 * 100 + header.2
+    );
+}

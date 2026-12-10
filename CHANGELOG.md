@@ -1320,6 +1320,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 ### Fixed
 
+- **`rayforce_sys::RAY_VERSION_MAJOR`, `_MINOR`, `_PATCH` and
+  `RAY_VERSION_NUMBER` carry the core's version, where they read 0.** The
+  core's header falls back to 0.0.0 unless the version is defined before
+  it, as the core's `make lib` defines it, and bindgen read the header
+  without it. For a core built from `RAYFORCE_SRC` they are the version
+  that checkout's Makefile stamps.
+
 - **An error from the core carries its own message.** The crate read the
   message the thread's last error left, not the one the error was made
   with. An error read after another was made took the later one's text, and

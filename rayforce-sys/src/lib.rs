@@ -6,6 +6,12 @@
 //! core's private symbols the safe crate needs. This crate is `unsafe` and 1:1 with
 //! the C ABI; use the safe `rayforce` crate instead.
 //!
+//! `RAY_VERSION_MAJOR`, `RAY_VERSION_MINOR`, `RAY_VERSION_PATCH` and
+//! `RAY_VERSION_NUMBER` are the version the core was compiled with: the
+//! pinned release for the vendored core. For a core built from `RAYFORCE_SRC`
+//! they are what that checkout's Makefile stamps: `RAY_VERSION` from the
+//! environment, else the checkout's newest `vX.Y.Z` tag, else 0.0.0.
+//!
 //! The header's function-like macros (`ray_type`, `ray_len`, `ray_data`,
 //! `RAY_IS_ERR`, `RAY_IS_NULL`, …) are not emitted by bindgen — the safe crate
 //! reimplements them in Rust against the generated [`ray_t`] layout.
