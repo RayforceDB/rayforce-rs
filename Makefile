@@ -115,8 +115,8 @@ msrv: ## Check the library with the minimum supported Rust (rust-version in Carg
 
 # Miri cannot run the core, so it runs the tests that need none, each a
 # `miri` module beside the cast it covers, over memory made in Rust: the
-# reference casts behind downcast_ref and as_any, and a vector's cells read as
-# its element type.
+# reference casts behind downcast_ref and as_any, a vector's cells read as its
+# element type, and bytes read as Text.
 miri: ## The casts under Miri, on the nightly MIRI_TOOLCHAIN names
 	rustup component list --installed --toolchain $(MIRI_TOOLCHAIN) 2>/dev/null | \
 	  grep -q '^rust-src' && rustup run $(MIRI_TOOLCHAIN) cargo miri --version >/dev/null 2>&1 || \
