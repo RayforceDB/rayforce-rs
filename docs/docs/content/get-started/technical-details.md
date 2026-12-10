@@ -59,9 +59,9 @@ The RayforceDB core runs on a single thread with a thread-local VM and permits
   cannot drop or move out of. It returns once that thread has ended and taken
   the runtime with it, on the error path and on unwind alike. Everything built
   inside, values kept in a `thread_local!` included, is dropped first.
-- `Value`, `Table`, `ipc::Connection` and `q::Connection` are **`!Send`** and
-  **`!Sync`**. They cannot be moved or shared across threads, which statically
-  prevents you from touching the engine from a thread other than the one that
+- `Value` of every kind, `Poll`, `ipc::Connection` and `q::Connection` are
+  **`!Send`** and **`!Sync`**. They cannot be moved or shared across
+  threads, which statically prevents you from touching the engine from a thread other than the one that
   owns the runtime.
 
 ```rust
@@ -109,6 +109,13 @@ Both rejections read `required by a bound in Runtime::scope`. The cost is that
 an unrelated `!Send` capture, an `Rc` or a `RefCell` borrow, is refused too,
 since the closure runs on another thread; construct such values inside the
 closure, or move them in.
+
+One hole is open,
+[#113](https://github.com/RayforceDB/rayforce-rs/issues/113): a `Value` leaked
+with `Box::leak` lends `'static` borrows of engine memory, such as the slice
+`as_slice()` returns. Those are `Send`, so they leave the closure, and reading
+one after the scope reads memory the runtime no longer owns. Do not leak a
+`Value`.
 
 A `thread_local!` cache inside the closure, a compiled `Value<Lambda>` for
 instance, works for the whole scope and starts empty in the next one. The thread
