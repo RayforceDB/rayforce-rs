@@ -134,7 +134,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - `Value<List>::iter()` yields `Value`, where it yielded `Result<Value>`:
   drop the `?`.
 - `v.get(i)?` on a list → `v.get(i)` on `Value<List>`, an `Option<Value>`,
-  `None` past the end, where it was an error: replace the `?`.
+  `None` past the end, where it was an error: replace the `?` with a
+  check for `None`, such as `.ok_or(…)?`.
 - `table.column(name)?` answers an `Option<Value>`: `None` for a name the
   table lacks, where that was an error. `get(key)` on a `Value<Dict>` answers
   `None` for a missing key too.
