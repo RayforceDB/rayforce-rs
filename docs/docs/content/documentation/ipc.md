@@ -91,6 +91,8 @@ as it takes. Its keepalive is under [A peer that goes silent](#subscribing-to-a-
 
 The connection is **closed on drop** — when the `ipc::Connection` goes out of scope the
 socket is released. You can also close it explicitly with `client.close()`.
+`q::Connection` and `q::Subscription` have the same `execute`, `send` and
+`close`, so moving between the protocols changes the import, not the calls.
 
 ## :material-database-search: Executing queries
 

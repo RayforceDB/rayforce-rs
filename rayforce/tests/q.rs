@@ -18,7 +18,8 @@ use rayforce::{
     Value, Vector, F64, I64,
 };
 use support::wire::{
-    answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, sym_vec, RESPONSE,
+    answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, read_frame, sym_vec,
+    RESPONSE, SYNC,
 };
 
 // --- Q wire-format builders (server side) ---------------------------------
@@ -200,6 +201,50 @@ fn execute_fails_with_io_when_its_timeout_runs_out() {
         thread::sleep(Duration::from_millis(400));
         let err = conn.execute("2").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `send` encodes a value as a sync frame and decodes the answer, as
+/// `execute` does for text.
+#[test]
+fn send_round_trips_a_value() {
+    Runtime::scope(|rt| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let answer = msg(&long_vec(&[7]));
+        let port = q_peer(move |mut sock| {
+            if let Some(request) = read_frame(&mut sock) {
+                let _ = tx.send(request);
+                let _ = sock.write_all(&answer);
+            }
+        });
+        let conn = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?;
+
+        let v: Value<Vector<I64>> = conn
+            .send(Value::<Vector<I64>>::try_from([1i64, 2, 3])?)?
+            .try_into()?;
+        assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(7)]);
+        assert_eq!(rx.recv().unwrap(), (SYNC, long_vec(&[1, 2, 3])));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn close_hangs_up_on_the_peer() {
+    Runtime::scope(|rt| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let port = q_peer(move |sock| {
+            support::linger(sock);
+            let _ = tx.send(());
+        });
+        let conn = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?;
+        conn.close();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the peer never saw the close"
+        );
         Ok(())
     })
     .unwrap();

@@ -198,8 +198,23 @@ impl Connection {
     /// for a body that does not decompress or has bytes left over. The
     /// connection stays open.
     pub fn execute(&self, query: &str) -> Result<Value> {
-        let req = encode(&Value::string_bytes(query.as_bytes()))?;
-        self.exchange(&req)
+        self.send(Value::string_bytes(query.as_bytes()))
+    }
+
+    /// Send `msg` as a sync q frame and return the peer's answer decoded, as
+    /// [`Subscription::send`] does on an attached connection. It fails as
+    /// [`execute`](Self::execute) does, and a value `encode` refuses fails
+    /// before anything is sent.
+    pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
+        let msg: Value = msg.try_into().map_err(Into::into)?;
+        self.exchange(&encode(&msg)?)
+    }
+
+    /// Close the connection now rather than on drop. A failed `close(2)` is
+    /// not reported: the connection is gone either way, and there is nothing
+    /// to retry.
+    pub fn close(self) {
+        // Consuming `self` runs `Drop`, which is where the close lives.
     }
 
     /// Send `req`, a whole wire message, and decode the reply.

@@ -142,6 +142,45 @@ fn client_reports_server_error() {
 }
 
 #[test]
+fn client_sends_a_value_and_closes() {
+    let bin = require_binary!();
+    Runtime::scope(|rt| {
+        let port = free_port(IPC_PORTS);
+        let _server = spawn_server(&bin, port);
+
+        let client = ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?;
+        let sent = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+        let back: Value<Vector<I64>> = client.send(&sent)?.try_into()?;
+        assert_eq!(
+            back.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
+        client.close();
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn close_hangs_up_on_the_server() {
+    Runtime::scope(|rt| {
+        let (tx, rx) = mpsc::channel();
+        let port = handshake_peer(move |sock| {
+            support::linger(sock);
+            let _ = tx.send(());
+        });
+        let client = ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?;
+        client.close();
+        assert!(
+            rx.recv_timeout(Duration::from_secs(5)).is_ok(),
+            "the server never saw the close"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn connect_failure_names_its_cause() {
     Runtime::scope(|rt| {
         // free_port hands back a port it could bind and let go, so nothing is

@@ -19,7 +19,7 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::q;
-use rayforce::{env, ConnectOptions, Dict, ErrorCode, Poll, Runtime, Text, Value};
+use rayforce::{env, ConnectOptions, Dict, ErrorCode, Poll, Runtime, Text, Value, Vector, I64};
 use support::ipc::{self, Reply};
 use support::wire::{
     answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,
@@ -211,6 +211,37 @@ fn subscription_receives_pushed_frames() {
         );
         // One argument, not two: the dict form.
         assert_eq!(UPD_LAST_ARITY.load(Ordering::SeqCst), 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_subscription_sends_a_value_and_closes() {
+    Runtime::scope(|rt| {
+        let (tx, rx) = mpsc::channel();
+        let port = one_client_peer(q_login, move |mut sock| {
+            if let Some(request) = read_frame(&mut sock) {
+                let _ = sock.write_all(&frame(RESPONSE, &long_vec(&[7])));
+                let _ = tx.send(Some(request));
+            }
+            linger(sock);
+            let _ = tx.send(None);
+        });
+        let poll = rt.poll()?;
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+            .attach(&poll)?;
+
+        let answer: Value<Vector<I64>> = sub.send(Value::from(true))?.try_into()?;
+        assert_eq!(answer.iter().map(I64::get).collect::<Vec<_>>(), [Some(7)]);
+        let (msgtype, _) = rx.recv().unwrap().expect("the peer read the request");
+        assert_eq!(msgtype, SYNC);
+
+        sub.close();
+        assert!(
+            matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(None)),
+            "the peer never saw the close"
+        );
         Ok(())
     })
     .unwrap();

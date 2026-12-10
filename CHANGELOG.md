@@ -354,6 +354,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `Auto` on native IPC is refused with `error`: the core's public API has no
   keepalive for its own client.
 
+- **`q::Connection` gains `send` and `close`**, so `execute`, `send` and
+  `close(self)` mean the same on `ipc::Connection`, `q::Connection` and
+  `q::Subscription`. `send` takes any value a function that takes any value
+  takes, sends it as a sync q frame and decodes the answer; `close` ends the
+  connection before the drop would.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.
