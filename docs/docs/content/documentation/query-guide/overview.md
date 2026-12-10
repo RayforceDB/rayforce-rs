@@ -5,8 +5,8 @@ Rayforce gives you a small, composable query DSL for working with
 expression tree (`Expr`), the engine compiles it to a Rayfall program, and
 `.execute()` runs it and hands you back a materialized `Value<Table>`. The API
 reference for the builders is on docs.rs:
-[`Select`](https://docs.rs/rayforce/latest/rayforce/struct.Select.html) and
-[`Update`](https://docs.rs/rayforce/latest/rayforce/struct.Update.html).
+[`Select`](https://docs.rs/rayforce/2/rayforce/struct.Select.html) and
+[`Update`](https://docs.rs/rayforce/2/rayforce/struct.Update.html).
 
 /// note | Assume a live runtime
 Every example in this guide assumes a single live [`Runtime`](../../get-started/overview.md)

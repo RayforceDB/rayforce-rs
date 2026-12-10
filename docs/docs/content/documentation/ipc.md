@@ -5,8 +5,8 @@ native IPC: a client that runs queries on a RayforceDB server and exchanges
 `Value`s with it, and a guarded server of your own. `rayforce::q` is the q
 wire: a client for kdb+ and other q peers, a subscriber for a tickerplant's
 pushes, and a q listener. The API reference for each is on docs.rs:
-[`rayforce::ipc`](https://docs.rs/rayforce/latest/rayforce/ipc/index.html) and
-[`rayforce::q`](https://docs.rs/rayforce/latest/rayforce/q/index.html).
+[`rayforce::ipc`](https://docs.rs/rayforce/2/rayforce/ipc/index.html) and
+[`rayforce::q`](https://docs.rs/rayforce/2/rayforce/q/index.html).
 
 /// note | Assume a live runtime
 ```rust
@@ -346,7 +346,7 @@ The scope keeps the handles on its thread. The loop belongs to the `Runtime`,
 and both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
 refuses to let either leave the closure. What closes when, and what a
 `Poll` does once its loop is closed, is under *Teardown* in the
-[`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope).
+[`Runtime::scope` documentation](https://docs.rs/rayforce/2/rayforce/struct.Runtime.html#method.scope).
 ///
 
 ## :material-arrow-right: See also

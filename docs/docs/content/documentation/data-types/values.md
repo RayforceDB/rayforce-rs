@@ -5,7 +5,7 @@ reference-counted pointer: `clone()` bumps a refcount, and the payload lives in
 engine-owned memory. `Value` is `!Send`/`!Sync` — it stays on the thread that
 owns the [`Runtime`](../../get-started/overview.md). The API reference for
 every method and conversion is on docs.rs:
-[`Value`](https://docs.rs/rayforce/latest/rayforce/struct.Value.html).
+[`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html).
 
 /// note | Assume a live runtime
 ```rust

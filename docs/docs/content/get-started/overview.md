@@ -112,5 +112,5 @@ assert_eq!(big, col("size").gt(15i64));
   workspace, the `Value` RAII model, and the single-thread runtime.
 - [:material-file-document: Documentation](../documentation/overview.md) — data
   types, tables, the query guide, IPC, and serialization.
-- [:material-api: API reference](https://docs.rs/rayforce) on docs.rs: every
+- [:material-api: API reference](https://docs.rs/rayforce/2) on docs.rs: every
   type and method, with its edge cases and an example.

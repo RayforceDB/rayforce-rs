@@ -9,7 +9,7 @@ shape them with a fluent
 [serialization](serialization.md) and the [IPC client](ipc.md).
 
 These pages are the guide. The API reference, each type and method with its
-edge cases, errors and an example, is on [docs.rs](https://docs.rs/rayforce).
+edge cases, errors and an example, is on [docs.rs](https://docs.rs/rayforce/2).
 
 /// note | Assume a live runtime
 Every runtime-dependent example in these pages assumes you have started a
@@ -63,7 +63,7 @@ Turn any `Value` into bytes with `Value::serialize()` and back with
 Every fallible call returns `rayforce::Result`, whose error is
 `rayforce::Error`. Match on `err.code()`, an `ErrorCode` such as `Type`,
 `Name` or `Io`. The text is one line, `code: message`, meant for people. Each
-function's page on [docs.rs](https://docs.rs/rayforce) lists the codes it
+function's page on [docs.rs](https://docs.rs/rayforce/2) lists the codes it
 returns.
 
 An error that wraps another, such as an OS error or one of your own passed

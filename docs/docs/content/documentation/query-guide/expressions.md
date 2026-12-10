@@ -11,8 +11,8 @@ built at start-up, kept in a config struct or a test, and moved into
 query runs.
 
 The API reference for every method is on docs.rs:
-[`rayforce::expr`](https://docs.rs/rayforce/latest/rayforce/expr/index.html) and
-[`Expr`](https://docs.rs/rayforce/latest/rayforce/expr/struct.Expr.html).
+[`rayforce::expr`](https://docs.rs/rayforce/2/rayforce/expr/index.html) and
+[`Expr`](https://docs.rs/rayforce/2/rayforce/expr/struct.Expr.html).
 
 /// note | Assume a live runtime
 ```rust
