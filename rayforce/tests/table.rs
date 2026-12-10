@@ -376,3 +376,29 @@ fn a_path_with_an_interior_nul_is_refused_by_every_file_function() {
     })
     .unwrap();
 }
+
+/// A path that is not UTF-8 reaches the core as its exact bytes. APFS refuses
+/// such a name; ext4 takes it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_non_utf8_path_reads_back_what_was_written() {
+    use std::ffi::OsStr;
+
+    Runtime::scope(|rt| {
+        let t = sample_table();
+        let base =
+            std::env::temp_dir().join(format!("rayforce_rs_non_utf8_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let path = base.join(OsStr::from_bytes(b"t\xff.csv"));
+
+        t.write_csv(&path).unwrap();
+        assert!(path.exists(), "nothing at {path:?}");
+        let loaded = Value::read_csv(rt, &[Elem::Sym, Elem::F64, Elem::I64], &path).unwrap();
+        assert_eq!(col::<I64>(&loaded, "size").as_slice(), &[10, 20, 30]);
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    })
+    .unwrap();
+}
