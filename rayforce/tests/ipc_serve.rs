@@ -98,7 +98,11 @@ fn assert_cancelled_by_budget(
 
     let ends = ipc.drain();
     assert_eq!(ended(&ends), [Ended::Cancelled(By::Budget)]);
-    assert!(ends[0].duration >= SPENT, "{:?}", ends[0].duration);
+    assert!(
+        ends[0].duration >= SPENT,
+        "measured from the request's start: {:?}",
+        ends[0].duration
+    );
     Ok(())
 }
 
@@ -612,11 +616,14 @@ fn a_push_is_answered_once_the_queries_ahead_of_it_end() {
 fn a_zero_budget_is_refused() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        assert!(poll
+        let builder = poll
             .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(Duration::ZERO)
-            .start()
-            .is_err());
+            .budget(Duration::ZERO);
+        assert!(
+            format!("{builder:?}").ends_with("open: true, .. }"),
+            "{builder:?}"
+        );
+        assert!(builder.start().is_err());
         Ok(())
     })
     .unwrap();

@@ -35,6 +35,8 @@ pub(crate) const IPC_PORTS: u16 = 22000;
 pub(crate) const IPC_SERVE_PORTS: u16 = 23000;
 pub(crate) const Q_SUBSCRIBE_PORTS: u16 = 24000;
 pub(crate) const LIFECYCLE_PORTS: u16 = 25000;
+/// The library's own unit tests, `serve::tests`, which include this module.
+pub(crate) const SERVE_UNIT_PORTS: u16 = 26000;
 
 /// Names the test a re-run of this test binary is the child for.
 const CHILD: &str = "RAYFORCE_TEST_CHILD";

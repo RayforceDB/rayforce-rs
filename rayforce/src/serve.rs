@@ -254,6 +254,7 @@ impl std::fmt::Debug for ServerBuilder {
         f.debug_struct("ServerBuilder")
             .field("port", &self.port)
             .field("budget", &self.budget)
+            .field("open", &self.poll.is_current())
             .finish_non_exhaustive()
     }
 }
@@ -642,7 +643,7 @@ mod tests {
     use crate::test_support::serve::{
         assert_nested_cancelled, request_nesting, ASKED, NESTED_WAITS,
     };
-    use crate::test_support::{free_port, with_client, IPC_SERVE_PORTS};
+    use crate::test_support::{free_port, with_client, SERVE_UNIT_PORTS};
 
     const BUDGET: Duration = Duration::from_secs(10);
 
@@ -675,7 +676,7 @@ mod tests {
             let request = request_nesting(rt)?;
             let poll = rt.poll()?;
             let server = poll
-                .serve_ipc(free_port(IPC_SERVE_PORTS))
+                .serve_ipc(free_port(SERVE_UNIT_PORTS))
                 .budget(BUDGET)
                 .clock(UntilNested(Instant::now()))
                 .start()?;
