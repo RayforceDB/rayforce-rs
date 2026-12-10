@@ -4,7 +4,11 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{Elem, Runtime, Sym, Table, Type, Value, VecElem, Vector, F64, I64};
+use rayforce::{Elem, ErrorCode, Runtime, Sym, Table, Type, Value, VecElem, Vector, F64, I64};
+use std::error::Error as _;
+use std::ffi::NulError;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
 fn sample_table() -> Value<Table> {
     // 3 rows: sym, price (f64), size (i64)
@@ -311,6 +315,61 @@ fn splayed_sym_values_roundtrip() {
         assert_eq!(k.get(0).unwrap().as_sym().unwrap(), "abcdef123456");
         assert_eq!(k.get(1).unwrap().as_sym().unwrap(), "xyz");
         assert_eq!(col::<I64>(&loaded, "v").as_slice(), &[1, 2]);
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `err` refuses `path` for its interior NUL as S05 refuses one in a name:
+/// `Domain`, the path in the message, the `NulError` as the source.
+fn assert_refused_for_nul(err: &rayforce::Error, path: &Path) {
+    assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+    let shown = path.as_os_str().as_bytes().escape_ascii();
+    assert!(err.to_string().contains(&format!("path {shown} ")), "{err}");
+    let nul = err.source().and_then(|s| s.downcast_ref::<NulError>());
+    assert!(nul.is_some(), "{err:?}");
+}
+
+#[test]
+fn a_path_with_an_interior_nul_is_refused_by_every_file_function() {
+    // The core opens a path as a C string, which ends at the NUL: `t\0x` would
+    // be `t`, a different file. `std::fs` refuses such a path; so do these.
+    Runtime::scope(|rt| {
+        let t = sample_table();
+        let base =
+            std::env::temp_dir().join(format!("rayforce_rs_nul_path_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let nul = |name: &str| base.join(format!("{name}\0x"));
+        // Files at the names the NUL would cut to, for a load to find.
+        t.write_csv(base.join("r")).unwrap();
+        let dir = base.join("s");
+        t.save_splayed(dir.clone(), Some(base.join("sym"))).unwrap();
+
+        let p = nul("w");
+        assert_refused_for_nul(&t.write_csv(&p).unwrap_err(), &p);
+        let p = nul("r");
+        let err = Value::read_csv(rt, &[Elem::Sym, Elem::F64, Elem::I64], &p).unwrap_err();
+        assert_refused_for_nul(&err, &p);
+        let p = nul("d");
+        assert_refused_for_nul(&t.save_splayed(&p, None).unwrap_err(), &p);
+        let p = nul("y");
+        let err = t.save_splayed(base.join("d"), Some(p.clone())).unwrap_err();
+        assert_refused_for_nul(&err, &p);
+        let p = nul("s");
+        assert_refused_for_nul(&Value::load_splayed(rt, &p, None).unwrap_err(), &p);
+        let p = nul("sym");
+        let err = Value::load_splayed(rt, dir, Some(p.clone())).unwrap_err();
+        assert_refused_for_nul(&err, &p);
+        let p = nul("p");
+        assert_refused_for_nul(&Value::load_parted(rt, &p, "t").unwrap_err(), &p);
+
+        // Nothing was written at a name a NUL cuts to.
+        for cut in ["w", "d", "y"] {
+            assert!(!base.join(cut).exists(), "{cut} was written");
+        }
 
         let _ = std::fs::remove_dir_all(&base);
         Ok(())

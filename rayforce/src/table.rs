@@ -9,6 +9,7 @@ use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::types::{Elem, Type};
 use crate::value::Value;
 use rayforce_sys as sys;
+use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
@@ -181,7 +182,7 @@ impl Value<Table> {
             .map(|&e| Type::Vector(e).name())
             .collect();
         let schema = Value::sym_vec(&names);
-        let path_v = path_atom(path.as_ref());
+        let path_v = path_atom(path.as_ref())?;
         let mut args = [schema.as_ptr(), path_v.as_ptr()];
         // SAFETY: on the runtime's thread (asserted above). The builtin only
         // reads its `n` arguments and keeps none (`ray_read_csv_fn`,
@@ -194,7 +195,7 @@ impl Value<Table> {
 
     /// Write this table to a CSV file.
     pub fn write_csv(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path_v = path_atom(path.as_ref());
+        let path_v = path_atom(path.as_ref())?;
         let mut args = [self.as_ptr(), path_v.as_ptr()];
         // SAFETY: on the runtime's thread (building the path atom asserted it). The
         // builtin only reads its `n` arguments and keeps none
@@ -212,8 +213,8 @@ impl Value<Table> {
     /// symbol-file path may be supplied for enumerated symbol columns, of
     /// the same type as `dir`, so a bare `None` needs no annotation.
     pub fn save_splayed<P: AsRef<Path>>(&self, dir: P, sym_path: Option<P>) -> Result<()> {
-        let dir_v = path_atom(dir.as_ref());
-        let sym_v = sym_path.map(|p| path_atom(p.as_ref()));
+        let dir_v = path_atom(dir.as_ref())?;
+        let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
         let r = if let Some(s) = &sym_v {
             let mut args = [dir_v.as_ptr(), self.as_ptr(), s.as_ptr()];
             // SAFETY: on the runtime's thread (building the path atom asserted it). The
@@ -242,8 +243,8 @@ impl Value<Table> {
         sym_path: Option<P>,
     ) -> Result<Self> {
         assert_on_runtime_thread("Value::load_splayed");
-        let dir_v = path_atom(dir.as_ref());
-        let sym_v = sym_path.map(|p| path_atom(p.as_ref()));
+        let dir_v = path_atom(dir.as_ref())?;
+        let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
         let r = if let Some(s) = &sym_v {
             let mut args = [dir_v.as_ptr(), s.as_ptr()];
             // SAFETY: on the runtime's thread (asserted above). The builtin
@@ -264,7 +265,7 @@ impl Value<Table> {
     /// Load a partitioned table named `name` rooted at `root`.
     pub fn load_parted(_rt: &Runtime, root: impl AsRef<Path>, name: &str) -> Result<Self> {
         assert_on_runtime_thread("Value::load_parted");
-        let root_v = path_atom(root.as_ref());
+        let root_v = path_atom(root.as_ref())?;
         let name_v = Value::sym(name);
         let mut args = [root_v.as_ptr(), name_v.as_ptr()];
         // SAFETY: on the runtime's thread (asserted above). The builtin only
@@ -300,8 +301,16 @@ unsafe fn column_answer(col: raw::Raw) -> Result<Option<Value>> {
 
 /// `path` as the string atom the core's file builtins take, its bytes
 /// exactly: a path is bytes on the targets the crate builds for.
-fn path_atom(path: &Path) -> Value {
-    Value::string_bytes(path.as_os_str().as_bytes())
+///
+/// A path with an interior NUL is [`ErrorCode::Domain`], as `std::fs`
+/// refuses it: the core opens the path as a C string, which would end at the
+/// NUL and name a different file.
+fn path_atom(path: &Path) -> Result<Value> {
+    let c = CString::new(path.as_os_str().as_bytes()).map_err(|e| {
+        let shown = path.as_os_str().as_bytes().escape_ascii();
+        Error::nul(format!("path {shown} contains NUL"), e)
+    })?;
+    Ok(Value::string_bytes(c.as_bytes()))
 }
 
 /// Resolve a symbol id to an owned `String` via the global intern table.

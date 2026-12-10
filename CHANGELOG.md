@@ -165,6 +165,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `load_parted` take `impl AsRef<Path>`, so a `PathBuf` passes as is.
     The symbol-file path of `save_splayed` and `load_splayed` has the
     same type as the directory, so a bare `None` still compiles.
+    A path with an interior NUL is a `domain` error, as `std::fs` refuses
+    it, where the core cut it at the NUL and opened another file.
   - `read_csv(rt, &["SYMBOL", "F64"], path)` is
     `read_csv(rt, &[Elem::Sym, Elem::F64], path)`; a misspelled type is a
     compile error, and the string aliases (`BOOL`, `STRING`, lower case)
