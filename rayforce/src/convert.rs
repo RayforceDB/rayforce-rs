@@ -444,9 +444,11 @@ mod chrono_impls {
         }
     }
 
-    /// A time of day, in whole milliseconds; a leap second reads as the
-    /// second's last millisecond plus its fraction, as chrono counts it.
-    /// Never fails: every `NaiveTime` fits the core's `i32` milliseconds.
+    /// A time of day, in whole milliseconds since midnight: what is below a
+    /// millisecond is truncated toward zero, never rounded, so 13:30:45.999999
+    /// becomes 13:30:45.999. A leap second reads as the second's last
+    /// millisecond plus its fraction, as chrono counts it. Never fails: every
+    /// `NaiveTime` fits the core's `i32` milliseconds.
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<NaiveTime> for Time {
         type Error = Error;
@@ -598,8 +600,9 @@ mod jiff_impls {
         }
     }
 
-    /// A time of day, in whole milliseconds since midnight; what is below a
-    /// millisecond is cut. Never fails: every `civil::Time` fits the core's
+    /// A time of day, in whole milliseconds since midnight: what is below a
+    /// millisecond is truncated toward zero, never rounded, so 13:30:45.999999
+    /// becomes 13:30:45.999. Never fails: every `civil::Time` fits the core's
     /// `i32` milliseconds.
     #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
     impl TryFrom<civil::Time> for Time {

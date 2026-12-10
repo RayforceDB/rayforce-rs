@@ -56,7 +56,8 @@ With the `jiff` feature, on by default, the temporal types convert to and from
 `Timestamp`, `SignedDuration` and `Timespan`. Into a temporal type is
 `TryFrom`, which refuses a value outside the type's range, such as a duration
 past the ±292 years an `i64` of nanoseconds holds, and the one value the core
-reserves for its null; nothing saturates. A time keeps whole milliseconds.
+reserves for its null; nothing saturates. A time keeps whole milliseconds,
+truncated toward zero, never rounded: 13:30:45.999999 becomes 13:30:45.999.
 Out is `TryFrom` into an `Option`, so the null comes out as `None`, and a
 core value jiff cannot hold, such as a time outside one day, is refused.
 
@@ -94,8 +95,8 @@ with the epoch shift handled for you: `NaiveDate` and `Date`, `NaiveTime` and
 `Time`, `DateTime<Utc>` and `Timestamp`, `chrono::Duration` and `Timespan`.
 Into a temporal type is `TryFrom`, which refuses a value outside the type's
 range, such as a duration past the ±292 years an `i64` of nanoseconds holds;
-nothing saturates. Out is `TryFrom` into an `Option`, so the null comes out as
-`None`.
+nothing saturates. A time is truncated to whole milliseconds, as with jiff.
+Out is `TryFrom` into an `Option`, so the null comes out as `None`.
 
 ```rust
 # use rayforce::{Date, Runtime, Time, Timespan, Timestamp, Value};

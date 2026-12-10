@@ -401,7 +401,7 @@ fn jiff_conversions_round_trip() {
             Option::<jiff::civil::Time>::try_from(Time::try_from(&atom)?)?,
             Some(t)
         );
-        // Below a millisecond is cut, as the core holds whole milliseconds.
+        // Below a millisecond is truncated, as the core holds whole milliseconds.
         assert_eq!(Time::try_from(time(0, 0, 0, 1_999_999))?.get(), Some(1));
 
         // 2021-06-15T13:30:45Z in Unix seconds.
@@ -479,4 +479,38 @@ fn jiff_conversions_refuse_what_the_type_cannot_hold() {
         let ts = epoch.checked_add(span).unwrap();
         assert!(range(Timestamp::try_from(ts).unwrap_err()));
     }
+}
+
+/// A time below a millisecond is truncated toward zero going into the core,
+/// never rounded: 13:30:45.999999 lands on the engine's 13:30:45.999.
+#[cfg(feature = "jiff")]
+#[test]
+fn jiff_time_truncates_below_a_millisecond() {
+    Runtime::scope(|rt| {
+        let t = Time::try_from(jiff::civil::time(13, 30, 45, 999_999_000))?;
+        assert_eq!(t.get(), Some(48_645_999));
+        assert_eq!(
+            Value::from(t).to_string(),
+            rt.eval("13:30:45.999")?.to_string()
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The chrono twin of `jiff_time_truncates_below_a_millisecond`.
+#[cfg(feature = "chrono")]
+#[test]
+fn chrono_time_truncates_below_a_millisecond() {
+    Runtime::scope(|rt| {
+        let t = chrono::NaiveTime::from_hms_micro_opt(13, 30, 45, 999_999).unwrap();
+        let t = Time::try_from(t)?;
+        assert_eq!(t.get(), Some(48_645_999));
+        assert_eq!(
+            Value::from(t).to_string(),
+            rt.eval("13:30:45.999")?.to_string()
+        );
+        Ok(())
+    })
+    .unwrap();
 }

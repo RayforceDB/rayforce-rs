@@ -38,7 +38,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   range or on its reserved value with a `range` error, and
   `Option::<civil::Date>::try_from(date)` and its siblings read the null as
   `None`, refusing a core value jiff cannot hold, such as a date past the
-  year 9999 or a time outside one day. A time keeps whole milliseconds.
+  year 9999 or a time outside one day. A time keeps whole milliseconds,
+  truncated toward zero, never rounded.
   jiff builds without its time zone database.
 
 - **`q::Connection` gains `send` and `close`**, so `execute`, `send` and
