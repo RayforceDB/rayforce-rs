@@ -444,7 +444,7 @@ proptest! {
     fn every_ordering_keeps_handles_with_their_runtime(case in case()) {
         // A child that crashes, hangs or runs no test fails the case, so
         // it shrinks.
-        if let Err(failure) = run_child("fuzz_case", &[(CASE, &case.to_string())], CASE_WAIT) {
+        if let Err(failure) = run_child(module_path!(), "fuzz_case", &[(CASE, &case.to_string())], CASE_WAIT) {
             prop_assert!(false, "case {case}: {failure}");
         }
     }
