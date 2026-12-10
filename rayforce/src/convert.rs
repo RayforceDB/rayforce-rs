@@ -11,6 +11,18 @@
 //! conversions live with them. Out of a value: `TryFrom<&Value>` into each
 //! newtype, null included, and into the native numbers and their `Option`s,
 //! which never show a reserved value.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::kinds::Vector;
@@ -101,6 +113,17 @@ impl Value {
 
 /// An atom of `e`, its null as the core's typed null.
 ///
+/// ```
+/// use rayforce::{Date, Runtime, Value, I64};
+///
+/// Runtime::scope(|_rt| {
+///     assert_eq!(Value::from(Date::try_from(366)?).to_string(), "2001.01.01");
+///     assert_eq!(Value::from(I64::NULL).to_string(), "0Nl");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
 /// # Panics
 ///
 /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
@@ -115,8 +138,25 @@ impl<E: FixedElem> From<E> for Value {
     }
 }
 
-/// An `i64` atom. Refuses `i64::MIN`, the core's i64 null, with
-/// [`ErrorCode::Range`]; `Value::from(I64::NULL)` builds the null.
+/// An `i64` atom. An unsuffixed integer literal is an `i64`, as the
+/// engine's own `42` is. `Value::from(I64::NULL)` builds the null.
+///
+/// ```
+/// use rayforce::{ErrorCode, Runtime, Value};
+///
+/// Runtime::scope(|_rt| {
+///     assert_eq!(i64::try_from(&Value::try_from(42)?)?, 42);
+///     let refused = Value::try_from(i64::MIN).unwrap_err();
+///     assert_eq!(refused.code(), ErrorCode::Range);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # Errors
+///
+/// [`ErrorCode::Range`] for `i64::MIN`, the core's i64 null;
+/// [`ErrorCode::Oom`] when the core cannot allocate the atom.
 ///
 /// # Panics
 ///
@@ -129,8 +169,25 @@ impl TryFrom<i64> for Value {
     }
 }
 
-/// An `f64` atom. Refuses NaN, the core's f64 null, with
-/// [`ErrorCode::Range`]; `Value::from(F64::NULL)` builds the null.
+/// An `f64` atom. An unsuffixed float literal is an `f64`.
+/// `Value::from(F64::NULL)` builds the null. An infinity is stored as it is.
+///
+/// ```
+/// use rayforce::{ErrorCode, Runtime, Value};
+///
+/// Runtime::scope(|_rt| {
+///     assert_eq!(f64::try_from(&Value::try_from(4.5)?)?, 4.5);
+///     let refused = Value::try_from(f64::NAN).unwrap_err();
+///     assert_eq!(refused.code(), ErrorCode::Range);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # Errors
+///
+/// [`ErrorCode::Range`] for NaN, the core's f64 null; [`ErrorCode::Oom`]
+/// when the core cannot allocate the atom.
 ///
 /// # Panics
 ///
@@ -144,6 +201,21 @@ impl TryFrom<f64> for Value {
 }
 
 /// A boolean atom.
+///
+/// ```
+/// use rayforce::{Runtime, Value};
+///
+/// Runtime::scope(|_rt| {
+///     assert!(bool::try_from(&Value::from(true))?);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+/// and when the core cannot allocate the atom, as `Box`'s does.
 impl From<bool> for Value {
     fn from(b: bool) -> Self {
         Self::from(B8::from(b))
@@ -164,12 +236,35 @@ macro_rules! bulk {
         );
     };
     (@forms TryFrom $t:ty => $m:ty, $build:expr; $([$($g:tt)*] $src:ty, |$x:ident| $slice:expr;)+) => {$(
+        /// A vector of the elements, after one scan for an element the core
+        /// would read as its null.
+        ///
+        /// # Errors
+        ///
+        /// [`ErrorCode::Range`](crate::ErrorCode::Range) for such an element,
+        /// naming its index and the `NULL` to write instead; the core's error,
+        /// such as [`ErrorCode::Oom`](crate::ErrorCode::Oom), when it cannot
+        /// build the vector.
+        ///
+        /// # Panics
+        ///
+        /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
         impl<$($g)*> TryFrom<$src> for Value<Vector<$m>> {
             type Error = Error;
             fn try_from($x: $src) -> Result<Self> {
                 $build($slice)
             }
         }
+        /// A vector of the elements as a value of unknown kind, as
+        /// `Value<Vector<_>>::try_from` builds it.
+        ///
+        /// # Errors
+        ///
+        /// As `Value<Vector<_>>::try_from`.
+        ///
+        /// # Panics
+        ///
+        /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
         impl<$($g)*> TryFrom<$src> for Value {
             type Error = Error;
             fn try_from($x: $src) -> Result<Self> {
@@ -178,11 +273,23 @@ macro_rules! bulk {
         }
     )+};
     (@forms From $t:ty => $m:ty, $build:expr; $([$($g:tt)*] $src:ty, |$x:ident| $slice:expr;)+) => {$(
+        /// A vector of the elements, nulls included, in one copy.
+        ///
+        /// # Panics
+        ///
+        /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+        /// and when the core cannot allocate the vector, as `Vec`'s does.
         impl<$($g)*> From<$src> for Value<Vector<$m>> {
             fn from($x: $src) -> Self {
                 $build($slice)
             }
         }
+        /// A vector of the elements as a value of unknown kind.
+        ///
+        /// # Panics
+        ///
+        /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+        /// and when the core cannot allocate the vector, as `Vec`'s does.
         impl<$($g)*> From<$src> for Value {
             fn from($x: $src) -> Self {
                 $build($slice).into_any()
@@ -231,6 +338,11 @@ impl Value {
 /// atom of another type.
 macro_rules! newtype_reads {
     ($($t:ty),+) => {$(
+        /// The atom's value, null included.
+        ///
+        /// # Errors
+        ///
+        /// [`ErrorCode::Type`] for anything but an atom of this type.
         impl TryFrom<&Value> for $t {
             type Error = Error;
             fn try_from(v: &Value) -> Result<Self> {
@@ -246,12 +358,24 @@ newtype_reads!(B8, U8, I16, I32, I64, F32, F64, Date, Time, Timestamp, Timespan,
 /// i64, found null". Neither ever answers the reserved value as a number.
 macro_rules! native_reads {
     ($($t:ty => $e:ident),+ $(,)?) => {$(
+        /// The atom's value, `None` for the untyped null or the atom's null.
+        ///
+        /// # Errors
+        ///
+        /// [`ErrorCode::Type`] for anything but the untyped null or an atom
+        /// of this type, a null of another type included.
         impl TryFrom<&Value> for Option<$t> {
             type Error = Error;
             fn try_from(v: &Value) -> Result<Self> {
                 v.atom_opt::<$e, $t>($e::get)
             }
         }
+        /// The atom's value.
+        ///
+        /// # Errors
+        ///
+        /// [`ErrorCode::Type`] for a null, `expected i64, found null`, and for
+        /// anything but an atom of this type.
         impl TryFrom<&Value> for $t {
             type Error = Error;
             fn try_from(v: &Value) -> Result<Self> {
@@ -286,7 +410,13 @@ mod chrono_impls {
         Error::msg(ErrorCode::Range, format!("{what} out of range"))
     }
 
-    /// A date, refused past the core's `i32` days either side of 2000-01-01.
+    /// A date.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] past the core's `i32` days either side of
+    /// 2000-01-01.
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<NaiveDate> for Date {
         type Error = Error;
         fn try_from(d: NaiveDate) -> Result<Self> {
@@ -296,6 +426,11 @@ mod chrono_impls {
         }
     }
     /// The date, `None` for the core's null.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a date past chrono's range.
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<Date> for Option<NaiveDate> {
         type Error = Error;
         fn try_from(d: Date) -> Result<Self> {
@@ -311,6 +446,8 @@ mod chrono_impls {
 
     /// A time of day, in whole milliseconds; a leap second reads as the
     /// second's last millisecond plus its fraction, as chrono counts it.
+    /// Never fails: every `NaiveTime` fits the core's `i32` milliseconds.
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<NaiveTime> for Time {
         type Error = Error;
         fn try_from(t: NaiveTime) -> Result<Self> {
@@ -320,8 +457,13 @@ mod chrono_impls {
             Self::try_from(ms)
         }
     }
-    /// The time of day, `None` for the core's null; a time outside one day
-    /// is out of chrono's range.
+    /// The time of day, `None` for the core's null.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a time outside one day, which the core
+    /// holds and chrono does not.
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<Time> for Option<NaiveTime> {
         type Error = Error;
         fn try_from(t: Time) -> Result<Self> {
@@ -338,8 +480,14 @@ mod chrono_impls {
         }
     }
 
-    /// A timestamp, refused past the core's `i64` nanoseconds either side of
-    /// 2000-01-01, about 292 years.
+    /// A timestamp, in nanoseconds since 2000-01-01 00:00 UTC.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] past the core's `i64` nanoseconds either side of
+    /// 2000-01-01, about 292 years, and for the one instant the core
+    /// reserves for its null.
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<DateTime<Utc>> for Timestamp {
         type Error = Error;
         fn try_from(ts: DateTime<Utc>) -> Result<Self> {
@@ -351,6 +499,11 @@ mod chrono_impls {
         }
     }
     /// The timestamp, `None` for the core's null.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a timestamp past chrono's range.
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<Timestamp> for Option<DateTime<Utc>> {
         type Error = Error;
         fn try_from(ts: Timestamp) -> Result<Self> {
@@ -364,8 +517,14 @@ mod chrono_impls {
         }
     }
 
-    /// A duration, refused past the core's `i64` nanoseconds, about 292
-    /// years either way.
+    /// A duration, in nanoseconds.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] past the core's `i64` nanoseconds, about 292
+    /// years either way, and for the one span the core reserves for its
+    /// null.
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<chrono::Duration> for Timespan {
         type Error = Error;
         fn try_from(span: chrono::Duration) -> Result<Self> {
@@ -375,8 +534,9 @@ mod chrono_impls {
             Self::try_from(ns)
         }
     }
-    /// The duration, `None` for the core's null. Every other `i64`
-    /// nanosecond count fits a `chrono::Duration`.
+    /// The duration, `None` for the core's null. Never fails: every other
+    /// `i64` nanosecond count fits a `chrono::Duration`.
+    #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<Timespan> for Option<chrono::Duration> {
         type Error = Error;
         fn try_from(span: Timespan) -> Result<Self> {
