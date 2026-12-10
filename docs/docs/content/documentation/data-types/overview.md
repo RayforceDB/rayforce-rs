@@ -7,8 +7,8 @@ handle onto memory owned by the engine, so cloning one is cheap and never copies
 the payload.
 
 /// note | Assume a live runtime
-A `Value` exists only inside `Runtime::scope`, on the scope's thread. Every
-example below assumes you have already written:
+Every `Value` but `Value::null()` exists only inside `Runtime::scope`, on the
+scope's thread. Every example below assumes you have already written:
 
 ```rust
 use rayforce::{Date, Guid, Runtime, Time, Timespan, Timestamp, Value, Vector, B8, F32, F64, I16, I32, I64, U8};

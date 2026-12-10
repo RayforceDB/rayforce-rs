@@ -2,8 +2,9 @@
 
 A `Dict` maps a keys collection to a values collection (`Type::Dict`). Each
 side is a vector or a list. Keys are typically a [symbol vector](symbol.md),
-and a list of values can hold any value, another dict included. A dict whose values are equal-length vectors is the building
-block of a [table](../table/overview.md).
+and a list of values can hold any value, another dict included. A dict whose
+values are equal-length vectors is the building block of a
+[table](../table/overview.md).
 
 /// note | Assume a live runtime
 ```rust

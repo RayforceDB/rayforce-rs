@@ -123,8 +123,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 - **A function that takes any value takes anything that converts into
   one.** `set_global`, `ipc::Connection::send`, `send_timeout` and
-  `send_async`, `q::Connection::send`, `q::Subscription::send`, `call` on a
-  lambda, `push` on a list and `Value::dict` take
+  `send_async`, `q::Connection::send`, `q::Subscription::send`, `push` on
+  a list and `Value::dict` take
   `impl TryInto<Value, Error: Into<Error>>`: a handle of any kind, by value
   or by reference, an `i64`, `f64` or `bool`, or a `Vec`, array, slice,
   `&Vec` or `&[T; N]` of them. `rt.set_global("x", 42)` stores an i64

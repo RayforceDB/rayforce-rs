@@ -466,6 +466,16 @@ impl<K: Kind> Value<K> {
     /// ```
     /// Control — `compile_fail` passes on *any* build failure:
     /// ```
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let a = rayforce::Value::null();
+    /// assert!(rayforce::Value::ptr_eq(&a, &a.clone()));
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// Equal contents are not the same object:
+    ///
+    /// ```
     /// use rayforce::{Runtime, Value, Vector, I64};
     ///
     /// Runtime::scope(|_rt| {
@@ -494,8 +504,7 @@ impl<K: Kind> Value<K> {
 
     /// The core's reference count of the object, for diagnostics: how many
     /// handles, and holders inside the engine (a list, a global), share it.
-    /// The untyped null and the engine's other static objects are not
-    /// counted and answer 0.
+    /// The untyped null is not counted and answers 0.
     ///
     /// ```
     /// use rayforce::{Runtime, Value};

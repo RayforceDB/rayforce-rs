@@ -260,11 +260,11 @@ impl TryFrom<&[Value]> for Value<List> {
 ///
 /// # Errors
 ///
-/// As from a slice.
+/// As from a slice, `Value::<List>::try_from(&items[..])`.
 ///
 /// # Panics
 ///
-/// As from a slice.
+/// As from a slice, `Value::<List>::try_from(&items[..])`.
 impl TryFrom<Vec<Value>> for Value<List> {
     type Error = Error;
     fn try_from(items: Vec<Value>) -> Result<Self> {
@@ -276,11 +276,11 @@ impl TryFrom<Vec<Value>> for Value<List> {
 ///
 /// # Errors
 ///
-/// As from a slice.
+/// As from a slice, `Value::<List>::try_from(&items[..])`.
 ///
 /// # Panics
 ///
-/// As from a slice.
+/// As from a slice, `Value::<List>::try_from(&items[..])`.
 impl<const N: usize> TryFrom<[Value; N]> for Value<List> {
     type Error = Error;
     fn try_from(items: [Value; N]) -> Result<Self> {

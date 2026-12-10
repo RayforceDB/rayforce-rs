@@ -192,9 +192,10 @@ impl Value<Dict> {
         }
     }
 
-    /// The value at `key`: `Ok(None)` for a key the dict does not hold, a key
-    /// of another type included. With a key held twice, the first entry's
-    /// value.
+    /// The value at `key`: `Ok(None)` for a key the dict does not hold. Keys
+    /// kept in a typed vector match a key of their own type only, so an `i64`
+    /// key misses `I64` keys; keys kept in a list compare numbers by value,
+    /// so `1.0` finds `1`. With a key held twice, the first entry's value.
     ///
     /// ```
     /// use rayforce::{sym, Dict, Runtime, Value};
