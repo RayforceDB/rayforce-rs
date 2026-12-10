@@ -1,6 +1,6 @@
-//! Shared between the integration tests that drive a server. Every file under `tests/` is its
-//! own crate, so anything two of them need lives here and is pulled in with
-//! `mod support;`. Each test crate uses a different subset, hence the allow.
+//! Shared between the test binaries: `it` declares it as a module, each binary beside it
+//! pulls it in with `mod support;`, and the library's unit tests include it. Each uses a
+//! different subset, hence the allow.
 #![allow(dead_code)]
 #![allow(
     clippy::unwrap_used,
@@ -28,8 +28,9 @@ use rayforce::{q, Poll, Runtime, Value};
 use wire::{frame, RESPONSE};
 
 /// Where each test file's listener ports start, one range per file, all below
-/// every ephemeral range. Each file is its own process with its own counter,
-/// so the ranges keep two files that run at once off each other's ports.
+/// every ephemeral range. Each test binary is its own process with its own
+/// counter, so the ranges keep two binaries that run at once, such as `it`
+/// and the library's unit tests, off each other's ports.
 pub(crate) const Q_SERVE_PORTS: u16 = 21000;
 pub(crate) const IPC_PORTS: u16 = 22000;
 pub(crate) const IPC_SERVE_PORTS: u16 = 23000;

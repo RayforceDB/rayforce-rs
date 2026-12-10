@@ -1,5 +1,5 @@
 //! End-to-end check of the `rayforce-q` Q IPC client against a *real* `q`
-//! server (not the mock in `q.rs`). Gated on `RAYFORCE_Q_ADDR=host:port`
+//! server (not the mock in `it/q/`). Gated on `RAYFORCE_Q_ADDR=host:port`
 //! so it's a no-op when no Q endpoint is available (CI, no `q` binary).
 //!
 //! Start a server first, e.g.:

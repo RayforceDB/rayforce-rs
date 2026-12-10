@@ -469,7 +469,7 @@ fn bind_name(api: &str, name: &str) -> Result<CString> {
     // (src/ops/query.c:3757 at the pinned core) refuses a dotted name before
     // it reads its list. When the core bump (#89) brings
     // RayforceDB/rayforce#2577, drop the `.` and keep the tests in
-    // tests/env.rs named `pmap_calls_a_*_as_map_does`, which fail if a
+    // tests/it/runtime/env.rs named `pmap_calls_a_*_as_map_does`, which fail if a
     // handler runs in a dispatch again.
     let mut obj_name = c.into_bytes();
     obj_name.insert(0, b'.');

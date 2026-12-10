@@ -1695,7 +1695,7 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
 pub struct KeyedTable(());
 
 /// rayforce-q's keyed-table attribute bit (`RAY_ATTR_DICT` in its q.c), which
-/// the core's header does not export. The keyed-table tests in tests/q.rs
+/// the core's header does not export. The keyed-table tests in tests/it/q/
 /// fail if it drifts.
 const ATTR_KEYED: u8 = 0x02;
 

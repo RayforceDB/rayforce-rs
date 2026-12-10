@@ -256,7 +256,7 @@ mod tests {
     // The names are copies of the core's, so a test holds them to it: every
     // code `Type` models prints as `ray_type_name` (src/lang/format.c) names
     // it. The null singleton's `null` is the `type` builtin's, which
-    // tests/types.rs checks.
+    // tests/it/types/mod.rs checks.
     #[test]
     fn type_names_are_the_cores() {
         for t in i8::MIN..=i8::MAX {

@@ -969,7 +969,7 @@ pub(crate) fn loop_open() -> bool {
 
 /// The most stack a scope's thread takes from the process stack limit. A limit
 /// of several GiB would otherwise reserve that much for every scope, or fail
-/// to start its thread. `tests/lifecycle.rs` mirrors the value.
+/// to start its thread. `tests/it/runtime/lifecycle.rs` mirrors the value.
 const MAX_SCOPE_STACK: usize = 1 << 30;
 
 /// A scope thread's stack when the process stack limit is unlimited: Rust's
