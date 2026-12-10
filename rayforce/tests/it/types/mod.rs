@@ -3,6 +3,7 @@
 
 mod containers;
 mod elements;
+mod lambda;
 mod scalars;
 mod serde;
 mod table;
