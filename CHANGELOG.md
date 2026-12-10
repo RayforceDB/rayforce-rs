@@ -209,30 +209,60 @@ else, which the compiler will not point out.
 
 #### IPC and q
 
-- `TcpClient` → `ipc::Connection`, `IpcServer` → `ipc::Server`,
-  `ServeIpc` → `ipc::ServerBuilder`, and `RequestEnd`, `Ended`, `By` →
-  `ipc::RequestEnd`, `ipc::Ended`, `ipc::By`.
+- `TcpClient` → `ipc::Connection`, `IpcServer` → `ipc::Server`, and
+  `RequestEnd`, `Ended`, `By` → `ipc::RequestEnd`, `ipc::Ended`,
+  `ipc::By`.
+- `poll.serve_ipc(port).budget(d).start()?` →
+  `poll.ipc().serve(("0.0.0.0", port), &ipc::ServeOptions::default().budget(d))?`,
+  and `poll.serve_q(port)?` →
+  `poll.q().serve(("0.0.0.0", port), &q::ServeOptions::default())?`: the
+  address is what `TcpListener::bind` takes, so name the interface,
+  `127.0.0.1` for this host alone. `ServeIpc` is gone.
+- Still compiles: a zero `send_timeout`, `execute_timeout` or
+  `ServeOptions::budget` fails with `range`, where it was `error`.
+- `ipc_server.port()` and `listener.port()` → `.local_addr().port()`.
+  Native IPC serves port 0, and `local_addr` reports the port picked.
+- Still compiles, refused at run time: `poll.q().serve` on port 0, and
+  either wire on an IPv6 address, with `nyi`.
+- `poll.set_restricted(true)?` → `.read_only(true)` on the first server's
+  `ServeOptions`, and a password, which needed the raw `ray_poll_auth_set`,
+  → `.password(p)`. The runtime keeps one of each for every server on both
+  wires, so a later server that asks for another is refused with `nyi`.
+- `poll.set_restricted(true)?` before connecting, in a runtime that serves
+  nothing → `.read_only(true)` on the connection's `ipc::ConnectOptions` or
+  `q::ConnectOptions`, which a q connection applies at `attach`. It is the
+  same one flag, so a later server or connection that asks for the other
+  is refused with `nyi`.
 - `QConnection` → `q::Connection`, `QListener` → `q::Listener`, and
   `Subscription`, `Keepalive` → `q::Subscription`, `q::Keepalive`.
 - `TcpClient::connect(host, port, "", "")` →
-  `ipc::Connection::connect(rt, host, port, &ConnectOptions::default())`,
+  `ipc::Connection::connect(rt, &format!("{host}:{port}"), &ipc::ConnectOptions::default())`,
+  the address one `HOST:PORT` string, an IPv6 one in brackets,
   and with a user and password
-  `&ConnectOptions::default().credentials(user, password)`.
+  `&ipc::ConnectOptions::default().credentials(user, password)`.
 - `QConnection::connect(host, port)`, `connect_with(host, port, user,
   password, ms)`, `connect_opts` and `q::ConnectOpts` →
-  `q::Connection::connect(rt, host, port, &opts)`, with
-  `ConnectOptions::default().credentials(user, password)
-  .timeout(Duration::from_millis(ms))`.
+  `q::Connection::connect(rt, &format!("{host}:{port}"), &opts)`, with
+  `q::ConnectOptions::default().credentials(user, password)`, and the
+  `ms` as both `.connect_timeout(Duration::from_millis(ms))` and
+  `.request_timeout(Duration::from_millis(ms))`, which the one q timeout
+  bounded.
+- Still compiles: `ipc::Connection::execute` and `send` wait as long as the
+  server takes unless the options set a `request_timeout`; a native
+  connection has no keepalive setting.
 - `q::encode(&msg)` → `q::encode(&msg, MsgType::Sync)`.
 - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` →
   `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg, cols)`.
-- `Subscription<'_>`, `QListener<'_>`, `ServeIpc<'_>` and `IpcServer<'_>`
-  → the same types with no lifetime.
+- `Subscription<'_>`, `QListener<'_>` and `IpcServer<'_>` → the same types
+  with no lifetime.
 - `poll.run_for(200)` → `poll.run_for(Duration::from_millis(200))?`. A
   negative slice and `Poll::exit` → gone.
 - `Clock`, `Monotonic`, `ServeIpc::clock` and `QListener::selector_id` →
   gone.
 - A `match` on `Ended`, `By`, `RequestEnd` or `Keepalive` needs a `_` arm.
+- `end.text` of an `ipc::RequestEnd` → a `TextBuf`: `{}` of it →
+  `end.text.to_string_lossy()`, and a `String` → `end.text.into_string()`,
+  which hands the bytes back when they are not UTF-8.
 - A keyed table from a q peer is `Value<q::KeyedTable>`: `attrs()` → its
   `keys()` and `values()`.
 - Still compiles: `q::decode_response_cols` keeps a keyed table keyed, where
@@ -241,8 +271,9 @@ else, which the compiler will not point out.
   a `u8` of 2.
 - Still compiles: a connection with no credentials offers none, so a
   native IPC server that requires them answers `access`.
-- Still compiles: a `serve_ipc` hook the embedding calls itself, from its
-  own eval or a timer, is no longer budgeted and has no `RequestEnd`.
+- Still compiles: an IPC server's hook that the embedding calls itself,
+  from its own eval or a timer, is no longer budgeted and has no
+  `RequestEnd`.
 
 #### Errors
 
@@ -263,11 +294,14 @@ else, which the compiler will not point out.
 - Still compiles: an arm on `ErrorCode::Other` misses most errors the
   bindings raise, which carry a code now. Match on `Type` for a value of the
   wrong kind or element type, `Range` for an index or count out of bounds,
-  `Domain` for text holding a NUL byte, `Io` for a refused or timed-out
-  connect, a send on a connection that is gone and a failed q exchange, and
-  `Access` for a rejected password.
+  `Domain` for text holding a NUL byte, a value the q wire cannot carry or a
+  q message that does not decode, `Io` for a refused or timed-out connect, a
+  send on a connection that is gone and a failed q exchange, and `Access`
+  for a rejected password.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `Io` now.
+- Still compiles: a handler's sync send on a `q::Subscription` whose own
+  send is waiting fails with `Domain`, where it was `Io`.
 
 #### Build and minimum Rust
 
@@ -282,9 +316,9 @@ else, which the compiler will not point out.
 
 - **Every public type implements `Debug`.** `Runtime`, `Poll`,
   `ipc::Connection`, `q::Connection`, `q::Listener`, `q::Subscription`,
-  `ipc::Server`, `ipc::ServerBuilder`, `Expr`, `Select` and `Update` had none, so a
-  type of yours that holds one could not derive it. A handle prints what it
-  refers to, a host and port or a port, and whether its connection or loop
+  `ipc::Server`, `Expr`, `Select` and `Update` had none, so a type of yours
+  that holds one could not derive it. A handle prints what it refers to, an
+  address, and whether its connection or loop
   is open, and never a pointer or a credential.
 - **Lists and dicts iterate with `for`.** `for item in &list` yields each
   `Value`, and `for (key, value) in &dict` each pair, whether the dict
@@ -565,6 +599,9 @@ else, which the compiler will not point out.
   - `column_names()` answers `Vec<TextBuf>`, where it decoded each name
     lossily into a `String`; a `TextBuf` compares with `&str`, so
     `assert_eq!(t.column_names(), ["a", "b"])` still holds.
+  - `ipc::RequestEnd::text` is a `TextBuf` of the bytes the client sent,
+    where it was a `String` that replaced a byte that is not UTF-8; a log
+    writes `end.text.to_string_lossy()`.
 
 - **Breaking: an expression is plain data, built without a runtime, and a
   symbol literal compares as a value.** `col("p").gt(100)` no longer
@@ -625,45 +662,56 @@ else, which the compiler will not point out.
   them.** A type no longer repeats its module's name. Move each name:
 
   - `TcpClient` is `ipc::Connection`;
-  - `IpcServer` is `ipc::Server` and `ServeIpc` is `ipc::ServerBuilder`;
-    `RequestEnd`, `Ended` and `By` are `ipc::RequestEnd`, `ipc::Ended` and
+  - `IpcServer` is `ipc::Server`, and `ServeIpc` is gone with
+    `Poll::serve_ipc`, as the servers entry below says; `RequestEnd`, `Ended` and `By` are `ipc::RequestEnd`, `ipc::Ended` and
     `ipc::By`;
   - `QConnection` is `q::Connection` and `QListener` is `q::Listener`;
     `Subscription` and `Keepalive` are `q::Subscription` and `q::Keepalive`.
 
-  An error that named `TcpClient`, `QConnection` or `ServeIpc` names
-  `ipc::Connection`, `q::Connection` or `ServerBuilder`. Dropping the
-  `ipc::Server` that `start` returns is a warning: it removes the guard,
-  and the port goes on serving unguarded.
+  An error that named `TcpClient` or `QConnection` names `ipc::Connection`
+  or `q::Connection`. Dropping the `ipc::Server` that `serve` returns is a
+  warning: it removes the guard, and the port goes on serving unguarded.
 
 - **Breaking: each protocol has one `connect`, taking the runtime token and
-  `ConnectOptions`.** `ipc::Connection::connect(rt, host, port, &opts)` and
-  `q::Connection::connect(rt, host, port, &opts)` replace
-  `TcpClient::connect(host, port, user, password)`, `QConnection::connect`,
-  `connect_with` and `connect_opts`. `ConnectOptions::default()` is no
-  credentials, the protocol's default timeout and `Keepalive::Auto`;
-  `.credentials(user, password)`, `.timeout(Duration)` and
-  `.keepalive(Keepalive)` set the rest, and a dropped result is a warning.
-  Its fields are private, and `{:?}` shows the user and `<redacted>` for the
-  password. `q::ConnectOpts` is gone. Move each call:
+  that protocol's `ConnectOptions`.** `ipc::Connection::connect(rt, addr,
+  &ipc::ConnectOptions)` and `q::Connection::connect(rt, addr,
+  &q::ConnectOptions)` replace `TcpClient::connect(host, port, user,
+  password)`, `QConnection::connect`, `connect_with` and `connect_opts`.
+  `addr` is `HOST:PORT` in one string, an IPv6 address in brackets
+  (`[::1]:5000`), and the core or rayforce-q resolves a host name as before;
+  one without a host or a port from 1 to 65535 is refused with `domain`. The
+  two options types have the same methods where the wires share a setting:
+  `.credentials(user, password)`, `.connect_timeout(Duration)` and
+  `.request_timeout(Duration)`; `q::ConnectOptions` adds
+  `.keepalive(Keepalive)`. The default is no credentials, the protocol's
+  default connect timeout, no request timeout and, on q, `Keepalive::Auto`.
+  A dropped result is a warning, the fields are private, and `{:?}` shows the
+  user and `<redacted>` for the password. `q::ConnectOpts` is gone. Move each
+  call:
 
   - `TcpClient::connect(host, port, "", "")` is
-    `ipc::Connection::connect(rt, host, port, &ConnectOptions::default())`,
+    `ipc::Connection::connect(rt, &format!("{host}:{port}"), &ipc::ConnectOptions::default())`,
     and with a user and password
-    `&ConnectOptions::default().credentials(user, password)`;
+    `&ipc::ConnectOptions::default().credentials(user, password)`;
   - `QConnection::connect_with(host, port, user, password, ms)` and
-    `connect_opts` set the same through the builder.
+    `connect_opts` set the same through `q::ConnectOptions`, the `ms`
+    as `.connect_timeout` and `.request_timeout` both, which is what the
+    one timeout bounded.
 
   Without credentials none are offered, so a native IPC server that requires
   them answers `access: ... server requires authentication`, where empty
-  strings made it a rejected password. A native IPC connection takes a
-  timeout now, where the core's 5 s was fixed; it bounds the connect, and on
-  q the connect and every request. A zero timeout is refused with `range` on
-  both protocols, where q refused it with `error` and native IPC could not
-  take one, and so is a zero keepalive budget; a value under 1 ms rounds up
-  and one past `i32::MAX` ms is refused with `range`. A keepalive other than
-  `Auto` on native IPC is refused with `error`: the core's public API has no
-  keepalive for its own client. A password holding a NUL is refused with
+  strings made it a rejected password. The connect timeout bounds the connect
+  and the handshake on both protocols; a native IPC connection takes one now,
+  where the core's 5 s was fixed. The request timeout is the deadline of
+  every request on the connection: on native IPC each `execute` and `send`
+  without a `_timeout` of its own, where they waited as long as the server
+  took; on q every request, a `q::Subscription`'s included, which the one
+  q timeout bounded before. A zero timeout is refused with `range` on both
+  protocols, where q refused it with `error` and native IPC could not take
+  one, and so is a zero keepalive budget; a value under 1 ms rounds up and
+  one past `i32::MAX` ms is refused with `range`. Native IPC has no
+  keepalive setting: the core's public API has none for its own client
+  (RayforceDB/rayforce#2602). A password holding a NUL is refused with
   `domain` as before, but no longer carries the `NulError` as its source,
   whose `Debug` printed the whole password.
 
@@ -675,12 +723,11 @@ else, which the compiler will not point out.
 
 - **Breaking: the event-loop handles carry no lifetime.** `Poll` is
   `Clone`, a second handle to the same loop, and still `!Send`.
-  `q::Subscription`, `q::Listener`, `ipc::ServerBuilder` and `ipc::Server`
-  keep a clone of the `Poll` they were made from, where they borrowed it, so
+  `q::Subscription`, `q::Listener` and `ipc::Server` keep a clone of the `Poll` they were made from, where they borrowed it, so
   a struct can hold a `Poll` and a `Subscription` side by side, and a
   `thread_local!` can keep a `Subscription` without `Box::leak`. Drop the
   lifetime argument: `Subscription<'_>` is `Subscription`, and likewise
-  `Listener`, `ServerBuilder` and `Server`. As before, the runtime's
+  `Listener` and `Server`. As before, the runtime's
   teardown closes the loop whatever handles exist, and from then on every
   call that would reach the loop is refused, naming itself.
 
@@ -692,7 +739,7 @@ else, which the compiler will not point out.
   returned. `q::Listener::selector_id` is gone too: no public call takes the
   id.
 
-  `Clock`, `Monotonic` and `ServerBuilder::clock` are gone from the public
+  `Clock`, `Monotonic` and `ServeIpc::clock` are gone from the public
   API: a server measures its budget and each `RequestEnd::duration` on the
   monotonic clock. The injectable clock was a test seam; it stays inside the
   crate until the core enforces a request budget itself, and then goes.
@@ -704,8 +751,8 @@ else, which the compiler will not point out.
   read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
 
 - **The reads on the IPC and q handles are `#[must_use]`.**
-  `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::port`,
-  `ipc::Server::port`, `ipc::Server::drain`, and `keys` and `values` on
+  `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::local_addr`,
+  `ipc::Server::local_addr`, `ipc::Server::drain`, and `keys` and `values` on
   `Value<q::KeyedTable>` warn when their answer is dropped, where nothing
   warned. A dropped `drain` loses the request ends it took.
 
@@ -845,6 +892,11 @@ else, which the compiler will not point out.
   - text holding an interior NUL byte (`eval` source, a bound function's
     name, a host, user, password or q column name) gives `Domain`,
     wrapping the `NulError`, except for a password;
+  - a value q's wire cannot carry, such as a lambda, gives `Domain` from
+    `q::encode` and `q::Connection::send`, as from `q::Subscription::send`;
+  - a q message that does not decode gives `Domain`, from
+    `q::decode_response`, `q::decode_response_cols` and a
+    `q::Connection` reply, whatever the cause;
   - the scope's thread or the `serve_ipc` watcher thread failing to start
     still gives `Other`, now wrapping the OS error.
 
@@ -908,7 +960,8 @@ else, which the compiler will not point out.
   a body of 2 GiB or more, is a failed exchange too: it gives `Io` where it
   gave `Other`, and may come back on a new connection. A reply that arrives
   whole but cannot be decoded no longer shuts the connection, so the next call
-  works. A message that cannot be encoded still fails with `Other`. A server's
+  works. A message that cannot be encoded fails with `Domain`, as it does on
+  a `q::Subscription`. A server's
   own error, such as `'io`, leaves the connection open, so `Io` alone does not
   mean it is shut.
 
@@ -973,11 +1026,11 @@ else, which the compiler will not point out.
   runs each case it showed as a doctest: a call on a number, on a vector
   and with two arguments, and `apply` in a query and inside `sum`.
 
-- **The crate wipes its copies of a connect password.** `ConnectOptions`,
-  its clones and the copy `connect` makes for the C call zero the password
-  before freeing it, where they left it in freed memory. The core's and
-  rayforce-q's own login buffers still keep it (RayforceDB/rayforce#2589,
-  RayforceDB/rayforce-q#79).
+- **The crate wipes its copies of a connect password.** `ipc::ConnectOptions`
+  and `q::ConnectOptions`, their clones and the copy `connect` makes for the
+  C call zero the password before freeing it, where they left it in freed
+  memory. The core's and rayforce-q's own login buffers still keep it
+  (RayforceDB/rayforce#2589, RayforceDB/rayforce-q#79).
 
 - **Breaking: a keepalive budget of 65,536 s or more is refused with
   `range`.** Linux refuses the idle time it implies and the core ignores
@@ -990,6 +1043,75 @@ else, which the compiler will not point out.
   path`, a save's dir with no room for `/<column>.tmp` failed as `the save
   failed`, and an over-long symbol file path was dropped silently, so a
   load reported no symbol file (RayforceDB/rayforce#2588).
+
+- **Breaking: a server is served per wire, on the address it is given.**
+  `poll.ipc().serve(addr, &ipc::ServeOptions)` and
+  `poll.q().serve(addr, &q::ServeOptions)` replace
+  `Poll::serve_ipc(port).budget(d).start()` and `Poll::serve_q(port)`, and
+  `ipc::ServerBuilder` is gone. `addr` is what std's `TcpListener::bind`
+  takes, tried the same way, so a server binds the interface it names, where
+  both bound every interface. `ipc::Server::local_addr` and
+  `q::Listener::local_addr` replace `port`, and report the port the kernel
+  picked when given 0. Move each call:
+
+  - `poll.serve_ipc(port).budget(d).start()?` is
+    `poll.ipc().serve(("0.0.0.0", port), &ipc::ServeOptions::default().budget(d))?`,
+    or `("127.0.0.1", port)` for this host alone;
+  - `poll.serve_q(port)?` is
+    `poll.q().serve(("0.0.0.0", port), &q::ServeOptions::default())?`.
+
+  Native IPC takes port 0, where `start` refused it with `error`. The q
+  listener still refuses it, now with `nyi` (RayforceDB/rayforce-q#80),
+  and both refuse IPv6 with `nyi` (RayforceDB/rayforce#2600). A port the q
+  listener cannot bind is `io`, where it was `error`.
+
+- **Breaking: a server takes a password, and read-only moves onto it.**
+  `ServeOptions::password` and `ServeOptions::read_only`, on both wires,
+  replace `Poll::set_restricted` and the raw `ray_poll_auth_set` the docs
+  pointed to, which `serve` now calls. The core keeps one password and one
+  read-only flag per runtime, for every server on both wires, so the first
+  server sets them and a later one that asks for another password or
+  read-only setting is refused with `nyi` (RayforceDB/rayforce#2601), where
+  a second `ray_poll_auth_set` silently re-keyed the servers already
+  running. A password that is empty or holds a NUL is refused with
+  `domain`, and one past 253 bytes with `range`, before anything listens.
+  The options are plain data: `Clone`, and `{:?}` shows `<redacted>` for
+  the password, whose copies the crate wipes. `poll.set_restricted(true)?`
+  before `serve_q(port)` is
+  `poll.q().serve(addr, &q::ServeOptions::default().read_only(true))?`; a
+  runtime that restricted only its outbound connections sets `read_only` on
+  their `ConnectOptions`, as the next entry says.
+
+- **`ipc::ConnectOptions::read_only` and `q::ConnectOptions::read_only` run
+  what the peer pushes read-only**, which protects a program that only
+  connects out from its peer, as `Poll::set_restricted` did. The core keeps
+  the flag once per runtime and each connection copies it when it is made,
+  a q connection at `attach`, so the first server or connection that asks
+  settles it, and a later one that asks for the other is refused with
+  `nyi` before anything opens (RayforceDB/rayforce#2601). A connection that
+  does not ask takes the runtime's setting, as before.
+
+- **Breaking: a zero `send_timeout`, `execute_timeout` or server budget is
+  refused with `range`**, as a zero connect or request timeout and a zero
+  `run_for` slice are, where it was `error`.
+
+- **Breaking: a q message that does not decode is `domain`, whatever the
+  cause.** `q::decode_response`, `q::decode_response_cols` and a
+  `q::Connection` reply refuse a message that is not a whole little-endian
+  response, an empty body, one that does not decompress or has bytes left
+  over, and a column named twice with `domain`, as they did a body the
+  decoder cannot read and a column the table lacks, where those gave
+  `error`. More column names than an `i32` counts stays `range`.
+
+- **Breaking: a handler's sync send on a subscription whose send is
+  waiting is refused with `domain`.** It failed with `io` while the
+  connection stayed open, which read as a connection gone. Nothing is sent,
+  and the waiting send still gets its answer. A handler the poll dispatches
+  outside any send can send sync, as before.
+
+- **An IPC server that fails to start leaves nothing bound.** When the
+  listener or the hooks failed, `.serve.guard`, the native function the
+  hooks call, stayed bound; it is removed with the hooks now.
 
 ### Fixed
 

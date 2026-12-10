@@ -159,7 +159,16 @@ pub(crate) fn peer(
     handshake: fn(&mut TcpStream) -> bool,
     then: impl Fn(TcpStream) + Send + Sync + 'static,
 ) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    peer_at("127.0.0.1:0", handshake, then)
+}
+
+/// A [`peer`] on the address `bind` names, such as `[::1]:0`.
+pub(crate) fn peer_at(
+    bind: &str,
+    handshake: fn(&mut TcpStream) -> bool,
+    then: impl Fn(TcpStream) + Send + Sync + 'static,
+) -> u16 {
+    let listener = TcpListener::bind(bind).unwrap();
     let port = listener.local_addr().unwrap().port();
     let then = Arc::new(then);
     thread::spawn(move || {
@@ -200,8 +209,17 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("")
 }
 
+/// An address of this host other than loopback, `None` when it has no route
+/// off the box. A UDP socket's connect sends nothing; it only picks the
+/// interface that would carry the packet.
+pub(crate) fn other_local_address() -> Option<std::net::IpAddr> {
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    probe.connect("192.0.2.1:9").ok()?;
+    Some(probe.local_addr().ok()?.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+}
+
 /// A port for a listener, counted up from `base`, one of the ranges above.
-/// `serve_q` refuses 0, so the number is chosen here: no two calls in this
+/// The q listener refuses 0, so the number is chosen here: no two calls in this
 /// process share one, and the bind skips a port another process on the box
 /// already holds.
 pub(crate) fn free_port(base: u16) -> u16 {

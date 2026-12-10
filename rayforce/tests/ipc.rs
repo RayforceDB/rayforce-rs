@@ -10,15 +10,14 @@
 
 mod support;
 
-use rayforce::q::Keepalive;
-use rayforce::{ipc, ConnectOptions, ErrorCode, Runtime, Value, Vector, I64};
+use rayforce::{ipc, ErrorCode, Runtime, Value, Vector, I64};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use support::ipc::{handshake_peer, silent_peer};
+use support::ipc::{handshake_peer, late_peer, silent_peer};
 use support::{free_port, pump_until, IPC_PORTS};
 
 fn binary_path() -> Option<PathBuf> {
@@ -98,8 +97,12 @@ fn client_executes_arithmetic() {
         let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
-        let client =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         let r = client.execute("(+ 1 2)").unwrap();
         assert_eq!(i64::try_from(&r).unwrap(), 3);
         Ok(())
@@ -114,8 +117,12 @@ fn client_roundtrips_vector() {
         let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
-        let client =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         let r: Value<Vector<I64>> = client.execute("(til 5)").unwrap().try_into().unwrap();
         assert_eq!(
             r.iter().map(I64::get).collect::<Vec<_>>(),
@@ -133,8 +140,12 @@ fn client_reports_server_error() {
         let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
-        let client =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         assert!(client.execute("(undefined_symbol_xyz)").is_err());
         Ok(())
     })
@@ -148,7 +159,11 @@ fn client_sends_a_value_and_closes() {
         let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
-        let client = ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?;
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )?;
         let sent = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let back: Value<Vector<I64>> = client.send(&sent)?.try_into()?;
         assert_eq!(
@@ -169,12 +184,56 @@ fn close_hangs_up_on_the_server() {
             support::linger(sock);
             let _ = tx.send(());
         });
-        let client = ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?;
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )?;
         client.close();
         assert!(
             rx.recv_timeout(Duration::from_secs(5)).is_ok(),
             "the server never saw the close"
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The address is `HOST:PORT`; the core resolves a host name itself, and an
+/// IPv6 address is written in brackets.
+#[test]
+fn an_address_is_a_host_name_or_an_ip_with_its_port() {
+    Runtime::scope(|rt| {
+        let v4 = support::ipc::handshake_peer(support::linger);
+        let opts = ipc::ConnectOptions::default();
+        ipc::Connection::connect(rt, &format!("localhost:{v4}"), &opts)?;
+        ipc::Connection::connect(rt, &format!("127.0.0.1:{v4}"), &opts)?;
+        let v6 = support::peer_at("[::1]:0", support::ipc::accept_handshake, support::linger);
+        let conn = ipc::Connection::connect(rt, &format!("[::1]:{v6}"), &opts)?;
+        assert!(
+            format!("{conn:?}").contains(&format!("\"[::1]:{v6}\"")),
+            "{conn:?}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_address_without_a_host_and_a_port_is_domain() {
+    Runtime::scope(|rt| {
+        for addr in [
+            "127.0.0.1",
+            "127.0.0.1:0",
+            "127.0.0.1:65536",
+            ":5000",
+            "127.0.0.1:x",
+        ] {
+            let e = ipc::Connection::connect(rt, addr, &ipc::ConnectOptions::default())
+                .expect_err("refused before connecting");
+            assert_eq!(e.code(), ErrorCode::Domain, "{addr}: {e}");
+            assert!(e.to_string().contains("HOST:PORT"), "{e}");
+        }
         Ok(())
     })
     .unwrap();
@@ -187,8 +246,12 @@ fn connect_failure_names_its_cause() {
         // listening and the kernel answers ECONNREFUSED — the one connect
         // failure reachable without a peer to misbehave for us.
         let port = free_port(IPC_PORTS);
-        let e = ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-            .expect_err("connect should have failed");
+        let e = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .expect_err("connect should have failed");
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
         let msg = e.to_string();
         assert!(
@@ -224,8 +287,12 @@ fn connect_reports_a_wire_version_mismatch() {
     // the two into "failed" is what this test exists to prevent.
     Runtime::scope(|rt| {
         let port = spawn_wrong_version_peer();
-        let e = ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-            .expect_err("connect should have failed");
+        let e = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .expect_err("connect should have failed");
         assert_eq!(e.code(), ErrorCode::Version, "{e}");
         let msg = e.to_string();
         assert!(
@@ -260,9 +327,8 @@ fn a_rejected_password_is_access() {
         for password in ["wrong", ""] {
             let e = ipc::Connection::connect(
                 rt,
-                "127.0.0.1",
-                port,
-                &ConnectOptions::default().credentials("me", password),
+                &format!("127.0.0.1:{port}"),
+                &ipc::ConnectOptions::default().credentials("me", password),
             )
             .expect_err("the peer rejects every password");
             assert_eq!(e.code(), ErrorCode::Access, "password {password:?}: {e}");
@@ -283,8 +349,12 @@ fn ask_password(sock: &mut TcpStream) -> bool {
 fn no_credentials_for_a_server_that_requires_them_is_access() {
     Runtime::scope(|rt| {
         let port = support::peer(ask_password, drop);
-        let e = ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-            .expect_err("the peer requires a password");
+        let e = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .expect_err("the peer requires a password");
         assert_eq!(e.code(), ErrorCode::Access, "{e}");
         assert!(
             e.to_string().contains("server requires authentication"),
@@ -309,12 +379,12 @@ fn credentials_reach_the_server() {
             let _ = tx.send(cred);
             support::linger(sock);
         });
-        let opts = ConnectOptions::default().credentials("me", "secret");
-        let conn = ipc::Connection::connect(rt, "127.0.0.1", port, &opts)?;
+        let opts = ipc::ConnectOptions::default().credentials("me", "secret");
+        let conn = ipc::Connection::connect(rt, &format!("127.0.0.1:{port}"), &opts)?;
         assert_eq!(rx.recv().unwrap(), b"me:secret\0");
         assert_eq!(
             format!("{conn:?}"),
-            format!("Connection {{ host: \"127.0.0.1\", port: {port}, open: true, .. }}"),
+            format!("Connection {{ addr: \"127.0.0.1:{port}\", open: true, .. }}"),
             "the address and state, no credential"
         );
         Ok(())
@@ -330,9 +400,8 @@ fn a_connect_timeout_bounds_a_handshake_never_answered() {
         let started = Instant::now();
         let e = ipc::Connection::connect(
             rt,
-            "127.0.0.1",
-            port,
-            &ConnectOptions::default().timeout(timeout),
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default().connect_timeout(timeout),
         )
         .expect_err("a silent peer times the connect out");
         let waited = started.elapsed();
@@ -350,43 +419,27 @@ fn a_connect_timeout_bounds_a_handshake_never_answered() {
 }
 
 #[test]
-fn a_connect_timeout_of_zero_or_past_i32_max_ms_is_range() {
+fn a_timeout_of_zero_or_past_i32_max_ms_is_range() {
     Runtime::scope(|rt| {
         let past = Duration::from_millis(u64::try_from(i32::MAX).unwrap() + 1);
-        for timeout in [Duration::ZERO, past] {
+        let set: [fn(ipc::ConnectOptions, Duration) -> ipc::ConnectOptions; 2] = [
+            ipc::ConnectOptions::connect_timeout,
+            ipc::ConnectOptions::request_timeout,
+        ];
+        for (timeout, set) in [Duration::ZERO, past]
+            .into_iter()
+            .flat_map(|t| set.map(|s| (t, s)))
+        {
             // Port 1: refused before anything connects.
             let e = ipc::Connection::connect(
                 rt,
-                "127.0.0.1",
-                1,
-                &ConnectOptions::default().timeout(timeout),
+                "127.0.0.1:1",
+                &set(ipc::ConnectOptions::default(), timeout),
             )
             .expect_err("refused");
             assert_eq!(e.code(), ErrorCode::Range, "{timeout:?}: {e}");
             assert!(e.to_string().contains("timeout"), "{e}");
         }
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn a_keepalive_other_than_auto_is_refused_on_native_ipc() {
-    Runtime::scope(|rt| {
-        let port = silent_peer();
-        for keepalive in [Keepalive::Off, Keepalive::Budget(Duration::from_secs(25))] {
-            let e = ipc::Connection::connect(
-                rt,
-                "127.0.0.1",
-                port,
-                &ConnectOptions::default().keepalive(keepalive),
-            )
-            .expect_err("native IPC has no keepalive setting");
-            assert_eq!(e.code(), ErrorCode::Other, "{keepalive:?}: {e}");
-            assert!(e.to_string().contains("keepalive is not supported"), "{e}");
-        }
-        let auto = ConnectOptions::default().keepalive(Keepalive::Auto);
-        ipc::Connection::connect(rt, "127.0.0.1", port, &auto)?;
         Ok(())
     })
     .unwrap();
@@ -398,12 +451,13 @@ fn a_keepalive_other_than_auto_is_refused_on_native_ipc() {
 fn a_password_holding_nul_is_refused_without_showing_it() {
     Runtime::scope(|rt| {
         let password = "hunter2\0secret";
-        let opts = ConnectOptions::default().credentials("me", password);
+        let opts = ipc::ConnectOptions::default().credentials("me", password);
+        let q_opts = rayforce::q::ConnectOptions::default().credentials("me", password);
         let as_bytes = format!("{:?}", password.as_bytes());
         let as_bytes = as_bytes.trim_matches(['[', ']']);
         let errors = [
-            ipc::Connection::connect(rt, "127.0.0.1", 1, &opts).map(drop),
-            rayforce::q::Connection::connect(rt, "127.0.0.1", 1, &opts).map(drop),
+            ipc::Connection::connect(rt, "127.0.0.1:1", &opts).map(drop),
+            rayforce::q::Connection::connect(rt, "127.0.0.1:1", &q_opts).map(drop),
         ];
         for e in errors {
             let e = e.expect_err("refused before connecting");
@@ -421,7 +475,7 @@ fn a_password_holding_nul_is_refused_without_showing_it() {
 
 #[test]
 fn connect_options_debug_shows_the_user_and_hides_the_password() {
-    let opts = ConnectOptions::default().credentials("me", "hunter2");
+    let opts = ipc::ConnectOptions::default().credentials("me", "hunter2");
     let shown = format!("{opts:?}");
     assert!(shown.contains("\"me\""), "{shown}");
     assert!(shown.contains("<redacted>"), "{shown}");
@@ -439,8 +493,12 @@ fn a_handshake_never_answered_times_out_as_io() {
     // The core's connect budget is 5 s, and this call does not set one.
     Runtime::scope(|rt| {
         let port = support::peer(never_answer, drop);
-        let e = ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-            .expect_err("a silent peer times the connect out");
+        let e = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .expect_err("a silent peer times the connect out");
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
         assert!(e.to_string().contains("timed out"), "{e}");
         Ok(())
@@ -453,7 +511,7 @@ fn a_socket_error_carries_the_os_error() {
     // A host that does not resolve, which the core stamps EHOSTUNREACH on.
     // `.invalid` never resolves (RFC 6761), and resolvers answer it locally.
     Runtime::scope(|rt| {
-        let e = ipc::Connection::connect(rt, "nohost.invalid", 1, &ConnectOptions::default())
+        let e = ipc::Connection::connect(rt, "nohost.invalid:1", &ipc::ConnectOptions::default())
             .expect_err("no host, no connection");
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
         let os = e.get_ref().and_then(|s| s.downcast_ref::<std::io::Error>());
@@ -479,8 +537,12 @@ fn a_client_is_closed_before_its_scope_ends() {
     let _server = spawn_server(&bin, port);
 
     Runtime::scope(|rt| {
-        let client =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         assert_eq!(
             i64::try_from(&client.execute("(+ 1 2)").unwrap()).unwrap(),
             3
@@ -515,9 +577,8 @@ fn a_failed_send_async_reports_the_cores_code() {
     Runtime::scope(|rt| {
         let client = ipc::Connection::connect(
             rt,
-            "127.0.0.1",
-            spawn_hangup_peer(),
-            &ConnectOptions::default(),
+            &format!("127.0.0.1:{}", spawn_hangup_peer()),
+            &ipc::ConnectOptions::default(),
         )
         .unwrap();
         // The first write after the hangup can still land in the socket
@@ -546,8 +607,12 @@ fn send_timeout_answers_within_its_budget() {
         let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
-        let client =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         let r = client
             .execute_timeout("(+ 1 2)", Duration::from_secs(5))
             .unwrap();
@@ -561,8 +626,12 @@ fn send_timeout_answers_within_its_budget() {
 fn send_timeout_expires_and_closes_the_client() {
     Runtime::scope(|rt| {
         let port = silent_peer();
-        let client =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
 
         let budget = Duration::from_millis(200);
         let started = Instant::now();
@@ -598,18 +667,71 @@ fn send_timeout_expires_and_closes_the_client() {
     .unwrap();
 }
 
+/// The request timeout is the deadline of a request sent without one of its
+/// own. The peer answers 300 ms after each request.
+#[test]
+fn a_request_timeout_bounds_a_send_without_a_deadline_of_its_own() {
+    Runtime::scope(|rt| {
+        let budget = Duration::from_millis(100);
+        let opts = ipc::ConnectOptions::default().request_timeout(budget);
+        let client = ipc::Connection::connect(rt, &format!("127.0.0.1:{}", late_peer()), &opts)?;
+        let started = Instant::now();
+        let e = client
+            .execute("(+ 1 2)")
+            .expect_err("the answer comes past the request timeout");
+        let waited = started.elapsed();
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert!(e.to_string().contains("timed out"), "{e}");
+        assert!(
+            waited + Duration::from_millis(1) >= budget,
+            "gave up early, after {waited:?}"
+        );
+        assert!(waited < Duration::from_millis(300), "overran, {waited:?}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A deadline given with the call replaces the request timeout.
+#[test]
+fn a_send_timeout_replaces_the_request_timeout() {
+    Runtime::scope(|rt| {
+        let opts = ipc::ConnectOptions::default().request_timeout(Duration::from_millis(100));
+        let client = ipc::Connection::connect(rt, &format!("127.0.0.1:{}", late_peer()), &opts)?;
+        client.execute_timeout("(+ 1 2)", Duration::from_secs(5))?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The connect timeout bounds the connect alone: a request may take longer.
+#[test]
+fn a_connect_timeout_does_not_bound_a_request() {
+    Runtime::scope(|rt| {
+        let opts = ipc::ConnectOptions::default().connect_timeout(Duration::from_millis(100));
+        let client = ipc::Connection::connect(rt, &format!("127.0.0.1:{}", late_peer()), &opts)?;
+        client.execute("(+ 1 2)")?;
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_zero_send_timeout_is_refused() {
     // The core reads a 0 ms timeout as no deadline, so passing it through would
     // turn "give up at once" into "wait forever" — against this peer, a hang.
     Runtime::scope(|rt| {
         let port = silent_peer();
-        let client =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         let e = client
             .execute_timeout("(+ 1 2)", Duration::ZERO)
             .expect_err("a zero timeout should be refused");
-        assert_eq!(e.code(), ErrorCode::Other, "{e}");
+        assert_eq!(e.code(), ErrorCode::Range, "{e}");
         assert!(e.to_string().contains("greater than zero"), "{e}");
         Ok(())
     })
@@ -625,8 +747,12 @@ fn a_server_error_leaves_the_connection_open() {
         let port = free_port(IPC_PORTS);
         let _server = spawn_server(&bin, port);
 
-        let client =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let client = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         assert!(client
             .execute_timeout("(undefined_symbol_xyz)", Duration::from_secs(5))
             .is_err());
@@ -651,15 +777,23 @@ fn a_timed_out_client_does_not_reach_the_next_connection() {
 
     Runtime::scope(|rt| {
         let silent = silent_peer();
-        let stale =
-            ipc::Connection::connect(rt, "127.0.0.1", silent, &ConnectOptions::default()).unwrap();
+        let stale = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{silent}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         let slot = open_handles(rt)?;
         assert!(stale
             .execute_timeout("(+ 1 2)", Duration::from_millis(100))
             .is_err());
 
-        let live =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let live = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
         assert!(stale.execute("(+ 1 2)").is_err());
         drop(stale);
@@ -681,14 +815,22 @@ fn a_client_whose_server_died_does_not_reach_the_next_connection() {
     Runtime::scope(|rt| {
         let first = free_port(IPC_PORTS);
         let server = spawn_server(&bin, first);
-        let stale =
-            ipc::Connection::connect(rt, "127.0.0.1", first, &ConnectOptions::default()).unwrap();
+        let stale = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{first}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         let slot = open_handles(rt)?;
         drop(server);
         assert!(stale.execute("(+ 1 2)").is_err());
 
-        let live =
-            ipc::Connection::connect(rt, "127.0.0.1", second, &ConnectOptions::default()).unwrap();
+        let live = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{second}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
         let e = stale
             .execute("(+ 1 2)")
@@ -712,9 +854,8 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
     Runtime::scope(|rt| {
         let stale = ipc::Connection::connect(
             rt,
-            "127.0.0.1",
-            spawn_hangup_peer(),
-            &ConnectOptions::default(),
+            &format!("127.0.0.1:{}", spawn_hangup_peer()),
+            &ipc::ConnectOptions::default(),
         )
         .unwrap();
         let slot = open_handles(rt)?;
@@ -722,8 +863,12 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
         pump_until(&poll, || open_handles(rt).ok()?.is_empty().then_some(()))
             .expect("the loop closes the connection its peer hung up");
 
-        let live =
-            ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+        let live = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
         // Refused with the core's own code for a closed connection, as a send
         // that reached the core would have been.
@@ -734,6 +879,116 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
         assert_eq!(e.code().as_str(), "io");
         drop(stale);
         assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
+        Ok(())
+    })
+    .unwrap();
+}
+
+// --- A read-only connection -------------------------------------------------
+
+/// How many `(mark …)` calls a peer's pushes made.
+static MARKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A bound function a peer's push calls once the pushes before it ran.
+struct Mark;
+impl rayforce::env::VaryFn for Mark {
+    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+        MARKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Value::null()
+    }
+}
+
+/// A peer that pushes `write`, then `(mark 1)`, to each client, and keeps the
+/// connection open.
+fn pushing_peer(write: &'static str) -> u16 {
+    handshake_peer(move |mut sock| {
+        support::ipc::send_async(&mut sock, write);
+        support::ipc::send_async(&mut sock, "(mark 1)");
+        support::linger(sock);
+    })
+}
+
+/// Run the poll until the peers' pushes made `n` marks.
+fn pump_until_marked(poll: &rayforce::Poll, n: usize) {
+    let marked = pump_until(poll, || {
+        (MARKS.load(std::sync::atomic::Ordering::SeqCst) >= n).then_some(())
+    });
+    assert!(marked.is_some(), "the peer's pushes never ran");
+}
+
+/// A runtime that only connects out runs what a read-only connection's peer
+/// pushes read-only: a write is refused, and a call to a bound function still
+/// runs. A connection without the setting runs the peer's write.
+#[test]
+fn a_read_only_connection_refuses_what_its_peer_pushes_to_write() {
+    Runtime::scope(|rt| {
+        MARKS.store(0, std::sync::atomic::Ordering::SeqCst);
+        rt.bind_vary::<Mark>("mark")?;
+        let poll = rt.poll()?;
+        let open = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{}", pushing_peer("(set written 1)")),
+            &ipc::ConnectOptions::default(),
+        )?;
+        pump_until_marked(&poll, 1);
+        assert_eq!(i64::try_from(&rt.eval("written")?)?, 1);
+
+        let read_only = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{}", pushing_peer("(set leaked 1)")),
+            &ipc::ConnectOptions::default().read_only(true),
+        )?;
+        pump_until_marked(&poll, 2);
+        assert!(rt.eval("leaked").is_err(), "the read-only peer's write ran");
+        drop((open, read_only));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The runtime keeps one read-only setting for its servers and connections
+/// (RayforceDB/rayforce#2601): once a connection asked for one, a connection
+/// or server asking for the other is refused with `nyi`, before anything
+/// opens; one asking for the same, or for nothing, is not.
+#[test]
+fn a_connection_asking_for_another_read_only_setting_is_refused() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let port = silent_peer();
+        let addr = format!("127.0.0.1:{port}");
+        let opts = ipc::ConnectOptions::default();
+        let _first = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(true))?;
+        let err = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(false)).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        assert!(err.to_string().contains("rayforce#2601"), "{err}");
+        let err = poll
+            .ipc()
+            .serve("127.0.0.1:0", &ipc::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        let _same = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(true))?;
+        let _unset = ipc::Connection::connect(rt, &addr, &opts)?;
+        let _server = poll
+            .ipc()
+            .serve("127.0.0.1:0", &ipc::ServeOptions::default().read_only(true))?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A read-only server settles the runtime's setting for the connections
+/// made after it too: one asking not to be read-only is refused with `nyi`.
+#[test]
+fn a_connection_after_a_read_only_server_cannot_ask_to_write() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let _server = poll
+            .ipc()
+            .serve("127.0.0.1:0", &ipc::ServeOptions::default().read_only(true))?;
+        let addr = format!("127.0.0.1:{}", silent_peer());
+        let opts = ipc::ConnectOptions::default().read_only(false);
+        let err = ipc::Connection::connect(rt, &addr, &opts).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
         Ok(())
     })
     .unwrap();

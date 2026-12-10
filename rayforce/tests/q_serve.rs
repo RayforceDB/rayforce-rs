@@ -1,4 +1,4 @@
-//! The q listener: `Poll::serve_q` accepts q peers on a port, evaluates what
+//! The q listener: `poll.q().serve` accepts q peers on a port, evaluates what
 //! they send synchronously, and dispatches what they push asynchronously into
 //! the runtime's environment. This is what turns a runtime into an RDB that a q
 //! publisher can write into.
@@ -21,13 +21,14 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::q::{self, MsgType};
-use rayforce::{sym, Dict, List, Runtime, Value, Vector, I64};
+use rayforce::{sym, Dict, ErrorCode, List, Runtime, Value, Vector, I64};
 use support::wire::{
-    char_vec, dict, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec, ASYNC,
-    RESPONSE, SYNC,
+    char_vec, dict, frame, list, long_atom, long_vec, q_client_login, read_frame, sym_atom,
+    sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
-    free_port, install_recording_sync_hook, pump_until, refusal, CREATE_SEEN, Q_SERVE_PORTS,
+    free_port, install_recording_sync_hook, pump_until, refusal, with_client, CREATE_SEEN,
+    Q_SERVE_PORTS,
 };
 
 /// Connect and log in anonymously on a helper thread, handing the socket back
@@ -65,7 +66,9 @@ fn a_sync_string_is_evaluated_and_answered() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
         let port = free_port(Q_SERVE_PORTS);
-        let _listener = poll.serve_q(port)?;
+        let _listener = poll
+            .q()
+            .serve(("127.0.0.1", port), &rayforce::q::ServeOptions::default())?;
 
         let peer = connect(port);
         let sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
@@ -87,7 +90,9 @@ fn an_async_push_reaches_a_rayfall_function() {
         rt.eval("(set upd (fn [p] (set got p)))")?;
         let poll = rt.poll()?;
         let port = free_port(Q_SERVE_PORTS);
-        let _listener = poll.serve_q(port)?;
+        let _listener = poll
+            .q()
+            .serve(("127.0.0.1", port), &rayforce::q::ServeOptions::default())?;
 
         let peer = connect(port);
         let mut sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
@@ -118,7 +123,9 @@ fn an_encoded_async_frame_is_dispatched_without_a_reply() {
         rt.eval("(set upd (fn [p] (set got p)))")?;
         let poll = rt.poll()?;
         let port = free_port(Q_SERVE_PORTS);
-        let _listener = poll.serve_q(port)?;
+        let _listener = poll
+            .q()
+            .serve(("127.0.0.1", port), &rayforce::q::ServeOptions::default())?;
 
         let peer = connect(port);
         let mut sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
@@ -152,9 +159,11 @@ fn an_encoded_async_frame_is_dispatched_without_a_reply() {
 fn a_restricted_listener_refuses_source_text() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let port = free_port(Q_SERVE_PORTS);
-        let _listener = poll.serve_q(port)?;
+        let _listener = poll.q().serve(
+            ("127.0.0.1", port),
+            &rayforce::q::ServeOptions::default().read_only(true),
+        )?;
 
         let peer = connect(port);
         let sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
@@ -176,9 +185,11 @@ fn a_restricted_listener_refuses_source_text() {
 fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let port = free_port(Q_SERVE_PORTS);
-        let _listener = poll.serve_q(port)?;
+        let _listener = poll.q().serve(
+            ("127.0.0.1", port),
+            &rayforce::q::ServeOptions::default().read_only(true),
+        )?;
 
         let peer = connect(port);
         let sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
@@ -211,9 +222,11 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
         rt.eval(CREATE_SEEN)?;
         install_recording_sync_hook(rt)?;
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let port = free_port(Q_SERVE_PORTS);
-        let _listener = poll.serve_q(port)?;
+        let _listener = poll.q().serve(
+            ("127.0.0.1", port),
+            &rayforce::q::ServeOptions::default().read_only(true),
+        )?;
 
         let peer = connect(port);
         let sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
@@ -235,11 +248,195 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
     .unwrap();
 }
 
+/// rayforce-q refuses port 0 (RayforceDB/rayforce-q#80), and the core's
+/// listener is IPv4 alone (RayforceDB/rayforce#2600): both are `nyi`, naming
+/// the issue.
 #[test]
-fn port_zero_is_refused() {
+fn port_zero_and_ipv6_are_not_served_yet() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        assert!(poll.serve_q(0).is_err());
+        let opts = q::ServeOptions::default();
+        for (addr, issue) in [
+            ("127.0.0.1:0", "rayforce-q#80"),
+            ("[::1]:5010", "rayforce#2600"),
+        ] {
+            let err = poll.q().serve(addr, &opts).expect_err(addr);
+            assert_eq!(err.code(), ErrorCode::Nyi, "{addr}: {err}");
+            assert!(err.to_string().contains(issue), "{addr}: {err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A port another socket holds is refused with `io` on both wires, the
+/// code of the socket failing.
+#[test]
+fn a_port_in_use_is_io() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = held.local_addr().unwrap();
+        let q = poll
+            .q()
+            .serve(addr, &q::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(q.code(), ErrorCode::Io, "{q}");
+        let native = poll
+            .ipc()
+            .serve(addr, &rayforce::ipc::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(native.code(), ErrorCode::Io, "{native}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The listener binds the address it is given, not every interface: a peer
+/// that reaches this host through another address finds nothing there.
+#[test]
+fn the_listener_binds_the_address_it_is_given() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let port = free_port(Q_SERVE_PORTS);
+        let listener = poll
+            .q()
+            .serve(("127.0.0.1", port), &q::ServeOptions::default())?;
+        assert_eq!(listener.local_addr(), ([127, 0, 0, 1], port).into());
+        if let Some(other) = support::other_local_address() {
+            assert!(
+                TcpStream::connect_timeout(&(other, port).into(), Duration::from_secs(1)).is_err(),
+                "served on {other} too"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+// --- The runtime's password and read-only setting ------------------------------
+//
+// The core keeps one password and one read-only flag per poll, for every
+// listener on it (RayforceDB/rayforce#2601 asks for them per listener). The
+// first server sets them; a later one on either wire must ask for the same.
+
+/// A q peer logs in with the server's password, and is refused without it.
+#[test]
+fn a_q_peer_logs_in_with_the_password_alone() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let port = free_port(Q_SERVE_PORTS);
+        let opts = q::ServeOptions::default().password("s3cret");
+        let _listener = poll.q().serve(("127.0.0.1", port), &opts)?;
+        let logins = with_client(&poll, move || {
+            [None, Some("wrong"), Some("s3cret")].map(|pw| q_client_login(port, pw).is_some())
+        });
+        assert_eq!(
+            logins,
+            [false, false, true],
+            "none, a wrong one, the right one"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A native client logs in with the server's password, and is refused
+/// without it.
+#[test]
+fn a_native_client_logs_in_with_the_password_alone() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let opts = rayforce::ipc::ServeOptions::default().password("s3cret");
+        let port = poll.ipc().serve("127.0.0.1:0", &opts)?.local_addr().port();
+        let logins = with_client(&poll, move || {
+            [None, Some("wrong"), Some("s3cret")].map(|pw| support::ipc::login(port, pw).is_some())
+        });
+        assert_eq!(
+            logins,
+            [false, false, true],
+            "none, a wrong one, the right one"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A second server, on either wire, whose password or read-only setting is
+/// not the runtime's is refused with `nyi`, and the first server's password
+/// still holds; one that asks for the same is served.
+#[test]
+fn a_second_server_with_another_password_or_read_only_is_refused() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let first = free_port(Q_SERVE_PORTS);
+        let same = q::ServeOptions::default().password("first");
+        let _listener = poll.q().serve(("127.0.0.1", first), &same)?;
+
+        let refused = [
+            q::ServeOptions::default().password("second"),
+            q::ServeOptions::default(),
+            q::ServeOptions::default().password("first").read_only(true),
+        ];
+        for opts in &refused {
+            let err = poll
+                .q()
+                .serve(("127.0.0.1", free_port(Q_SERVE_PORTS)), opts)
+                .expect_err("another password or read-only setting");
+            assert_eq!(err.code(), ErrorCode::Nyi, "{opts:?}: {err}");
+            assert!(err.to_string().contains("rayforce#2601"), "{err}");
+            assert!(!err.to_string().contains("first"), "{err}");
+        }
+        let native = poll
+            .ipc()
+            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())
+            .expect_err("the other wire too");
+        assert_eq!(native.code(), ErrorCode::Nyi, "{native}");
+
+        let logins = with_client(&poll, move || {
+            [Some("second"), Some("first")].map(|pw| q_client_login(first, pw).is_some())
+        });
+        assert_eq!(logins, [false, true], "the first server is not re-keyed");
+
+        let _second = poll
+            .q()
+            .serve(("127.0.0.1", free_port(Q_SERVE_PORTS)), &same)?;
+        let native = rayforce::ipc::ServeOptions::default().password("first");
+        let _third = poll.ipc().serve("127.0.0.1:0", &native)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A password is checked as the core would before anything listens: a NUL
+/// would end it early and an empty one is no password, both `domain`; one
+/// past the 253 bytes a client can send is `range`. None of it is quoted.
+#[test]
+fn a_password_the_core_cannot_hold_is_refused_unquoted() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let long = "x".repeat(254);
+        for (password, code) in [
+            ("hunter2\0tail", ErrorCode::Domain),
+            ("", ErrorCode::Domain),
+            (long.as_str(), ErrorCode::Range),
+        ] {
+            let opts = q::ServeOptions::default().password(password);
+            let err = poll
+                .q()
+                .serve(("127.0.0.1", free_port(Q_SERVE_PORTS)), &opts)
+                .unwrap_err();
+            assert_eq!(err.code(), code, "{err}");
+            let shown = format!("{err} {err:?}");
+            assert!(
+                !shown.contains("hunter2") && !shown.contains("xxxx"),
+                "{shown}"
+            );
+        }
+        let at_most = q::ServeOptions::default().password("x".repeat(253));
+        let _listener = poll
+            .q()
+            .serve(("127.0.0.1", free_port(Q_SERVE_PORTS)), &at_most)?;
         Ok(())
     })
     .unwrap();

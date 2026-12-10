@@ -5,7 +5,7 @@
 //! [`Runtime::bind_unary`] bind it under a global name, and from then on
 //! everything that calls that name calls the handler: Rayfall source run with
 //! [`Runtime::eval`], a query, a request a client sends to
-//! [`Poll::serve_ipc`](crate::Poll::serve_ipc), and a frame a q publisher
+//! [`ipc::Wire::serve`](crate::ipc::Wire::serve), and a frame a q publisher
 //! pushes. When a q publisher pushes `` (`upd; payload) `` down an attached
 //! [`crate::q::Subscription`], the event loop looks `upd` up in this
 //! environment and calls whatever it finds. Binding a Rust function under that
@@ -357,6 +357,31 @@ pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
         )
     };
     bind_obj(name, f)
+}
+
+/// Remove what [`bind_obj`] bound as `name`, from both of the places it
+/// binds it. The IPC guard calls it for its own native function, whose
+/// dotted name the core reserves, so Rayfall's `del` cannot remove it.
+/// Requires a live [`Runtime`] on this thread.
+pub(crate) fn unbind(name: &str) -> Result<()> {
+    assert_on_runtime_thread("unbind");
+    // SAFETY: on the runtime's thread (asserted); the core reads
+    // `name.len()` bytes of `name` during the call.
+    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+    if id < 0 {
+        return Err(Error::msg(
+            ErrorCode::Oom,
+            format!("could not unbind `{name}`: the core could not intern its name"),
+        ));
+    }
+    // SAFETY: binding NULL removes the binding and releases the value it
+    // held, which is the binders' own reference.
+    let a = unsafe { sys::ray_env_bind(id, std::ptr::null_mut()) };
+    // SAFETY: as above, for the flat binding.
+    let b = unsafe { sys::ray_env_bind_flat(id, std::ptr::null_mut()) };
+    let op = || format!("could not unbind `{name}`");
+    Error::check_code(a, op)?;
+    Error::check_code(b, op)
 }
 
 /// [`Runtime::bind_unary`]'s implementation, which the IPC guard also calls.

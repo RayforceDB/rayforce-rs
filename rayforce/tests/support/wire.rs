@@ -99,6 +99,20 @@ pub(crate) fn q_login(sock: &mut TcpStream) -> bool {
     }
 }
 
+/// Log in to the q listener on `port` with `password`, or anonymously:
+/// `None` when it refused the login, which it does by hanging up.
+pub(crate) fn q_client_login(port: u16, password: Option<&str>) -> Option<TcpStream> {
+    let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("the port is served");
+    let login = format!(
+        "me{}\u{3}\0",
+        password.map(|p| format!(":{p}")).unwrap_or_default()
+    );
+    sock.write_all(login.as_bytes()).unwrap();
+    let mut cap = [0u8; 1];
+    sock.read_exact(&mut cap).ok()?;
+    Some(sock)
+}
+
 /// A [`peer`] that logs each q client in ([`q_login`]), then hands it to
 /// `then`. Returns the port.
 pub(crate) fn q_peer(then: impl Fn(TcpStream) + Send + Sync + 'static) -> u16 {

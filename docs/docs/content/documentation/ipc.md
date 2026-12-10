@@ -32,42 +32,49 @@ rayforce -p 5000
 The server now listens for IPC connections on port `5000`.
 
 !!! info "Serving from Rust"
-    `Poll::serve_ipc(port)` serves this wire from a runtime, with a budget on
-    each request; see [Serving IPC](#serving-ipc) below. The **Q** listener is
-    there too: `Poll::serve_q(port)` makes a runtime accept q peers, answer what
-    they send synchronously and dispatch what they push, which is what the
-    `rayforce -q` binary does. See [Serving the Q wire](#serving-the-q-wire)
+    `poll.ipc().serve(addr, &opts)` serves this wire from a runtime, with a
+    budget on each request; see [Serving IPC](#serving-ipc) below. The **Q**
+    listener is there too: `poll.q().serve(addr, &opts)` makes a runtime accept
+    q peers, answer what they send synchronously and dispatch what they push,
+    which is what the `rayforce -q` binary does. See [Serving the Q wire](#serving-the-q-wire)
     below.
 
 ## :material-lan-connect: Connecting
 
-Open a connection with `ipc::Connection::connect(rt, host, port, &opts)`. The
-`ConnectOptions` say what goes with it beyond the address. The default is no
-credentials and the core's 5 s timeout; chain what you need. The call returns
-`Result<ipc::Connection>`, so a failed connection is an error you handle.
+Open a connection with `ipc::Connection::connect(rt, addr, &opts)`. The
+address is `HOST:PORT`: an IPv4 address, an IPv6 one in brackets
+(`[::1]:5000`), or a host name, which the core resolves, trying each address
+in turn. The `ipc::ConnectOptions` say what goes with it beyond the address. The default is
+no credentials, the core's 5 s to connect and no limit on a request; chain what
+you need. The call returns `Result<ipc::Connection>`, so a failed connection is
+an error you handle.
 
 ```rust no_run
-use rayforce::{ipc, ConnectOptions, Runtime};
+use rayforce::{ipc, Runtime};
 use std::time::Duration;
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
-    // A server started with a password, and a shorter connect timeout.
-    let opts = ConnectOptions::default()
+    // A server started with a password, a shorter connect timeout, and a
+    // deadline on every request.
+    let opts = ipc::ConnectOptions::default()
         .credentials("me", "secret")
-        .timeout(Duration::from_secs(1));
-    let authed = ipc::Connection::connect(rt, "127.0.0.1", 5001, &opts)?;
+        .connect_timeout(Duration::from_secs(1))
+        .request_timeout(Duration::from_secs(30));
+    let authed = ipc::Connection::connect(rt, "127.0.0.1:5001", &opts)?;
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
 
-The timeout bounds the connect and the handshake; a request is bounded per
-call, as [below](#bounding-a-request). `Duration::ZERO` is refused with
-`ErrorCode::Range`, as is a timeout past `i32::MAX` milliseconds, and one
-under a millisecond rounds up to 1 ms. The options' `keepalive` is a q
-setting: the core's public API has none for its own client, so
-`ipc::Connection::connect` refuses anything but `Keepalive::Auto`.
+The connect timeout bounds the connect and the handshake. The request timeout
+is the deadline of every request sent without one of its own, as
+[below](#bounding-a-request). `Duration::ZERO` is refused for either with
+`ErrorCode::Range`, as is one past `i32::MAX` milliseconds, and one under a
+millisecond rounds up to 1 ms. There is no keepalive setting: the core's
+public API has none for its own client
+([RayforceDB/rayforce#2602](https://github.com/RayforceDB/rayforce/issues/2602)),
+so a native connection keeps the core's 60 s default.
 
 A failure names its cause rather than reporting "failed", and its code sorts
 it, so a `match` on `err.code()` tells them apart without reading the text:
@@ -83,18 +90,21 @@ it, so a `match` on `err.code()` tells them apart without reading the text:
 | `Access` | `authentication failed` | The server rejected the credentials |
 | `Version` | `wire version mismatch` | The peer speaks a serialization version this build would misparse |
 | `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries, checked when the server asks for credentials |
-| `Range` | `a timeout must be greater than zero`, `… is past the 2147483647 ms the core takes` | The timeout is zero, or too long for the core |
+| `Range` | `a connect timeout must be greater than zero`, `… is past the 2147483647 ms the core takes` | A timeout is zero, or too long for the core |
+| `Domain` | `… which should be HOST:PORT` | The address has no host, or no port from 1 to 65535 |
 | `Domain` | `host contains NUL`, `user contains NUL`, `password contains NUL` | A NUL byte in the host, the user or the password |
-| `Other` | `keepalive is not supported on native IPC …` | The options set a keepalive other than `Keepalive::Auto` |
 | `Other` | `the runtime's event loop is closed` | The runtime is tearing down |
 | `Limit` | `out of memory or connections` | The core ran out of memory, or the poll took no more connections |
 
-A q connection, `q::Connection::connect(rt, host, port, &opts)`, takes the
-same options and answers the same way: `Io` when its socket fails or the
-connect times out, and `Access` when the login fails, which rayforce-q also
-reports for a peer that hangs up during the login. Its timeout bounds the
-connect and every request on the connection, and without one q waits as long
-as it takes. Its keepalive is under [A peer that goes silent](#subscribing-to-a-push-feed).
+A q connection, `q::Connection::connect(rt, addr, &opts)`, takes the same
+address and
+`q::ConnectOptions`, with the same methods and a `keepalive`, and answers the
+same way: `Io` when its socket fails or the connect times out, and `Access`
+when the login fails, which rayforce-q also reports for a peer that hangs up
+during the login. Its connect timeout bounds the connect and the login, and
+its request timeout every request on the connection; without them q waits as
+long as it takes. Its keepalive is under
+[A peer that goes silent](#subscribing-to-a-push-feed).
 
 The connection is **closed on drop** — when the `ipc::Connection` goes out of scope the
 socket is released. You can also close it explicitly with `client.close()`.
@@ -107,9 +117,9 @@ socket is released. You can also close it explicitly with `client.close()`.
 returns the result as a `Value`.
 
 ```rust no_run
-use rayforce::{ipc, ConnectOptions, Runtime, Value, Vector, I64};
+use rayforce::{ipc, Runtime, Value, Vector, I64};
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     // A scalar result.
     let sum = client.execute("(+ 1 2)")?;
@@ -126,9 +136,9 @@ Runtime::scope(|rt| {
 Server-side errors come back as a `Result::Err`:
 
 ```rust no_run
-use rayforce::{ipc, ConnectOptions, Runtime};
+use rayforce::{ipc, Runtime};
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     assert!(client.execute("(undefined_symbol_xyz)").is_err());
     Ok(())
@@ -142,9 +152,9 @@ To send a `Value` (rather than a source string), use `send`. It transmits the
 value to the server, waits for the response, and returns it as a `Value`:
 
 ```rust no_run
-use rayforce::{ipc, ConnectOptions, Runtime, Value, Vector, I64};
+use rayforce::{ipc, Runtime, Value, Vector, I64};
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     let payload = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     let reply = client.send(&payload)?;
@@ -155,15 +165,16 @@ Runtime::scope(|rt| {
 
 ### :material-timer-outline: Bounding a request
 
-`execute` and `send` wait as long as the server takes. To give up after a while,
-use `execute_timeout` or `send_timeout` with a `Duration`. The deadline covers
-the whole round trip, sending the request included:
+`execute` and `send` wait until the connection's request timeout, and as long
+as the server takes without one. To give up after a deadline of the call's
+own, use `execute_timeout` or `send_timeout` with a `Duration`. The deadline
+covers the whole round trip, sending the request included:
 
 ```rust no_run
-use rayforce::{ipc, ConnectOptions, ErrorCode, Runtime};
+use rayforce::{ipc, ErrorCode, Runtime};
 use std::time::Duration;
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     match client.execute_timeout("(+ 1 2)", Duration::from_secs(2)) {
         Ok(v) => println!("{}", i64::try_from(&v)?),
@@ -184,8 +195,9 @@ or the event loop notices.
 An error the server *answers* with, such as an unknown symbol, leaves the
 connection open.
 
-The timeout is rounded up to whole milliseconds. `Duration::ZERO` is refused,
-because the core would read a zero timeout as no deadline at all.
+The timeout is rounded up to whole milliseconds. `Duration::ZERO` is refused
+with `ErrorCode::Range`, because the core would read a zero timeout as no
+deadline at all.
 
 ### :material-send-outline: Fire and forget
 
@@ -193,9 +205,9 @@ For fire-and-forget messages where you do not need a reply, `send_async` sends a
 value and returns immediately:
 
 ```rust no_run
-use rayforce::{ipc, ConnectOptions, sym, Runtime, Value};
+use rayforce::{ipc, sym, Runtime, Value};
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     client.send_async(&Value::try_from(sym("ping"))?)?;   // returns () on success
     Ok(())
@@ -206,12 +218,12 @@ Runtime::scope(|rt| {
 ## :material-code-tags: A full example
 
 ```rust no_run
-use rayforce::{ipc, ConnectOptions, Runtime};
+use rayforce::{ipc, Runtime};
 
 fn main() -> rayforce::Result<()> {
     Runtime::scope(|rt| {
         // Connect to a server started with: rayforce -p 5000
-        let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+        let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
         // Run a query remotely.
         let result = client.execute("(+ 1 2)")?;
@@ -237,7 +249,7 @@ dispatched to the function the publisher named. You bind that name.
 
 ```rust no_run
 use std::time::Duration;
-use rayforce::{env, q, ConnectOptions, Poll, Runtime, Value};
+use rayforce::{env, q, Poll, Runtime, Value};
 
 // The push handler. A q tickerplant sends `(`upd;`trade;tbl)` — two
 // arguments — while a dict-form publisher sends `(`upd;dict)` — one. Binding
@@ -257,7 +269,7 @@ fn main() -> rayforce::Result<()> {
         let poll = rt.poll()?;
         rt.bind_vary::<OnUpd>("upd")?;
 
-        let sub = q::Connection::connect(rt, "127.0.0.1", 5010, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1:5010", &q::ConnectOptions::default())?
             .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
@@ -276,8 +288,8 @@ fn main() -> rayforce::Result<()> {
 
 Once the peer is gone, `send` and `execute` on the subscription fail with
 `ErrorCode::Io`, as an `ipc::Connection`'s calls do; connect and attach again to carry
-on. A send that outlives the `timeout` the connection was opened with closes
-it, and fails with `ErrorCode::Io` too.
+on. A send that outlives the request timeout the connection was opened with
+closes it, and fails with `ErrorCode::Io` too.
 
 /// note | A peer that goes silent
 
@@ -288,10 +300,10 @@ core's 60 s default. To notice sooner, connect with a budget:
 
 ```rust no_run
 # use std::time::Duration;
-# use rayforce::{q::{self, Keepalive}, ConnectOptions, Runtime};
+# use rayforce::{q::{self, Keepalive}, Runtime};
 # Runtime::scope(|rt| {
-let opts = ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_secs(25)));
-let conn = q::Connection::connect(rt, "127.0.0.1", 5010, &opts)?;
+let opts = q::ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_secs(25)));
+let conn = q::Connection::connect(rt, "127.0.0.1:5010", &opts)?;
 # Ok(())
 # }).unwrap();
 ```
@@ -366,17 +378,17 @@ refuses to let either leave the closure. What closes when, and what a
 ## :material-server-network: Serving the Q wire
 
 !!! warning "Anyone who can reach the port can run code"
-    `Poll::serve_q` and `Poll::serve_ipc` listen on every interface, and there
-    is no way to name one yet. With no password set, any client that connects
-    can evaluate code in your runtime. Keep the port behind a firewall, or
-    require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
-    exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
-    wires; this crate has no safe call for it yet. `Poll::set_restricted`
-    narrows what a client may run, but a restricted client still reads and
-    queries.
+    A server listens on the address it is given, and `0.0.0.0` is every
+    interface. With no password set, any client that connects can evaluate
+    code in your runtime. Keep the port behind a firewall, or require a
+    password with `ServeOptions::password`. `ServeOptions::read_only` narrows
+    what a client may run, but a read-only client still reads and queries.
 
-`Poll::serve_q(port)` registers a Q-protocol listener on the runtime's event
-loop. Each peer that connects is served for as long as the loop runs: a string
+`poll.q().serve(addr, &q::ServeOptions::default())` registers a Q-protocol
+listener on the runtime's event loop. The address is what std's
+`TcpListener::bind` takes, `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, tried
+the same way: each address it resolves to in turn. Each peer that connects is
+served for as long as the loop runs: a string
 sent synchronously is evaluated as Rayfall and answered, and a call pushed
 asynchronously, `(upd; payload)`, is dispatched to whatever `upd` names in the
 global environment, a function defined in Rayfall or one bound with
@@ -384,12 +396,12 @@ global environment, a function defined in Rayfall or one bound with
 
 ```rust no_run
 use std::time::Duration;
-use rayforce::{Poll, Runtime};
+use rayforce::{q, Runtime};
 
 Runtime::scope(|rt| {
     rt.eval("(set upd (fn [p] (set last p)))")?;
     let poll = rt.poll()?;
-    let _listener = poll.serve_q(5010)?;
+    let _listener = poll.q().serve("127.0.0.1:5010", &q::ServeOptions::default())?;
     loop {
         poll.run_for(Duration::from_millis(200))?;   // peers are accepted and served in here
     }
@@ -398,8 +410,13 @@ Runtime::scope(|rt| {
 ```
 
 The `q::Listener` is a handle, not an owner: the socket belongs to the poll and
-closes with the runtime, and dropping the handle does not stop serving. Port 0
-is refused, so pick the port yourself.
+closes with the runtime, and dropping the handle does not stop serving.
+`local_addr()` is the address it is bound to. Two addresses are not served
+yet, and are refused with `ErrorCode::Nyi`, naming the issue: port 0, which
+rayforce-q refuses
+([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)),
+so pick the port yourself; and IPv6, as the core's listener is IPv4 alone
+([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
 
 Every runtime has rayforce-q's own `.q.*` verbs, as its binary does: `.q.on`
 installs a hook for the q frames of every connection, inbound or attached, and
@@ -411,14 +428,14 @@ as data in place of evaluating it:
 
 ```rust no_run
 use std::time::Duration;
-use rayforce::{Poll, Runtime};
+use rayforce::{q, Runtime};
 
 Runtime::scope(|rt| {
     rt.eval("(set seen (table [head n] (list ['none] [0])))")?;
     rt.eval("(.q.on 'async (fn [r] (insert 'seen (list (first r) (count r)))))")?;
     let poll = rt.poll()?;
-    poll.set_restricted(true)?;   // before the first accept or attach
-    let _listener = poll.serve_q(5010)?;
+    let opts = q::ServeOptions::default().password("secret").read_only(true);
+    let _listener = poll.q().serve("127.0.0.1:5010", &opts)?;
     loop {
         poll.run_for(Duration::from_millis(200))?;
     }
@@ -426,24 +443,63 @@ Runtime::scope(|rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-`Poll::set_restricted`'s documentation has a table of what a restricted peer
-may do on each wire, lists which connections copy the flag, and says what a
-hook has to check.
+`ipc::ServeOptions::read_only`'s documentation has a table of what a
+read-only peer may do on each wire, lists which connections copy the flag,
+and says what a hook has to check.
+
+/// note | One password and one read-only setting per runtime
+
+The core keeps one password and one read-only flag for every server of a
+runtime, on both wires. The first server sets them, and a later one whose
+password or `read_only` differs is refused with `ErrorCode::Nyi` until the
+core keeps them per server
+([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+A server that asks for the same is served. The flag also reaches the
+connections the runtime opens after the first server, an `ipc::Connection`
+or an attached q connection: there it restricts what the peer pushes back.
+
+A runtime that only connects out sets the flag on the connection itself,
+which protects the program from what its peer pushes:
+
+```rust no_run
+use rayforce::{ipc, q, Runtime};
+Runtime::scope(|rt| {
+    // What this server pushes back runs read-only.
+    let opts = ipc::ConnectOptions::default().read_only(true);
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &opts)?;
+    // So does what this tickerplant pushes, from `attach` on.
+    let opts = q::ConnectOptions::default().read_only(true);
+    let feed = q::Connection::connect(rt, "127.0.0.1:5010", &opts)?.attach(&rt.poll()?)?;
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
+It is the same one flag: the first server or connection that asks for it
+settles it, and a later one that asks for the other is refused with
+`ErrorCode::Nyi`. A q connection takes it at `attach`, where its pushes
+start to run, and is checked again there.
+
+`serve` checks the password as the core would, before anything listens: an
+empty one, which the core reads as none, and one holding a NUL are refused
+with `ErrorCode::Domain`, and one past the 253 bytes a client can send with
+`ErrorCode::Range`. The crate wipes its copies of it, as it does a connect
+password; the core's are not
+([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
+///
 
 ## :material-shield-check: Serving IPC
 
 !!! warning "Anyone who can reach the port can run code"
-    `Poll::serve_q` and `Poll::serve_ipc` listen on every interface, and there
-    is no way to name one yet. With no password set, any client that connects
-    can evaluate code in your runtime. Keep the port behind a firewall, or
-    require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
-    exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
-    wires; this crate has no safe call for it yet. `Poll::set_restricted`
-    narrows what a client may run, but a restricted client still reads and
-    queries.
+    A server listens on the address it is given, and `0.0.0.0` is every
+    interface. With no password set, any client that connects can evaluate
+    code in your runtime. Keep the port behind a firewall, or require a
+    password with `ServeOptions::password`. `ServeOptions::read_only` narrows
+    what a client may run, but a read-only client still reads and queries.
 
-`Poll::serve_ipc(port)` serves the native IPC, the wire `rayforce -p` serves and
-`ipc::Connection` speaks, from a runtime, with every request guarded. The server
+`poll.ipc().serve(addr, &opts)` serves the native IPC, the wire `rayforce -p`
+serves and `ipc::Connection` speaks, from a runtime, with every request
+guarded. The server
 evaluates one request at a time, so a request that runs for minutes holds every
 other client for minutes. The guard cancels a request that runs past the budget,
 or a sync one whose client has closed its connection. An async write, sent with
@@ -452,15 +508,16 @@ bounds it. A client's own cancel works as before.
 
 ```rust no_run
 use std::time::Duration;
-use rayforce::{Poll, Runtime};
+use rayforce::{ipc, Runtime};
 
 Runtime::scope(|rt| {
     let poll = rt.poll()?;
-    let ipc = poll.serve_ipc(5011).budget(Duration::from_secs(10)).start()?;
+    let opts = ipc::ServeOptions::default().budget(Duration::from_secs(10));
+    let ipc = poll.ipc().serve("127.0.0.1:5011", &opts)?;
     loop {
         poll.run_for(Duration::from_millis(100))?;   // requests are served in here
         for end in ipc.drain() {
-            println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
+            println!("{:?} in {:?}: {}", end.ended, end.duration, end.text.to_string_lossy());
         }
     }
 })?;
@@ -477,15 +534,15 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   queued ahead of it, because the core takes what is ready on the two wires in
   an order of its own. Each wait is at most a budget.
 - The guard works through the core's `.ipc.on.sync` and `.ipc.on.async` hooks,
-  which are one per process, so a second `serve_ipc` is refused. They are
+  which are one per process, so a second IPC server is refused. They are
   globals a client can redefine, so a server that holds the budget against its
-  clients serves them in restricted mode, with `poll.set_restricted(true)?`
-  before `start`. The core then answers `access` to a client's `set` or `del`
-  of a hook, and to any other builtin it marks restricted, and `drain` hands
-  back such a request as `Failed(ErrorCode::Access)`. The flag belongs to
-  the poll, so it restricts the poll's other connections made after it too.
-  `Poll::set_restricted`'s documentation lists them, and has a table of what
-  restricted mode does on each wire.
+  clients serves them read-only, with `ServeOptions::default().read_only(true)`.
+  The core then answers `access` to a client's `set` or `del` of a hook, and
+  to any other builtin it marks restricted, and `drain` hands back such a
+  request as `Failed(ErrorCode::Access)`. The flag belongs to the runtime, so
+  it restricts its other connections made after it too.
+  `ipc::ServeOptions::read_only`'s documentation lists them, and has a table
+  of what read-only mode does on each wire.
 - As with the Q listener, the socket closes only with the runtime. Dropping the
   `ipc::Server` stops the guard, not the serving.
 - Only a client's request is guarded. A hook the embedding calls itself, from
@@ -494,9 +551,17 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
 - A sync request that closes its own connection, `.ipc.close` of
   `.ipc.handle`, keeps it open until the request ends; the client sees the
   close then.
-- A zero budget, which would cancel every request, and port 0 are refused.
-  A port another socket holds is refused with `ErrorCode::Io`.
-- The core listens on every interface, not only on localhost.
+- The address is taken as the Q listener takes it. Port 0 binds a port the
+  kernel picks, which `local_addr()` reports. IPv6 is refused with
+  `ErrorCode::Nyi`, as the core's listener is IPv4 alone
+  ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
+- A zero budget, which would cancel every request, is refused with
+  `ErrorCode::Range`. A port another socket holds on the same address is
+  refused with `ErrorCode::Io`. On macOS, one that another socket of the
+  same user holds on the other kind of address, `0.0.0.0` against
+  `127.0.0.1`, is shared instead: the core binds with `SO_REUSEADDR`, and
+  each socket takes the clients whose destination it matches more
+  closely. Linux refuses it.
 - The budget and the hang-up check are a stopgap until a core release has a
   time limit per request and a stop on a hang-up, asked for in
   [RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505).

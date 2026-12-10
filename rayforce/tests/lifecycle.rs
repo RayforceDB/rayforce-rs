@@ -27,9 +27,7 @@ use std::time::Duration;
 
 use rayforce::env::UnaryFn;
 use rayforce::q::Subscription;
-use rayforce::{
-    col, q, string, ConnectOptions, ErrorCode, Lambda, Poll, Runtime, Value, Vector, I64,
-};
+use rayforce::{col, q, string, ErrorCode, Lambda, Poll, Runtime, Value, Vector, I64};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
@@ -89,7 +87,11 @@ const HOOK_ARG_SUM: i64 = 499_500;
 /// A client of `port` whose connection runs a close hook when it goes away.
 fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<rayforce::ipc::Connection> {
     set_close_hook::<OnClose>(rt, "onclose", "(til 1000)")?;
-    rayforce::ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
+    rayforce::ipc::Connection::connect(
+        rt,
+        &format!("127.0.0.1:{port}"),
+        &rayforce::ipc::ConnectOptions::default(),
+    )
 }
 
 thread_local! {
@@ -300,21 +302,23 @@ impl Drop for LateLoop {
                 ),
             ),
             (
-                "set_restricted fails, naming itself",
-                refused_by(&self.poll.set_restricted(true), "Poll::set_restricted"),
-            ),
-            (
-                "serve_q fails, naming itself",
+                "q serve fails, naming itself",
                 refused_by(
-                    &self.poll.serve_q(free_port(LIFECYCLE_PORTS)),
-                    "Poll::serve_q",
+                    &self.poll.q().serve(
+                        ("127.0.0.1", free_port(LIFECYCLE_PORTS)),
+                        &rayforce::q::ServeOptions::default(),
+                    ),
+                    "q::Wire::serve",
                 ),
             ),
             (
-                "ServerBuilder::start fails, naming itself",
+                "ipc serve fails, naming itself",
                 refused_by(
-                    &self.poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start(),
-                    "ServerBuilder::start",
+                    &self
+                        .poll
+                        .ipc()
+                        .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default()),
+                    "ipc::Wire::serve",
                 ),
             ),
             (
@@ -347,9 +351,8 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
                         poll: rt.poll()?,
                         client: Some(rayforce::ipc::Connection::connect(
                             rt,
-                            "127.0.0.1",
-                            peer,
-                            &ConnectOptions::default(),
+                            &format!("127.0.0.1:{peer}"),
+                            &rayforce::ipc::ConnectOptions::default(),
                         )?),
                     };
                     LATE_LOOP.with(|l| *l.borrow_mut() = Some(late));
@@ -360,7 +363,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 8, "the kept handles were dropped: {seen:?}");
+            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
             let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
             assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(
@@ -418,14 +421,19 @@ fn the_null_singleton_prints_with_no_runtime() {
 fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
+        std::mem::forget(
+            poll.ipc()
+                .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?,
+        );
         Ok(())
     })
     .unwrap();
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
         let port = free_port(LIFECYCLE_PORTS);
-        let _server = poll.serve_ipc(port).start()?;
+        let _server = poll
+            .ipc()
+            .serve(("127.0.0.1", port), &rayforce::ipc::ServeOptions::default())?;
         let answer = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
         assert_eq!(answer, Reply::Long(3));
         Ok(())
@@ -467,7 +475,10 @@ fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
             let before = thread_count();
             Runtime::scope(|rt| {
                 let poll = rt.poll()?;
-                std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
+                std::mem::forget(
+                    poll.ipc()
+                        .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?,
+                );
                 Ok(())
             })
             .unwrap();
@@ -515,9 +526,12 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
                     // Touched before the attach, so its destructor runs after
                     // those of anything the attach touches first.
                     SUBSCRIPTION.with(|s| assert!(s.borrow().is_none()));
-                    let sub =
-                        q::Connection::connect(rt, "127.0.0.1", peer, &ConnectOptions::default())?
-                            .attach(&rt.poll()?)?;
+                    let sub = q::Connection::connect(
+                        rt,
+                        &format!("127.0.0.1:{peer}"),
+                        &q::ConnectOptions::default(),
+                    )?
+                    .attach(&rt.poll()?)?;
                     assert!(sub.is_alive());
                     SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
                     Ok(())
@@ -603,9 +617,8 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
                 // being destroyed.
                 std::mem::forget(rayforce::ipc::Connection::connect(
                     rt,
-                    "127.0.0.1",
-                    peer,
-                    &ConnectOptions::default(),
+                    &format!("127.0.0.1:{peer}"),
+                    &rayforce::ipc::ConnectOptions::default(),
                 )?);
                 Ok(())
             });
@@ -894,8 +907,9 @@ impl UnaryFn for SendOnClose {
             client.execute_timeout("1", Duration::from_millis(50))
         });
         *HOOK_SEND.lock().unwrap() = Some(sent.map(drop).map_err(|e| e.to_string()));
-        let connects = ["127.0.0.1", "127.0.0.1\0"].map(|host| {
-            rayforce::ipc::Connection::connect(rt, host, 1, &ConnectOptions::default()).map(drop)
+        let connects = ["127.0.0.1:1", "127.0.0.1\0:1"].map(|addr| {
+            rayforce::ipc::Connection::connect(rt, addr, &rayforce::ipc::ConnectOptions::default())
+                .map(drop)
         });
         HOOK_CONNECT.lock().unwrap().extend(connects);
         Value::null()
@@ -912,9 +926,8 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
                 set_close_hook::<SendOnClose>(rt, "sendonclose", "h")?;
                 let client = rayforce::ipc::Connection::connect(
                     rt,
-                    "127.0.0.1",
-                    peer,
-                    &ConnectOptions::default(),
+                    &format!("127.0.0.1:{peer}"),
+                    &rayforce::ipc::ConnectOptions::default(),
                 )?;
                 HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));
                 Ok(())

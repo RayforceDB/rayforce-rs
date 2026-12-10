@@ -236,7 +236,7 @@ fn main() {
     // restricted q request binds only in frames it opens itself, a `.q.on`
     // hook runs isolated from its caller's frames, and `.q.dispatch_sync`
     // refuses a restricted caller's string. A checkout without them builds
-    // and links, and `Poll::set_restricted`'s table is then wrong for the q
+    // and links, and `ipc::ServeOptions::read_only`'s table is then wrong for the q
     // wire, so say so here. q_server.h turns the frame guard on only when the
     // core's rayforce.h defines `RAY_POLL_AUTH_API` (core #1215), so an older
     // core under RAYFORCE_SRC drops it just as silently.

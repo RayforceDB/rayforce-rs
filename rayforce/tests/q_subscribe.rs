@@ -19,15 +19,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q;
-use rayforce::{env, ConnectOptions, Dict, ErrorCode, Poll, Runtime, Value, Vector, I64};
+use rayforce::{env, Dict, ErrorCode, Poll, Runtime, Value, Vector, I64};
 use support::ipc::{self, Reply};
 use support::wire::{
     answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,
     silent_q_peer, sym_atom, sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
-    free_port, install_recording_sync_hook, linger, one_client_peer, pump_until, refusal,
-    with_client, CREATE_SEEN, Q_SUBSCRIBE_PORTS, RECORDING_HOOK,
+    install_recording_sync_hook, linger, one_client_peer, pump_until, refusal, with_client,
+    CREATE_SEEN, RECORDING_HOOK,
 };
 
 /// A publisher: handshake, answer one sync request, then push `pushes`.
@@ -217,8 +217,12 @@ struct Feed {
 impl Feed {
     fn open(rt: &Runtime, port: u16) -> rayforce::Result<Self> {
         let poll = rt.poll()?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
-            .attach(&poll)?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
         Ok(Self { poll, sub })
     }
 }
@@ -258,10 +262,14 @@ fn subscription_receives_pushed_frames() {
         let poll = rt.poll().unwrap();
         rt.bind_vary::<OnUpd>("upd").unwrap();
 
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-            .unwrap()
-            .attach(&poll)
-            .unwrap();
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )
+        .unwrap()
+        .attach(&poll)
+        .unwrap();
 
         // The ack comes back as a dict in the same shape as a push.
         let reply = sub.execute(".net.sub[0]").unwrap();
@@ -297,8 +305,12 @@ fn a_subscription_sends_a_value_and_closes() {
             let _ = tx.send(None);
         });
         let poll = rt.poll()?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
-            .attach(&poll)?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
 
         let answer: Value<Vector<I64>> = sub.send(Value::from(true))?.try_into()?;
         assert_eq!(answer.iter().map(I64::get).collect::<Vec<_>>(), [Some(7)]);
@@ -331,15 +343,19 @@ fn subscription_notices_the_peer_going_away() {
         let poll = rt.poll().unwrap();
         rt.bind_vary::<OnUpd>("upd").unwrap();
 
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-            .unwrap()
-            .attach(&poll)
-            .unwrap();
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )
+        .unwrap()
+        .attach(&poll)
+        .unwrap();
         sub.execute(".u.sub[`trade;`]").unwrap();
         assert!(sub.is_alive());
         assert_eq!(
             format!("{sub:?}"),
-            format!("Subscription {{ host: \"127.0.0.1\", port: {port}, open: true, .. }}")
+            format!("Subscription {{ addr: \"127.0.0.1:{port}\", open: true, .. }}")
         );
 
         // The publisher closes after its last push. A disconnect is not an error
@@ -364,8 +380,9 @@ fn subscription_notices_the_peer_going_away() {
 fn a_timed_out_send_fails_with_io() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let opts = ConnectOptions::default().timeout(Duration::from_millis(200));
-        let sub = q::Connection::connect(rt, "127.0.0.1", silent_q_peer(), &opts)?.attach(&poll)?;
+        let opts = q::ConnectOptions::default().request_timeout(Duration::from_millis(200));
+        let sub = q::Connection::connect(rt, &format!("127.0.0.1:{}", silent_q_peer()), &opts)?
+            .attach(&poll)?;
         let err = sub.execute("1+1").expect_err("the peer never answers");
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
         assert!(!sub.is_alive());
@@ -387,10 +404,14 @@ fn a_stale_subscription_does_not_close_its_successor() {
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
 
         let port1 = spawn_publisher(&ack, vec![], Some(Duration::from_millis(50)));
-        let first = q::Connection::connect(rt, "127.0.0.1", port1, &ConnectOptions::default())
-            .unwrap()
-            .attach(&poll)
-            .unwrap();
+        let first = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port1}"),
+            &q::ConnectOptions::default(),
+        )
+        .unwrap()
+        .attach(&poll)
+        .unwrap();
         first.execute(".u.sub[`trade;`]").unwrap();
 
         // Let the peer go away and the rx machine deregister its selector.
@@ -400,10 +421,14 @@ fn a_stale_subscription_does_not_close_its_successor() {
         );
 
         let port2 = spawn_publisher(&ack, vec![], None);
-        let second = q::Connection::connect(rt, "127.0.0.1", port2, &ConnectOptions::default())
-            .unwrap()
-            .attach(&poll)
-            .unwrap();
+        let second = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port2}"),
+            &q::ConnectOptions::default(),
+        )
+        .unwrap()
+        .attach(&poll)
+        .unwrap();
 
         assert!(!first.is_alive(), "the dead peer must not report alive");
         drop(first);
@@ -444,10 +469,14 @@ fn dropping_a_subscription_leaves_the_poll_usable() {
     Runtime::scope(|rt| {
         let port = spawn_publisher(&long_vec(&[]), vec![], None);
         let poll = rt.poll().unwrap();
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-            .unwrap()
-            .attach(&poll)
-            .unwrap();
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )
+        .unwrap()
+        .attach(&poll)
+        .unwrap();
         sub.execute("1+1").unwrap();
         drop(sub);
         // Dropping deregisters the selector; the poll must survive it.
@@ -468,14 +497,25 @@ fn attaching_leaves_the_next_scope_startable() {
         let poll = rt.poll()?;
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
         let port = spawn_publisher(&ack, vec![], Some(Duration::from_millis(50)));
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
-            .attach(&poll)?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
         drop(sub);
         Ok(())
     })
     .unwrap();
 
     Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)).unwrap();
+}
+
+/// Make the runtime read-only, as a server does, for the connections made
+/// after it: serve native IPC read-only on a port the kernel picks.
+fn serve_read_only(poll: &Poll) -> rayforce::Result<rayforce::ipc::Server> {
+    let opts = rayforce::ipc::ServeOptions::default().read_only(true);
+    poll.ipc().serve("127.0.0.1:0", &opts)
 }
 
 /// A q connection copies the poll's restricted flag when it is attached
@@ -493,10 +533,14 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
         let port = spawn_publisher(&long_vec(&[]), vec![source, call], None);
 
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
+        let _server = serve_read_only(&poll)?;
         rt.bind_vary::<OnUpd>("upd")?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
-            .attach(&poll)?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
         // Frames on one connection are dispatched in order, so once the call
@@ -506,6 +550,65 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
             "the pushed call should reach its handler"
         );
         assert!(rt.eval("leaked").is_err(), "the pushed source ran");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A runtime that only connects out makes a subscription read-only through
+/// its options, with no server: pushed source is refused and a pushed call
+/// still reaches its handler, as on a read-only server's runtime.
+#[test]
+fn a_read_only_subscription_refuses_pushed_source_without_a_server() {
+    Runtime::scope(|rt| {
+        UPD_CALLS.store(0, Ordering::SeqCst);
+        let source = char_vec("(set leaked 1)");
+        let call = list(&[sym_atom("upd"), long_vec(&[1])]);
+        let port = spawn_publisher(&long_vec(&[]), vec![source, call], None);
+
+        let poll = rt.poll()?;
+        rt.bind_vary::<OnUpd>("upd")?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default().read_only(true),
+        )?
+        .attach(&poll)?;
+        sub.execute(".u.sub[`trade;`]")?;
+        assert!(
+            pump_until_holds(&poll, || UPD_CALLS.load(Ordering::SeqCst) >= 1),
+            "the pushed call should reach its handler"
+        );
+        assert!(rt.eval("leaked").is_err(), "the pushed source ran");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A q connection's read-only setting takes hold at `attach`, where its
+/// pushes start to run, so it is checked there against the runtime's: a
+/// read-only server that started between the connect and the attach
+/// refuses an attach that asked not to be read-only, with `nyi`.
+#[test]
+fn a_q_connections_read_only_setting_is_checked_at_attach() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let port = spawn_publisher(&long_vec(&[]), vec![], None);
+        let conn = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default().read_only(false),
+        )?;
+        let _server = serve_read_only(&poll)?;
+        let err = conn.attach(&poll).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        let err = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default().read_only(false),
+        )
+        .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
         Ok(())
     })
     .unwrap();
@@ -559,9 +662,13 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
         let call = list(&[sym_atom("upd"), long_vec(&[1, 2, 3])]);
         let port = spawn_publisher(&long_vec(&[]), vec![call], None);
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
-            .attach(&poll)?;
+        let _server = serve_read_only(&poll)?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
         assert!(
@@ -592,9 +699,13 @@ fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
         let request = list(&[sym_atom("eod"), long_vec(&[7])]);
         let (port, reply) = spawn_sync_publisher(request, None, None);
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
-            .attach(&poll)?;
+        let _server = serve_read_only(&poll)?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
         let answered = pump_until(&poll, || reply.try_recv().ok());
@@ -646,7 +757,7 @@ impl env::VaryFn for OnLanded {
     }
 }
 
-/// The port of a `serve_ipc` server [`Pump`] asks once the push has landed,
+/// The port of an IPC server [`Pump`] asks once the push has landed,
 /// or 0 for none.
 static IPC_PORT: AtomicU16 = AtomicU16::new(0);
 
@@ -695,11 +806,15 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
         let (port, reply) = spawn_sync_publisher(bind, Some(cue_from_pump()), Some(landed()));
 
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
+        let _server = serve_read_only(&poll)?;
         rt.bind_vary::<OnLanded>("landed")?;
         rt.bind_unary::<Pump>("pump")?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
-            .attach(&poll)?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
         let k = rt.eval("(do (let k 1) (pump 0) k)")?;
@@ -714,7 +829,7 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
 }
 
 /// The same refusal keeps a q peer from shadowing the `.ipc.on.sync` hook
-/// [`Poll::serve_ipc`] installed, for a Rayforce IPC request dispatched while
+/// `poll.ipc().serve` installed, for a Rayforce IPC request dispatched while
 /// the embedder's frame is open. Bound there, the peer's lambda would answer
 /// the request in place of the guard, which would then never see it.
 #[test]
@@ -730,16 +845,21 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
         let (port, reply) = spawn_sync_publisher(shadow, Some(cue_from_pump()), Some(landed()));
 
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
-        let server = poll
-            .serve_ipc(free_port(Q_SUBSCRIBE_PORTS))
-            .budget(Duration::from_secs(10))
-            .start()?;
-        IPC_PORT.store(server.port(), Ordering::SeqCst);
+        let server = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default()
+                .read_only(true)
+                .budget(Duration::from_secs(10)),
+        )?;
+        IPC_PORT.store(server.local_addr().port(), Ordering::SeqCst);
         rt.bind_vary::<OnLanded>("landed")?;
         rt.bind_unary::<Pump>("pump")?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
-            .attach(&poll)?;
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
         let z = rt.eval("(do (let z 1) (pump 0) z)");
@@ -751,6 +871,90 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
         assert_eq!(ends[0].text, "(+ 1 2)");
         let refused = refusal(rt, reply.try_recv().ok());
         assert!(refused.contains("access"), "the let was refused: {refused}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+// --- A sync send from a handler ------------------------------------------------
+
+thread_local! {
+    /// The subscription a handler sends on, kept where the handler finds it.
+    static NESTING: RefCell<Option<q::Subscription>> = const { RefCell::new(None) };
+}
+
+/// What the handler's own send answered: `Ok` with the value, or the code.
+static NESTED: Mutex<Option<Result<i64, ErrorCode>>> = Mutex::new(None);
+
+/// A handler that sends sync on the subscription it was pushed on.
+struct SendsBack;
+impl env::VaryFn for SendsBack {
+    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+        let sent = NESTING.with(|s| {
+            s.borrow().as_ref().map(|sub| {
+                sub.send(1)
+                    .and_then(|v| i64::try_from(&v))
+                    .map_err(|e| e.code())
+            })
+        });
+        *NESTED.lock().unwrap() = sent;
+        Value::null()
+    }
+}
+
+/// A peer that answers each sync request with 100 times its count, and
+/// pushes `(upd 1)` before it answers the first, so the push is dispatched
+/// while that send waits.
+fn spawn_pushing_while_answering() -> u16 {
+    one_client_peer(q_login, |mut sock| {
+        let mut n = 0i64;
+        while let Some((ty, _)) = read_frame(&mut sock) {
+            if ty != SYNC {
+                continue;
+            }
+            n += 1;
+            if n == 1 {
+                let push = frame(ASYNC, &list(&[sym_atom("upd"), long_atom(1)]));
+                if sock.write_all(&push).is_err() {
+                    return;
+                }
+            }
+            if sock
+                .write_all(&frame(RESPONSE, &long_atom(100 * n)))
+                .is_err()
+            {
+                return;
+            }
+        }
+    })
+}
+
+/// A handler's sync send on the connection a send is waiting on cannot be
+/// answered, as both would claim the next response: it is refused with
+/// `domain`, the connection stays open, and the waiting send gets its answer.
+#[test]
+fn a_sync_send_while_a_send_on_the_connection_waits_is_domain() {
+    Runtime::scope(|rt| {
+        *NESTED.lock().unwrap() = None;
+        let poll = rt.poll()?;
+        rt.bind_vary::<SendsBack>("upd")?;
+        let port = spawn_pushing_while_answering();
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
+        NESTING.with(|s| *s.borrow_mut() = Some(sub));
+        let outer = NESTING.with(|s| s.borrow().as_ref().map(|sub| sub.send(0)));
+        let outer = i64::try_from(&outer.expect("kept")?)?;
+        assert_eq!(outer, 100, "the waiting send gets its answer");
+        let nested = NESTED.lock().unwrap().take();
+        assert_eq!(nested, Some(Err(ErrorCode::Domain)));
+        NESTING.with(|s| {
+            let sub = s.borrow_mut().take().expect("kept");
+            assert!(sub.is_alive(), "the connection stays open");
+        });
         Ok(())
     })
     .unwrap();

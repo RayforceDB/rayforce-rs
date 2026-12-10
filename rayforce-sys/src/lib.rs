@@ -129,6 +129,14 @@ extern "C" {
     /// Register a Q-protocol *listener* on `poll`, bound to TCP `port`.
     /// Returns the poll selector id (>= 0), or -1 on failure.
     pub fn q_serve(poll: *mut ray_poll_t, port: ::std::os::raw::c_int) -> i64;
+    /// As `q_serve`, bound to one IPv4 address, such as `"127.0.0.1"`. A
+    /// null or empty `host` is `q_serve`'s every interface; a host that is
+    /// not an IPv4 address fails (-1) rather than widening to every one.
+    pub fn q_serve_at(
+        poll: *mut ray_poll_t,
+        host: *const ::std::os::raw::c_char,
+        port: ::std::os::raw::c_int,
+    ) -> i64;
     /// Put an already-connected, already-handshaken `q_connect` fd under
     /// `poll`'s rx machine. Returns a poll selector id (>= 0) — the handle for
     /// the two calls below — or -1. **The fd is owned by the poll from here on;

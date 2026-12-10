@@ -14,20 +14,20 @@
 //! # Connecting and asking
 //!
 //! [`Connection::connect`] opens a connection and logs in, with the
-//! credentials, timeout and [`Keepalive`] a [`ConnectOptions`] sets. Its
+//! credentials, timeouts and [`Keepalive`] a [`ConnectOptions`] sets. Its
 //! [`execute`](Connection::execute) sends q source text for the peer to
 //! evaluate, and [`send`](Connection::send) sends a value; each blocks until
-//! the answer arrives, decoded into a [`Value`], or the connection's timeout
-//! runs out. An error the peer answers with leaves the connection open; a
-//! failed exchange shuts it for good, and every later call fails with
-//! [`ErrorCode::Io`]. Dropping the connection, or
+//! the answer arrives, decoded into a [`Value`], or the connection's request
+//! timeout runs out. An error the peer answers with leaves the connection
+//! open; a failed exchange shuts it for good, and every later call fails
+//! with [`ErrorCode::Io`]. Dropping the connection, or
 //! [`close`](Connection::close), closes the socket.
 //!
 //! ```no_run
 //! // Needs a q process listening on port 5010.
-//! use rayforce::{q, ConnectOptions, Runtime};
+//! use rayforce::{q, Runtime};
 //! Runtime::scope(|rt| {
-//!     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+//!     let conn = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?;
 //!     let fills = conn.execute("select from fixmsgs where i > 0")?;
 //!     println!("{fills}");
 //!     Ok(())
@@ -51,19 +51,18 @@
 //! # Serving q peers
 //!
 //! **Anyone who can reach the port can run code in the runtime.** The
-//! listener binds every interface, and there is no way to name one yet. With
-//! no password set, any client that connects can evaluate code in this
-//! runtime. Keep the port behind a firewall, or require a password: the core's
-//! `ray_poll_auth_set`, which `rayforce-sys` exports, sets one on the
-//! runtime's poll (`ray_runtime_get_poll`) for both wires; this crate has no
-//! safe call for it yet. [`Poll::set_restricted`] narrows what a client may
-//! run, but a restricted client still reads and queries.
+//! listener binds the address it is given, and `0.0.0.0` is every
+//! interface. With no password set, any client that connects can evaluate
+//! code in this runtime. Keep the port behind a firewall, or require a
+//! password with [`ServeOptions::password`].
+//! [`ServeOptions::read_only`] narrows what a client may run, but a
+//! read-only client still reads and queries.
 //!
-//! [`Poll::serve_q`] listens on a port of the same loop, as `rayforce -q`
-//! does: a string a peer sends sync is evaluated as Rayfall and answered, and
-//! a call it pushes, `(upd; payload)`, runs whatever `upd` names. A runtime
-//! that defines `upd` and serves a port is an RDB a q publisher can write
-//! into. [`Poll::set_restricted`] limits what such peers may do.
+//! `poll.q().serve(addr, &opts)`, [`Wire::serve`], listens on an address of
+//! the same loop, as `rayforce -q` does: a string a peer sends sync is
+//! evaluated as Rayfall and answered, and a call it pushes,
+//! `(upd; payload)`, runs whatever `upd` names. A runtime that defines `upd`
+//! and serves a port is an RDB a q publisher can write into.
 //!
 //! # Messages read elsewhere
 //!
@@ -93,15 +92,17 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::marker::PhantomData;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::os::fd::BorrowedFd;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
 
 use rayforce_sys as sys;
 
-use crate::connect::{millis, ConnectOptions};
+use crate::connect::{millis, ClientOptions, HostPort};
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::kinds::{Kind, List, Table};
-use crate::poll::Poll;
+use crate::poll::{Access, Poll};
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 
@@ -187,6 +188,174 @@ impl Keepalive {
     }
 }
 
+/// What [`Connection::connect`] takes beyond the address. The default is no
+/// credentials, no limit on the connect or on a request, and
+/// [`Keepalive::Auto`]; set what you need by chaining:
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use rayforce::{q, Runtime};
+/// Runtime::scope(|rt| {
+///     let opts = q::ConnectOptions::default()
+///         .credentials("me", "secret")
+///         .connect_timeout(Duration::from_secs(2))
+///         .request_timeout(Duration::from_secs(30));
+///     let conn = q::Connection::connect(rt, "localhost:5010", &opts)?;
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// [`ipc::ConnectOptions`](crate::ipc::ConnectOptions) is its twin for
+/// Rayforce's own wire, with the same methods where the wires share a
+/// setting; it has no [`keepalive`](Self::keepalive).
+///
+/// `{:?}` shows the user and `<redacted>` for the password. The fields are
+/// private, so a later option is not a breaking change, and a builder
+/// method's result is `#[must_use]`.
+#[derive(Clone, Default)]
+pub struct ConnectOptions {
+    client: ClientOptions,
+    keepalive: Keepalive,
+}
+
+impl std::fmt::Debug for ConnectOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("ConnectOptions");
+        self.client.debug_fields(&mut s);
+        s.field("keepalive", &self.keepalive).finish()
+    }
+}
+
+impl ConnectOptions {
+    /// Log in as `user` with `password`.
+    ///
+    /// Without credentials q's anonymous login is sent. A q peer sends one
+    /// code for a refused login and a failed handshake, so `connect` reports
+    /// both as [`Access`](ErrorCode::Access).
+    ///
+    /// `connect` refuses a NUL byte in either before anything connects, with
+    /// [`Domain`](ErrorCode::Domain); the password's refusal does not quote
+    /// it.
+    ///
+    /// `{:?}` prints `<redacted>` in place of the password. The crate's
+    /// copies of it are overwritten with zeros before they are freed: the
+    /// options' own, a clone's, one that a second `credentials` call
+    /// replaces, and the copy `connect` makes for the C call, a refused one
+    /// included. A `String` you pass in is moved in and wiped with them; a
+    /// `&str` is copied, and stays yours. Not wiped is rayforce-q's login
+    /// buffer, which keeps it in freed memory, and in a core dump, until
+    /// overwritten
+    /// ([RayforceDB/rayforce-q#79](https://github.com/RayforceDB/rayforce-q/issues/79)).
+    ///
+    /// ```
+    /// use rayforce::q::ConnectOptions;
+    /// let opts = ConnectOptions::default().credentials("me", "secret");
+    /// let shown = format!("{opts:?}");
+    /// assert!(shown.contains(r#"user: Some("me")"#), "{shown}");
+    /// assert!(shown.contains("<redacted>") && !shown.contains("secret"), "{shown}");
+    /// ```
+    #[must_use]
+    pub fn credentials(mut self, user: impl Into<String>, password: impl Into<String>) -> Self {
+        self.client.set_credentials(user.into(), password.into());
+        self
+    }
+
+    /// Give up connecting after `timeout`: it bounds the TCP connect and the
+    /// login. Without one, q waits as long as the connect takes.
+    ///
+    /// `connect` checks it before anything connects: zero is refused with
+    /// [`Range`](ErrorCode::Range), since q reads a zero timeout as none at
+    /// all; it rounds up to whole milliseconds, so one under 1 ms is 1 ms;
+    /// and one past `i32::MAX` milliseconds is refused with `Range`.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::{q, ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     // Refused before any socket opens, so no server is needed.
+    ///     let zero = q::ConnectOptions::default().connect_timeout(Duration::ZERO);
+    ///     let err = q::Connection::connect(rt, "127.0.0.1:5010", &zero).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Range);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
+    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.client.set_connect_timeout(timeout);
+        self
+    }
+
+    /// Give up on a request after `timeout`: it bounds every
+    /// [`execute`](Connection::execute) and [`send`](Connection::send), and
+    /// once the connection is [attached](Connection::attach), every
+    /// [`Subscription::send`]. A request that runs out of it shuts the
+    /// connection. Without one, a request waits as long as the peer takes.
+    ///
+    /// It is the socket's receive and send timeout (`SO_RCVTIMEO`,
+    /// `SO_SNDTIMEO`), set once the login is done; rayforce-q reads it at
+    /// attach as a subscription's round-trip budget.
+    ///
+    /// `connect` checks it as it does
+    /// [`connect_timeout`](Self::connect_timeout): zero and one past
+    /// `i32::MAX` milliseconds are refused with [`Range`](ErrorCode::Range),
+    /// and it rounds up to whole milliseconds.
+    #[must_use]
+    pub fn request_timeout(mut self, timeout: Duration) -> Self {
+        self.client.set_request_timeout(timeout);
+        self
+    }
+
+    /// How the connection notices a peer that vanished without closing; see
+    /// [`Keepalive`].
+    ///
+    /// `connect` refuses a zero budget with [`Range`](ErrorCode::Range), as
+    /// it does a timeout, and one of 65,536 s or more, whose idle time Linux
+    /// refuses, so the first probe would wait the system's own; see
+    /// [`Keepalive::Budget`].
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::q::{ConnectOptions, Keepalive};
+    /// let opts = ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_secs(25)));
+    /// ```
+    #[must_use]
+    pub fn keepalive(mut self, keepalive: Keepalive) -> Self {
+        self.keepalive = keepalive;
+        self
+    }
+
+    /// Run what the peer pushes on this connection read-only, or not: this
+    /// protects the program from its peer, such as a tickerplant that
+    /// pushes source text. It takes hold at
+    /// [`attach`](Connection::attach), where pushes start to run; a
+    /// connection that is not attached runs nothing its peer sends. A
+    /// read-only subscription refuses the peer's writes as a read-only
+    /// server refuses its clients', and a call to a function the program
+    /// bound still runs: the table on
+    /// [`ServeOptions::read_only`](crate::ipc::ServeOptions::read_only) has
+    /// the q column.
+    ///
+    /// The runtime keeps one read-only setting for every server and
+    /// connection, as
+    /// [`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)
+    /// says, so one that asks for another than the runtime settled is
+    /// refused with [`ErrorCode::Nyi`]: at `connect`, before anything opens,
+    /// and at `attach` again, where a server started in between may have
+    /// settled it.
+    ///
+    /// ```
+    /// use rayforce::q::ConnectOptions;
+    /// let opts = ConnectOptions::default().read_only(true);
+    /// ```
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.client.set_read_only(read_only);
+        self
+    }
+}
+
 /// An open connection to a Q server, made by [`Connection::connect`]. Closed
 /// on drop.
 ///
@@ -225,11 +394,12 @@ pub struct Connection {
     fd: i32,
     /// The address connected to, as given, for `Debug`; a [`Subscription`]
     /// takes it over.
-    host: String,
-    port: u16,
+    addr: String,
     /// Set by the first failed exchange, which shuts the socket: every later
     /// call fails. For `Debug`; the socket itself refuses the calls.
     shut: Cell<bool>,
+    /// The read-only setting the options asked for, applied at `attach`.
+    read_only: Option<bool>,
     _not_send: PhantomData<*mut ()>,
 }
 
@@ -238,26 +408,30 @@ pub struct Connection {
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
-            .field("host", &self.host)
-            .field("port", &self.port)
+            .field("addr", &self.addr)
             .field("open", &!self.shut.get())
             .finish_non_exhaustive()
     }
 }
 
 impl Connection {
-    /// Connect to the q peer at `host:port` and log in, with what `opts`
-    /// sets: credentials, a timeout and the [`Keepalive`]. See
-    /// [`ConnectOptions`] for what each means here; on q the timeout bounds
-    /// every request on the connection too.
+    /// Connect to the q peer at `addr` and log in, with what `opts` sets:
+    /// credentials, the connect and request timeouts and the [`Keepalive`].
+    /// See [`ConnectOptions`].
+    ///
+    /// `addr` is `HOST:PORT`: an IPv4 or IPv6 address, the latter in
+    /// brackets as in `[::1]:5000`, or a host name. The name is resolved
+    /// by rayforce-q, which tries each address it resolves to in turn, which
+    /// is why it is a string, as
+    /// [`ipc::Connection::connect`](crate::ipc::Connection::connect) says.
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
     /// use std::time::Duration;
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let opts = ConnectOptions::default().timeout(Duration::from_secs(5));
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &opts)?;
+    ///     let opts = q::ConnectOptions::default().connect_timeout(Duration::from_secs(5));
+    ///     let conn = q::Connection::connect(rt, "localhost:5010", &opts)?;
     ///     assert_eq!(i64::try_from(&conn.execute("1+2")?)?, 3);
     ///     Ok(())
     /// })?;
@@ -273,28 +447,31 @@ impl Connection {
     ///   for a rejected login and a peer that hung up during the handshake.
     /// - [`ErrorCode::Range`]: a zero timeout or keepalive budget, a timeout
     ///   past `i32::MAX` milliseconds, or a budget of 65,536 s or more.
-    /// - [`ErrorCode::Domain`]: a NUL byte in `host`, the user or the
-    ///   password.
+    /// - [`ErrorCode::Domain`]: `addr` is not `HOST:PORT` with a port from
+    ///   1 to 65535, or a NUL byte in the host, the user or the password.
     /// - [`ErrorCode::Other`]: a failure rayforce-q gives no code for.
-    pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
+    pub fn connect(_rt: &Runtime, addr: &str, opts: &ConnectOptions) -> Result<Self> {
         assert_on_runtime_thread("q::Connection::connect");
-        // 0 is no timeout to q; `timeout_ms` refuses a zero timeout.
-        let timeout_ms = opts.timeout_ms()?.unwrap_or(0);
-        let keepalive_ms = opts.keepalive_setting().c_ms()?;
-        let host_c = CString::new(host).map_err(|e| Error::nul("Q host contains NUL", e))?;
-        let credentials = opts.c_credentials()?;
+        // 0 is no timeout to q; `millis` refuses a zero timeout.
+        let timeout_ms = opts.client.connect_timeout_ms()?.unwrap_or(0);
+        let request_timeout_ms = opts.client.request_timeout_ms()?;
+        let keepalive_ms = opts.keepalive.c_ms()?;
+        let HostPort { host, port } = HostPort::parse("q::Connection::connect", addr)?;
+        let read_only = opts.client.read_only();
+        Poll::check_read_only("q::Connection::connect", read_only)?;
+        let credentials = opts.client.c_credentials()?;
         // Null without credentials, which q.c reads as an empty name.
         let (user, password) = credentials
             .as_ref()
             .map_or((std::ptr::null(), std::ptr::null()), |(user, password)| {
                 (user.as_ptr(), password.as_ptr())
             });
-        // SAFETY: `host_c` is NUL-terminated and `user` and `password` null or
+        // SAFETY: `host` is NUL-terminated and `user` and `password` null or
         // NUL-terminated, all outliving the call, which only reads them; the
         // fd it answers is ours to close.
         let fd = unsafe {
             sys::q_connect_opts(
-                host_c.as_ptr(),
+                host.as_ptr(),
                 i32::from(port),
                 user,
                 password,
@@ -309,18 +486,33 @@ impl Connection {
                 sys::Q_ERR_HANDSHAKE => (ErrorCode::Access, "handshake/auth failed"),
                 _ => (ErrorCode::Other, "connection failed"),
             };
-            return Err(Error::msg(
-                code,
-                format!("Q: connect to {host}:{port} {reason}"),
-            ));
+            return Err(Error::msg(code, format!("Q: connect to {addr} {reason}")));
         }
-        Ok(Self {
+        let conn = Self {
             fd,
-            host: host.to_owned(),
-            port,
+            addr: addr.to_owned(),
             shut: Cell::new(false),
+            read_only,
             _not_send: PhantomData,
-        })
+        };
+        conn.set_request_timeout(request_timeout_ms)?;
+        Ok(conn)
+    }
+
+    /// Set the socket's receive and send timeout, which bound each request,
+    /// to `ms`, or to none. `q_connect_opts` left the connect timeout there.
+    fn set_request_timeout(&self, ms: Option<c_int>) -> Result<()> {
+        // `millis` answers a positive count, so `unsigned_abs` is the count.
+        let timeout = ms.map(|ms| Duration::from_millis(ms.unsigned_abs().into()));
+        let io = |e| Error::caused(ErrorCode::Io, "Q: could not set the request timeout", e);
+        // SAFETY: `self.fd` is this connection's open socket, which it closes
+        // only on drop, borrowed for the copy alone.
+        let fd = unsafe { BorrowedFd::borrow_raw(self.fd) };
+        // A copy shares the socket, so its options are the connection's.
+        let sock = TcpStream::from(fd.try_clone_to_owned().map_err(io)?);
+        sock.set_read_timeout(timeout)
+            .and_then(|()| sock.set_write_timeout(timeout))
+            .map_err(io)
     }
 
     /// Send a query string for remote evaluation; return the response decoded
@@ -334,22 +526,22 @@ impl Connection {
     /// A failed exchange fails with `Io` and shuts the connection, so every
     /// later call fails with `Io` too; connect again to carry on. That is a
     /// send or receive that fails, the server having gone away or the
-    /// `timeout` the connection was opened with having run out, and also a
+    /// [`request_timeout`](ConnectOptions::request_timeout) the connection
+    /// was opened with having run out, and also a
     /// reply that is not a well-formed response frame, such as an async
     /// message the server pushed or a body of 2 GiB or more. Such a frame
     /// comes from the server, so it may come back on a new connection.
     ///
-    /// A reply that arrives whole but cannot be decoded fails with
-    /// [`ErrorCode::Domain`], as a q lambda or a
-    /// truncated body does, or with [`ErrorCode::Other`]
-    /// for a body that does not decompress or has bytes left over. The
-    /// connection stays open.
+    /// A reply that arrives whole but cannot be decoded, such as a q lambda,
+    /// a truncated body, one that does not decompress or one with bytes
+    /// left over, fails with [`ErrorCode::Domain`]. The connection stays
+    /// open.
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, ErrorCode, Runtime};
+    /// use rayforce::{q, ErrorCode, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+    ///     let conn = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?;
     ///     assert_eq!(i64::try_from(&conn.execute("sum 1 2 3")?)?, 6);
     ///     // The peer's own error; the connection stays open.
     ///     let err = conn.execute("1+`a").unwrap_err();
@@ -365,8 +557,8 @@ impl Connection {
     ///   [`ErrorCode::Domain`] for a name the core does not know.
     /// - [`ErrorCode::Io`]: a failed exchange, as above, or a connection an
     ///   earlier one shut.
-    /// - [`ErrorCode::Domain`] or [`ErrorCode::Other`]: a reply that arrived
-    ///   whole but does not decode, as above.
+    /// - [`ErrorCode::Domain`]: a reply that arrived whole but does not
+    ///   decode, as above.
     pub fn execute(&self, query: &str) -> Result<Value> {
         self.send(Value::string_bytes(query.as_bytes()))
     }
@@ -381,9 +573,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, sym, ConnectOptions, List, Runtime, Value};
+    /// use rayforce::{q, sym, List, Runtime, Value};
     /// Runtime::scope(|rt| {
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+    ///     let conn = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
     ///     println!("{}", conn.send(&call)?);
     ///     Ok(())
@@ -394,9 +586,9 @@ impl Connection {
     /// # Errors
     ///
     /// - The error converting `msg` into a [`Value`].
-    /// - [`ErrorCode::Other`]: `encode` refused the value, such as a lambda,
-    ///   which q's wire cannot carry. Nothing is sent, and the connection
-    ///   stays open.
+    /// - [`ErrorCode::Domain`]: `encode` refused the value, such as a
+    ///   lambda, which q's wire cannot carry. Nothing is sent, and the
+    ///   connection stays open.
     /// - Otherwise as [`execute`](Self::execute).
     pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
         let msg: Value = msg.try_into().map_err(Into::into)?;
@@ -409,9 +601,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+    ///     let conn = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?;
     ///     conn.execute("x:1")?;
     ///     conn.close();
     ///     Ok(())
@@ -532,10 +724,10 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+    ///     let conn = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?;
     ///     let sub = conn.attach(&poll)?;
     ///     assert!(sub.is_alive());
     ///     Ok(())
@@ -553,8 +745,8 @@ impl Connection {
         // Before the fd is handed over: refused here, `self` still closes it.
         let poll_ptr = poll.live_ptr("q::Connection::attach")?;
         let fd = self.fd;
-        let host = std::mem::take(&mut self.host);
-        let port = self.port;
+        let read_only = self.read_only;
+        let addr = std::mem::take(&mut self.addr);
         // The poll takes the fd on success; suppress our `q_close`. The
         // fields left are plain data, which leak nothing.
         std::mem::forget(self);
@@ -563,20 +755,30 @@ impl Connection {
         // types are `!Send`, so `Runtime::scope`'s bound refuses to let one
         // leave. The `Subscription` reaches the engine only through `Poll`,
         // which checks that its loop is open before every call.
-        // SAFETY: `poll_ptr` is the runtime's live poll (`live_ptr` held on this
-        // thread), and `fd` a connected, handshaken `q_connect` fd that `self`
-        // owned and now hands over.
-        let id = unsafe { sys::q_conn_attach(poll_ptr, fd) };
-        if id < 0 {
-            // Attach failed, so the fd is still ours to close.
-            // SAFETY: a failed attach registers nothing and leaves `fd` open
-            // and ours (q_server.c); it is closed once and not used after.
-            unsafe { sys::q_close(fd) };
-            return Err(Error::msg(
-                ErrorCode::Other,
-                "Q: could not attach to the event loop",
-            ));
-        }
+        let attached = poll.connect_with("q::Connection::attach", read_only, || {
+            // SAFETY: `poll_ptr` is the runtime's live poll (`live_ptr` held
+            // on this thread), and `fd` a connected, handshaken `q_connect`
+            // fd that `self` owned and now hands over.
+            let id = unsafe { sys::q_conn_attach(poll_ptr, fd) };
+            if id < 0 {
+                return Err(Error::msg(
+                    ErrorCode::Other,
+                    "Q: could not attach to the event loop",
+                ));
+            }
+            Ok(id)
+        });
+        let id = match attached {
+            Ok(id) => id,
+            Err(e) => {
+                // Refused or failed, the fd is still ours to close.
+                // SAFETY: a refused or failed attach registers nothing and
+                // leaves `fd` open and ours (q_server.c); it is closed once
+                // and not used after.
+                unsafe { sys::q_close(fd) };
+                return Err(e);
+            }
+        };
         // The selector's `data` is the per-connection state q_conn_attach just
         // allocated. Hold on to it: ids are slot indices and get reused, so it
         // is the only way to tell our connection from its successor.
@@ -591,12 +793,12 @@ impl Connection {
         };
         let token = claim_selector(id);
         Ok(Subscription {
-            host,
-            port,
+            addr,
             poll: poll.clone(),
             id,
             data,
             token,
+            waiting: Cell::new(false),
         })
     }
 }
@@ -613,26 +815,118 @@ impl Drop for Connection {
 }
 
 impl Poll {
-    /// Serve the Q wire on `port`: accept peers, evaluate what they send
-    /// synchronously and answer it, dispatch what they push asynchronously to
-    /// the function they name. This is the `rayforce -q` listener, available
-    /// to an embedding: a runtime that defines `upd` in Rayfall and serves a
-    /// port is an RDB a q publisher can write into.
+    /// The q wire on this loop, to [`serve`](Wire::serve):
+    /// `poll.q().serve(addr, &opts)`. [`Poll::ipc`] is Rayforce's own wire's
+    /// twin.
+    #[must_use]
+    pub fn q(&self) -> Wire<'_> {
+        Wire { poll: self }
+    }
+}
+
+/// The q wire on a [`Poll`], which [`Poll::q`] returns.
+#[derive(Debug, Clone, Copy)]
+pub struct Wire<'a> {
+    poll: &'a Poll,
+}
+
+/// What [`Wire::serve`] takes beyond the address. The default is no
+/// password and peers that may write; set what you need by chaining:
+///
+/// ```no_run
+/// use rayforce::{q, Runtime};
+/// Runtime::scope(|rt| {
+///     let opts = q::ServeOptions::default().password("secret").read_only(true);
+///     let listener = rt.poll()?.q().serve("127.0.0.1:5010", &opts)?;
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// [`ipc::ServeOptions`](crate::ipc::ServeOptions) is its twin for
+/// Rayforce's own wire, with the same methods where the wires share a
+/// setting; it has a budget this one lacks, as nothing guards a q request.
+///
+/// `{:?}` shows `<redacted>` for a password. The fields are private, so a
+/// later option is not a breaking change, and a builder method's result is
+/// `#[must_use]`.
+#[derive(Clone, Default)]
+pub struct ServeOptions {
+    access: Access,
+}
+
+impl std::fmt::Debug for ServeOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("ServeOptions");
+        self.access.debug_fields(&mut s);
+        s.finish()
+    }
+}
+
+impl ServeOptions {
+    /// Require `password` of every peer at login. A peer that sends another,
+    /// or none, is refused; the user it sends is not checked.
     ///
-    /// The port has to be a real one: `q_serve` refuses 0, and a port another
-    /// process holds is refused the same way. Frames arrive only while the loop
-    /// runs, so the caller keeps calling [`Poll::run_for`]. The listener lives
-    /// as long as the loop does; see [`Listener`].
+    /// The core keeps one password per runtime, for the servers of both
+    /// wires, so [`Wire::serve`] refuses a server whose password, or
+    /// [`read_only`](Self::read_only) setting, is not the one the runtime
+    /// already has, with [`ErrorCode::Nyi`]
+    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// [`ipc::ServeOptions::password`](crate::ipc::ServeOptions::password)
+    /// says how it is checked and wiped; it is the same here.
+    ///
+    /// ```
+    /// use rayforce::q::ServeOptions;
+    /// let opts = ServeOptions::default().password("secret");
+    /// let shown = format!("{opts:?}");
+    /// assert!(shown.contains("<redacted>") && !shown.contains("secret"), "{shown}");
+    /// ```
+    #[must_use]
+    pub fn password(mut self, password: impl Into<String>) -> Self {
+        self.access.set_password(password.into());
+        self
+    }
+
+    /// Serve peers read-only, or not: the core's restricted mode. A
+    /// read-only peer's bare string of source text is refused, and so is a
+    /// builtin that writes or reaches out; reads and queries run.
+    /// [`ipc::ServeOptions::read_only`](crate::ipc::ServeOptions::read_only)
+    /// has the table of what it does on each wire, and which connections of
+    /// the runtime it reaches: the flag is one per runtime, as the password
+    /// is.
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.access.set_read_only(read_only);
+        self
+    }
+}
+
+impl Wire<'_> {
+    /// Serve the q wire on `addr`: accept peers, evaluate what they send
+    /// synchronously and answer it, dispatch what they push asynchronously
+    /// to the function they name. This is the `rayforce -q` listener,
+    /// available to an embedding: a runtime that defines `upd` in Rayfall
+    /// and serves a port is an RDB a q publisher can write into.
+    ///
+    /// `addr` is what [`std::net::TcpListener::bind`] takes, such as
+    /// `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, and it is tried the same
+    /// way: each address it resolves to in turn, until one is bound. Name
+    /// the interface: `0.0.0.0` serves every one, and anyone who reaches
+    /// the port can run code in the runtime.
+    ///
+    /// Frames arrive only while the loop runs, so the caller keeps calling
+    /// [`Poll::run_for`]. The listener lives as long as the loop does; see
+    /// [`Listener`].
     ///
     /// ```
     /// use std::time::Duration;
-    /// use rayforce::Runtime;
+    /// use rayforce::{q, Runtime};
     /// # let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
     /// Runtime::scope(|rt| {
     ///     rt.eval("(set upd (fn [p] (set last p)))")?;
     ///     let poll = rt.poll()?;
-    ///     let listener = poll.serve_q(port)?;
-    ///     assert_eq!(listener.port(), port);
+    ///     let listener = poll.q().serve(("127.0.0.1", port), &q::ServeOptions::default())?;
+    ///     assert_eq!(listener.local_addr().port(), port);
     ///     // A server runs the loop for as long as it serves; three slices here.
     ///     for _ in 0..3 {
     ///         poll.run_for(Duration::from_millis(10))?; // peers are accepted and served in here
@@ -644,30 +938,76 @@ impl Poll {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Other`] when the loop is closed, from step 1 of the
-    /// runtime's [teardown](crate::Runtime::scope) on, and when rayforce-q
-    /// cannot listen on `port`: 0, or a port already bound. rayforce-q also
-    /// prints that reason to standard error.
-    pub fn serve_q(&self, port: u16) -> Result<Listener> {
-        debug_assert_on_runtime_thread("Poll::serve_q");
-        let poll = self.live_ptr("Poll::serve_q")?;
-        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
-        // thread), which owns the listener the call registers.
-        let id = unsafe { sys::q_serve(poll, i32::from(port)) };
-        if id < 0 {
-            return Err(Error::msg(
-                ErrorCode::Other,
-                format!("Q: could not listen on port {port}"),
-            ));
-        }
+    /// - [`ErrorCode::Nyi`]: every address `addr` resolves to is IPv6, as
+    ///   the core listens on IPv4 alone
+    ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)),
+    ///   or its port is 0, which rayforce-q refuses
+    ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
+    ///   pick the port yourself; or the runtime already serves, on either
+    ///   wire, with another password or read-only setting, as the core
+    ///   keeps one of each per runtime
+    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
+    /// - [`ErrorCode::Range`]: the password is past 253 bytes.
+    /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
+    ///   listen on it, such as a port already bound on the same address or
+    ///   an address that is not this host's. rayforce-q also prints that
+    ///   reason to standard error. On macOS a port held on another address
+    ///   of this host can be shared instead, as
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) says.
+    /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
+    ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
+    ///   listened but its listener did not resolve.
+    ///
+    /// ```
+    /// use rayforce::{q, ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let err = rt.poll()?.q().serve("127.0.0.1:0", &q::ServeOptions::default()).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Nyi);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    pub fn serve(self, addr: impl ToSocketAddrs, opts: &ServeOptions) -> Result<Listener> {
+        const API: &str = "q::Wire::serve";
+        debug_assert_on_runtime_thread(API);
+        let poll = self.poll.live_ptr(API)?;
+        let listen = || {
+            self.poll.listen_on(API, addr, |addr| {
+                if addr.port() == 0 {
+                    return Err(Error::msg(
+                        ErrorCode::Nyi,
+                        format!(
+                            "{API}: rayforce-q does not listen on port 0 \
+                         (RayforceDB/rayforce-q#80): pick the port"
+                        ),
+                    ));
+                }
+                let host = CString::new(addr.ip().to_string())
+                    .map_err(|e| Error::nul("host contains NUL", e))?;
+                // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on
+                // this thread), which owns the listener the call registers;
+                // `host` is NUL-terminated and outlives the call, which only
+                // reads it.
+                let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
+                if id < 0 {
+                    return Err(Error::msg(
+                        ErrorCode::Io,
+                        format!("{API}: could not listen on {addr}"),
+                    ));
+                }
+                Ok(id)
+            })
+        };
+        let local_addr = self.poll.serve_with(API, &opts.access, listen)?;
         Ok(Listener {
-            port,
-            poll: self.clone(),
+            local_addr,
+            poll: self.poll.clone(),
         })
     }
 }
 
-/// A Q listener registered on the [`Poll`] by [`Poll::serve_q`].
+/// A Q listener registered on the [`Poll`] by [`Wire::serve`].
 ///
 /// A handle, not an owner: the listening socket belongs to the poll, which
 /// belongs to the runtime, and it is closed when the runtime is torn down.
@@ -697,7 +1037,7 @@ impl Poll {
 /// assert_exists::<rayforce::q::Listener>();
 /// ```
 pub struct Listener {
-    port: u16,
+    local_addr: SocketAddr,
     /// The loop the listener is registered on.
     poll: Poll,
 }
@@ -705,18 +1045,17 @@ pub struct Listener {
 impl std::fmt::Debug for Listener {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Listener")
-            .field("port", &self.port)
+            .field("local_addr", &self.local_addr)
             .field("open", &self.poll.is_current())
             .finish_non_exhaustive()
     }
 }
 
 impl Listener {
-    /// The port being served, the one [`Poll::serve_q`] was given. The
-    /// example on [`Poll::serve_q`] calls it.
+    /// The address being served. The example on [`Wire::serve`] calls it.
     #[must_use]
-    pub fn port(&self) -> u16 {
-        self.port
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
     }
 }
 
@@ -737,7 +1076,7 @@ impl Listener {
 ///
 /// ```no_run
 /// # use std::time::Duration;
-/// # use rayforce::{env, q::Connection, ConnectOptions, Poll, Runtime, Value};
+/// # use rayforce::{env, q::{self, Connection}, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
 ///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
@@ -750,7 +1089,7 @@ impl Listener {
 ///     let poll = rt.poll()?;
 ///     rt.bind_vary::<OnUpd>("upd")?;
 ///
-///     let sub = Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?.attach(&poll)?;
+///     let sub = Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?.attach(&poll)?;
 ///     sub.execute(".u.sub[`trade;`]")?;
 ///     while sub.is_alive() {
 ///         poll.run_for(Duration::from_millis(200))?;   // on_upd fires from in here
@@ -790,8 +1129,7 @@ impl Listener {
 /// ```
 pub struct Subscription {
     /// The address of the connection it was attached from, for `Debug`.
-    host: String,
-    port: u16,
+    addr: String,
     poll: Poll,
     /// The poll selector this connection was registered under.
     id: i64,
@@ -802,14 +1140,17 @@ pub struct Subscription {
     /// The other part. `data` alone is not enough — it is a freed-and-reused
     /// allocation, so a successor can land on the same address.
     token: u64,
+    /// A sync send on this connection is waiting for its response. A
+    /// handler it dispatches cannot send sync on it: both would claim the
+    /// next response.
+    waiting: Cell<bool>,
 }
 
 /// The address and [`is_alive`](Subscription::is_alive), as `open`.
 impl std::fmt::Debug for Subscription {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Subscription")
-            .field("host", &self.host)
-            .field("port", &self.port)
+            .field("addr", &self.addr)
             .field("open", &self.is_alive())
             .finish_non_exhaustive()
     }
@@ -825,20 +1166,23 @@ impl Subscription {
     /// call returns. A subscribe whose first batch overtakes
     /// its own acknowledgement is normal, not a race.
     ///
-    /// Do not call this from inside a handler: the C layer refuses a nested
-    /// sync send on a busy handle, and you will get an error rather than a
-    /// deadlock.
+    /// A handler that this call dispatches cannot send sync on the same
+    /// subscription: while a send on this connection is waiting, both would
+    /// claim the next response, so the inner send is refused with
+    /// [`ErrorCode::Domain`] and the waiting one gets its answer. A handler
+    /// the poll dispatches outside any send can.
     ///
-    /// The send waits as long as the `timeout` the connection was opened
-    /// with, and forever without one. A send that times out closes the
+    /// The send waits as long as the
+    /// [`request_timeout`](ConnectOptions::request_timeout) the connection
+    /// was opened with, and forever without one. A send that times out closes the
     /// connection.
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, sym, ConnectOptions, List, Runtime, Value};
+    /// use rayforce::{q, sym, List, Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?
+    ///     let sub = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?
     ///         .attach(&poll)?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
     ///     println!("{}", sub.send(&call)?);
@@ -855,11 +1199,12 @@ impl Subscription {
     ///   connection stays open.
     /// - [`ErrorCode::Domain`]: a value the encoder refuses, such as a
     ///   lambda. Nothing is sent, and the connection stays open.
-    ///   [`Connection::send`] gives `Other` for the same value.
+    ///   [`Connection::send`] and [`encode`] give the same.
+    /// - [`ErrorCode::Domain`]: a send on this connection is waiting, as
+    ///   above. Nothing is sent, and the connection stays open.
     /// - [`ErrorCode::Io`]: the connection is gone, its peer having hung up
     ///   or this send having timed out; the code the core gives a send on a
-    ///   closed connection. Also a sync send from inside a handler, as
-    ///   above, with the connection still open.
+    ///   closed connection.
     /// - [`ErrorCode::Other`]: the event loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, and the error names
     ///   this function; or the bridge failed the send without an answer.
@@ -875,10 +1220,10 @@ impl Subscription {
     ///
     /// ```no_run
     /// // Needs a q tickerplant listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?
+    ///     let sub = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?
     ///         .attach(&poll)?;
     ///     sub.execute(".u.sub[`trade;`]")?;
     ///     Ok(())
@@ -901,6 +1246,13 @@ impl Subscription {
     /// function the caller called.
     fn send_as<K: Kind>(&self, msg: &Value<K>, api: &str) -> Result<Value> {
         let poll = self.live_poll(api)?;
+        if self.waiting.get() {
+            return Err(Error::msg(
+                ErrorCode::Domain,
+                format!("{api}: a send on this connection is waiting for its response"),
+            ));
+        }
+        let _waiting = Waiting::set(&self.waiting);
         // SAFETY: `poll` is the runtime's live poll and `self.id` still this
         // subscription's connection (`live_poll`); `msg` is live on this thread
         // (a `Value`'s invariant), and the send borrows it. The answer is owned.
@@ -958,10 +1310,10 @@ impl Subscription {
     /// ```no_run
     /// // Needs a q tickerplant listening on port 5010.
     /// use std::time::Duration;
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?
+    ///     let sub = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?
     ///         .attach(&poll)?;
     ///     sub.execute(".u.sub[`trade;`]")?;
     ///     while sub.is_alive() {
@@ -984,10 +1336,10 @@ impl Subscription {
     ///
     /// ```no_run
     /// // Needs a q tickerplant listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?
+    ///     let sub = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?
     ///         .attach(&poll)?;
     ///     sub.execute(".u.sub[`trade;`]")?;
     ///     sub.close();
@@ -1001,6 +1353,23 @@ impl Subscription {
     )]
     pub fn close(self) {
         // Consuming `self` runs `Drop`, which is where the close lives.
+    }
+}
+
+/// Marks a [`Subscription`]'s sync send as waiting until it returns, or
+/// unwinds.
+struct Waiting<'a>(&'a Cell<bool>);
+
+impl<'a> Waiting<'a> {
+    fn set(flag: &'a Cell<bool>) -> Self {
+        flag.set(true);
+        Waiting(flag)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
     }
 }
 
@@ -1069,8 +1438,8 @@ impl MsgType {
 ///
 /// # Errors
 ///
-/// [`ErrorCode::Other`] for a value q's wire cannot carry, such as a lambda,
-/// or a message past 4 GiB.
+/// [`ErrorCode::Domain`] for a value q's wire cannot carry, such as a
+/// lambda, or a message past 4 GiB, as [`Subscription::send`] refuses it.
 ///
 /// # Dictionaries
 ///
@@ -1097,7 +1466,7 @@ pub fn encode<K: Kind>(msg: &Value<K>, kind: MsgType) -> Result<Vec<u8>> {
     };
     if rc < 0 || buf.is_null() {
         let reason = c_reason(&err, "q_encode failed");
-        return Err(Error::msg(ErrorCode::Other, format!("Q: {reason}")));
+        return Err(Error::msg(ErrorCode::Domain, format!("Q: {reason}")));
     }
     // The buffer is malloc'd by C; copy it out and hand it straight back.
     // SAFETY: on success `buf` is the request `q_encode` malloc'd and filled,
@@ -1171,13 +1540,12 @@ unsafe fn libc_free(p: *mut std::ffi::c_void) {
 /// - The q server's error, when the message carries one, with the code the
 ///   core gives its name: `'type` is [`ErrorCode::Type`], and a name the
 ///   core does not know is [`ErrorCode::Domain`].
-/// - [`ErrorCode::Other`]: the message is not a whole little-endian response
-///   (shorter than its 8-byte header, a message type other than
+/// - [`ErrorCode::Domain`]: the message is not a whole little-endian
+///   response (shorter than its 8-byte header, a message type other than
 ///   [`MsgType::Response`], a length that does not match the header's, or
-///   an empty body), or a body that does not decompress or has bytes left
+///   an empty body), or a body the decoder cannot read, such as a q lambda,
+///   a truncated body, one that does not decompress or one with bytes left
 ///   over.
-/// - [`ErrorCode::Domain`]: a body the decoder cannot read, such as a q
-///   lambda or a truncated body.
 pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response");
     let (body, compressed) = response_body(msg)?;
@@ -1246,8 +1614,8 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// # Errors
 ///
 /// - As [`decode_response`].
-/// - [`ErrorCode::Domain`]: a name holding a NUL, or one the table lacks.
-/// - [`ErrorCode::Other`]: a name given twice.
+/// - [`ErrorCode::Domain`]: a name holding a NUL, one the table lacks, or
+///   one given twice.
 /// - [`ErrorCode::Range`]: more names than a C `int` counts.
 /// - [`ErrorCode::Domain`]: a one-character text column on rayforce-q
 ///   2.7.0, as above.
@@ -1537,33 +1905,33 @@ fn response_body(msg: &[u8]) -> Result<(&[u8], c_int)> {
     const HEADER_LEN: usize = 8;
     if msg.len() < HEADER_LEN {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Domain,
             "Q: message shorter than wire header",
         ));
     }
     if msg[0] != 1 {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Domain,
             "Q: only little-endian response messages are supported",
         ));
     }
     if msg[1] != 2 {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Domain,
             format!("Q: expected response message type 2, got {}", msg[1]),
         ));
     }
     let size = u32::from_le_bytes([msg[4], msg[5], msg[6], msg[7]]) as usize;
     if size != msg.len() {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Domain,
             "Q: message length does not match wire header",
         ));
     }
     let compressed = c_int::from(msg[2] != 0);
     let body = &msg[HEADER_LEN..];
     if body.is_empty() {
-        return Err(Error::msg(ErrorCode::Other, "Q: empty response body"));
+        return Err(Error::msg(ErrorCode::Domain, "Q: empty response body"));
     }
     Ok((body, compressed))
 }
@@ -1599,7 +1967,7 @@ fn decode_body(body: &[u8], compressed: c_int) -> Result<Value> {
 unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Result<Value> {
     if res.is_null() {
         let msg = c_reason(err, fallback);
-        return Err(Error::msg(ErrorCode::Other, format!("Q: {msg}")));
+        return Err(Error::msg(ErrorCode::Domain, format!("Q: {msg}")));
     }
     // SAFETY: `res` is the decoder's answer, owned and not yet used, on this
     // thread: what `owned` takes.
