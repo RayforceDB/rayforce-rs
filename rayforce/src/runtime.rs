@@ -682,9 +682,7 @@ pub(crate) fn debug_assert_on_runtime_thread(what: &str) {
 /// [`Runtime`] on this thread.
 pub(crate) fn set_global<K: Kind>(name: &str, value: &Value<K>) -> Result<()> {
     assert_on_runtime_thread("set_global");
-    // SAFETY: on the runtime's thread (asserted above); the core reads
-    // `name.len()` bytes at `name`, during the call.
-    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+    let id = crate::text::intern(name)?;
     // SAFETY: `value` is live; the core retains it for the binding and the
     // caller keeps its own reference.
     let e = unsafe { sys::ray_env_set(id, value.as_ptr()) };
@@ -695,9 +693,7 @@ pub(crate) fn set_global<K: Kind>(name: &str, value: &Value<K>) -> Result<()> {
 /// [`Runtime`] on this thread.
 pub(crate) fn get_global(name: &str) -> Result<Option<Value>> {
     assert_on_runtime_thread("get_global");
-    // SAFETY: on the runtime's thread (asserted above); the core reads
-    // `name.len()` bytes at `name`, during the call.
-    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+    let id = crate::text::intern(name)?;
     // SAFETY: on the runtime's thread, and `id` is a symbol id; answers the
     // binding's own value, borrowed, or NULL.
     let v = unsafe { sys::ray_env_get(id) };

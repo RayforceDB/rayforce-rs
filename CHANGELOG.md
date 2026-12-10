@@ -639,6 +639,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **`set_global`, `get_global`, `bind_vary` and `bind_unary` fail with
+  `ErrorCode::Oom` when the core cannot intern the name**, where they passed
+  the core's failure, -1, on as a symbol id.
+
 - **Reading a symbol from a loaded column fails with `ErrorCode::Oom` when
   the core cannot map its symbols, where it answered a wrong symbol.** A
   column loaded from disk numbers its symbols in its own file, and the core

@@ -203,6 +203,15 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
     // SAFETY: on the runtime's thread (`bind_name` asserted it); `c` holds
     // `name`'s bytes, `name.len()` of them, read during the call.
     let id = unsafe { sys::ray_sym_intern(c.as_ptr(), name.len()) };
+    if id < 0 {
+        // SAFETY: ends the reference `ray_fn_*` handed over, which nothing
+        // else holds yet; `f` is not used after.
+        unsafe { sys::ray_release(f) };
+        return Err(Error::msg(
+            ErrorCode::Oom,
+            format!("could not bind `{name}`: the core could not intern its name"),
+        ));
+    }
     // SAFETY: `f` is a live function object; the binder takes a reference of
     // its own when it stores it.
     let a = unsafe { sys::ray_env_bind(id, f) };
