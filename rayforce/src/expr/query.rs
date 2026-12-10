@@ -178,7 +178,9 @@ assert_send_sync!(Order);
 pub struct Select {
     from: Value,
     proj: Vec<(String, Expr)>,
-    wheres: Vec<Expr>,
+    /// Every [`filter`](Self::filter) predicate, joined with `and` as each
+    /// is added.
+    filter: Option<Expr>,
     by: Vec<(String, Expr)>,
     order: Option<(Vec<String>, Order)>,
 }
@@ -188,7 +190,7 @@ impl Select {
         Self {
             from,
             proj: Vec::new(),
-            wheres: Vec::new(),
+            filter: None,
             by: Vec::new(),
             order: None,
         }
@@ -285,7 +287,11 @@ impl Select {
     /// # }).unwrap();
     /// ```
     pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
-        self.wheres.push(predicate.into());
+        let predicate = predicate.into();
+        self.filter = Some(match self.filter.take() {
+            Some(filter) => filter.and(predicate),
+            None => predicate,
+        });
         self
     }
 
@@ -395,13 +401,9 @@ impl Select {
         keys.push("from".to_string());
         vals.push(self.from.clone());
 
-        if !self.wheres.is_empty() {
-            let mut combined = self.wheres[0].clone();
-            for w in &self.wheres[1..] {
-                combined = combined.and(w.clone());
-            }
+        if let Some(filter) = &self.filter {
             keys.push("where".to_string());
-            vals.push(lower_query_expr(&combined)?);
+            vals.push(lower_query_expr(filter)?);
         }
 
         let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
@@ -504,7 +506,9 @@ impl Select {
 pub struct Update {
     from: Value,
     sets: Vec<(String, Expr)>,
-    wheres: Vec<Expr>,
+    /// Every [`filter`](Self::filter) predicate, joined with `and` as each
+    /// is added.
+    filter: Option<Expr>,
 }
 
 impl Update {
@@ -512,7 +516,7 @@ impl Update {
         Self {
             from,
             sets: Vec::new(),
-            wheres: Vec::new(),
+            filter: None,
         }
     }
 
@@ -555,7 +559,11 @@ impl Update {
     /// # }).unwrap();
     /// ```
     pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
-        self.wheres.push(predicate.into());
+        let predicate = predicate.into();
+        self.filter = Some(match self.filter.take() {
+            Some(filter) => filter.and(predicate),
+            None => predicate,
+        });
         self
     }
 
@@ -569,13 +577,9 @@ impl Update {
         }
         keys.push("from".to_string());
         vals.push(self.from.clone());
-        if !self.wheres.is_empty() {
-            let mut combined = self.wheres[0].clone();
-            for w in &self.wheres[1..] {
-                combined = combined.and(w.clone());
-            }
+        if let Some(filter) = &self.filter {
             keys.push("where".to_string());
-            vals.push(lower_query_expr(&combined)?);
+            vals.push(lower_query_expr(filter)?);
         }
         let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
         Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
