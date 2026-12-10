@@ -1,9 +1,22 @@
-//! The crate's error type.
+//! The crate's error type, [`Error`], and its category, [`ErrorCode`].
 //!
-//! Core operations return a `*mut ray_t` that may be a `RAY_ERROR` object. We
-//! detect it ([`raw::is_err`]), read its code and the per-thread message, free
-//! it, and surface an [`Error`]. Errors the bindings raise themselves carry the
-//! core code that names the failure.
+//! Core operations return a `*mut ray_t` that may be a `RAY_ERROR` object. The
+//! bindings detect it ([`raw::is_err`]), read its code and the per-thread
+//! message, free it, and surface an [`Error`]. Errors the bindings raise
+//! themselves carry the core code that names the failure.
+
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
+)]
 
 use crate::kinds::Kind;
 use crate::raw::{self, Raw};
@@ -15,27 +28,77 @@ use std::error::Error as StdError;
 use std::ffi::{CStr, NulError};
 use std::fmt;
 
-/// A categorized RayforceDB error code (mirrors the core `ray_err_t` enum and
-/// the short codes carried by `RAY_ERROR` objects).
+/// What kind of failure an [`Error`] is: the core's error categories
+/// (`ray_err_t`), and the short code each `RAY_ERROR` object carries.
+///
+/// Every error has one, read with [`Error::code`]. An error the core raised
+/// keeps the core's code; one the bindings raise takes the core code that
+/// names the failure, and [`ErrorCode::Other`] only when none does. Each
+/// fallible function lists the codes it returns in its `# Errors` section.
 ///
 /// The core adds codes, and a variant follows each, so a `match` on this
-/// outside the crate needs a `_` arm.
+/// outside the crate needs a `_` arm:
+///
+/// ```
+/// use rayforce::{ErrorCode, Runtime};
+///
+/// let what = Runtime::scope(|rt| {
+///     Ok(match rt.eval("(+ 1 'a)") {
+///         Ok(_) => "fine",
+///         Err(e) if e.code() == ErrorCode::Type => "wrong type",
+///         Err(e) => match e.code() {
+///             ErrorCode::Parse | ErrorCode::Name => "bad source",
+///             _ => "something else",
+///         },
+///     })
+/// })?;
+/// assert_eq!(what, "wrong type");
+/// # Ok::<(), rayforce::Error>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
+    /// Out of memory: the core could not allocate an object, or could not
+    /// intern a name.
     Oom,
+    /// A value of the wrong type: an operation the core cannot apply to its
+    /// arguments, such as `(+ 1 'a)`, or a conversion into a kind or Rust type
+    /// the value is not, such as `i64::try_from` of a symbol.
     Type,
+    /// A number outside the range an operation takes: an index past the end,
+    /// or a native value the core reserves for its null, such as
+    /// `i64::MIN`.
     Range,
+    /// Arguments whose lengths do not match where an operation needs them
+    /// equal, such as `(+ [1 2] [1 2 3])`.
     Length,
+    /// The wrong number of arguments to one of the core's system functions,
+    /// such as `.log.open`. A lambda or a builtin called with the wrong
+    /// number gives [`ErrorCode::Domain`].
     Rank,
+    /// A value of the right type that an operation does not take, such as
+    /// text holding a NUL byte, or a call with the wrong number of arguments.
+    /// The core also gives this code to an error whose code string it does
+    /// not know, such as one Rayfall's `raise` makes.
     Domain,
+    /// A feature the core has not implemented.
     Nyi,
+    /// A file or socket operation failed: a connection refused, timed out or
+    /// gone, or a file that cannot be read or written.
     Io,
+    /// A table or plan whose shape an operation cannot use, such as a join
+    /// whose key column is missing from a table.
     Schema,
+    /// Stored or received data the core found inconsistent.
     Corrupt,
+    /// The operation was interrupted, as by a client's cancel.
     Cancel,
+    /// Source that does not parse, the empty string included.
     Parse,
+    /// A name that is not bound, such as an undefined global.
     Name,
+    /// One of the core's limits reached: an input or output size, a nesting
+    /// depth, or the number of connections.
     Limit,
     /// A reserved name: binding, setting or deleting a name that starts with
     /// `.` (the system namespaces' prefix), or writing a stored column whose
@@ -46,7 +109,8 @@ pub enum ErrorCode {
     /// A serialized object or stored column in a format version this core
     /// does not read or write, or a peer that speaks another wire version.
     Version,
-    /// Unsupported floating-point controls.
+    /// The process's floating-point controls are not the defaults the core
+    /// needs, as compressed floating-point I/O requires.
     FpEnv,
     /// Refused in restricted mode, or a connect whose credentials the peer
     /// asked for or rejected.
@@ -85,7 +149,17 @@ impl ErrorCode {
 
     /// The core's code string for this code (`ray_err_code_str`), the word
     /// the core's own logs show: `"type"`, `"io"`, `"reserve"`, and `"error"`
-    /// for [`ErrorCode::Other`].
+    /// for [`ErrorCode::Other`]. It is also what [`Display`](fmt::Display)
+    /// prints, and what an [`Error`]'s text starts with.
+    ///
+    /// ```
+    /// use rayforce::ErrorCode;
+    ///
+    /// assert_eq!(ErrorCode::Type.as_str(), "type");
+    /// assert_eq!(ErrorCode::Reserved.as_str(), "reserve");
+    /// assert_eq!(ErrorCode::Other.to_string(), "error");
+    /// ```
+    #[must_use]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Oom => "oom",
@@ -122,10 +196,15 @@ impl fmt::Display for ErrorCode {
 ///
 /// Match on [`code`](Self::code). The text is the [`Display`](fmt::Display),
 /// one line: the code's string, a colon, then the message, as in
-/// `type: expected i64, found sym`. An error that wraps another, as
-/// [`Error::other`] does, answers it from [`source`](StdError::source).
+/// `type: expected i64, found sym`. The message is for people, and its
+/// wording may change in any release; the code is what a program matches on.
+/// An error that wraps another, as [`Error::other`] does, answers it from
+/// [`source`](StdError::source).
 ///
-/// `Error` is neither `Clone` nor `PartialEq`, as `std::io::Error` is
+/// `Error` is `Send` and `Sync`, so it leaves a
+/// [`Runtime::scope`](crate::Runtime::scope) closure, and converts into
+/// `Box<dyn std::error::Error + Send + Sync>` for `?` in a function that
+/// returns one. It is neither `Clone` nor `PartialEq`, as `std::io::Error` is
 /// neither: compare [`code`](Self::code)s instead.
 ///
 /// ```
@@ -204,6 +283,19 @@ impl Error {
     /// (pass `s.to_string()` or `&*s`), and text already boxed into a
     /// `Box<dyn Error>` is an error like any other, so it becomes the
     /// `source()`.
+    ///
+    /// ```
+    /// use rayforce::{Error, ErrorCode};
+    ///
+    /// let e = Error::new(ErrorCode::Range, "limit is 10");
+    /// assert_eq!(e.to_string(), "range: limit is 10");
+    /// assert!(std::error::Error::source(&e).is_none());
+    ///
+    /// let parse = "x".parse::<i64>().unwrap_err();
+    /// let e = Error::new(ErrorCode::Parse, parse);
+    /// assert_eq!(e.to_string(), "parse: invalid digit found in string");
+    /// assert!(std::error::Error::source(&e).is_some());
+    /// ```
     pub fn new<E>(code: ErrorCode, error: E) -> Self
     where
         E: Into<Box<dyn StdError + Send + Sync>>,
@@ -224,6 +316,19 @@ impl Error {
     /// leaving a [`crate::Runtime::scope`] closure. Text is told from an error
     /// as `Error::new` tells it: only `&str`, `String` and `Cow<str>` become
     /// the message.
+    ///
+    /// ```
+    /// use rayforce::{Error, ErrorCode, Runtime};
+    ///
+    /// let err = Runtime::scope(|_rt| -> rayforce::Result<()> {
+    ///     let n: u8 = "300".parse().map_err(Error::other)?;
+    ///     assert!(n > 0);
+    ///     Ok(())
+    /// })
+    /// .unwrap_err();
+    /// assert_eq!(err.code(), ErrorCode::Other);
+    /// assert_eq!(err.to_string(), "error: number too large to fit in target type");
+    /// ```
     pub fn other<E>(error: E) -> Self
     where
         E: Into<Box<dyn StdError + Send + Sync>>,
@@ -231,7 +336,16 @@ impl Error {
         Self::new(ErrorCode::Other, error)
     }
 
-    /// What failed, by the core's category.
+    /// What failed, by the core's category: the value to match on.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Runtime};
+    ///
+    /// let code = Runtime::scope(|rt| Ok(rt.eval("nosuch").unwrap_err().code()))?;
+    /// assert_eq!(code, ErrorCode::Name);
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
     pub fn code(&self) -> ErrorCode {
         match &self.repr {
             Repr::Message { code, .. } | Repr::Wrapped { code, .. } => *code,
@@ -435,6 +549,18 @@ impl StdError for Error {
 
 /// The crate's result: its error defaults to [`Error`], and takes another,
 /// so `Result<T, MyError>` works where this alias is imported.
+///
+/// ```
+/// use rayforce::Result;
+///
+/// fn half(n: i64) -> Result<i64> {
+///     Ok(n / 2)
+/// }
+/// fn parse(s: &str) -> Result<i64, std::num::ParseIntError> {
+///     s.parse()
+/// }
+/// assert_eq!(half(parse("8").unwrap()).unwrap(), 4);
+/// ```
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// A lossy copy of a C string; empty for null.
