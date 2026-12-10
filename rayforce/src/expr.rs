@@ -84,7 +84,7 @@ impl IntoExpr for String {
 /// as a reserved number is: an expression has no `Result` to refuse it in.
 impl IntoExpr for crate::StrText<'_> {
     fn into_expr(self) -> Expr {
-        Expr::Lit(self.atom_unchecked())
+        Expr::Lit(self.atom_allowing_empty())
     }
 }
 

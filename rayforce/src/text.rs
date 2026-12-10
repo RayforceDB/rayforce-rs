@@ -158,7 +158,7 @@ impl TryFrom<StrText<'_>> for Value {
 impl StrText<'_> {
     /// The string atom, empty text as the empty string with no refusal:
     /// for an expression's literal, which has no `Result`.
-    pub(crate) fn atom_unchecked(self) -> Value {
+    pub(crate) fn atom_allowing_empty(self) -> Value {
         Value::string_bytes(self.0.unwrap_or_default())
     }
 }
