@@ -4,7 +4,7 @@
 //! `Runtime::scope`, which also exercises create → destroy → recreate within one
 //! process — the property the whole test suite relies on.
 
-mod support;
+use crate::support;
 
 use rayforce::types::{Elem, Type, Vector, B8, F64, I64};
 use rayforce::{ErrorCode, Result, Runtime, Value};
