@@ -9,12 +9,14 @@
 //! native atom type, `String`, `Guid` and their `Option`s. With the `chrono`
 //! feature, the date, time, timestamp and timespan types convert both ways.
 
-use crate::error::{Error, ErrorCode, Result};
+use crate::error::{owned, Error, ErrorCode, Result};
 use crate::kinds::Vector;
+use crate::runtime::assert_on_runtime_thread;
 use crate::types::{Elem, Type};
 use crate::value::Value;
 use crate::vector::sealed::Native;
 use crate::vector::{B8, F64, I64};
+use rayforce_sys as sys;
 
 /// Wrapper that converts a string into a **string atom** (`-RAY_STR`) with
 /// `From`, where no bare `&str` converts.
@@ -70,7 +72,8 @@ fn refuse_atom<T: Reserved>(x: T) -> Result<T> {
 }
 
 /// A vector of `xs`, or the refusal naming the first element the core would
-/// read as null. One scan, then one copy.
+/// read as null. One scan, then one copy; `Err` with [`ErrorCode::Oom`] when
+/// the core cannot allocate it.
 fn checked_vec<T: Reserved + Native>(xs: &[T]) -> Result<Value<Vector<T::Elem>>> {
     if let Some(i) = xs.iter().position(|x| x.is_reserved()) {
         return Err(Error::msg(
@@ -82,24 +85,48 @@ fn checked_vec<T: Reserved + Native>(xs: &[T]) -> Result<Value<Vector<T::Elem>>>
             ),
         ));
     }
-    Ok(Value::vec(xs))
+    Value::try_vec(xs)
 }
 
 /// An `i64` atom. Refuses `i64::MIN`, the core's i64 null, with
-/// [`ErrorCode::Range`]; [`Value::typed_null`] builds the null.
+/// [`ErrorCode::Range`]; [`Value::typed_null`] builds the null. `Err` with
+/// [`ErrorCode::Oom`] when the core cannot allocate the atom.
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
 impl TryFrom<i64> for Value {
     type Error = Error;
     fn try_from(x: i64) -> Result<Self> {
-        refuse_atom(x).map(Self::i64)
+        assert_on_runtime_thread("Value::try_from");
+        let x = refuse_atom(x)?;
+        // SAFETY: on the runtime's thread (asserted above); takes a plain
+        // value, and answers an owned atom or an owned error.
+        let p = unsafe { sys::ray_i64(x) };
+        // SAFETY: the constructor's owned answer, not yet used, on this
+        // thread: what `owned` takes.
+        unsafe { owned(p) }
     }
 }
 
 /// An `f64` atom. Refuses NaN, the core's f64 null, with
-/// [`ErrorCode::Range`]; [`Value::typed_null`] builds the null.
+/// [`ErrorCode::Range`]; [`Value::typed_null`] builds the null. `Err` with
+/// [`ErrorCode::Oom`] when the core cannot allocate the atom.
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
 impl TryFrom<f64> for Value {
     type Error = Error;
     fn try_from(x: f64) -> Result<Self> {
-        refuse_atom(x).map(Self::f64)
+        assert_on_runtime_thread("Value::try_from");
+        let x = refuse_atom(x)?;
+        // SAFETY: on the runtime's thread (asserted above); takes a plain
+        // value, and answers an owned atom or an owned error.
+        let p = unsafe { sys::ray_f64(x) };
+        // SAFETY: the constructor's owned answer, not yet used, on this
+        // thread: what `owned` takes.
+        unsafe { owned(p) }
     }
 }
 

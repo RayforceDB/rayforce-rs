@@ -4,7 +4,7 @@
 //! `ray_list_append` retains the appended item, so the source `Value` keeps its
 //! own reference.
 
-use crate::error::{owned_kind_or_panic, Error, Result};
+use crate::error::{owned, owned_kind_or_panic, Error, Result};
 use crate::kinds::List;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -85,20 +85,26 @@ impl Value<List> {
 /// their own references.
 ///
 /// # Errors
-/// The core's error when it cannot grow the list, such as
+/// The core's error when it cannot allocate or grow the list, such as
 /// [`ErrorCode::Oom`](crate::ErrorCode::Oom).
 ///
 /// # Panics
 ///
-/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-/// and when the core cannot allocate the list, as [`Value::with_capacity`] panics.
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
 impl TryFrom<&[Value]> for Value<List> {
     type Error = Error;
     fn try_from(items: &[Value]) -> Result<Self> {
-        let mut l = Self::with_capacity(items.len());
+        assert_on_runtime_thread("Value::try_from");
+        // SAFETY: on the runtime's thread (asserted above); takes a plain
+        // capacity, and answers an owned empty list or an owned error.
+        let p = unsafe { sys::ray_list_new(crate::raw::capacity_i64(items.len())) };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let l = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the list the core made.
+        let mut l: Self = unsafe { l.into_kind() };
         for item in items {
             // SAFETY: `l` and `item` are live on the runtime's thread
-            // (`with_capacity` asserted it). A growing write: it takes `l`'s
+            // (asserted above). A growing write: it takes `l`'s
             // reference only on success, and retains `item`, which keeps its
             // own.
             let r = unsafe { sys::ray_list_append(l.as_ptr(), item.as_ptr()) };
