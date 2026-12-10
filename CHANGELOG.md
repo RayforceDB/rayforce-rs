@@ -15,10 +15,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   never a pointer.
 - **Lists and dicts iterate with `for`.** `for item in &list` yields each
   `Value`, and `for (key, value) in &dict` each pair, whether the dict
-  keeps its keys in a typed vector or in a list. Breaking:
-  `Value<List>::iter()` yields `Value` where it yielded `Result<Value>`.
-  Vector, list and dict
-  iterators know their length and run from both ends.
+  keeps its keys in a typed vector or in a list. The iterators of a list, a
+  dict and a fixed-width vector know their length and run from both ends.
 - **`Value::ptr_eq(&a, &b)`** tells whether two handles refer to the same
   engine object, as `Rc::ptr_eq` does. It compares identity, not contents.
 - **Values convert through the std traits.** `Value::try_from(42i64)` and
@@ -218,6 +216,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
     range is refused, where it saturated.
   - The refusal of `i64::MIN` and NaN names the null to write instead:
     `i64::MIN is the core's I64 null; write I64::NULL to store a null`.
+
+- **Breaking: `Value<List>::iter()` yields `Value`**, where it yielded
+  `Result<Value>`: drop the `?` on each item.
 
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =

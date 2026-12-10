@@ -138,8 +138,9 @@ vendored-pin: ## Check the vendored core submodule matches the pin in rayforce-s
 packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; ALLOW_DIRTY=1 for a working tree
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
-# The second and third `test` are CI's legs without default features and
-# with chrono alone, which nothing else compiles the crate in.
+# The second and third `test` are CI's legs without default features (the
+# default build while no feature is on by default) and with chrono alone, the
+# one build that compiles chrono's code.
 ci: ALLOW_DIRTY = 1
 ci: check test msrv miri vendored-pin packaged-crate deny ## Everything CI requires of a pull request
 	$(MAKE) test ARGS=--no-default-features
