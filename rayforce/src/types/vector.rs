@@ -9,18 +9,6 @@
 //! Mutators (`set`/`push`) follow the core's copy-on-write move semantics: they
 //! consume the current buffer and install the (possibly relocated) result. A
 //! write that fails leaves the value as it was.
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
-)]
 
 use crate::error::{check, owned, owned_kind_or_panic, Error, ErrorCode, Result};
 use crate::raw::{self, Raw};

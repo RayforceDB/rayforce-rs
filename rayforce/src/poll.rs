@@ -20,18 +20,6 @@
 //! })?;
 //! # Ok::<(), rayforce::Error>(())
 //! ```
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
-              release; the release removes both"
-)]
 
 use std::cell::Cell;
 use std::ffi::{c_void, CStr, CString};
@@ -316,11 +304,6 @@ impl Poll {
     /// ```
     #[inline]
     #[must_use]
-    #[expect(
-        clippy::unused_self,
-        reason = "asked of a handle: the loop is the runtime's, and a handle \
-                  kept past teardown reads false"
-    )]
     pub fn is_current(&self) -> bool {
         crate::runtime::loop_open()
     }

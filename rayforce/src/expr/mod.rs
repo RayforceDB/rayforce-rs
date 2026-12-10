@@ -82,18 +82,6 @@
 //! })
 //! # .unwrap();
 //! ```
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
-              release; the release removes both"
-)]
 
 mod ops;
 mod query;
@@ -878,10 +866,6 @@ impl Expr {
     /// })
     /// # .unwrap();
     /// ```
-    #[expect(
-        clippy::wrong_self_convention,
-        reason = "a builder named for the core's `in`, a Rust keyword; it takes self as every builder here"
-    )]
     pub fn is_in(self, set: impl Into<Self>) -> Self {
         self.binary(Operation::In, set)
     }

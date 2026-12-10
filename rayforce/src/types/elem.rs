@@ -30,18 +30,6 @@
 //! no null reads as `None` here, though the core's own vector null test calls
 //! it "not null" until the vector's null flag is raised. The two agree once
 //! the core keeps a separate validity mask (RayforceDB/rayforce#2520).
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
-)]
 
 use crate::error::{Error, ErrorCode, Result};
 use std::cmp::Ordering;
@@ -264,10 +252,6 @@ impl B8 {
     /// assert_eq!(B8::from(false).get(), Some(false));
     /// ```
     #[must_use]
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "every element type reads through the same Option shape"
-    )]
     pub const fn get(self) -> Option<bool> {
         Some(self.0 != 0)
     }
@@ -351,10 +335,6 @@ impl U8 {
     /// assert_eq!(U8::from(255).get(), Some(255));
     /// ```
     #[must_use]
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "every element type reads through the same Option shape"
-    )]
     pub const fn get(self) -> Option<u8> {
         Some(self.0)
     }

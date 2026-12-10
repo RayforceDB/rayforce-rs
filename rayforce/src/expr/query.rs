@@ -3,18 +3,6 @@
 //! `select` compiles to a dict AST `{projections…, from, where, by}` wrapped in
 //! `(select dict)` and evaluated; `update`/`insert`/`upsert` call the core
 //! query builtins directly. Mirrors `rayforce-py/types/table.py`.
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
-              release; the release removes both"
-)]
 
 use std::collections::HashSet;
 

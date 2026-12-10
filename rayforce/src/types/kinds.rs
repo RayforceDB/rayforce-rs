@@ -6,18 +6,6 @@
 //! narrows a [`Value`] of unknown kind to a typed one, checking the engine's
 //! type once; [`Value::downcast_ref`] does the same for a borrow, answering
 //! `None` on a miss; `From` and [`Value::as_any`] widen back.
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
-)]
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::types::Type;

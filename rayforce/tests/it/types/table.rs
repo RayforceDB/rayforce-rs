@@ -520,8 +520,8 @@ fn an_over_long_symbol_file_path_is_refused() {
     .unwrap();
 }
 
-/// `err` refuses `path` for its interior NUL as S05 refuses one in a name:
-/// `Domain`, the path in the message, wrapping the `NulError`.
+/// `err` refuses `path` for its interior NUL the way a name with one is
+/// refused: `Domain`, the path in the message, wrapping the `NulError`.
 fn assert_refused_for_nul(err: &rayforce::Error, path: &Path) {
     assert_eq!(err.code(), ErrorCode::Domain, "{err}");
     let shown = path.as_os_str().as_bytes().escape_ascii();

@@ -320,18 +320,6 @@
 //! [#113]: https://github.com/RayforceDB/rayforce-rs/issues/113
 //! [Migrating from 1.x]: https://rs.rayforcedb.com/content/CHANGELOG.html#migrating-from-1x
 #![cfg_attr(docsrs, feature(doc_cfg))]
-#![allow(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release) writes the docs and settles \
-              the public signatures these ask to change, then removes this allowance"
-)]
 
 // A unit test that needs a crate-private seam (the serve watcher's clock)
 // drives a real server through the integration tests' support, which names

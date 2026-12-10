@@ -52,7 +52,7 @@ harness = false
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
-missing_docs = "warn"
+missing_docs = "deny"
 missing_debug_implementations = "warn"
 unreachable_pub = "warn"
 

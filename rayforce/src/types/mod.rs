@@ -12,18 +12,6 @@
 //! - [`Type`] and [`Elem`], the engine's types, by name rather than by code.
 //! - The iterators [`VectorIter`], [`ListIter`] and [`DictIter`], the
 //!   arguments of a lambda call, [`IntoArgs`], and [`WithCapacity`].
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
-)]
 
 // Crate-visible only for what other modules implement or call and no
 // public path gives: the sealed traits, `Lambdas` and `bulk!`.

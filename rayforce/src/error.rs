@@ -5,19 +5,6 @@
 //! message, free it, and surface an [`Error`]. Errors the bindings raise
 //! themselves carry the core code that names the failure.
 
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
-              release; the release removes both"
-)]
-
 use crate::raw::{self, Raw};
 use crate::types::Kind;
 use crate::types::Type;

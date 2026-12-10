@@ -4,18 +4,6 @@
 //! tag and decode the payload. Temporal encodings match the engine: `date` =
 //! days since 2000-01-01, `time` = milliseconds since midnight, `timestamp` =
 //! nanoseconds since 2000-01-01 UTC.
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
-)]
 
 use crate::error::{owned, Result};
 use crate::raw;

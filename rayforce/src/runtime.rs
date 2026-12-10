@@ -48,19 +48,6 @@
 //!
 //! [#113]: https://github.com/RayforceDB/rayforce-rs/issues/113
 
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
-              release; the release removes both"
-)]
-
 use crate::env::{UnaryFn, VaryFn};
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::poll::Poll;
@@ -256,11 +243,6 @@ impl std::fmt::Debug for Runtime {
     }
 }
 
-#[expect(
-    clippy::unused_self,
-    reason = "the `&self` receiver is the runtime token: it proves the thread, and the state \
-              lives in the core's thread-locals"
-)]
 impl Runtime {
     /// Create the process runtime, run `f` against it, and tear it down.
     ///

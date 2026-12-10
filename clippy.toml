@@ -6,8 +6,6 @@ allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
 too-many-lines-threshold = 70
-# Lets clippy suggest fixes that break the public API while 2.0 may break it.
-# S12 (documentation audit and 2.0 release) sets it back to true.
-avoid-breaking-exported-api = false
+avoid-breaking-exported-api = true
 # Product names the docs write as prose, not code; ".." keeps clippy's defaults.
 doc-valid-idents = ["RayforceDB", ".."]

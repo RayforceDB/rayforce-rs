@@ -425,10 +425,10 @@ fn a_column_lookup_miss_is_none_and_interns_nothing() {
         sym_count(rt)?;
         let before = sym_count(rt)?;
         assert_eq!(sym_count(rt)?, before, "reading the count changed it");
-        assert!(t.column("never_interned_column_name_s07b")?.is_none());
+        assert!(t.column("never_interned_column_name")?.is_none());
         assert_eq!(sym_count(rt)?, before, "the miss interned its name");
         // the control: a new name the engine sees does move the count
-        rt.eval("'interned_by_the_control_s07b")?;
+        rt.eval("'interned_by_the_control")?;
         assert_eq!(sym_count(rt)?, before + 1, "the count missed an intern");
         Ok(())
     })

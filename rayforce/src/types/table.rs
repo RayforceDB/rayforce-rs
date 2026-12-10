@@ -1,18 +1,6 @@
 //! Tables (`RAY_TABLE`): `Value<Table>`, a schema (column-name symbols)
 //! paired with a list of equal-length column vectors, with its construction,
 //! accessors, and on-disk / CSV I/O. Queries are in `query.rs`.
-#![warn(
-    missing_docs,
-    clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
-    clippy::must_use_candidate,
-    clippy::return_self_not_must_use,
-    clippy::unused_self,
-    clippy::wrong_self_convention,
-    clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
-)]
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::raw;
