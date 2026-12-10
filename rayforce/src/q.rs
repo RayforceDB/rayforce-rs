@@ -311,7 +311,8 @@ impl Connection {
     ///
     /// Consumes the `Connection`: from here the poll owns the fd and closing
     /// it directly is illegal, so there is no way to hold both handles at once.
-    pub fn attach(self, poll: &Poll) -> Result<Subscription<'_>> {
+    /// The `Subscription` keeps a clone of `poll`, not a borrow.
+    pub fn attach(self, poll: &Poll) -> Result<Subscription> {
         debug_assert_on_runtime_thread("q::Connection::attach");
         // Before the fd is handed over: refused here, `self` still closes it.
         let poll_ptr = poll.live_ptr("q::Connection::attach")?;
@@ -351,7 +352,7 @@ impl Connection {
         };
         let token = claim_selector(id);
         Ok(Subscription {
-            poll,
+            poll: poll.clone(),
             id,
             data,
             token,
@@ -393,7 +394,7 @@ impl Poll {
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
-    pub fn serve_q(&self, port: u16) -> Result<Listener<'_>> {
+    pub fn serve_q(&self, port: u16) -> Result<Listener> {
         debug_assert_on_runtime_thread("Poll::serve_q");
         let poll = self.live_ptr("Poll::serve_q")?;
         // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
@@ -408,8 +409,7 @@ impl Poll {
         Ok(Listener {
             id,
             port,
-            _poll: PhantomData,
-            _not_send: PhantomData,
+            poll: self.clone(),
         })
     }
 }
@@ -420,47 +420,47 @@ impl Poll {
 /// belongs to the runtime, and it is closed when the runtime is torn down.
 /// Dropping this does not stop serving, because the core exposes no way to
 /// deregister a selector through the public header, so there is nothing sound
-/// for a `Drop` to call. Borrowing the `Poll` is what keeps the handle from
-/// outliving the loop it names.
+/// for a `Drop` to call. It keeps a clone of the [`Poll`], so it carries no
+/// lifetime; once the runtime's teardown has closed the loop, the listening
+/// socket is gone with it.
 ///
 /// # Safety
 ///
 /// `!Send`/`!Sync`, and must stay so: the id names a selector on a loop that
 /// belongs to one thread, and `!Send` is also what confines the handle to its
-/// [`crate::Runtime::scope`].
+/// [`crate::Runtime::scope`]. It has both from the [`Poll`] it holds.
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::q::Listener<'static>>();
+/// assert_send::<rayforce::q::Listener>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::q::Listener<'static>>();
+/// assert_sync::<rayforce::q::Listener>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::q::Listener<'static>>();
+/// assert_exists::<rayforce::q::Listener>();
 /// ```
-pub struct Listener<'p> {
+pub struct Listener {
     /// The poll selector the listening socket was registered under.
     id: i64,
     port: u16,
-    /// The borrow is the point: it ties the handle to the loop it names, and a
-    /// raw-pointer marker is what makes the type `!Send`/`!Sync`.
-    _poll: PhantomData<&'p Poll>,
-    _not_send: PhantomData<*mut ()>,
+    /// The loop the listener is registered on.
+    poll: Poll,
 }
 
-impl std::fmt::Debug for Listener<'_> {
+impl std::fmt::Debug for Listener {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Listener")
             .field("port", &self.port)
-            .finish_non_exhaustive()
+            .field("open", &self.poll.is_current())
+            .finish()
     }
 }
 
-impl Listener<'_> {
+impl Listener {
     /// The port being served.
     pub fn port(&self) -> u16 {
         self.port
@@ -512,9 +512,11 @@ impl Listener<'_> {
 /// ```
 ///
 /// [`send`]: Subscription::send
-/// Borrows the [`Poll`] it runs on, so it cannot outlive the event loop that
-/// owns its socket — the teardown order that C callers have to remember is a
-/// compile error here.
+///
+/// It keeps a clone of the [`Poll`] it runs on, not a borrow, so a struct can
+/// hold both, and a `thread_local!` can keep a `Subscription` with no
+/// `Box::leak`. Teardown closes the loop whatever handles exist: from then on
+/// every call refuses, naming itself, and dropping it closes nothing.
 ///
 /// # Safety
 ///
@@ -522,25 +524,23 @@ impl Listener<'_> {
 /// frames into engine objects, which belong to the thread that owns the
 /// runtime, and `!Send` is what keeps a `Subscription` inside its
 /// [`crate::Runtime::scope`] — make it `Send` and one could be returned out of
-/// the closure, to be used against a torn-down loop. The explicit `'static`
-/// matters — written bare, `Subscription` fails to build for a missing lifetime
-/// rather than for the bound, and `compile_fail` cannot tell those apart.
+/// the closure, to be used against a torn-down loop.
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::q::Subscription<'static>>();
+/// assert_send::<rayforce::q::Subscription>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::q::Subscription<'static>>();
+/// assert_sync::<rayforce::q::Subscription>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::q::Subscription<'static>>();
+/// assert_exists::<rayforce::q::Subscription>();
 /// ```
-pub struct Subscription<'p> {
-    poll: &'p Poll,
+pub struct Subscription {
+    poll: Poll,
     /// The poll selector this connection was registered under.
     id: i64,
     /// The rx machine's per-connection state. Part of this connection's
@@ -552,7 +552,7 @@ pub struct Subscription<'p> {
     token: u64,
 }
 
-impl std::fmt::Debug for Subscription<'_> {
+impl std::fmt::Debug for Subscription {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Subscription")
             .field("id", &self.id)
@@ -560,7 +560,7 @@ impl std::fmt::Debug for Subscription<'_> {
     }
 }
 
-impl Subscription<'_> {
+impl Subscription {
     /// Sync round-trip on the attached connection.
     ///
     /// Unlike a bare socket exchange this *pumps* the connection while it
@@ -661,7 +661,7 @@ impl Subscription<'_> {
     }
 }
 
-impl Drop for Subscription<'_> {
+impl Drop for Subscription {
     fn drop(&mut self) {
         // `live_poll` checks the selector's identity, not just its slot, so
         // this cannot deregister a connection that inherited our id after the

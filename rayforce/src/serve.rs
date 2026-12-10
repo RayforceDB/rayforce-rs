@@ -44,7 +44,6 @@
 //! reach.
 
 use std::ffi::CString;
-use std::marker::PhantomData;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -182,9 +181,9 @@ impl Poll {
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
-    pub fn serve_ipc(&self, port: u16) -> ServerBuilder<'_> {
+    pub fn serve_ipc(&self, port: u16) -> ServerBuilder {
         ServerBuilder {
-            poll: self,
+            poll: self.clone(),
             port,
             budget: None,
             clock: Arc::new(Monotonic),
@@ -192,16 +191,18 @@ impl Poll {
     }
 }
 
-/// What [`Poll::serve_ipc`] will serve, set up before it starts.
+/// What [`Poll::serve_ipc`] will serve, set up before it starts. It keeps a
+/// clone of the [`Poll`], as the [`Server`] it starts does, so neither carries
+/// a lifetime.
 #[must_use = "nothing is served until `start`"]
-pub struct ServerBuilder<'p> {
-    poll: &'p Poll,
+pub struct ServerBuilder {
+    poll: Poll,
     port: u16,
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
 }
 
-impl std::fmt::Debug for ServerBuilder<'_> {
+impl std::fmt::Debug for ServerBuilder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ServerBuilder")
             .field("port", &self.port)
@@ -210,7 +211,7 @@ impl std::fmt::Debug for ServerBuilder<'_> {
     }
 }
 
-impl<'p> ServerBuilder<'p> {
+impl ServerBuilder {
     /// The longest a request may evaluate before it is cancelled. Without
     /// one, a request runs until it ends, its client leaves, or its client
     /// cancels it.
@@ -231,7 +232,7 @@ impl<'p> ServerBuilder<'p> {
     /// Refused when the budget is zero, which would cancel every request;
     /// when the port is 0 or cannot be bound; and when this process already
     /// serves IPC through here, because the core's hooks are one per process.
-    pub fn start(self) -> Result<Server<'p>> {
+    pub fn start(self) -> Result<Server> {
         debug_assert_on_runtime_thread("ServerBuilder::start");
         self.poll.check_current_for("ServerBuilder::start")?;
         if self.budget == Some(Duration::ZERO) {
@@ -281,8 +282,7 @@ impl<'p> ServerBuilder<'p> {
         Ok(Server {
             port: self.port,
             shared,
-            _poll: PhantomData,
-            _not_send: PhantomData,
+            poll: self.poll,
         })
     }
 }
@@ -324,24 +324,26 @@ fn uninstall_hooks() {
 /// serving, unguarded: as with [`crate::q::Listener`], the core offers no way to
 /// stop listening. Keep it for as long as the loop runs.
 ///
-/// `!Send`, like every handle on the loop.
+/// `!Send`, like every handle on the loop, from the [`Poll`] it keeps a clone
+/// of.
 #[must_use = "dropping the server removes its guard, and the port goes on serving unguarded"]
-pub struct Server<'p> {
+pub struct Server {
     port: u16,
     shared: Arc<Shared>,
-    _poll: PhantomData<&'p Poll>,
-    _not_send: PhantomData<*mut ()>,
+    /// The loop the port is served on.
+    poll: Poll,
 }
 
-impl std::fmt::Debug for Server<'_> {
+impl std::fmt::Debug for Server {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Server")
             .field("port", &self.port)
+            .field("open", &self.poll.is_current())
             .finish_non_exhaustive()
     }
 }
 
-impl Server<'_> {
+impl Server {
     /// The port being served.
     pub fn port(&self) -> u16 {
         self.port
@@ -353,7 +355,7 @@ impl Server<'_> {
     }
 }
 
-impl Drop for Server<'_> {
+impl Drop for Server {
     fn drop(&mut self) {
         uninstall_hooks();
     }

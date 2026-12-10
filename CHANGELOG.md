@@ -368,6 +368,17 @@ All notable changes to `rayforce` are documented here. This project adheres to
   1 by hand. `MsgType` has `Async`, `Sync` and `Response`, the q wire's three
   kinds; `q::encode(&msg)` is `q::encode(&msg, MsgType::Sync)`.
 
+- **Breaking: the event-loop handles carry no lifetime.** `Poll` is
+  `Clone`, a second handle to the same loop, and still `!Send`.
+  `q::Subscription`, `q::Listener`, `ipc::ServerBuilder` and `ipc::Server`
+  keep a clone of the `Poll` they were made from, where they borrowed it, so
+  a struct can hold a `Poll` and a `Subscription` side by side, and a
+  `thread_local!` can keep a `Subscription` without `Box::leak`. Drop the
+  lifetime argument: `Subscription<'_>` is `Subscription`, and likewise
+  `Listener`, `ServerBuilder` and `Server`. As before, the runtime's
+  teardown closes the loop whatever handles exist, and a call on one after
+  that is refused, naming itself.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.

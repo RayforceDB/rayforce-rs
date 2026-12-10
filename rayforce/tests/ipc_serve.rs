@@ -89,7 +89,7 @@ fn ended(ends: &[RequestEnd]) -> Vec<Ended> {
 
 /// Serve IPC on `poll` with a budget every request is past at the watcher's
 /// first tick.
-fn serve_lapsing(poll: &Poll) -> rayforce::Result<rayforce::ipc::Server<'_>> {
+fn serve_lapsing(poll: &Poll) -> rayforce::Result<rayforce::ipc::Server> {
     poll.serve_ipc(free_port(IPC_SERVE_PORTS))
         .budget(BUDGET)
         .clock(Lapsing::new())

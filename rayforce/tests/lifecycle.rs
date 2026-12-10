@@ -466,7 +466,7 @@ fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
 static LATE_SUB_SENDS: Mutex<Vec<(&'static str, rayforce::Result<()>)>> = Mutex::new(Vec::new());
 
 /// A subscription kept past the closure, that sends from its destructor.
-struct LateSub(Subscription<'static>);
+struct LateSub(Subscription);
 
 impl Drop for LateSub {
     fn drop(&mut self) {
@@ -494,12 +494,9 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
                     // Touched before the attach, so its destructor runs after
                     // those of anything the attach touches first.
                     SUBSCRIPTION.with(|s| assert!(s.borrow().is_none()));
-                    // A `Subscription` borrows its poll, so a kept one needs a
-                    // poll that lives forever.
-                    let poll: &'static Poll = Box::leak(Box::new(rt.poll()?));
                     let sub =
                         q::Connection::connect(rt, "127.0.0.1", peer, &ConnectOptions::default())?
-                            .attach(poll)?;
+                            .attach(&rt.poll()?)?;
                     assert!(sub.is_alive());
                     SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
                     Ok(())

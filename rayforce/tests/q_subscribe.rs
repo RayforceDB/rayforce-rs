@@ -175,6 +175,42 @@ fn bound_functions_are_callable_by_name() {
     .unwrap();
 }
 
+/// A feed as a user keeps one: the loop and the subscription that runs on it,
+/// side by side.
+struct Feed {
+    poll: Poll,
+    sub: q::Subscription,
+}
+
+impl Feed {
+    fn open(rt: &Runtime, port: u16) -> rayforce::Result<Self> {
+        let poll = rt.poll()?;
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+            .attach(&poll)?;
+        Ok(Self { poll, sub })
+    }
+}
+
+#[test]
+fn a_struct_holds_a_poll_and_its_subscription() {
+    Runtime::scope(|rt| {
+        UPD_CALLS.store(0, Ordering::SeqCst);
+        let push = list(&[sym_atom("upd"), long_vec(&[1])]);
+        let port = spawn_publisher(&long_atom(0), vec![push], None);
+        rt.bind_vary::<OnUpd>("upd")?;
+
+        let feed = Feed::open(rt, port)?;
+        assert_eq!(i64::try_from(&feed.sub.execute(".net.sub[0]")?)?, 0);
+        assert!(
+            pump_until_holds(&feed.poll, || UPD_CALLS.load(Ordering::SeqCst) >= 1),
+            "the push never reached the handler"
+        );
+        assert!(feed.sub.is_alive());
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn subscription_receives_pushed_frames() {
     Runtime::scope(|rt| {

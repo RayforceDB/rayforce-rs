@@ -309,12 +309,15 @@ stream, and implementors write ordinary safe Rust.
 
 /// note | Teardown order
 
-Closing a selector releases engine objects held for it, so a `Subscription`
-must die before the event loop it runs on. `Subscription` borrows its
-`Poll`, so the compiler enforces that half for you.
+Closing a selector releases engine objects held for it, so it has to happen
+while the runtime is alive. The runtime's teardown closes the loop first,
+every selector with it, whatever handles exist. A `Subscription` keeps a
+clone of its `Poll`, not a borrow, so it can sit in a struct beside the
+`Poll` or in a `thread_local!`; one that outlives the loop refuses every call,
+and dropping it closes nothing.
 
-The other half the scope enforces. The loop belongs to the `Runtime`, and
-both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
+The scope keeps the handles on its thread. The loop belongs to the `Runtime`,
+and both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
 refuses to let either leave the closure. What closes when, and what a
 `Poll` does once its loop is closed, is under *Teardown* in the
 [`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope).

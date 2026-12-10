@@ -38,9 +38,13 @@ use crate::error::{Error, ErrorCode, Result};
 ///
 /// The poll belongs to the [`crate::Runtime`], not to this handle, and its
 /// [teardown](crate::Runtime::scope) closes the loop first, while the heap the
-/// connections hold objects on is alive. A `Poll` is therefore just a borrow
-/// of it, and any number of them may exist at once: [`crate::ipc::Connection`]
-/// installs one the same way.
+/// connections hold objects on is alive. A `Poll` is therefore just a handle
+/// to it, and any number of them may exist at once. A clone is a second handle
+/// to the same loop, and costs a pointer copy: a [`crate::q::Subscription`], a
+/// [`crate::q::Listener`] and an [`crate::ipc::Server`] each keep one, and a
+/// [`crate::ipc::Connection`] installs one the same way, so none of them
+/// borrows the `Poll` it was made from. A struct can hold the `Poll` and a
+/// subscription side by side.
 ///
 /// What keeps a `Poll` inside its runtime is that it is `!Send`, which is the
 /// bound [`crate::Runtime::scope`] reads: returning one from the closure, or
@@ -78,6 +82,7 @@ use crate::error::{Error, ErrorCode, Result};
 /// fn assert_exists<T>() {}
 /// assert_exists::<rayforce::Poll>();
 /// ```
+#[derive(Clone)]
 pub struct Poll {
     ptr: *mut sys::ray_poll_t,
     _not_send: PhantomData<*mut ()>,
