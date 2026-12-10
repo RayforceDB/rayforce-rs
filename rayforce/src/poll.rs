@@ -29,8 +29,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "re-enables, for this module, the lints lib.rs allows crate-wide until S12's \
-              release pull request removes both"
+    reason = "re-enables, for this module, the lints lib.rs allows crate-wide; S12's release \
+              pull request removes this block and lib.rs's allowance together"
 )]
 
 use std::ffi::c_void;
@@ -47,11 +47,13 @@ use crate::error::{Error, ErrorCode, Result};
 ///
 /// [`Runtime::poll`](crate::Runtime::poll) returns it. The loop reads every
 /// connection it holds, and accepts on every listener, while
-/// [`run_for`](Self::run_for) runs, and only then: a server
+/// [`run_for`](Self::run_for) runs. A server
 /// ([`serve_ipc`](Self::serve_ipc), [`serve_q`](Self::serve_q)) or a
 /// [`crate::q::Subscription`] calls it in a loop for as long as it serves or
-/// listens. A blocking client call, such as
-/// [`crate::ipc::Connection::execute`], runs its own exchange and needs none.
+/// listens. A blocking sync call, such as
+/// [`crate::ipc::Connection::execute`], needs none: while it waits for its
+/// answer it reads its own connection, and dispatches what else arrives
+/// there.
 ///
 /// ```
 /// use std::time::Duration;

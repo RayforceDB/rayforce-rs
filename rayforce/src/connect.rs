@@ -8,8 +8,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "re-enables, for this module, the lints lib.rs allows crate-wide until S12's \
-              release pull request removes both"
+    reason = "re-enables, for this module, the lints lib.rs allows crate-wide; S12's release \
+              pull request removes this block and lib.rs's allowance together"
 )]
 
 use std::ffi::CString;
@@ -104,15 +104,19 @@ impl ConnectOptions {
     /// peer sends one code for a refused login and a failed handshake, so q
     /// reports both as `Access`.
     ///
-    /// `connect` checks the pair before anything connects. A NUL byte in
-    /// either is refused with [`Domain`](ErrorCode::Domain); the password's
-    /// refusal does not quote it. On native IPC, `user:password` past the 254
-    /// bytes the handshake carries is refused with [`Range`](ErrorCode::Range).
+    /// `connect` refuses a NUL byte in either before anything connects, with
+    /// [`Domain`](ErrorCode::Domain); the password's refusal does not quote
+    /// it. On native IPC the core sends the pair only to a server that asks
+    /// for it, and refuses `user:password` past the 254 bytes the handshake
+    /// carries then, with [`Range`](ErrorCode::Range), after the socket has
+    /// connected. A server that asks for nothing never sees the pair.
     ///
     /// `{:?}` prints `<redacted>` in place of the password, and that is all
-    /// the protection it gets. The options hold it as a plain `String`, and
-    /// `connect` copies it for the C call; neither copy is wiped when dropped,
-    /// so it stays in freed memory, and in a core dump, until overwritten.
+    /// the protection it gets. Nothing wipes it when dropped: not the options
+    /// or their clones, which hold it as a plain `String`, not the copy
+    /// `connect` makes for the C call, and not the core's or rayforce-q's own
+    /// login buffers. It stays in freed memory, and in a core dump, until
+    /// overwritten.
     ///
     /// ```
     /// use rayforce::ConnectOptions;

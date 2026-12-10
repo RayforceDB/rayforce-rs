@@ -51,8 +51,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "re-enables, for this module, the lints lib.rs allows crate-wide until S12's \
-              release pull request removes both"
+    reason = "re-enables, for this module, the lints lib.rs allows crate-wide; S12's release \
+              pull request removes this block and lib.rs's allowance together"
 )]
 
 use std::ffi::CString;
@@ -292,10 +292,12 @@ impl ServerBuilder {
     ///
     /// ```
     /// use std::time::Duration;
-    /// use rayforce::Runtime;
+    /// use rayforce::{ErrorCode, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let refused = rt.poll()?.serve_ipc(5011).budget(Duration::ZERO).start();
-    ///     assert!(refused.is_err());
+    ///     // Refused before the port is touched.
+    ///     let err = rt.poll()?.serve_ipc(5011).budget(Duration::ZERO).start().unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Other);
+    ///     assert!(err.to_string().contains("zero budget"), "{err}");
     ///     Ok(())
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
@@ -331,7 +333,21 @@ impl ServerBuilder {
     ///   another socket holds.
     /// - The core's error when it refuses the hooks.
     ///
-    /// After an error the hooks are removed and the watcher stopped.
+    /// After an error this call's watcher is stopped. When the hooks or the
+    /// listener failed, the hooks are deleted too, but the native function
+    /// they call, `.serve.guard`, stays bound. When this process already
+    /// serves IPC, the running server's guard is left as it is.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let err = rt.poll()?.serve_ipc(0).start().unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Other);
+    ///     assert!(err.to_string().contains("port 0"), "{err}");
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
     pub fn start(self) -> Result<Server> {
         debug_assert_on_runtime_thread("ServerBuilder::start");
         self.poll.check_current_for("ServerBuilder::start")?;

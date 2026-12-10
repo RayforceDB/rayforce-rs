@@ -82,8 +82,11 @@ it, so a `match` on `err.code()` tells them apart without reading the text:
 | `Access` | `server requires authentication` | The server requires credentials and the options carry none |
 | `Access` | `authentication failed` | The server rejected the credentials |
 | `Version` | `wire version mismatch` | The peer speaks a serialization version this build would misparse |
-| `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries |
+| `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries, checked when the server asks for credentials |
 | `Range` | `a timeout must be greater than zero`, `… is past the 2147483647 ms the core takes` | The timeout is zero, or too long for the core |
+| `Domain` | `host contains NUL`, `user contains NUL`, `password contains NUL` | A NUL byte in the host, the user or the password |
+| `Other` | `keepalive is not supported on native IPC …` | The options set a keepalive other than `Keepalive::Auto` |
+| `Other` | `the runtime's event loop is closed` | The runtime is tearing down |
 | `Limit` | `out of memory or connections` | The core ran out of memory, or the poll took no more connections |
 
 A q connection, `q::Connection::connect(rt, host, port, &opts)`, takes the
@@ -295,10 +298,10 @@ let conn = q::Connection::connect(rt, "127.0.0.1", 5010, &opts)?;
 
 The budget is roughly when a silent peer counts as dead. On Linux it can be
 up to one probe interval late, because the kernel acts on a probe tick. Linux
-also bounds it at both ends, and nothing reports either: past about 18.2 hours
-the first probe waits the system's own idle time, two hours by default; and
-under 2 s the budget still limits every acknowledgement, so a budget of 500 ms
-fails a live peer that takes longer than that to acknowledge.
+also bounds it at both ends, and nothing reports either. From about 18.2 hours
+the first probe waits the system's own idle time, two hours by default. A short
+budget still limits every acknowledgement, so one of 500 ms fails a live peer
+that takes longer than that to acknowledge.
 ///
 
 /// note | A handler is a type, not a closure

@@ -41,8 +41,9 @@
 //! The connection lives in the runtime's event loop, the [`Poll`] that
 //! [`Runtime::poll`](crate::Runtime::poll) returns, which `connect` creates
 //! if nothing has yet. A blocking call runs its own exchange and needs no
-//! [`Poll::run_for`]. A frame the server pushes unasked, and a hang-up the
-//! loop reads, are taken only while the loop runs. The runtime's
+//! [`Poll::run_for`]. A frame the server pushes unasked, and a hang-up, are
+//! read while a sync call waits for its answer or while the loop runs. The
+//! runtime's
 //! [teardown](crate::Runtime::scope) closes the loop, and every connection in
 //! it, before anything else; a client kept past that refuses every call.
 //!
@@ -84,8 +85,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "re-enables, for this module, the lints lib.rs allows crate-wide until S12's \
-              release pull request removes both"
+    reason = "re-enables, for this module, the lints lib.rs allows crate-wide; S12's release \
+              pull request removes this block and lib.rs's allowance together"
 )]
 
 pub use crate::serve::{By, Ended, RequestEnd, Server, ServerBuilder};
@@ -177,8 +178,8 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
 ///
 /// Confined to its [`crate::Runtime::scope`], like a [`Value`]: `ray_ipc_close`
 /// runs on drop and reaches into the runtime, so the heap has to still be mapped
-/// then. Being `!Send` is what keeps it inside: the bounds on `Runtime::scope`
-/// are spelled in terms of `Send`.
+/// then. Being `!Send` is what keeps it inside, because the bounds on
+/// `Runtime::scope` are spelled in terms of `Send`.
 ///
 /// Its connection lives in the runtime's event loop, which closes in step 1 of
 /// [teardown](crate::Runtime::scope). From then on a client kept in a
