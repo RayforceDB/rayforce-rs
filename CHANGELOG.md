@@ -538,7 +538,9 @@ else, which the compiler will not point out.
   lends the bytes to a closure as `&Text`, with no copy, for that call
   alone. Both leave the decoding to you: `as_str()` fails on bytes that are
   not UTF-8, `as_bytes()` gives them as they are, and `to_string_lossy()`
-  replaces them. Move each call:
+  replaces them. Both compare, hash and order by their bytes, as `OsStr`
+  and `OsString` do, so column names key a `HashSet` or a `BTreeMap`. Move
+  each call:
 
   - `Value::sym("A")` and `Value::string("A")` are
     `Value::try_from(sym("A"))?` and `Value::try_from(string("A"))?`; a

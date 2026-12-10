@@ -324,6 +324,8 @@ crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::t
 /// UTF-8, [`as_bytes`](Self::as_bytes) gives them as they are, and
 /// [`to_string_lossy`](Self::to_string_lossy) replaces them.
 ///
+/// It compares, hashes and orders by its bytes, as `OsStr` does.
+///
 /// A read lends `Option<&Text>`, `None` for the empty value, the core's null
 /// for text, so a `Text` that a read gives is never empty.
 ///
@@ -362,7 +364,7 @@ crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::t
 /// # Ok(())
 /// # }).unwrap();
 /// ```
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(transparent)]
 pub struct Text([u8]);
 
@@ -515,7 +517,9 @@ impl fmt::Debug for Text {
 /// [`as_bytes`](Text::as_bytes) and [`to_string_lossy`](Text::to_string_lossy)
 /// apply, and [`into_string`](Self::into_string) gives a `String` without a
 /// copy when the bytes are UTF-8, as `OsString::into_string` does. It owns
-/// its bytes, so it is `Send` and outlives the runtime.
+/// its bytes, so it is `Send` and outlives the runtime. It compares, hashes
+/// and orders as its [`Text`] does, so a set or a map of them finds a key by
+/// `&Text` too.
 ///
 /// ```
 /// use rayforce::{string, sym, Runtime, Str, Sym, TextBuf, Value, Vector};
@@ -534,7 +538,7 @@ impl fmt::Debug for Text {
 /// assert_eq!(raw.clone().into_string(), Err(raw));
 /// # Ok::<(), rayforce::Error>(())
 /// ```
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextBuf(Vec<u8>);
 
 impl TextBuf {

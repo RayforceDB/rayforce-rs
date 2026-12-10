@@ -2,6 +2,8 @@
 //! `TextBuf` copy of their exact bytes or lent to a closure as `Text`
 //! borrowed from the engine, and the empty value is the core's null.
 
+use std::collections::{BTreeSet, HashSet};
+
 use rayforce::{
     string, sym, Elem, ErrorCode, Runtime, Str, Sym, Table, Text, TextBuf, Type, Value, Vector,
 };
@@ -203,6 +205,12 @@ fn column_names_are_copied_text() {
         let names: Vec<TextBuf> = t.column_names();
         assert_eq!(names, ["sym", "px"]);
         assert_eq!(names[0], *"sym");
+        // Keys of a hashed or an ordered set, looked up by `&Text` too.
+        let hashed: HashSet<TextBuf> = t.column_names().into_iter().collect();
+        assert!(hashed.contains(&*names[1]));
+        let ordered: BTreeSet<TextBuf> = t.column_names().into_iter().collect();
+        assert_eq!(ordered.into_iter().collect::<Vec<_>>(), ["px", "sym"]);
+        assert!(names[1] < names[0], "byte order: px before sym");
         Ok(())
     })
     .unwrap();
