@@ -573,7 +573,7 @@ impl Poll {
         }
         // SAFETY: the loop is open on this thread, so `self.ptr` is the
         // runtime's live poll; an `id` out of range answers NULL.
-        let sel = unsafe { sys::ray_poll_get(self.ptr, id) };
+        let sel = unsafe { sys::unstable::ray_poll_get(self.ptr, id) };
         if sel.is_null() {
             return None;
         }

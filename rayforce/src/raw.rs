@@ -353,7 +353,7 @@ pub(crate) unsafe fn is_lazy(v: Raw) -> bool {
         // SAFETY: `is_err` takes any `v` the module's contract allows.
         && !unsafe { is_err(v) }
         // SAFETY: `v` is not null here, so live by the module's contract.
-        && i64::from(unsafe { type_code(v) }) == i64::from(sys::RAY_LAZY)
+        && i64::from(unsafe { type_code(v) }) == i64::from(sys::unstable::RAY_LAZY)
 }
 
 /// SSO string length byte (valid only for `-RAY_STR` atoms).

@@ -144,7 +144,8 @@ nothing is stamped from it, so moving the submodule is the whole change.
 
 !!! warning "A new core may need the bindgen allowlist updated"
     A few of the symbols the safe crate calls are not in the public
-    `rayforce.h` — they are read from the core's private headers instead.
+    `rayforce.h` — they are read from the core's private headers instead,
+    into `rayforce_sys::unstable`.
     `CORE_PRIVATE_HEADERS` and `INTERNAL_FNS` in `rayforce-sys/build.rs` name
     those headers and symbols. Signatures need no maintenance, since bindgen
     reads them from the core, but a bump that renames or relocates one will

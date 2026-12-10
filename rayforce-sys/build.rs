@@ -157,7 +157,8 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_cow",
     // src/store/enccol.h — test hook: the nth allocation inside an encoded column's
     // decode or materialization fails with `oom`, a transient failure (0 disarms).
-    // Compiled into both core flavours; the safe crate's tests arm it.
+    // Compiled into both core flavours; the safe crate's tests arm it, and
+    // nothing in this crate can be `cfg(test)` for another crate's tests.
     "ray_enccol_test_fail_alloc",
 ];
 
@@ -303,16 +304,60 @@ fn main() {
     println!("cargo:root={}", core.display());
 
     // --- bindgen ---
-    let mut builder = bindgen::Builder::default()
+    // Two runs, as bindgen writes one file per run: the public header into
+    // the crate root, and the private symbols into `unstable`.
+    let public = bindings_builder(&include, &core)
+        // Everything the public header declares. This bound is load-bearing:
+        // the private headers declare hundreds of functions and constants
+        // between them, so a blanket `ray_.*` would drag in the whole internal
+        // surface. Anchored loosely because the staged path lives under
+        // OUT_DIR, which may itself contain regex metacharacters.
+        .allowlist_file(PUBLIC_HEADER);
+    write_bindings(public, "bindings.rs");
+
+    let mut private = bindings_builder(&include, &core)
+        // What the public header declares is at the crate root already, which
+        // `unstable` imports; generated twice it would be two distinct types.
+        .blocklist_file(PUBLIC_HEADER)
+        // The same for the structs the public header leaves incomplete and a
+        // private header completes: bindgen places each where it is defined.
+        .blocklist_type("ray_runtime_s|ray_poll|ray_file_map_s");
+    for header in CORE_PRIVATE_HEADERS {
+        private = private.header(core.join("src").join(header).display().to_string());
+    }
+    for func in INTERNAL_FNS {
+        private = private.allowlist_function(func);
+    }
+    // src/store/serde.h — the IPC frame header `ray_ser` prepends, so the safe crate can
+    // size a full frame from the real layout instead of a hand-copied constant.
+    private = private.allowlist_type("ray_ipc_header_t");
+    // src/ops/ops.h — the lazy DAG handle's type tag, so the safe crate can mirror the
+    // header's static-inline `ray_is_lazy` (which bindgen does not emit).
+    private = private.allowlist_var("RAY_LAZY");
+    // src/core/ipc.h — the SYNC message type `ray_ipc_request_kind` answers, so the
+    // safe crate tells a request that waits for its answer from the core's own value.
+    private = private.allowlist_var("RAY_IPC_MSG_SYNC");
+    // src/lang/eval.h — the attributes `ray_fn_unary` and `ray_fn_vary` take, as
+    // `u8` (see [`FnAttrs`]). Every `RAY_FN_*` constant the private headers
+    // define, so a flag the core adds arrives with the bump.
+    private = private
+        .allowlist_var("RAY_FN_.*")
+        .parse_callbacks(Box::new(FnAttrs));
+    write_bindings(private, "unstable.rs");
+
+    println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// The core's public header, as bindgen's file patterns match it.
+const PUBLIC_HEADER: &str = ".*/include/rayforce\\.h";
+
+/// What both bindgen runs share: the public header, the include paths and
+/// the layout options.
+fn bindings_builder(include: &Path, core: &Path) -> bindgen::Builder {
+    bindgen::Builder::default()
         .header(include.join("rayforce.h").display().to_string())
         .clang_arg(format!("-I{}", include.display()))
         .clang_arg(format!("-I{}", core.join("src").display()))
-        // Everything the public header declares. This bound is load-bearing:
-        // the private headers added below declare ~800 functions and ~120 RAY_*
-        // constants between them, so a blanket `ray_.*` would drag in the whole
-        // internal surface. Anchored loosely because the staged path lives under
-        // OUT_DIR, which may itself contain regex metacharacters.
-        .allowlist_file(".*/include/rayforce\\.h")
         // The public header leaves ray_runtime_s incomplete (`rayforce.h:843`)
         // and `core/runtime.h:172` completes it. Left alone, bindgen would
         // publish the runtime internals — ray_vm_t and friends, ~67 KB of
@@ -328,36 +373,15 @@ fn main() {
         .layout_tests(true)
         .derive_debug(false)
         .generate_comments(false)
-        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()));
-    for header in CORE_PRIVATE_HEADERS {
-        builder = builder.header(core.join("src").join(header).display().to_string());
-    }
-    for func in INTERNAL_FNS {
-        builder = builder.allowlist_function(func);
-    }
-    // src/store/serde.h — the IPC frame header `ray_ser` prepends, so the safe crate can
-    // size a full frame from the real layout instead of a hand-copied constant.
-    builder = builder.allowlist_type("ray_ipc_header_t");
-    // src/ops/ops.h — the lazy DAG handle's type tag, so the safe crate can mirror the
-    // header's static-inline `ray_is_lazy` (which bindgen does not emit).
-    builder = builder.allowlist_var("RAY_LAZY");
-    // src/core/ipc.h — the SYNC message type `ray_ipc_request_kind` answers, so the
-    // safe crate tells a request that waits for its answer from the core's own value.
-    builder = builder.allowlist_var("RAY_IPC_MSG_SYNC");
-    // src/lang/eval.h — the attributes `ray_fn_unary` and `ray_fn_vary` take, as
-    // `u8` (see [`FnAttrs`]). Every `RAY_FN_*` constant the private headers
-    // define, so a flag the core adds arrives with the bump.
-    builder = builder
-        .allowlist_var("RAY_FN_.*")
-        .parse_callbacks(Box::new(FnAttrs));
+        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
+}
 
+fn write_bindings(builder: bindgen::Builder, file: &str) {
     builder
         .generate()
-        .expect("failed to generate rayforce bindings")
-        .write_to_file(out_dir().join("bindings.rs"))
-        .expect("failed to write bindings.rs");
-
-    println!("cargo:rerun-if-changed=build.rs");
+        .unwrap_or_else(|e| panic!("failed to generate {file}: {e}"))
+        .write_to_file(out_dir().join(file))
+        .unwrap_or_else(|e| panic!("failed to write {file}: {e}"));
 }
 
 /// Types the `RAY_FN_*` constants `u8`, the `uint8_t fn_attrs` that

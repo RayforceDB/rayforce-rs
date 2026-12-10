@@ -367,6 +367,24 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   no time library.
 - `rayforce::sys` → gone: depend on `rayforce-sys` and name
   `rayforce_sys`.
+- `rayforce_sys::ray_eval`, and every other binding the core's private
+  headers declare, → `rayforce_sys::unstable::ray_eval`: the functions
+  `ray_eval`, `ray_read_csv_fn`, `ray_write_csv_fn`, `ray_set_splayed_fn`,
+  `ray_get_splayed_fn`, `ray_get_parted_fn`, `ray_lazy_materialize`,
+  `ray_ser`, `ray_de`, `ray_serde_size`, `ray_serde_fail_code`,
+  `ray_serde_fail_clear`, `ray_type_name`, `ray_ipc_tx_info`,
+  `ray_poll_get`, `ray_fn_unary`, `ray_fn_vary`, `ray_env_bind`,
+  `ray_env_bind_flat`, `ray_cow` and `ray_enccol_test_fail_alloc`;
+  rayforce-q's `q_env_register`; the constants `RAY_LAZY` and the
+  `RAY_FN_*` attributes; and the types `ray_ipc_header_t`,
+  `ray_ipc_tx_info_t`, `ray_selector`, `ray_selector_t`, `ray_unary_fn`,
+  `ray_vary_fn`, `ray_sock_t`, and the poll and transport types
+  `ray_selector` reaches (`ray_poll_frame`, `ray_poll_buf`, `ray_xport`,
+  `ray_xport_ops`, their `_t` aliases and the callback types).
+- `rayforce_sys::ray_update_fn`, `ray_insert_fn` and `ray_upsert_fn` →
+  `rayforce_sys::ray_update`, `ray_insert` and `ray_upsert`, the public
+  functions they forwarded to. `ray_error_msg` stays at the root, public in
+  the core's header.
 
 ### Added
 
@@ -1290,6 +1308,15 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   every one yielded before the panic was kept. The core's raw append
   leaves its null flag to the caller, so each chunk that holds a null
   raises it (RayforceDB/rayforce#2594).
+
+- **Breaking (`rayforce-sys`): the core's private symbols move to
+  `rayforce_sys::unstable`.** The crate root held the public header's
+  bindings and the private ones side by side, so nothing told a caller
+  which carried a promise. `unstable` holds what no public header
+  declares; the core may rename, remove or change any of it in any
+  release. The `RAY_FN_*` attributes are generated from the core's header,
+  where they were a hand copy that lacked `RAY_FN_ROWWISE`. The root's
+  `ray_file_map_s` is incomplete, as the public header declares it.
 
 ### Fixed
 

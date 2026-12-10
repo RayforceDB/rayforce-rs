@@ -592,7 +592,7 @@ impl Runtime {
         // also forgets the hooks an earlier runtime left behind.
         // SAFETY: on the thread that just created the runtime, once for it,
         // as q_server.h asks of every new runtime.
-        unsafe { sys::q_env_register() };
+        unsafe { sys::unstable::q_env_register() };
         // `ray_runtime_create` bound `__VM` to this thread and nowhere else.
         PHASE.set(Phase::Open);
         Ok(Self {
@@ -1134,7 +1134,7 @@ pub(crate) fn eval_value<K: Kind>(obj: &Value<K>) -> Result<Value> {
     assert_on_runtime_thread("eval_value");
     // SAFETY: on the runtime's thread (asserted above); `obj` is live and
     // borrowed. The answer is owned.
-    let r = unsafe { sys::ray_eval(obj.as_ptr()) };
+    let r = unsafe { sys::unstable::ray_eval(obj.as_ptr()) };
     // SAFETY: the evaluation's owned answer (NULL for void), on this thread:
     // what `owned_materialized` takes.
     unsafe { owned_materialized(r) }

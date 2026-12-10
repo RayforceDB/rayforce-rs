@@ -269,7 +269,7 @@ mod tests {
                 continue;
             }
             // SAFETY: takes any code, and answers a NUL-terminated name.
-            let name = unsafe { sys::ray_type_name(t) };
+            let name = unsafe { sys::unstable::ray_type_name(t) };
             // SAFETY: a code `Type` models is no parted column's, so the name
             // is static.
             let core = unsafe { CStr::from_ptr(name) }.to_str().unwrap();

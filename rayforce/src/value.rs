@@ -575,15 +575,15 @@ impl<K: Kind> Value<K> {
         }
         // SAFETY: on the runtime's thread, where the size pass's fail code lives; it is
         // cleared first, as `ray_ser` does.
-        unsafe { sys::ray_serde_fail_clear() };
+        unsafe { sys::unstable::ray_serde_fail_clear() };
         // SAFETY: a live object, on the runtime's thread; the size pass borrows it.
-        let payload = unsafe { sys::ray_serde_size(self.as_ptr()) };
+        let payload = unsafe { sys::unstable::ray_serde_size(self.as_ptr()) };
         if payload <= 0 {
             return Err(self.size_refusal(payload));
         }
         usize::try_from(payload)
             .ok()
-            .and_then(|p| p.checked_add(std::mem::size_of::<sys::ray_ipc_header_t>()))
+            .and_then(|p| p.checked_add(std::mem::size_of::<sys::unstable::ray_ipc_header_t>()))
             .ok_or_else(|| error::Error::msg(error::ErrorCode::Other, "frame_len: size overflow"))
     }
 
@@ -593,7 +593,7 @@ impl<K: Kind> Value<K> {
     fn size_refusal(&self, payload: i64) -> error::Error {
         // SAFETY: on the runtime's thread, straight after the size pass whose thread-local
         // fail code this reads: a static NUL-terminated code, or NULL.
-        let fail = unsafe { sys::ray_serde_fail_code() };
+        let fail = unsafe { sys::unstable::ray_serde_fail_code() };
         let err = if payload < 0 && !fail.is_null() {
             // An encoded column failed to decode: its code, and the message it left,
             // copied out first because making the error overwrites the thread's message.
@@ -618,7 +618,7 @@ impl<K: Kind> Value<K> {
             }
         } else {
             // SAFETY: takes a type code and answers a static NUL-terminated name.
-            let name = unsafe { sys::ray_type_name(self.type_code()) };
+            let name = unsafe { sys::unstable::ray_type_name(self.type_code()) };
             // SAFETY: NUL-terminated literals, and `%s` is given one string, `name`.
             unsafe {
                 sys::ray_error(
@@ -667,7 +667,7 @@ impl<K: Kind> Value<K> {
         assert_on_runtime_thread("Value::serialize");
         // SAFETY: a live object, on the runtime's thread (asserted above); `ray_ser`
         // borrows it and answers an owned U8 vector or an owned error.
-        let ser = unsafe { sys::ray_ser(self.as_ptr()) };
+        let ser = unsafe { sys::unstable::ray_ser(self.as_ptr()) };
         if ser.is_null() {
             return Err(crate::error::Error::msg(
                 error::ErrorCode::Other,
@@ -803,7 +803,7 @@ impl Value {
         let buf = Value::<Vector<U8>>::try_from_elems(elems)?;
         // SAFETY: `buf` is a live U8 vector on the runtime's thread (asserted
         // above); `ray_de` borrows it and answers an owned value or error.
-        let de = unsafe { sys::ray_de(buf.ptr) };
+        let de = unsafe { sys::unstable::ray_de(buf.ptr) };
         if de.is_null() {
             return Err(crate::error::Error::msg(
                 error::ErrorCode::Other,

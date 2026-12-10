@@ -345,7 +345,7 @@ impl<E: VecElem> Value<Vector<E>> {
         // The core's setter writes in place and leaves the copy to us.
         // SAFETY: `self` is live and holds the reference `ray_cow` releases
         // when it copies; it answers `self`, a copy, NULL or an error.
-        let r = unsafe { sys::ray_cow(self.as_ptr()) };
+        let r = unsafe { sys::unstable::ray_cow(self.as_ptr()) };
         // SAFETY: `r` is what `ray_cow` answered for `self.as_ptr()`.
         unsafe { self.install_mutation(r, "set_null") }?;
         // SAFETY: after `ray_cow`, `self` holds the vector's only reference,

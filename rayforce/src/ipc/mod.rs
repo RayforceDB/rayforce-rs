@@ -300,10 +300,10 @@ impl ConnectOptions {
 /// field. A core connection id that is never reused, requested upstream as
 /// RayforceDB/rayforce#2380, will replace this check.
 fn opened_ns(handle: i64) -> Option<i64> {
-    let mut info = MaybeUninit::<sys::ray_ipc_tx_info_t>::uninit();
+    let mut info = MaybeUninit::<sys::unstable::ray_ipc_tx_info_t>::uninit();
     // SAFETY: `info` is a valid place for the core to write; an unknown
     // `handle` is answered `RAY_ERR_IO`, not dereferenced.
-    let rc = unsafe { sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) };
+    let rc = unsafe { sys::unstable::ray_ipc_tx_info(handle, info.as_mut_ptr()) };
     // SAFETY: on `RAY_OK` the core has written every field. No header
     // promises it: the one `RAY_OK` path of `ray_ipc_tx_info`'s body
     // (src/core/ipc.c) does, at this core version. `info` is read only then.

@@ -481,8 +481,9 @@ impl UnaryFn for SocketOf {
         let poll = unsafe { rayforce_sys::ray_runtime_get_poll() };
         // SAFETY: the runtime's own poll, live while the request runs; the
         // core bounds-checks `id` and answers NULL for one it does not hold.
-        let selector =
-            unsafe { rayforce_sys::ray_poll_get(poll.cast(), i64::try_from(&handle).unwrap()) };
+        let selector = unsafe {
+            rayforce_sys::unstable::ray_poll_get(poll.cast(), i64::try_from(&handle).unwrap())
+        };
         assert!(!selector.is_null(), "the handle has a selector");
         // SAFETY: the poll's selector for a connection that stays open while
         // the request runs, so not freed under this read.

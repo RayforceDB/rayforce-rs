@@ -418,6 +418,6 @@ fn unbound_name() -> Result<(String, i64)> {
 fn bound_to(id: i64, ptr: Raw) -> bool {
     // SAFETY: on the runtime's thread (each caller holds a handle confined to
     // it); answers a borrowed pointer or NULL, compared and not read.
-    let bound = unsafe { sys::ray_env_get_global(id) };
+    let bound = unsafe { sys::unstable::ray_env_get_global(id) };
     bound == ptr
 }

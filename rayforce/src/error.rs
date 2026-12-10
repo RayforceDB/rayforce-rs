@@ -688,7 +688,7 @@ pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
     // SAFETY: `v` is an owned lazy handle on the runtime's thread; the call
     // takes its reference (`src/ops/graph.c` releases it) and answers an
     // owned value or error.
-    let m = unsafe { sys::ray_lazy_materialize(v) };
+    let m = unsafe { sys::unstable::ray_lazy_materialize(v) };
     if m.is_null() {
         return Err(Error::msg(ErrorCode::Other, "lazy materialization failed"));
     }
