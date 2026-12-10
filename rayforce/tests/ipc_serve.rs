@@ -650,6 +650,35 @@ fn a_zero_budget_is_refused() {
     .unwrap();
 }
 
+/// A server that fails to start leaves nothing behind: neither the hooks
+/// nor the native function they call, `.serve.guard`.
+#[test]
+fn a_failed_start_removes_the_guard_and_its_hooks() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let held = TcpListener::bind("127.0.0.1:0").unwrap();
+        let err = poll
+            .ipc()
+            .serve(
+                held.local_addr().unwrap(),
+                &rayforce::ipc::ServeOptions::default(),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        for name in [".serve.guard", ".ipc.on.sync", ".ipc.on.async"] {
+            assert!(rt.get_global(name)?.is_none(), "{name} is left bound");
+        }
+        let server = poll
+            .ipc()
+            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
+        let port = server.local_addr().port();
+        let answer = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
+        assert_eq!(answer, Reply::Long(3), "a later start binds it again");
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_second_server_in_one_process_is_refused() {
     Runtime::scope(|rt| {

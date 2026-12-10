@@ -1081,6 +1081,10 @@ else, which the compiler will not point out.
   decoder cannot read and a column the table lacks, where those gave
   `error`. More column names than an `i32` counts stays `range`.
 
+- **An IPC server that fails to start leaves nothing bound.** When the
+  listener or the hooks failed, `.serve.guard`, the native function the
+  hooks call, stayed bound; it is removed with the hooks now.
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**

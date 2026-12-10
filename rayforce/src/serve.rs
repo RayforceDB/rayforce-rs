@@ -64,7 +64,7 @@ use std::time::{Duration, Instant};
 
 use rayforce_sys as sys;
 
-use crate::env::{bind_unary, UnaryFn};
+use crate::env::{bind_unary, unbind, UnaryFn};
 use crate::error::{code_of, Error, ErrorCode, Result};
 use crate::poll::{Access, Poll};
 use crate::raw;
@@ -458,10 +458,10 @@ impl Wire<'_> {
     ///
     /// The runtime's password and read-only setting are set once the first
     /// server listens; a refused server sets nothing. After an error this
-    /// call's watcher is stopped. When the hooks or the
-    /// listener failed, the hooks are deleted too, but the native function
-    /// they call, `.serve.guard`, stays bound. When this process already
-    /// serves IPC, the running server's guard is left as it is.
+    /// call's watcher is stopped. When the hooks or the listener failed, the
+    /// hooks are deleted too, and so is the native function they call,
+    /// `.serve.guard`. When this process already serves IPC, the running
+    /// server's guard is left as it is.
     ///
     /// ```
     /// use rayforce::{ipc, ErrorCode, Runtime};
@@ -537,7 +537,13 @@ impl Wire<'_> {
             *installed = Some(ours);
         }
         let listening = install_hooks().and_then(|()| self.poll.listen_on(API, addr, listen));
-        let local_addr = listening.inspect_err(|_| uninstall_hooks())?;
+        let local_addr = listening.inspect_err(|_| {
+            uninstall_hooks();
+            // A failed start leaves nothing behind. A server that started
+            // keeps it bound when dropped: a hook a client kept may still
+            // call it, and it then evaluates as the core would.
+            let _ = unbind(GUARD);
+        })?;
         Ok(Server {
             local_addr,
             shared,
