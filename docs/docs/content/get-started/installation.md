@@ -167,18 +167,19 @@ or in `Cargo.toml`:
 rayforce = "1"
 ```
 
-### The `chrono` feature (default)
+### The `chrono` feature
 
-The `chrono` feature is enabled by default. It adds conversions between
-RayforceDB temporal types and [`chrono`](https://docs.rs/chrono) types —
-`NaiveDate` ↔ date, `NaiveTime` ↔ time, and `DateTime<Utc>` ↔ timestamp (the
-RayforceDB epoch is `2000-01-01`).
+The `chrono` feature is off by default. It adds conversions between the
+RayforceDB temporal types and [`chrono`](https://docs.rs/chrono) types:
+`NaiveDate` and `Date`, `NaiveTime` and `Time`, `DateTime<Utc>` and
+`Timestamp`, `chrono::Duration` and `Timespan` (the RayforceDB epoch is
+`2000-01-01`).
 
-To build without it, disable default features:
+To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "1", default-features = false }
+rayforce = { version = "1", features = ["chrono"] }
 ```
 
 ## :material-arrow-right: Next steps

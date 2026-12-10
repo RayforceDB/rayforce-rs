@@ -219,6 +219,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   - The refusal of `i64::MIN` and NaN names the null to write instead:
     `i64::MIN is the core's I64 null; write I64::NULL to store a null`.
 
+- **Breaking: the `chrono` feature is off by default.** Code that uses the
+  chrono conversions turns it on: `rayforce = { version = "1", features =
+  ["chrono"] }`.
+
 - **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
   where it was an error, and interns nothing to find out.
   `Value<Dict>::get` answers `Ok(None)` for a missing key too.

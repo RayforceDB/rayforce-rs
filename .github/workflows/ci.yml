@@ -142,12 +142,16 @@ jobs:
       - name: Test
         run: make test CORE=${{ matrix.core }}
 
-      # `chrono` is the one feature and it is on by default, so nothing else
-      # compiles the crate without it. Once is enough: the feature gates
+      # The feature legs: no default features, and the opt-in `chrono` alone,
+      # which nothing else compiles. Once each is enough: a feature gates
       # conversions, not anything the core's flavour or the platform changes.
       - name: Test without default features
         if: matrix.core == 'release' && runner.os == 'Linux'
         run: make test ARGS=--no-default-features
+
+      - name: Test with chrono alone
+        if: matrix.core == 'release' && runner.os == 'Linux'
+        run: make test ARGS="--no-default-features --features chrono"
 
       - name: Check the packaged crate carries the vendored core
         run: make packaged-crate ALLOW_DIRTY=1

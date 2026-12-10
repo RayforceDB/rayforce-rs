@@ -15,10 +15,6 @@ macro_rules! page {
         #[doc = include_str!(concat!("../../docs/docs/", $path))]
         pub struct $item;
     };
-    ($item:ident, $path:literal, feature = $feature:literal) => {
-        #[cfg(feature = $feature)]
-        page!($item, $path);
-    };
 }
 
 page!(Home, "index.md");
@@ -36,11 +32,7 @@ page!(Float, "content/documentation/data-types/float.md");
 page!(Boolean, "content/documentation/data-types/boolean.md");
 page!(Symbol, "content/documentation/data-types/symbol.md");
 page!(StringType, "content/documentation/data-types/string.md");
-page!(
-    Temporal,
-    "content/documentation/data-types/temporal.md",
-    feature = "chrono"
-);
+page!(Temporal, "content/documentation/data-types/temporal.md");
 page!(Guid, "content/documentation/data-types/guid.md");
 page!(Vector, "content/documentation/data-types/vector.md");
 page!(List, "content/documentation/data-types/list.md");

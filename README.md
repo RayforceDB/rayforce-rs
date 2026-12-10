@@ -163,7 +163,7 @@ Command Line Tools installed (`xcode-select --install`), nothing needs setting. 
 and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `libclang`, see
 [Installation](https://rs.rayforcedb.com/content/get-started/installation.html).
 
-The `chrono` feature is on by default for date/time/timestamp conversions.
+The `chrono` feature, off by default, adds date/time/timestamp conversions.
 
 ---
 
