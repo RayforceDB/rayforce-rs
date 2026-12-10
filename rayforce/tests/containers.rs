@@ -216,15 +216,14 @@ fn vector_nulls() {
         // Marking an element null through set_null.
         let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         assert_eq!(v.get(1).unwrap().get(), Some(2));
-        v.set_null(1, true).unwrap();
+        v.set_null(1).unwrap();
         assert_eq!(
             v.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), None, Some(3)]
         );
 
-        // Clearing is a no-op in the core; overwriting the element un-nulls it.
-        v.set_null(1, false).unwrap();
-        assert_eq!(v.get(1).unwrap().get(), None);
+        // Overwriting the element clears the null: the core cannot know the
+        // value it replaced, so there is no clearing call.
         v.set(1, I64::try_from(2)?).unwrap();
         assert_eq!(v.get(1).unwrap().get(), Some(2));
 
@@ -480,7 +479,7 @@ fn guid_vector_mutation() {
             [Some(G2), Some(G2)]
         );
         assert!(v.set(2, guid(G1)).is_err(), "out of range");
-        v.set_null(1, true).unwrap();
+        v.set_null(1).unwrap();
         assert_eq!(v.get(1).unwrap(), Guid::NULL);
         Ok(())
     })
@@ -520,11 +519,11 @@ fn guid_vector_matches_engine() {
 fn set_null_reports_the_cores_code() {
     Runtime::scope(|_rt| {
         let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
-        let err = v.set_null(3, true).unwrap_err();
+        let err = v.set_null(3).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert_eq!(err.code().as_str(), "range");
         let mut b = Value::<Vector<B8>>::from([true]);
-        let err = b.set_null(0, true).unwrap_err();
+        let err = b.set_null(0).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");
         Ok(())
     })
@@ -536,7 +535,7 @@ fn set_null_on_a_clone_leaves_the_original() {
     Runtime::scope(|_rt| {
         let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let mut b = a.clone();
-        b.set_null(0, true)?;
+        b.set_null(0)?;
         assert_eq!(b.get(0).unwrap().get(), None);
         assert_eq!(
             a.get(0).unwrap().get(),
@@ -557,7 +556,7 @@ fn a_refused_set_null_on_a_clone_copies_nothing() {
     Runtime::scope(|_rt| {
         let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let mut b = a.clone();
-        let err = b.set_null(3, true).unwrap_err();
+        let err = b.set_null(3).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
         Ok(())
@@ -571,7 +570,7 @@ fn set_null_past_the_end_of_a_shared_slice_answers_type() {
         let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?;
         let s = v.slice(1..3)?;
         let mut t = s.clone();
-        let err = t.set_null(5, true).unwrap_err();
+        let err = t.set_null(5).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");
         assert_eq!(s.ref_count(), 2, "the refused call detached the clone");
         Ok(())
@@ -587,7 +586,7 @@ fn set_null_on_a_global_leaves_the_environment() {
             .get_global("set_null_cow_gx")?
             .expect("bound")
             .try_into()?;
-        g.set_null(1, true)?;
+        g.set_null(1)?;
         assert_eq!(g.get(1).unwrap().get(), None);
         let bound: Value<Vector<I64>> = rt.eval("set_null_cow_gx")?.try_into()?;
         assert_eq!(

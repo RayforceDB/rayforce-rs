@@ -95,6 +95,8 @@ else, which the compiler will not point out.
   `v.get(i).and_then(I64::get).is_none()`.
 - `slice(offset, len)` → `slice(offset..offset + len)`; a range past the
   end is a `range` error.
+- `set_null(i, true)` → `set_null(i)`; `set_null(i, false)`, which did
+  nothing, → `set(i, value)`, which clears the null.
 - `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(k)` →
   `keys()`, `values()`, `len()` and `get(k)` on `Value<Dict>`.
   `Value::dict(keys, values)` returns a `Result`: add `?`.
@@ -1146,6 +1148,11 @@ else, which the compiler will not point out.
   filter failed with `length`; its docs said the core padded the short
   ones. The check goes once the core refuses them
   (RayforceDB/rayforce#2606).
+
+- **Breaking: `set_null(i)` takes no flag.** `set_null(i, false)` did
+  nothing, the core's documented no-op, as the core cannot know the value
+  a null replaced, so the flag offered a call that could not work. Clear a
+  null by writing the element with `set(i, value)`.
 
 ### Fixed
 

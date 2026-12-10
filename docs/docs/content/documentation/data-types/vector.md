@@ -163,7 +163,7 @@ assert_eq!(i64::try_from(&rt.eval("(sum xs)")?)?, 4); // the engine skips the nu
 ```
 
 `set` and `push` write a null through the core's set-null call, so the core
-counts it as null; `set_null(idx, true)` does the same:
+counts it as null; `set_null(idx)` does the same:
 
 ```rust
 # use rayforce::{Runtime, Value, Vector, I64};
@@ -171,7 +171,7 @@ counts it as null; `set_null(idx, true)` does the same:
 let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 v.set(0, I64::NULL)?;
 v.push(I64::NULL)?;
-v.set_null(1, true)?;
+v.set_null(1)?;
 assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [None, None, Some(3), None]);
 # Ok(())
 # }).unwrap();
@@ -197,8 +197,8 @@ assert!(Value::<Vector<Str>>::try_from([string("")]).is_err());
 ```
 
 !!! note "Clearing a null"
-    `set_null(idx, false)` is a no-op — the engine cannot know the value the
-    null replaced — so overwrite the element with `set` to un-null it.
+    There is no clearing call: the engine cannot know the value the null
+    replaced. Overwrite the element with `set` to clear it.
 
 ## Constructed vectors match the engine
 

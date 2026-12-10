@@ -20,7 +20,7 @@ macro_rules! nullable_row {
             Runtime::scope(|rt| {
                 let one = $e::try_from($one)?;
                 let mut v = Value::<Vector<$e>>::from([one, one, one]);
-                v.set_null(1, true)?;
+                v.set_null(1)?;
                 v.with_slice(|cells| assert_eq!(cells[1].get(), None));
                 assert_eq!(v.get(1).unwrap().get(), None);
                 assert_eq!(

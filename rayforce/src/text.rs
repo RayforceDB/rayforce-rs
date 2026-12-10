@@ -243,7 +243,7 @@ impl Value<Vector<Sym>> {
             // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
             unsafe { v.install_mutation(r, "Value::try_from") }?;
             if item.is_none() {
-                v.set_null(idx, true)?;
+                v.set_null(idx)?;
             }
         }
         Ok(v)
@@ -291,7 +291,7 @@ impl Value<Vector<Str>> {
             // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
             unsafe { v.install_mutation(r, "Value::try_from") }?;
             if item.0.is_none() {
-                v.set_null(idx, true)?;
+                v.set_null(idx)?;
             }
         }
         Ok(v)

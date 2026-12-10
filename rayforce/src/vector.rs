@@ -277,9 +277,8 @@ impl<E: VecElem> Value<Vector<E>> {
     /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
     /// and raises the core's null flag, as `set(idx, I64::NULL)` does.
     ///
-    /// `is_null = false` does nothing: the core cannot know the value the
-    /// element held, so the sentinel stays and the element remains null until
-    /// the caller overwrites it with `set`.
+    /// There is no clearing call: the core cannot know the value a null
+    /// replaced. Overwrite the element with [`set`](Self::set) to clear it.
     ///
     /// A vector this value shares (a clone, a global from `get_global`) is
     /// copied first, so the write reaches this value alone. A call refused for
@@ -292,11 +291,11 @@ impl<E: VecElem> Value<Vector<E>> {
     /// Runtime::scope(|_rt| {
     ///     let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     ///     let before = v.clone();
-    ///     v.set_null(1, true)?;
+    ///     v.set_null(1)?;
     ///     assert_eq!(v.to_string(), "[1 0Nl 3]");
     ///     assert_eq!(before.to_string(), "[1 2 3]");
-    ///     v.set_null(1, false)?;
-    ///     assert_eq!(v.get(1), Some(I64::NULL));
+    ///     v.set(1, I64::try_from(2)?)?;
+    ///     assert_eq!(v.to_string(), "[1 2 3]");
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -308,7 +307,7 @@ impl<E: VecElem> Value<Vector<E>> {
     /// null, and for a view from [`slice`](Self::slice);
     /// [`ErrorCode::Range`] for an index past the end; the core's error,
     /// such as [`ErrorCode::Oom`], when it cannot copy a shared vector.
-    pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
+    pub fn set_null(&mut self, idx: usize) -> Result<()> {
         let op = || format!("set_null({idx})");
         // The core's refusals up to its range check, in its order, so these
         // calls copy nothing; bool/u8 stay the core's.
@@ -331,7 +330,7 @@ impl<E: VecElem> Value<Vector<E>> {
         // SAFETY: after `ray_cow`, `self` holds the vector's only reference,
         // which the in-place setter asks for; it is a vector, not a slice,
         // and `idx` is in range (all checked above).
-        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), is_null) };
+        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), true) };
         Error::check_code(e, op)
     }
 
@@ -617,7 +616,7 @@ impl<E: FixedElem> Value<Vector<E>> {
         if sealed::Fixed::is_null(elem) {
             // The write left the null's bits in a vector of its own, never a
             // slice; the set-null call raises the flag the core reads them by.
-            self.set_null(idx, true)?;
+            self.set_null(idx)?;
         }
         Ok(())
     }
@@ -653,7 +652,7 @@ impl<E: FixedElem> Value<Vector<E>> {
         if sealed::Fixed::is_null(elem) {
             // The append left the null's bits; the set-null call raises the
             // flag the core reads them by.
-            self.set_null(self.len() - 1, true)?;
+            self.set_null(self.len() - 1)?;
         }
         Ok(())
     }
