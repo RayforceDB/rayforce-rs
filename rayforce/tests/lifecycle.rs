@@ -89,8 +89,7 @@ fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<rayforce::ipc::Con
     set_close_hook::<OnClose>(rt, "onclose", "(til 1000)")?;
     rayforce::ipc::Connection::connect(
         rt,
-        "127.0.0.1",
-        port,
+        &format!("127.0.0.1:{port}"),
         &rayforce::ipc::ConnectOptions::default(),
     )
 }
@@ -350,8 +349,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
                         poll: rt.poll()?,
                         client: Some(rayforce::ipc::Connection::connect(
                             rt,
-                            "127.0.0.1",
-                            peer,
+                            &format!("127.0.0.1:{peer}"),
                             &rayforce::ipc::ConnectOptions::default(),
                         )?),
                     };
@@ -520,8 +518,7 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
                     SUBSCRIPTION.with(|s| assert!(s.borrow().is_none()));
                     let sub = q::Connection::connect(
                         rt,
-                        "127.0.0.1",
-                        peer,
+                        &format!("127.0.0.1:{peer}"),
                         &q::ConnectOptions::default(),
                     )?
                     .attach(&rt.poll()?)?;
@@ -610,8 +607,7 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
                 // being destroyed.
                 std::mem::forget(rayforce::ipc::Connection::connect(
                     rt,
-                    "127.0.0.1",
-                    peer,
+                    &format!("127.0.0.1:{peer}"),
                     &rayforce::ipc::ConnectOptions::default(),
                 )?);
                 Ok(())
@@ -901,14 +897,9 @@ impl UnaryFn for SendOnClose {
             client.execute_timeout("1", Duration::from_millis(50))
         });
         *HOOK_SEND.lock().unwrap() = Some(sent.map(drop).map_err(|e| e.to_string()));
-        let connects = ["127.0.0.1", "127.0.0.1\0"].map(|host| {
-            rayforce::ipc::Connection::connect(
-                rt,
-                host,
-                1,
-                &rayforce::ipc::ConnectOptions::default(),
-            )
-            .map(drop)
+        let connects = ["127.0.0.1:1", "127.0.0.1\0:1"].map(|addr| {
+            rayforce::ipc::Connection::connect(rt, addr, &rayforce::ipc::ConnectOptions::default())
+                .map(drop)
         });
         HOOK_CONNECT.lock().unwrap().extend(connects);
         Value::null()
@@ -925,8 +916,7 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
                 set_close_hook::<SendOnClose>(rt, "sendonclose", "h")?;
                 let client = rayforce::ipc::Connection::connect(
                     rt,
-                    "127.0.0.1",
-                    peer,
+                    &format!("127.0.0.1:{peer}"),
                     &rayforce::ipc::ConnectOptions::default(),
                 )?;
                 HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));

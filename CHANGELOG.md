@@ -215,12 +215,13 @@ else, which the compiler will not point out.
 - `QConnection` → `q::Connection`, `QListener` → `q::Listener`, and
   `Subscription`, `Keepalive` → `q::Subscription`, `q::Keepalive`.
 - `TcpClient::connect(host, port, "", "")` →
-  `ipc::Connection::connect(rt, host, port, &ipc::ConnectOptions::default())`,
+  `ipc::Connection::connect(rt, &format!("{host}:{port}"), &ipc::ConnectOptions::default())`,
+  the address one `HOST:PORT` string, an IPv6 one in brackets,
   and with a user and password
   `&ipc::ConnectOptions::default().credentials(user, password)`.
 - `QConnection::connect(host, port)`, `connect_with(host, port, user,
   password, ms)`, `connect_opts` and `q::ConnectOpts` →
-  `q::Connection::connect(rt, host, port, &opts)`, with
+  `q::Connection::connect(rt, &format!("{host}:{port}"), &opts)`, with
   `q::ConnectOptions::default().credentials(user, password)`, and the
   `ms` as both `.connect_timeout(Duration::from_millis(ms))` and
   `.request_timeout(Duration::from_millis(ms))`, which the one q timeout
@@ -642,10 +643,13 @@ else, which the compiler will not point out.
   and the port goes on serving unguarded.
 
 - **Breaking: each protocol has one `connect`, taking the runtime token and
-  that protocol's `ConnectOptions`.** `ipc::Connection::connect(rt, host,
-  port, &ipc::ConnectOptions)` and `q::Connection::connect(rt, host, port,
+  that protocol's `ConnectOptions`.** `ipc::Connection::connect(rt, addr,
+  &ipc::ConnectOptions)` and `q::Connection::connect(rt, addr,
   &q::ConnectOptions)` replace `TcpClient::connect(host, port, user,
-  password)`, `QConnection::connect`, `connect_with` and `connect_opts`. The
+  password)`, `QConnection::connect`, `connect_with` and `connect_opts`.
+  `addr` is `HOST:PORT` in one string, an IPv6 address in brackets
+  (`[::1]:5000`), and the core or rayforce-q resolves a host name as before;
+  one without a host or a port from 1 to 65535 is refused with `domain`. The
   two options types have the same methods where the wires share a setting:
   `.credentials(user, password)`, `.connect_timeout(Duration)` and
   `.request_timeout(Duration)`; `q::ConnectOptions` adds
@@ -656,7 +660,7 @@ else, which the compiler will not point out.
   call:
 
   - `TcpClient::connect(host, port, "", "")` is
-    `ipc::Connection::connect(rt, host, port, &ipc::ConnectOptions::default())`,
+    `ipc::Connection::connect(rt, &format!("{host}:{port}"), &ipc::ConnectOptions::default())`,
     and with a user and password
     `&ipc::ConnectOptions::default().credentials(user, password)`;
   - `QConnection::connect_with(host, port, user, password, ms)` and

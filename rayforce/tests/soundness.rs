@@ -82,7 +82,7 @@ fn a_refused_connection_leaves_the_scope_usable() {
     // `Drop` — which calls `ray_ipc_close` — must not run.
     Runtime::scope(|rt| {
         assert!(
-            ipc::Connection::connect(rt, "127.0.0.1", 1, &ipc::ConnectOptions::default()).is_err()
+            ipc::Connection::connect(rt, "127.0.0.1:1", &ipc::ConnectOptions::default()).is_err()
         );
         assert_eq!(i64::try_from(&rt.eval("(+ 1 1)")?)?, 2);
         Ok(())

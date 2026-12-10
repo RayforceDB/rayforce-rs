@@ -1,4 +1,4 @@
-//! The parts both wires' options share: a client's credentials and
+//! The parts both wires' clients share: the address, the credentials and
 //! timeouts, and the rule for a duration the C side takes. Each wire's own
 //! options type, [`crate::ipc::ConnectOptions`] and
 //! [`crate::q::ConnectOptions`], wraps them.
@@ -107,6 +107,45 @@ impl fmt::Debug for Redacted {
     }
 }
 
+/// The address a client connects to, `HOST:PORT`, split for the C side,
+/// which resolves the host itself.
+#[derive(Debug)]
+pub(crate) struct HostPort {
+    pub(crate) host: CString,
+    pub(crate) port: u16,
+}
+
+impl HostPort {
+    /// Split `addr`, `HOST:PORT`, at its last colon. An IPv6 host is written
+    /// in brackets, `[::1]:5000`, and passed on without them. A host that is
+    /// empty, and a port that is not a number from 1 to 65535, are refused
+    /// with [`ErrorCode::Domain`], naming `api`, as is a NUL in the host.
+    pub(crate) fn parse(api: &str, addr: &str) -> Result<Self> {
+        let malformed = |why: &str| {
+            Error::msg(
+                ErrorCode::Domain,
+                format!("{api}: {why} in {addr:?}, which should be HOST:PORT"),
+            )
+        };
+        let (host, port) = addr.rsplit_once(':').ok_or_else(|| malformed("no port"))?;
+        let host = host
+            .strip_prefix('[')
+            .and_then(|h| h.strip_suffix(']'))
+            .unwrap_or(host);
+        if host.is_empty() {
+            return Err(malformed("no host"));
+        }
+        // Digits only, as the core reads a port: `+5000` is not one.
+        let port = Some(port)
+            .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|p| p.parse::<u16>().ok())
+            .filter(|&p| p != 0)
+            .ok_or_else(|| malformed("a port outside 1..65535"))?;
+        let host = CString::new(host).map_err(|e| Error::nul("host contains NUL", e))?;
+        Ok(Self { host, port })
+    }
+}
+
 /// `duration` in the whole milliseconds the C side takes: the rule for a
 /// connect or request timeout, a keepalive budget and a
 /// [`Poll::run_for`](crate::Poll::run_for) slice. Zero is refused, because the
@@ -137,6 +176,34 @@ pub(crate) fn millis(what: &str, duration: Duration) -> Result<c_int> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_splits_at_its_last_colon_and_loses_ipv6_brackets() {
+        let at = |addr| {
+            let hp = HostPort::parse("t", addr).unwrap();
+            (hp.host.into_string().unwrap(), hp.port)
+        };
+        assert_eq!(at("localhost:5000"), ("localhost".into(), 5000));
+        assert_eq!(at("[::1]:5000"), ("::1".into(), 5000));
+        assert_eq!(at("::1:5000"), ("::1".into(), 5000));
+    }
+
+    #[test]
+    fn an_address_without_a_host_or_a_port_from_1_to_65535_is_domain() {
+        for addr in [
+            "localhost",
+            ":5000",
+            "[]:5000",
+            "h:",
+            "h:0",
+            "h:65536",
+            "h:+1",
+            "h:x",
+        ] {
+            let err = HostPort::parse("t", addr).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{addr}: {err}");
+        }
+    }
 
     #[test]
     fn a_sub_millisecond_duration_rounds_up_to_one_millisecond() {

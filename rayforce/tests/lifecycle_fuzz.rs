@@ -147,7 +147,11 @@ fn peer() -> u16 {
 
 /// A client of [`peer`].
 fn connect(rt: &Runtime) -> rayforce::Result<ipc::Connection> {
-    ipc::Connection::connect(rt, "127.0.0.1", peer(), &ipc::ConnectOptions::default())
+    ipc::Connection::connect(
+        rt,
+        &format!("127.0.0.1:{}", peer()),
+        &ipc::ConnectOptions::default(),
+    )
 }
 
 /// A value this test built.

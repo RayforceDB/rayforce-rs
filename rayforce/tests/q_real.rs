@@ -9,20 +9,18 @@
 
 use rayforce::{q, Runtime, Sym, Table, Value, Vector, I64};
 
-fn addr() -> Option<(String, u16)> {
-    let a = std::env::var("RAYFORCE_Q_ADDR").ok()?;
-    let (h, p) = a.rsplit_once(':')?;
-    Some((h.to_string(), p.parse().ok()?))
+fn addr() -> Option<String> {
+    std::env::var("RAYFORCE_Q_ADDR").ok()
 }
 
 #[test]
 fn real_q_roundtrips_atoms_vectors_and_tables() {
-    let Some((host, port)) = addr() else {
+    let Some(addr) = addr() else {
         eprintln!("RAYFORCE_Q_ADDR unset — skipping real-q e2e");
         return;
     };
     Runtime::scope(|rt| {
-        let conn = q::Connection::connect(rt, &host, port, &q::ConnectOptions::default()).unwrap();
+        let conn = q::Connection::connect(rt, &addr, &q::ConnectOptions::default()).unwrap();
 
         // scalar
         let v = conn.execute("ping 41").unwrap();

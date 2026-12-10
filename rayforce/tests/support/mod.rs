@@ -159,7 +159,16 @@ pub(crate) fn peer(
     handshake: fn(&mut TcpStream) -> bool,
     then: impl Fn(TcpStream) + Send + Sync + 'static,
 ) -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    peer_at("127.0.0.1:0", handshake, then)
+}
+
+/// A [`peer`] on the address `bind` names, such as `[::1]:0`.
+pub(crate) fn peer_at(
+    bind: &str,
+    handshake: fn(&mut TcpStream) -> bool,
+    then: impl Fn(TcpStream) + Send + Sync + 'static,
+) -> u16 {
+    let listener = TcpListener::bind(bind).unwrap();
     let port = listener.local_addr().unwrap().port();
     let then = Arc::new(then);
     thread::spawn(move || {

@@ -107,9 +107,9 @@ fn the_copy_connect_makes_for_the_c_call_is_wiped() {
         let left = freed_with_password(|| {
             // Port 1: nothing listens, so each connect fails after the copy
             // is made and handed to the C side.
-            let q_err = q::Connection::connect(rt, "127.0.0.1", 1, &q_opts).unwrap_err();
+            let q_err = q::Connection::connect(rt, "127.0.0.1:1", &q_opts).unwrap_err();
             assert_eq!(q_err.code(), ErrorCode::Io, "{q_err}");
-            let ipc_err = ipc::Connection::connect(rt, "127.0.0.1", 1, &ipc_opts).unwrap_err();
+            let ipc_err = ipc::Connection::connect(rt, "127.0.0.1:1", &ipc_opts).unwrap_err();
             assert_eq!(ipc_err.code(), ErrorCode::Io, "{ipc_err}");
         });
         assert_eq!(left, 0, "freed blocks still holding the password");
@@ -123,7 +123,7 @@ fn a_password_refused_for_a_nul_is_wiped() {
     Runtime::scope(|rt| {
         let left = freed_with_password(|| {
             let opts = q::ConnectOptions::default().credentials("me", "pw-wipe-7f3c9a1e\0tail");
-            let err = q::Connection::connect(rt, "127.0.0.1", 1, &opts).unwrap_err();
+            let err = q::Connection::connect(rt, "127.0.0.1:1", &opts).unwrap_err();
             assert_eq!(err.code(), ErrorCode::Domain, "{err}");
             assert!(!err.to_string().contains(PASSWORD), "{err}");
         });

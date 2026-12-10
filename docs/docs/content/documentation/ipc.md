@@ -41,8 +41,10 @@ The server now listens for IPC connections on port `5000`.
 
 ## :material-lan-connect: Connecting
 
-Open a connection with `ipc::Connection::connect(rt, host, port, &opts)`. The
-`ipc::ConnectOptions` say what goes with it beyond the address. The default is
+Open a connection with `ipc::Connection::connect(rt, addr, &opts)`. The
+address is `HOST:PORT`: an IPv4 address, an IPv6 one in brackets
+(`[::1]:5000`), or a host name, which the core resolves, trying each address
+in turn. The `ipc::ConnectOptions` say what goes with it beyond the address. The default is
 no credentials, the core's 5 s to connect and no limit on a request; chain what
 you need. The call returns `Result<ipc::Connection>`, so a failed connection is
 an error you handle.
@@ -51,7 +53,7 @@ an error you handle.
 use rayforce::{ipc, Runtime};
 use std::time::Duration;
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     // A server started with a password, a shorter connect timeout, and a
     // deadline on every request.
@@ -59,7 +61,7 @@ Runtime::scope(|rt| {
         .credentials("me", "secret")
         .connect_timeout(Duration::from_secs(1))
         .request_timeout(Duration::from_secs(30));
-    let authed = ipc::Connection::connect(rt, "127.0.0.1", 5001, &opts)?;
+    let authed = ipc::Connection::connect(rt, "127.0.0.1:5001", &opts)?;
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -89,11 +91,13 @@ it, so a `match` on `err.code()` tells them apart without reading the text:
 | `Version` | `wire version mismatch` | The peer speaks a serialization version this build would misparse |
 | `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries, checked when the server asks for credentials |
 | `Range` | `a connect timeout must be greater than zero`, `… is past the 2147483647 ms the core takes` | A timeout is zero, or too long for the core |
+| `Domain` | `… which should be HOST:PORT` | The address has no host, or no port from 1 to 65535 |
 | `Domain` | `host contains NUL`, `user contains NUL`, `password contains NUL` | A NUL byte in the host, the user or the password |
 | `Other` | `the runtime's event loop is closed` | The runtime is tearing down |
 | `Limit` | `out of memory or connections` | The core ran out of memory, or the poll took no more connections |
 
-A q connection, `q::Connection::connect(rt, host, port, &opts)`, takes
+A q connection, `q::Connection::connect(rt, addr, &opts)`, takes the same
+address and
 `q::ConnectOptions`, with the same methods and a `keepalive`, and answers the
 same way: `Io` when its socket fails or the connect times out, and `Access`
 when the login fails, which rayforce-q also reports for a peer that hangs up
@@ -115,7 +119,7 @@ returns the result as a `Value`.
 ```rust no_run
 use rayforce::{ipc, Runtime, Value, Vector, I64};
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     // A scalar result.
     let sum = client.execute("(+ 1 2)")?;
@@ -134,7 +138,7 @@ Server-side errors come back as a `Result::Err`:
 ```rust no_run
 use rayforce::{ipc, Runtime};
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     assert!(client.execute("(undefined_symbol_xyz)").is_err());
     Ok(())
@@ -150,7 +154,7 @@ value to the server, waits for the response, and returns it as a `Value`:
 ```rust no_run
 use rayforce::{ipc, Runtime, Value, Vector, I64};
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     let payload = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     let reply = client.send(&payload)?;
@@ -170,7 +174,7 @@ covers the whole round trip, sending the request included:
 use rayforce::{ipc, ErrorCode, Runtime};
 use std::time::Duration;
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     match client.execute_timeout("(+ 1 2)", Duration::from_secs(2)) {
         Ok(v) => println!("{}", i64::try_from(&v)?),
@@ -202,7 +206,7 @@ value and returns immediately:
 ```rust no_run
 use rayforce::{ipc, sym, Runtime, Value};
 Runtime::scope(|rt| {
-    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
     client.send_async(&Value::try_from(sym("ping"))?)?;   // returns () on success
     Ok(())
@@ -218,7 +222,7 @@ use rayforce::{ipc, Runtime};
 fn main() -> rayforce::Result<()> {
     Runtime::scope(|rt| {
         // Connect to a server started with: rayforce -p 5000
-        let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+        let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
         // Run a query remotely.
         let result = client.execute("(+ 1 2)")?;
@@ -264,7 +268,7 @@ fn main() -> rayforce::Result<()> {
         let poll = rt.poll()?;
         rt.bind_vary::<OnUpd>("upd")?;
 
-        let sub = q::Connection::connect(rt, "127.0.0.1", 5010, &q::ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1:5010", &q::ConnectOptions::default())?
             .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
@@ -298,7 +302,7 @@ core's 60 s default. To notice sooner, connect with a budget:
 # use rayforce::{q::{self, Keepalive}, Runtime};
 # Runtime::scope(|rt| {
 let opts = q::ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_secs(25)));
-let conn = q::Connection::connect(rt, "127.0.0.1", 5010, &opts)?;
+let conn = q::Connection::connect(rt, "127.0.0.1:5010", &opts)?;
 # Ok(())
 # }).unwrap();
 ```

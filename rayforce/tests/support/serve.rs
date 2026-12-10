@@ -22,8 +22,7 @@ impl UnaryFn for Ask {
         let port = u16::try_from(i64::try_from(&port).unwrap()).unwrap();
         let client = rayforce::ipc::Connection::connect(
             rt,
-            "127.0.0.1",
-            port,
+            &format!("127.0.0.1:{port}"),
             &ipc::ConnectOptions::default(),
         )
         .unwrap();

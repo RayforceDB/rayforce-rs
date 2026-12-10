@@ -28,7 +28,7 @@
 //! use std::time::Duration;
 //! use rayforce::{ipc, Runtime};
 //! Runtime::scope(|rt| {
-//!     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+//!     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 //!     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
 //!     let sum = conn.execute_timeout("(sum (til 1000))", Duration::from_secs(2))?;
 //!     println!("{sum}");
@@ -101,7 +101,7 @@
 
 pub use crate::serve::{By, Ended, RequestEnd, Server, ServerBuilder};
 
-use crate::connect::ClientOptions;
+use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, materialize, Error, ErrorCode, Result};
 use crate::kinds::Kind;
 use crate::poll::Poll;
@@ -109,7 +109,6 @@ use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::Cell;
-use std::ffi::CString;
 use std::fmt;
 use std::mem::MaybeUninit;
 use std::ptr;
@@ -127,7 +126,7 @@ use std::time::Duration;
 ///         .credentials("me", "secret")
 ///         .connect_timeout(Duration::from_secs(2))
 ///         .request_timeout(Duration::from_secs(30));
-///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &opts)?;
+///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &opts)?;
 ///     Ok(())
 /// })?;
 /// # Ok::<(), rayforce::Error>(())
@@ -244,7 +243,7 @@ impl ConnectOptions {
     /// Runtime::scope(|rt| {
     ///     // Refused before any socket opens, so no server is needed.
     ///     let zero = ipc::ConnectOptions::default().connect_timeout(Duration::ZERO);
-    ///     let err = ipc::Connection::connect(rt, "127.0.0.1", 5000, &zero).unwrap_err();
+    ///     let err = ipc::Connection::connect(rt, "127.0.0.1:5000", &zero).unwrap_err();
     ///     assert_eq!(err.code(), ErrorCode::Range);
     ///     Ok(())
     /// })?;
@@ -376,8 +375,7 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
 /// ```
 pub struct Connection {
     /// The address connected to, as given, for `Debug`.
-    host: String,
-    port: u16,
+    addr: String,
     /// The loop the connection lives in. Every use of the connection is
     /// gated on it being open.
     poll: Poll,
@@ -409,24 +407,27 @@ pub struct Connection {
 impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
-            .field("host", &self.host)
-            .field("port", &self.port)
+            .field("addr", &self.addr)
             .field("open", &self.live_handle().is_ok())
             .finish_non_exhaustive()
     }
 }
 
 impl Connection {
-    /// Connect to `host:port`, with what `opts` sets: credentials and the
+    /// Connect to `addr`, with what `opts` sets: credentials and the
     /// connect and request timeouts. See [`ConnectOptions`]. The
     /// connection lives in the runtime's event loop, which this creates if
     /// [`Runtime::poll`] has not.
+    ///
+    /// `addr` is `HOST:PORT`: an IPv4 or IPv6 address, the latter in
+    /// brackets as in `[::1]:5000`, or a host name. The name is resolved
+    /// by the core, which tries each address it resolves to in turn.
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
     /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
     ///     Ok(())
     /// })?;
@@ -439,7 +440,7 @@ impl Connection {
     /// ```
     /// use rayforce::{ipc, ErrorCode, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let err = ipc::Connection::connect(rt, "127.0.0.1", 1, &ipc::ConnectOptions::default())
+    ///     let err = ipc::Connection::connect(rt, "127.0.0.1:1", &ipc::ConnectOptions::default())
     ///         .unwrap_err();
     ///     assert_eq!(err.code(), ErrorCode::Io);
     ///     assert!(err.to_string().ends_with("connection refused"), "{err}");
@@ -467,8 +468,9 @@ impl Connection {
     ///   `i32::MAX` milliseconds.
     /// - [`Limit`](crate::ErrorCode::Limit): the core ran out of memory or
     ///   connections; back off and retry.
-    /// - [`Domain`](crate::ErrorCode::Domain): `host`, the user or the
-    ///   password holds a NUL byte.
+    /// - [`Domain`](crate::ErrorCode::Domain): `addr` is not `HOST:PORT`
+    ///   with a port from 1 to 65535, or the host, the user or the password
+    ///   holds a NUL byte.
     /// - [`Other`](crate::ErrorCode::Other): the runtime's event loop is
     ///   closed, from step 1 of its [teardown](crate::Runtime::scope) on.
     ///
@@ -479,15 +481,15 @@ impl Connection {
     ///   with `ETIMEDOUT`, because from here they are the same silence.
     /// - The OS error text behind the last case comes from `errno`, which the
     ///   core does not reliably bridge from `WSAGetLastError()` on Windows.
-    ///   Only the Unix targets are built and tested here. A `host` that fails
+    ///   Only the Unix targets are built and tested here. A host that fails
     ///   to resolve arrives through it as `No route to host`, because that is
     ///   the `errno` the core stamps on a name-resolution failure.
-    pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
+    pub fn connect(_rt: &Runtime, addr: &str, opts: &ConnectOptions) -> Result<Self> {
         assert_on_runtime_thread("ipc::Connection::connect");
         // 0 is the core's 5 s default; `millis` refuses a zero timeout.
         let timeout_ms = opts.client.connect_timeout_ms()?.unwrap_or(0);
         let request_timeout_ms = opts.client.request_timeout_ms()?.map_or(0, i64::from);
-        let host_c = CString::new(host).map_err(|e| Error::nul("host contains NUL", e))?;
+        let HostPort { host, port } = HostPort::parse("ipc::Connection::connect", addr)?;
         let credentials = opts.client.c_credentials()?;
         // Null without credentials: the core then reports a server that
         // requires them, where an empty password would be a rejected one.
@@ -499,29 +501,28 @@ impl Connection {
         // The connection lives in the loop, which the runtime owns.
         let poll = Poll::install_for("ipc::Connection::connect")?;
         // SAFETY: on the runtime's thread (asserted above), with the loop
-        // `install_for` attached; `host_c` is NUL-terminated and `user` and
+        // `install_for` attached; `host` is NUL-terminated and `user` and
         // `password` null or NUL-terminated, all outliving the call, which
         // only reads them.
         let handle =
-            unsafe { sys::ray_ipc_connect(host_c.as_ptr(), port, user, password, timeout_ms) };
+            unsafe { sys::ray_ipc_connect(host.as_ptr(), port, user, password, timeout_ms) };
         if handle < 0 {
             // Read first: the formatting below allocates, which may set it.
             let os = std::io::Error::last_os_error();
             return Err(connect_error(
                 handle,
                 os,
-                format!("connect to {host}:{port} failed"),
+                format!("connect to {addr} failed"),
             ));
         }
         let Some(opened_ns) = opened_ns(handle) else {
             return Err(Error::msg(
                 ErrorCode::Other,
-                format!("connect to {host}:{port} failed: the new connection did not resolve"),
+                format!("connect to {addr} failed: the new connection did not resolve"),
             ));
         };
         Ok(Self {
-            host: host.to_owned(),
-            port,
+            addr: addr.to_owned(),
             poll,
             handle,
             opened_ns,
@@ -543,7 +544,7 @@ impl Connection {
     /// // Needs a server: rayforce -p 5000
     /// use rayforce::{ipc, Runtime, ErrorCode};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
     ///     // The server's own error; the connection stays open.
     ///     let err = conn.execute("(undefined_symbol_xyz)").unwrap_err();
@@ -568,7 +569,7 @@ impl Connection {
     /// // Needs a server: rayforce -p 5000
     /// use rayforce::{ipc, Runtime, ErrorCode};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     use std::time::Duration;
     ///     match conn.execute_timeout("(sum (til 1000000))", Duration::from_millis(500)) {
     ///         Ok(v) => println!("{v}"),
@@ -605,7 +606,7 @@ impl Connection {
     /// // Needs a server: rayforce -p 5000
     /// use rayforce::{ipc, Runtime, sym, List, Value};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
     ///     println!("{}", conn.send(&call)?);
     ///     Ok(())
@@ -650,7 +651,7 @@ impl Connection {
     /// // Needs a server: rayforce -p 5000
     /// use rayforce::{ipc, Runtime, Value};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     use std::time::Duration;
     ///     let reply = conn.send_timeout(Value::try_from(42)?, Duration::from_secs(1))?;
     ///     assert_eq!(i64::try_from(&reply)?, 42);
@@ -742,7 +743,7 @@ impl Connection {
     /// // Needs a server: rayforce -p 5000
     /// use rayforce::{ipc, Runtime, sym, Value};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     conn.send_async(Value::try_from(sym("ping"))?)?;
     ///     Ok(())
     /// })?;
@@ -775,7 +776,7 @@ impl Connection {
     /// // Needs a server: rayforce -p 5000
     /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     conn.execute("(set x 1)")?;
     ///     conn.close();
     ///     Ok(())
@@ -844,13 +845,15 @@ mod tests {
         Runtime::scope(|rt| {
             let port = silent_peer();
             let mut stale =
-                Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+                Connection::connect(rt, &format!("127.0.0.1:{port}"), &ConnectOptions::default())
+                    .unwrap();
             assert!(stale
                 .execute_timeout("1", Duration::from_millis(50))
                 .is_err());
 
             let live =
-                Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
+                Connection::connect(rt, &format!("127.0.0.1:{port}"), &ConnectOptions::default())
+                    .unwrap();
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");
             stale.opened_ns = live.opened_ns;
 
@@ -878,12 +881,9 @@ mod tests {
         // the freed slot before the stale client drops. Copying the stamp
         // over stands in for a coarse clock, as above.
         Runtime::scope(|rt| {
-            let mut stale = Connection::connect(
-                rt,
-                "127.0.0.1",
-                handshake_peer(drop),
-                &ConnectOptions::default(),
-            )?;
+            let peer = handshake_peer(drop);
+            let mut stale =
+                Connection::connect(rt, &format!("127.0.0.1:{peer}"), &ConnectOptions::default())?;
             let poll = rt.poll()?;
             let deadline = Instant::now() + Duration::from_secs(5);
             while opened_ns(stale.handle).is_some() {
@@ -895,8 +895,11 @@ mod tests {
                 .expect_err("the loop closed the connection");
             assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
 
-            let live =
-                Connection::connect(rt, "127.0.0.1", silent_peer(), &ConnectOptions::default())?;
+            let live = Connection::connect(
+                rt,
+                &format!("127.0.0.1:{}", silent_peer()),
+                &ConnectOptions::default(),
+            )?;
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");
             stale.opened_ns = live.opened_ns;
 
