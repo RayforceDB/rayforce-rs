@@ -102,6 +102,34 @@ fn typed_null_of_each_atom_type_is_null() {
 }
 
 #[test]
+fn temporal_raw_roundtrips() {
+    Runtime::scope(|_rt| {
+        assert_eq!(Value::date_days(9000).as_date_days().unwrap(), 9000);
+        assert_eq!(
+            Value::time_millis(3_600_000).as_time_millis().unwrap(),
+            3_600_000
+        );
+        assert_eq!(
+            Value::timestamp_nanos(1_000_000_000)
+                .as_timestamp_nanos()
+                .unwrap(),
+            1_000_000_000
+        );
+        assert_eq!(
+            Value::timespan_nanos(-1_500).as_timespan_nanos().unwrap(),
+            -1_500
+        );
+        // A timespan is its own type: neither a timestamp nor an i64.
+        assert!(Value::timespan_nanos(1).as_timestamp_nanos().is_err());
+        assert!(Value::timespan_nanos(1).as_i64().is_err());
+        assert!(Value::timespan_nanos(i64::MIN).is_null());
+        assert!(!Value::timespan_nanos(0).is_null());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn subtracting_timestamps_yields_a_timespan() {
     Runtime::scope(|rt| {
         let one = rt
