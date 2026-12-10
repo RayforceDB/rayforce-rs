@@ -4,6 +4,7 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod expr;
 mod runtime;
 mod text;
 mod types;
