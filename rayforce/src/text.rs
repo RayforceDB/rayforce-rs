@@ -793,7 +793,7 @@ impl<E: sealed::TextCell> TextIter<'_, E> {
     ///
     /// # Safety
     /// `idx` is below the length.
-    unsafe fn copy(&self, idx: usize) -> Option<String> {
+    unsafe fn owned_at(&self, idx: usize) -> Option<String> {
         // SAFETY: `idx` is below the length (this function's contract).
         unsafe { self.vec.text_or_panic(idx) }.map(|t| t.to_string_lossy().into_owned())
     }
@@ -806,7 +806,7 @@ impl<E: sealed::TextCell> Iterator for TextIter<'_, E> {
             return None;
         }
         // SAFETY: `front` is below `back`, at most the length.
-        let t = unsafe { self.copy(self.front) };
+        let t = unsafe { self.owned_at(self.front) };
         self.front += 1;
         Some(t)
     }
@@ -823,7 +823,7 @@ impl<E: sealed::TextCell> DoubleEndedIterator for TextIter<'_, E> {
         }
         self.back -= 1;
         // SAFETY: `back` was above `front`, and at most the length.
-        Some(unsafe { self.copy(self.back) })
+        Some(unsafe { self.owned_at(self.back) })
     }
 }
 
