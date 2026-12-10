@@ -7,6 +7,7 @@
 mod env;
 mod error;
 mod lifecycle;
+mod soundness;
 
 use crate::support;
 
