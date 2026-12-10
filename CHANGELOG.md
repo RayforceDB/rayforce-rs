@@ -1157,9 +1157,10 @@ else, which the compiler will not point out.
   workaround until the core decides by the function
   (RayforceDB/rayforce#2577), and it goes with the core update (#89).
 
-- **`set_global`, `get_global`, `bind_vary` and `bind_unary` fail with
-  `ErrorCode::Oom` when the core cannot intern the name**, where they passed
-  the core's failure, -1, on as a symbol id.
+- **`set_global`, `get_global`, `bind_vary`, `bind_unary`, `Value::table`
+  and the queries fail with `ErrorCode::Oom` when the core cannot intern a
+  name**, where they passed the core's failure, -1, on as a symbol id: a
+  table's column name, and a column or function a query names.
 
 - **Reading a symbol from a loaded column fails with `ErrorCode::Oom` when
   the core cannot map its symbols, where it answered a wrong symbol.** A

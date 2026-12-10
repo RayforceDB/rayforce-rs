@@ -101,9 +101,15 @@ impl Value<Table> {
         // `check` takes.
         let mut tbl = unsafe { check(tbl) }?;
         for (name, col) in names.iter().zip(columns.iter()) {
-            let s = name.as_ref();
-            // SAFETY: the core reads the `s.len()` bytes at `s` during the call.
-            let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
+            let id = match crate::text::intern(name.as_ref()) {
+                Ok(id) => id,
+                Err(e) => {
+                    // SAFETY: `tbl` is the owned, unfinished table, used no
+                    // more.
+                    unsafe { sys::ray_release(tbl) };
+                    return Err(e.context("table"));
+                }
+            };
             // SAFETY: `tbl` is owned here and the call consumes it on every
             // path; `col` is live, and the table retains its own reference.
             let res = unsafe { sys::ray_table_add_col(tbl, id, col.as_ptr()) };

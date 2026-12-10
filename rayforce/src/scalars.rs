@@ -68,17 +68,15 @@ impl Value {
     /// A symbol atom used as a **name reference** (column / global-env lookup):
     /// the `ATTR_QUOTED` flag is cleared so the query compiler resolves it by
     /// name rather than treating it as a literal symbol. `Err` with
-    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot
-    /// allocate it.
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot intern
+    /// the name or allocate the atom.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub(crate) fn name_ref(name: &str) -> Result<Self> {
         assert_on_runtime_thread("Value::name_ref");
-        // SAFETY: on the runtime's thread (asserted above); the core reads the
-        // `name.len()` bytes of `name` during the call and copies them.
-        let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+        let id = crate::text::intern(name)?;
         // SAFETY: takes a plain id, and answers an owned atom or an owned error.
         let p = unsafe { sys::ray_sym(id) };
         // SAFETY: `ray_sym`'s answer, an owned atom or error (never NULL),

@@ -312,18 +312,15 @@ fn bind_obj(name: &str, f: *mut sys::ray_t) -> Result<()> {
         // SAFETY: an owned error, which `from_obj` takes over and frees.
         return Err(unsafe { Error::from_obj(f) }.context(&built()));
     }
-    // SAFETY: on the runtime's thread (`bind_name` asserted it); the core
-    // reads `name.len()` bytes of `name` during the call.
-    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
-    if id < 0 {
-        // SAFETY: ends the reference `ray_fn_*` handed over, which nothing
-        // else holds yet; `f` is not used after.
-        unsafe { sys::ray_release(f) };
-        return Err(Error::msg(
-            ErrorCode::Oom,
-            format!("could not bind `{name}`: the core could not intern its name"),
-        ));
-    }
+    let id = match crate::text::intern(name) {
+        Ok(id) => id,
+        Err(e) => {
+            // SAFETY: ends the reference `ray_fn_*` handed over, which
+            // nothing else holds yet; `f` is not used after.
+            unsafe { sys::ray_release(f) };
+            return Err(e.context(&format!("could not bind `{name}`")));
+        }
+    };
     // SAFETY: `f` is a live function object; the binder takes a reference of
     // its own when it stores it.
     let a = unsafe { sys::ray_env_bind(id, f) };
