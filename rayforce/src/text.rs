@@ -730,3 +730,48 @@ impl<E: sealed::TextCell> DoubleEndedIterator for TextIter<'_, E> {
 
 impl<E: sealed::TextCell> ExactSizeIterator for TextIter<'_, E> {}
 impl<E: sealed::TextCell> FusedIterator for TextIter<'_, E> {}
+
+// The text cast under Miri, which cannot run the core: `Text::new` over bytes
+// made in Rust, read back through every public read. The bytes a read casts
+// come from the core (`ray_sym_str`, `ray_str_ptr` and `ray_str_len`,
+// `ray_str_vec_get`), so no symbol, string atom or text vector element is
+// faked here; the cast is the same for all three. These run under plain
+// `cargo test` too.
+#[cfg(test)]
+mod miri {
+    use super::*;
+
+    #[test]
+    fn new_casts_bytes_to_text_in_place() {
+        // Bytes inside a larger block, at an odd offset, as a string's bytes
+        // sit inside its atom or its vector's pool.
+        let block: Box<[u8]> = Box::from(&b".AAPL..."[..]);
+        let bytes = &block[1..5];
+        let text = Text::new(bytes);
+        assert_eq!(text.as_bytes().as_ptr(), bytes.as_ptr());
+        assert_eq!(text.as_bytes(), b"AAPL");
+        assert_eq!(text.as_str().unwrap(), "AAPL");
+        assert!(matches!(text.to_string_lossy(), Cow::Borrowed("AAPL")));
+        assert_eq!(text, "AAPL");
+        assert_eq!(text, Text::new(b"AAPL"));
+        assert_eq!(format!("{text:?}"), r#""AAPL""#);
+        assert_eq!(text.non_null(), Some(text));
+    }
+
+    #[test]
+    fn new_keeps_bytes_that_are_not_utf8() {
+        let text = Text::new(b"a\xffb");
+        assert_eq!(text.as_bytes(), b"a\xffb");
+        assert_eq!(text.as_str().unwrap_err().code(), ErrorCode::Domain);
+        assert_eq!(text.to_string_lossy(), "a\u{fffd}b");
+        assert_ne!(text, "ab");
+        assert_eq!(format!("{text:?}"), r#""a\xFFb""#);
+    }
+
+    #[test]
+    fn new_of_no_bytes_is_the_null() {
+        let text = Text::new(&[]);
+        assert_eq!(text.as_bytes(), []);
+        assert_eq!(text.non_null(), None);
+    }
+}

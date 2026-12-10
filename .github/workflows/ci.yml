@@ -189,9 +189,10 @@ jobs:
       - name: Check with the minimum supported Rust
         run: make msrv
 
-  # The reference casts behind downcast_ref and as_any, under Miri. It needs
-  # the native build: Miri compiles the crate, whose build script builds the
-  # core, though the test calls none of it.
+  # The casts that need no core call, under Miri: the reference casts behind
+  # downcast_ref and as_any, a vector's cells read as its element type, and
+  # bytes read as Text. It needs the native build: Miri compiles the crate,
+  # whose build script builds the core, though the tests call none of it.
   miri:
     runs-on: ubuntu-latest
     env:
