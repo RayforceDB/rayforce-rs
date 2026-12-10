@@ -105,7 +105,11 @@ macro_rules! min_null {
             }
         }
 
-        #[doc = concat!("The only way in: refuses `", stringify!($n), "::MIN`, the core's null, with [`ErrorCode::Range`].")]
+        /// The only way in. The example on `get` makes one.
+        ///
+        /// # Errors
+        ///
+        #[doc = concat!("[`ErrorCode::Range`] for `", stringify!($n), "::MIN`, the core's null; write `", stringify!($name), "::NULL` to store a null.")]
         impl TryFrom<$n> for $name {
             type Error = Error;
             fn try_from(x: $n) -> Result<Self> {
@@ -187,7 +191,12 @@ macro_rules! nan_null {
             }
         }
 
-        /// The only way in: refuses NaN, the core's null, with [`ErrorCode::Range`].
+        /// The only way in. The example on `get` makes one. An infinity is
+        /// kept as it is.
+        ///
+        /// # Errors
+        ///
+        #[doc = concat!("[`ErrorCode::Range`] for any NaN, the core's null; write `", stringify!($name), "::NULL` to store a null.")]
         impl TryFrom<$n> for $name {
             type Error = Error;
             fn try_from(x: $n) -> Result<Self> {
@@ -434,8 +443,12 @@ impl From<Guid> for Option<[u8; 16]> {
     }
 }
 
-/// The only way in: refuses 16 zero bytes, the core's null, with
-/// [`ErrorCode::Range`].
+/// The only way in. The example on [`Guid::get`] makes one.
+///
+/// # Errors
+///
+/// [`ErrorCode::Range`] for 16 zero bytes, the core's null; write
+/// `Guid::NULL` to store a null.
 impl TryFrom<[u8; 16]> for Guid {
     type Error = Error;
     fn try_from(bytes: [u8; 16]) -> Result<Self> {
@@ -448,6 +461,15 @@ impl TryFrom<[u8; 16]> for Guid {
 }
 
 /// The 8-4-4-4-12 form in lower-case hex, the null's zeros included.
+///
+/// ```
+/// use rayforce::Guid;
+///
+/// let g = Guid::try_from([0xab; 16])?;
+/// assert_eq!(g.to_string(), "abababab-abab-abab-abab-abababababab");
+/// assert_eq!(Guid::NULL.to_string(), "00000000-0000-0000-0000-000000000000");
+/// # Ok::<(), rayforce::Error>(())
+/// ```
 impl fmt::Display for Guid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, b) in self.0.iter().enumerate() {
@@ -470,9 +492,22 @@ impl fmt::Debug for Guid {
     }
 }
 
-/// Parses the 8-4-4-4-12 form, either case. Text that is not that form is
-/// [`ErrorCode::Parse`]; all zeros, the null, is refused as `TryFrom` refuses
-/// it.
+/// Parses the 8-4-4-4-12 form, either case.
+///
+/// ```
+/// use rayforce::{ErrorCode, Guid};
+///
+/// let g: Guid = "6BA7B810-9DAD-11D1-80B4-00C04FD430C8".parse()?;
+/// assert_eq!(g.to_string(), "6ba7b810-9dad-11d1-80b4-00c04fd430c8");
+/// let bad = "6ba7b810".parse::<Guid>().unwrap_err();
+/// assert_eq!(bad.code(), ErrorCode::Parse);
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// [`ErrorCode::Parse`] for text that is not that form;
+/// [`ErrorCode::Range`] for all zeros, the null, as `TryFrom` refuses it.
 impl FromStr for Guid {
     type Err = Error;
     fn from_str(s: &str) -> Result<Self> {

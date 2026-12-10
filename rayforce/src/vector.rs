@@ -632,6 +632,17 @@ impl<E: FixedElem> Value<Vector<E>> {
 
 /// Element `idx`: `v[0]`.
 ///
+/// ```
+/// use rayforce::{Runtime, Value, Vector, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let v = Value::<Vector<I64>>::try_from([4i64, 5])?;
+///     assert_eq!(v[1].get(), Some(5));
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
 /// # Panics
 ///
 /// Past the end, as a slice does. [`get`](Value::get) answers `None` there.
