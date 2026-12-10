@@ -1,6 +1,6 @@
 //! Phase 3: vectors (zero-copy), lists, dicts.
 
-use rayforce::{ErrorCode, Guid, Runtime, Value};
+use rayforce::{Elem, ErrorCode, Guid, Runtime, Value};
 
 #[test]
 fn vector_zero_copy_slice() {
@@ -162,8 +162,7 @@ fn symbol_and_string_vectors() {
         assert!(!syms.is_null_at(0));
         assert!(syms.is_null_at(1));
         let e = syms.get(1).unwrap();
-        assert!(!e.is_null());
-        assert!(e.is_atom_null());
+        assert!(e.is_null());
         assert_eq!(e.as_sym().unwrap(), "");
         assert_eq!(
             syms.to_vec::<String>().unwrap(),
@@ -178,8 +177,7 @@ fn symbol_and_string_vectors() {
         assert!(!strs.is_null_at(0));
         assert!(strs.is_null_at(1));
         let e = strs.get(1).unwrap();
-        assert!(!e.is_null());
-        assert!(e.is_atom_null());
+        assert!(e.is_null());
         assert_eq!(e.as_string().unwrap(), "");
         assert_eq!(
             strs.to_vec::<String>().unwrap(),
@@ -272,7 +270,7 @@ fn bool_and_temporal_slices() {
         let b = Value::bool_vec(&[true, false, true]);
         assert_eq!(b.bool_slice().unwrap(), &[1u8, 0, 1]);
 
-        let dates = Value::empty_vec(i8::try_from(rayforce::sys::RAY_DATE).unwrap(), 0);
+        let dates = Value::empty_vec(Elem::Date, 0);
         assert_eq!(dates.date_days_slice().unwrap(), &[]);
         // construct-by-slice for temporals comes via Value::vec on i32 raw later
         // date/time/timestamp readers reject a plain i64 vector
@@ -313,7 +311,7 @@ fn vector_matches_engine() {
     Runtime::scope(|rt| {
         // A constructed i64 vector formats like the engine's `(til 5)` (0 1 2 3 4).
         let v = Value::vec(&[0i64, 1, 2, 3, 4]);
-        assert_eq!(v.format(), rt.eval("(til 5)").unwrap().format());
+        assert_eq!(v.to_string(), rt.eval("(til 5)").unwrap().to_string());
         Ok(())
     })
     .unwrap();
@@ -399,7 +397,7 @@ fn guid_vector_matches_engine() {
             )
             .unwrap();
         assert_eq!(theirs.guid_slice().unwrap(), &[G1, G2]);
-        assert_eq!(ours.format(), theirs.format());
+        assert_eq!(ours.to_string(), theirs.to_string());
         // and it travels through the engine's serialization whole
         rt.set_global("guid_vec_test", &ours).unwrap();
         let back = rt.eval("(de (ser guid_vec_test))").unwrap();

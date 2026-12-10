@@ -26,7 +26,7 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
 
         // scalar
         let v = conn.execute("ping 41").unwrap();
-        assert_eq!(v.format(), "42");
+        assert_eq!(v.to_string(), "42");
 
         // vector
         let v = conn.execute("exec seq from fixmsgs").unwrap();

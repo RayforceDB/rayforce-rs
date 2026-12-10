@@ -236,50 +236,6 @@ pub(crate) fn is_vector_type(t: i8) -> bool {
     (t >= type_id(sys::RAY_BOOL) && t <= type_id(sys::RAY_STR)) || t == type_id(sys::RAY_TIMESPAN)
 }
 
-/// The core's name for type code `t`, as `ray_type_name` (src/lang/format.c)
-/// gives it: lower case for an atom, upper case for a vector. `None` for a
-/// code it has no name of its own for.
-///
-/// A copy rather than a call: an error keeps the name as a `&'static str`,
-/// and the core builds some names (a parted column's) in a thread-local
-/// buffer. A test checks the copy against the core.
-pub(crate) fn type_name(t: i8) -> Option<&'static str> {
-    const SCALARS: [(u32, &str, &str); 15] = [
-        (sys::RAY_BOOL, "b8", "B8"),
-        (sys::RAY_U8, "u8", "U8"),
-        (sys::RAY_I16, "i16", "I16"),
-        (sys::RAY_I32, "i32", "I32"),
-        (sys::RAY_I64, "i64", "I64"),
-        (sys::RAY_F32, "f32", "F32"),
-        (sys::RAY_F64, "f64", "F64"),
-        (sys::RAY_DATE, "date", "DATE"),
-        (sys::RAY_TIME, "time", "TIME"),
-        (sys::RAY_TIMESPAN, "timespan", "TIMESPAN"),
-        (sys::RAY_TIMESTAMP, "timestamp", "TIMESTAMP"),
-        (sys::RAY_SYM, "sym", "SYM"),
-        (sys::RAY_STR, "str", "STR"),
-        (sys::RAY_GUID, "guid", "GUID"),
-        (sys::RAY_LIST, "LIST", "LIST"),
-    ];
-    const COMPOUND: [(u32, &str); 7] = [
-        (sys::RAY_TABLE, "TABLE"),
-        (sys::RAY_DICT, "DICT"),
-        (sys::RAY_INDEX, "INDEX"),
-        (sys::RAY_LAMBDA, "LAMBDA"),
-        (sys::RAY_UNARY, "UNARY"),
-        (sys::RAY_BINARY, "BINARY"),
-        (sys::RAY_VARY, "VARY"),
-    ];
-    let id = u32::from(t.unsigned_abs());
-    if let Some(&(_, atom, vector)) = SCALARS.iter().find(|(s, ..)| *s == id) {
-        return Some(if t < 0 { atom } else { vector });
-    }
-    COMPOUND
-        .iter()
-        .find(|(c, _)| *c == id)
-        .map(|&(_, name)| name)
-}
-
 /// Vector / list element count (reads the `len` arm of the value union).
 #[inline]
 pub(crate) unsafe fn len(v: Raw) -> i64 {
@@ -453,27 +409,6 @@ pub(crate) unsafe fn atom_is_null(v: Raw) -> bool {
             let h = unsafe { hdr(v) };
             // SAFETY: an atom's bytes 0-15 are its `aux` bytes, initialised.
             (unsafe { h.__bindgen_anon_1.aux[0] }) & 1 != 0
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::ffi::CStr;
-
-    #[test]
-    fn type_name_is_the_cores() {
-        let parted = type_id(32)..=type_id(64);
-        for t in i8::MIN..=i8::MAX {
-            if parted.contains(&t) || parted.contains(&t.saturating_neg()) {
-                continue; // named by the core per column, not a type of their own
-            }
-            // SAFETY: takes any code, and answers a NUL-terminated name.
-            let name = unsafe { sys::ray_type_name(t) };
-            // SAFETY: outside the parted range above, a static name.
-            let core = unsafe { CStr::from_ptr(name) }.to_str().unwrap();
-            assert_eq!(type_name(t).unwrap_or("?"), core, "type {t}");
         }
     }
 }

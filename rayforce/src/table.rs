@@ -41,8 +41,8 @@ impl Table {
                 return Err(Error::msg(
                     ErrorCode::Type,
                     format!(
-                        "table: column {i} is not a vector or list (type tag {})",
-                        c.type_code()
+                        "table: column {i} is not a vector or list (type {})",
+                        c.ty()
                     ),
                 ));
             }
@@ -294,13 +294,13 @@ impl Table {
 
 impl std::fmt::Display for Table {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.value.format())
+        std::fmt::Display::fmt(&self.value, f)
     }
 }
 
 impl std::fmt::Debug for Table {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Table{:?}\n{}", self.column_names(), self.value.format())
+        write!(f, "Table{:?}\n{}", self.column_names(), self.value)
     }
 }
 

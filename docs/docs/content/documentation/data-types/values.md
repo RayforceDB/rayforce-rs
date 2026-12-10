@@ -22,14 +22,15 @@ Runtime::scope(|rt| {
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+# use rayforce::{Elem, Type};
 # Runtime::scope(|rt| {
 let v = Value::i64(42);
-v.type_code(); // -5  (negative => atom)
-v.abs_type();  //  5
+assert_eq!(v.ty(), Type::Atom(Elem::I64));
+assert_eq!(v.ty().to_string(), "i64"); // the engine's name for the type
 v.is_atom();   // true
 v.is_null();   // false
 v.ref_count(); // current handle count
-println!("{}", v.format()); // engine's textual form
+println!("{v}"); // engine's textual form
 # Ok(())
 # }).unwrap();
 ```
@@ -121,7 +122,7 @@ they format identically:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-assert_eq!(Value::i64(2).format(), rt.eval("(+ 1 1)")?.format());
+assert_eq!(Value::i64(2).to_string(), rt.eval("(+ 1 1)")?.to_string());
 # Ok(())
 # }).unwrap();
 ```

@@ -1,6 +1,6 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
-use rayforce::{sys, ErrorCode, Guid, Runtime, Str, ToValue, Value};
+use rayforce::{Elem, Guid, Runtime, Str, ToValue, Type, Value};
 
 #[test]
 fn integer_roundtrips() {
@@ -21,7 +21,7 @@ fn float_roundtrips() {
     Runtime::scope(|_rt| {
         assert_eq!(Value::f64(3.5).as_f64().unwrap(), 3.5);
         assert_eq!(Value::f32(1.25).as_f32().unwrap(), 1.25);
-        assert!(Value::f64(f64::NAN).is_atom_null());
+        assert!(Value::f64(f64::NAN).is_null());
         Ok(())
     })
     .unwrap();
@@ -38,7 +38,7 @@ fn symbol_and_string() {
         // short (SSO) and empty
         assert_eq!(Value::string("hi").as_string().unwrap(), "hi");
         assert_eq!(Value::string("").as_string().unwrap(), "");
-        assert!(Value::string("").is_atom_null());
+        assert!(Value::string("").is_null());
         Ok(())
     })
     .unwrap();
@@ -52,7 +52,7 @@ fn guid_roundtrip() {
             0x32, 0x10,
         ];
         assert_eq!(Value::guid(&bytes).as_guid().unwrap(), bytes);
-        assert!(Value::guid(&[0u8; 16]).is_atom_null());
+        assert!(Value::guid(&[0u8; 16]).is_null());
         Ok(())
     })
     .unwrap();
@@ -61,58 +61,40 @@ fn guid_roundtrip() {
 #[test]
 fn typed_nulls() {
     Runtime::scope(|_rt| {
-        assert!(Value::i64(i64::MIN).is_atom_null());
-        assert!(Value::i32(i32::MIN).is_atom_null());
-        assert!(Value::i16(i16::MIN).is_atom_null());
-        assert!(!Value::i64(0).is_atom_null());
+        assert!(Value::i64(i64::MIN).is_null());
+        assert!(Value::i32(i32::MIN).is_null());
+        assert!(Value::i16(i16::MIN).is_null());
+        assert!(!Value::i64(0).is_null());
         Ok(())
     })
     .unwrap();
 }
 
 // typed_null passed the positive code its docs ask for, which the core
-// refuses, and panicked on the refusal for every type.
+// refused, and panicked on the refusal for every type. A code that names no
+// atom type no longer compiles: `typed_null`'s compile_fail doctest.
 #[test]
 fn typed_null_of_each_atom_type_is_null() {
     Runtime::scope(|_rt| {
-        for t in [
-            sys::RAY_BOOL,
-            sys::RAY_U8,
-            sys::RAY_I16,
-            sys::RAY_I32,
-            sys::RAY_I64,
-            sys::RAY_F32,
-            sys::RAY_F64,
-            sys::RAY_DATE,
-            sys::RAY_TIME,
-            sys::RAY_TIMESTAMP,
-            sys::RAY_GUID,
-            sys::RAY_SYM,
-            sys::RAY_STR,
-            sys::RAY_TIMESPAN,
+        for elem in [
+            Elem::B8,
+            Elem::U8,
+            Elem::I16,
+            Elem::I32,
+            Elem::I64,
+            Elem::F32,
+            Elem::F64,
+            Elem::Date,
+            Elem::Time,
+            Elem::Timestamp,
+            Elem::Guid,
+            Elem::Sym,
+            Elem::Str,
+            Elem::Timespan,
         ] {
-            let t = i8::try_from(t).unwrap();
-            let null = Value::typed_null(t)?;
-            assert_eq!(null.type_code(), -t, "type {t}");
-            assert!(null.is_atom_null(), "type {t}");
-        }
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn typed_null_of_a_code_that_is_no_atom_type_is_an_error() {
-    Runtime::scope(|_rt| {
-        for t in [
-            i8::try_from(sys::RAY_LIST).unwrap(),
-            // The gap between RAY_STR (13) and RAY_TIMESPAN (16).
-            14,
-            i8::try_from(sys::RAY_TABLE).unwrap(),
-            -i8::try_from(sys::RAY_I64).unwrap(),
-        ] {
-            let err = Value::typed_null(t).unwrap_err();
-            assert_eq!(err.code(), ErrorCode::Type, "type {t}: {err}");
+            let null = Value::typed_null(elem)?;
+            assert_eq!(null.ty(), Type::Atom(elem));
+            assert!(null.is_null(), "{elem:?}");
         }
         Ok(())
     })
@@ -140,8 +122,8 @@ fn temporal_raw_roundtrips() {
         // A timespan is its own type: neither a timestamp nor an i64.
         assert!(Value::timespan_nanos(1).as_timestamp_nanos().is_err());
         assert!(Value::timespan_nanos(1).as_i64().is_err());
-        assert!(Value::timespan_nanos(i64::MIN).is_atom_null());
-        assert!(!Value::timespan_nanos(0).is_atom_null());
+        assert!(Value::timespan_nanos(i64::MIN).is_null());
+        assert!(!Value::timespan_nanos(0).is_null());
         Ok(())
     })
     .unwrap();
@@ -153,14 +135,11 @@ fn subtracting_timestamps_yields_a_timespan() {
         let one = rt
             .eval("(- 2000.01.02D00:00:00.000000000 2000.01.01D00:00:00.000000000)")
             .unwrap();
-        assert_eq!(
-            one.type_code(),
-            -i8::try_from(rayforce::sys::RAY_TIMESPAN).unwrap()
-        );
+        assert_eq!(one.ty(), Type::Atom(Elem::Timespan));
         assert_eq!(one.as_timespan_nanos().unwrap(), 86_400_000_000_000);
         assert_eq!(
-            Value::timespan_nanos(86_400_000_000_000).format(),
-            one.format()
+            Value::timespan_nanos(86_400_000_000_000).to_string(),
+            one.to_string()
         );
 
         let v = rt
@@ -169,10 +148,7 @@ fn subtracting_timestamps_yields_a_timespan() {
              2000.01.01D00:00:00.000000001)",
             )
             .unwrap();
-        assert_eq!(
-            v.type_code(),
-            i8::try_from(rayforce::sys::RAY_TIMESPAN).unwrap()
-        );
+        assert_eq!(v.ty(), Type::Vector(Elem::Timespan));
         assert_eq!(v.len(), 2);
         assert_eq!(v.timespan_nanos_slice().unwrap(), &[1, 4]);
         assert_eq!(v.get(1).unwrap().as_timespan_nanos().unwrap(), 4);
@@ -227,10 +203,13 @@ fn to_from_value_traits() {
 fn matches_engine_evaluation() {
     Runtime::scope(|rt| {
         // Our constructed atoms format identically to engine-produced ones.
-        assert_eq!(Value::i64(2).format(), rt.eval("(+ 1 1)").unwrap().format());
         assert_eq!(
-            Value::f64(3.0).format(),
-            rt.eval("(* 1.5 2.0)").unwrap().format()
+            Value::i64(2).to_string(),
+            rt.eval("(+ 1 1)").unwrap().to_string()
+        );
+        assert_eq!(
+            Value::f64(3.0).to_string(),
+            rt.eval("(* 1.5 2.0)").unwrap().to_string()
         );
         Ok(())
     })

@@ -10,6 +10,7 @@
 use crate::error::{self, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::Type;
 use rayforce_sys as sys;
 use std::ffi::{CStr, CString};
 use std::fmt;
@@ -222,20 +223,31 @@ impl Value {
         self.ptr = new;
     }
 
-    /// The signed type tag (negative = atom, positive = vector, 0 = list, …).
+    /// The core's signed type code (negative = atom, positive = vector, 0 =
+    /// list, …). Crate-private: callers name types with [`Value::ty`].
     #[inline]
-    pub fn type_code(&self) -> i8 {
+    pub(crate) fn type_code(&self) -> i8 {
         // SAFETY: a `Value` holds a reference and never outlives its scope or
-        // leaves its thread, so `self` is live on the runtime's thread.
+        // leaves its thread, so `self` is live on the runtime's thread. The
+        // null singleton, the one value that exists with no runtime (`ty()`
+        // in `Debug` reads it there), is the core's static, whose header
+        // nothing writes, so reading it from any thread is sound too.
         unsafe { raw::type_code(self.as_ptr()) }
     }
 
-    /// `|type|` — the canonical (unsigned) type id.
+    /// `|type|` — the canonical (unsigned) type code.
     #[inline]
-    pub fn abs_type(&self) -> i8 {
+    pub(crate) fn abs_type(&self) -> i8 {
         // SAFETY: a `Value` holds a reference and never outlives its scope or
         // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::abs_type(self.as_ptr()) }
+    }
+
+    /// The engine's type of this value. Never fails: a type the crate does
+    /// not model is [`Type::Other`].
+    #[inline]
+    pub fn ty(&self) -> Type {
+        Type::of_code(self.type_code())
     }
 
     /// True for atoms (scalars and function objects).
@@ -254,10 +266,46 @@ impl Value {
         unsafe { raw::is_vec(self.as_ptr()) }
     }
 
-    /// True if this is the null singleton.
+    /// True for a missing atom as the core's atom null test
+    /// (`ray_atom_is_null_fn`) has it, and so also for an empty string or
+    /// symbol: the core keeps `""` and symbol 0 as those types' null. The
+    /// other null atoms are the untyped null singleton and a typed null of any
+    /// type ([`Value::typed_null`], an `i64::MIN`, a NaN). False for every
+    /// vector, list, dict and table, a vector holding nulls included.
     #[inline]
     pub fn is_null(&self) -> bool {
-        raw::is_null_singleton(self.as_ptr())
+        // SAFETY: a `Value` is live on the runtime's thread; `atom_is_null`
+        // reads the payload arm the type code selects.
+        unsafe { raw::atom_is_null(self.as_ptr()) }
+    }
+
+    /// True when `a` and `b` are handles to the same engine object, as
+    /// [`Rc::ptr_eq`](std::rc::Rc::ptr_eq) is for an `Rc`. It compares
+    /// identity, not contents: two vectors built from the same data are not
+    /// `ptr_eq`.
+    ///
+    /// Values have no `==`: the core's structural equality is not in its
+    /// public header, and an identity check behind `==` would read as one of
+    /// contents.
+    ///
+    /// ```compile_fail
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let a = rayforce::Value::null();
+    /// assert!(a == a.clone());
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    /// Control — `compile_fail` passes on *any* build failure:
+    /// ```no_run
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let a = rayforce::Value::null();
+    /// assert!(rayforce::Value::ptr_eq(&a, &a.clone()));
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    #[inline]
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+        a.ptr == b.ptr
     }
 
     /// Element / pair count for vectors, lists, and dicts; for other objects the
@@ -277,49 +325,6 @@ impl Value {
         unsafe { raw::rc(self.as_ptr()) }
     }
 
-    /// Pretty-print via the core formatter (`ray_fmt`).
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn format(&self) -> String {
-        // It allocates, and off the runtime's thread the core would map a
-        // heap for this thread that nothing destroys (#79). Checked in release
-        // builds too: `Value::null()` is made with no runtime, so `self` does
-        // not prove the thread.
-        assert_on_runtime_thread("Value::format");
-        // SAFETY: `self` is live, on the runtime's thread (asserted above).
-        // `ray_fmt` borrows it and answers an owned string atom or error.
-        let s = unsafe { sys::ray_fmt(self.as_ptr(), 1) };
-        if s.is_null() {
-            return String::new();
-        }
-        // ray_fmt can return an error object; don't read it as a string
-        // (and ray_release is a no-op on errors, so free explicitly).
-        // SAFETY: `s` is not null, and owned, so live.
-        if unsafe { raw::is_err(s) } {
-            // SAFETY: an owned error, freed once and not read after.
-            unsafe { sys::ray_error_free(s) };
-            return String::new();
-        }
-        // SAFETY: `s` is the owned string atom `ray_fmt` answered; the
-        // pointer is borrowed from it.
-        let p = unsafe { sys::ray_str_ptr(s) }.cast::<u8>();
-        // SAFETY: `s` is still the live string atom; the length is read from it.
-        let n = unsafe { sys::ray_str_len(s) };
-        let out = if p.is_null() || n == 0 {
-            String::new()
-        } else {
-            // SAFETY: `p` points at the `n` bytes of `s`, which lives until
-            // the release below.
-            String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned()
-        };
-        // SAFETY: ends the reference `ray_fmt` handed over; `s` is not read
-        // after, and `out` is a copy.
-        unsafe { sys::ray_release(s) };
-        out
-    }
-
     /// Exact length in bytes of the frame [`serialize`](Self::serialize) would return for
     /// this value, IPC header included, computed without building that frame.
     ///
@@ -334,8 +339,10 @@ impl Value {
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn frame_len(&self) -> Result<usize> {
-        // As in `format` (#79): `self` may be the null singleton, made with no
-        // runtime.
+        // It allocates, and off the runtime's thread the core would map a
+        // heap for this thread that nothing destroys (#79). Checked in release
+        // builds too: `Value::null()` is made with no runtime, so `self` does
+        // not prove the thread.
         assert_on_runtime_thread("Value::frame_len");
         // SAFETY: a live object, on the runtime's thread.
         if unsafe { raw::is_lazy(self.as_ptr()) } {
@@ -410,8 +417,8 @@ impl Value {
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn serialize(&self) -> Result<Vec<u8>> {
-        // As in `format` (#79): `self` may be the null singleton, made with no
-        // runtime.
+        // As in `frame_len` (#79): `self` may be the null singleton, made with
+        // no runtime.
         assert_on_runtime_thread("Value::serialize");
         // SAFETY: a live object, on the runtime's thread (asserted above); `ray_ser`
         // borrows it and answers an owned U8 vector or an owned error.
@@ -474,15 +481,64 @@ impl Drop for Value {
     }
 }
 
+/// The core's text for the value (`ray_fmt`, in its REPL mode). When the core
+/// cannot format it, the text is a placeholder naming the error's code,
+/// `<unprintable: oom>`, and the result still `Ok`: `to_string()` and
+/// `format!` panic on an `Err`. The null singleton, the one value made
+/// without a runtime, prints `null` on any thread.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.format())
+        // The one value made with no runtime: printed without the core, so
+        // printing it needs no thread.
+        if raw::is_null_singleton(self.as_ptr()) {
+            return f.write_str("null");
+        }
+        // Every other value lives on its runtime's thread, so this holds; it
+        // is a second line, because off that thread the allocation below
+        // would map a heap for this thread that nothing destroys (#79).
+        assert_on_runtime_thread("Value's Display");
+        // SAFETY: `self` is live, on the runtime's thread (asserted above).
+        // `ray_fmt` borrows it and answers an owned string atom or error.
+        let s = unsafe { sys::ray_fmt(self.as_ptr(), 1) };
+        // SAFETY: `ray_fmt`'s owned answer, not yet used, on this thread.
+        unsafe { write_formatted(f, s) }
     }
 }
 
+/// Write `ray_fmt`'s answer `s` to `out`: its text, or for an error (or a
+/// bare NULL, which it never answers) a placeholder naming the code.
+///
+/// # Safety
+/// `s` is the owned answer of `ray_fmt`, made on the runtime's thread: a
+/// string atom or an error, whose reference passes to this function, or NULL.
+unsafe fn write_formatted(out: &mut impl fmt::Write, s: Raw) -> fmt::Result {
+    if s.is_null() {
+        return write!(out, "<unprintable: {}>", error::ErrorCode::Other);
+    }
+    // SAFETY: owned (this function's contract) and not NULL (checked
+    // above), what `owned` takes.
+    let text = match unsafe { error::owned(s) } {
+        Ok(text) => text,
+        Err(e) => return write!(out, "<unprintable: {}>", e.code()),
+    };
+    // SAFETY: `text` is the live string atom `ray_fmt` answered; the pointer
+    // is borrowed from it.
+    let p = unsafe { sys::ray_str_ptr(text.as_ptr()) }.cast::<u8>();
+    // SAFETY: `text` is still the live string atom; the length is read from it.
+    let n = unsafe { sys::ray_str_len(text.as_ptr()) };
+    if p.is_null() || n == 0 {
+        return Ok(());
+    }
+    // SAFETY: `p` points at the `n` bytes of `text`, which lives until it
+    // drops at the end of this function, after the write.
+    let bytes = unsafe { std::slice::from_raw_parts(p, n) };
+    out.write_str(&String::from_utf8_lossy(bytes))
+}
+
+/// `Value(type=i64, 7)`: the [`Type`] and the [`Display`](fmt::Display) text.
 impl fmt::Debug for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Value(type={}, {})", self.type_code(), self.format())
+        write!(f, "Value(type={}, {self})", self.ty())
     }
 }
 
@@ -495,6 +551,24 @@ mod tests {
 
     /// Names the test a re-run of this binary is the child for.
     const CHILD: &str = "RAYFORCE_TEST_CHILD";
+
+    // The core fails to format only on conditions a test cannot arrange
+    // through the API (a column that fails to load, an allocation), so the
+    // failed answer is handed to the writer directly.
+    #[test]
+    fn a_failed_format_prints_a_placeholder_naming_the_code() {
+        Runtime::scope(|_rt| {
+            // SAFETY: on the runtime's thread; NUL-terminated literals, and the
+            // format names no argument. Answers an owned error.
+            let err = unsafe { sys::ray_error(c"limit".as_ptr(), c"too long".as_ptr()) };
+            let mut out = String::new();
+            // SAFETY: an owned error, as `ray_fmt` answers one; passed on.
+            unsafe { write_formatted(&mut out, err) }.unwrap();
+            assert_eq!(out, "<unprintable: limit>");
+            Ok(())
+        })
+        .unwrap();
+    }
 
     // #25: a count that reaches u32::MAX wraps to 0 on the next retain, and
     // the object is freed under the handles still holding it. The core's

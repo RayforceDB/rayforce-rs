@@ -41,7 +41,7 @@ The all-zero GUID is the null:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-assert!(Value::guid(&[0u8; 16]).is_atom_null());
+assert!(Value::guid(&[0u8; 16]).is_null());
 # Ok(())
 # }).unwrap();
 ```

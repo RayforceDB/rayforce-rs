@@ -13,8 +13,46 @@ All notable changes to `rayforce` are documented here. This project adheres to
   type of yours that holds one could not derive it. A handle prints what it
   refers to, a port, an fd, a connection slot or a subscription id, and
   never a pointer.
+- **`Value::ptr_eq(&a, &b)`** tells whether two handles refer to the same
+  engine object, as `Rc::ptr_eq` does. It compares identity, not contents.
 
 ### Changed
+
+- **Breaking: `Type` and `Elem` name the engine's types, and the raw
+  bindings are no longer re-exported.** `value.ty()` returns a `Type`:
+  `Type::Atom(Elem::I64)` for an i64 atom, `Type::Vector(Elem::I64)` for a
+  vector of them, `Type::List`, `Type::Dict`, `Type::Table`,
+  `Type::Lambda`, `Type::Null` for the untyped null, and `Type::Other` for
+  a type the crate does not model, such as a builtin. It prints as the
+  core's `type` builtin names it: `i64`, `I64`, `LIST`, `null`. `Other`
+  prints `?`, the core's name for a type it does not know, though the
+  builtin names a builtin `UNARY`, `BINARY` or `VARY`. Move each
+  use of a raw code:
+
+  - `type_code()` and `abs_type()` to `ty()`;
+  - `Value::typed_null(code)` to `Value::typed_null(Elem::I64)`, which
+    fails only when the core cannot build the atom;
+  - `Value::empty_vec(code, capacity)` to
+    `Value::empty_vec(Elem::Date, capacity)`.
+
+  `VecElem::RAY_TYPE` is gone, with nothing in its place. `rayforce::sys`
+  is gone too. Code that needs the raw bindings depends on
+  `rayforce-sys` and names `rayforce_sys`; a change bindgen makes to the
+  core's header is no longer a breaking change of this crate.
+
+- **Breaking: `is_null()` is the core's atom null test, and `is_atom_null()`
+  is gone.** `is_null()` is now true for an empty string or symbol, so a
+  `""` read from a table answers `true`. It follows the core, which keeps
+  `""` and symbol 0 as those types' null, and is also true for the untyped
+  null and a typed null atom of any type (`i64::MIN`, a NaN, a `typed_null`).
+  It is false for every vector, list, dict and table. It was true for the
+  untyped null alone; test `v.ty() == Type::Null` for that.
+
+- **Breaking: `Value::format()` is gone; values print through `Display`.**
+  Use `v.to_string()` or `{v}`. A value the core cannot format prints
+  `<unprintable: code>`, naming the error's code, where `format()` gave an
+  empty string. The untyped null prints `null` on any thread, with no
+  runtime. `Debug` prints the type and the text: `Value(type=i64, 7)`.
 
 - **Breaking: engine calls that hold no handle take the runtime token.**
   Each is a method on `Runtime` or takes an `rt: &Runtime` argument, and
@@ -50,9 +88,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   would append twice.
 
   A value constructor such as `Value::i64` takes no token and still panics
-  on a thread with no live runtime, and so do `Value::format`,
-  `Value::serialize` and `Value::frame_len`, since `Value::null()` is made
-  with no runtime (#79). That rule is stated once, on `Runtime`, and every
+  on a thread with no live runtime, and so do `Value::serialize` and
+  `Value::frame_len`, since `Value::null()` is made with no runtime (#79). That rule is stated once, on `Runtime`, and every
   function that can panic by it links there from a `# Panics` section.
 
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
@@ -323,11 +360,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   connections after that registry was destroyed, and the panic inside a
   destructor aborted the process.
 
-- **`Value::format`, `Value::serialize` and `Value::frame_len` panic off the
-  runtime's thread, as the constructors do (#79).** With no runtime on the
-  thread they allocated anyway, and the core mapped a heap for that thread
-  that nothing destroyed. Each such thread took one of the core's 1024 heap
-  ids, and after about a thousand of them `format` returned an empty string.
+- **`Value::serialize` and `Value::frame_len` panic off the runtime's
+  thread, as the constructors do, and printing the null singleton there no
+  longer reaches the core (#79).** With no runtime on the thread they
+  allocated anyway, and the core mapped a heap for that thread that nothing
+  destroyed. Each such thread took one of the core's 1024 heap ids, and after
+  about a thousand of them a value printed as an empty string.
 
 - **Lambda names that `Fn::apply` generates are unique across the process
   (#82).** The counter was per thread, so a name copied out of one scope as

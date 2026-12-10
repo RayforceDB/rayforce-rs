@@ -345,10 +345,9 @@ fn refusal_off_the_runtime<T: Send + 'static>(f: fn() -> T) -> String {
 }
 
 #[test]
-fn format_serialize_and_frame_len_need_the_runtimes_thread() {
+fn serialize_and_frame_len_need_the_runtimes_thread() {
     assert!(!support::runtime_on_this_thread());
     for (what, refusal) in [
-        ("format", refusal_off_the_runtime(|| Value::null().format())),
         (
             "serialize",
             refusal_off_the_runtime(|| Value::null().serialize().map(drop).ok()),
@@ -363,6 +362,20 @@ fn format_serialize_and_frame_len_need_the_runtimes_thread() {
             "{what}: {refusal}"
         );
     }
+}
+
+/// The null singleton is the one value made with no runtime, and printing it
+/// asks nothing of the core.
+#[test]
+fn the_null_singleton_prints_with_no_runtime() {
+    assert!(!support::runtime_on_this_thread());
+    let printed = thread::spawn(|| (Value::null().to_string(), format!("{:?}", Value::null())))
+        .join()
+        .expect("printing the null singleton does not panic");
+    assert_eq!(
+        printed,
+        ("null".to_owned(), "Value(type=null, null)".to_owned())
+    );
 }
 
 #[test]
@@ -508,7 +521,7 @@ fn a_lambda_name_from_one_scope_is_undefined_in_another() {
     let reused = thread::spawn(move || {
         Runtime::scope(|rt| {
             bound_name(&Fn::new("(fn [x] (- 0 x))")?)?;
-            Ok(rt.eval(&format!("({escaped} 3)")).map(|v| v.format()))
+            Ok(rt.eval(&format!("({escaped} 3)")).map(|v| v.to_string()))
         })
         .unwrap()
     })

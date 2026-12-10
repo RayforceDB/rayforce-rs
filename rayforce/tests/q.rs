@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q::{ConnectOpts, Keepalive};
-use rayforce::{q, q::QConnection, ErrorCode, Runtime, Table, Value};
+use rayforce::{q, q::QConnection, Elem, ErrorCode, Runtime, Table, Type, Value};
 use support::wire::{
     answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, sym_vec, RESPONSE,
 };
@@ -298,10 +298,7 @@ fn decode_response_cols_keeps_the_named_columns_in_order() {
         assert_eq!(sym.get(1).unwrap().as_sym().unwrap(), "MSFT");
         let note = t.column("note").unwrap();
         // A string vector, as `decode_response` gives it, not a list.
-        assert_eq!(
-            note.type_code(),
-            i8::try_from(rayforce::sys::RAY_STR).unwrap()
-        );
+        assert_eq!(note.ty(), Type::Vector(Elem::Str));
         assert_eq!(note.get(0).unwrap().as_string().unwrap(), "a");
         assert_eq!(note.get(1).unwrap().as_string().unwrap(), "bc");
         assert_eq!(note.get(2).unwrap().as_string().unwrap(), "");
@@ -345,10 +342,7 @@ fn decode_response_decodes_a_timespan_column() {
             &msg(&table(&["span"], &[timespan_vec(&[1_500, i64::MIN, -7])])),
         )?)?;
         let span = t.column("span")?;
-        assert_eq!(
-            span.type_code(),
-            i8::try_from(rayforce::sys::RAY_TIMESPAN).unwrap()
-        );
+        assert_eq!(span.ty(), Type::Vector(Elem::Timespan));
         assert!(span.is_vec());
         assert_eq!(span.len(), 3);
         assert_eq!(span.timespan_nanos_slice()?, &[1_500, i64::MIN, -7]);
@@ -375,7 +369,7 @@ fn decode_response_decodes_a_timespan_column() {
 fn same_columns(a: &Table, b: &Table) {
     assert_eq!(a.column_names(), b.column_names());
     for (x, y) in a.columns().unwrap().iter().zip(b.columns().unwrap()) {
-        assert_eq!(x.type_code(), y.type_code());
+        assert_eq!(x.ty(), y.ty());
         assert_eq!(wire(x), wire(&y));
     }
 }
@@ -398,10 +392,7 @@ fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_doe
             same_columns(&k, &w);
         }
         let val = Table::from_value(kept.get(1)?)?;
-        assert_eq!(
-            val.column("note")?.type_code(),
-            i8::try_from(rayforce::sys::RAY_STR).unwrap()
-        );
+        assert_eq!(val.column("note")?.ty(), Type::Vector(Elem::Str));
         Ok(())
     })
     .unwrap();
@@ -421,7 +412,7 @@ fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q
         ));
         let whole = Table::from_value(q::decode_response(rt, &m)?)?;
         let c = whole.column("c")?;
-        assert_eq!(c.type_code(), i8::try_from(rayforce::sys::RAY_STR).unwrap());
+        assert_eq!(c.ty(), Type::Vector(Elem::Str));
         assert_eq!(c.get(2)?.as_string()?, "c");
 
         let err = q::decode_response_cols(rt, &m, &["c"]).unwrap_err();
@@ -510,7 +501,7 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
         // A keyed table decodes as (key table; value table). Naming the key
         // column is allowed and changes nothing.
         let v = q::decode_response_cols(rt, &kt, &["c", "k", "a"]).unwrap();
-        assert!(v.is_list() && v.len() == 2, "type {}", v.type_code());
+        assert!(v.is_list() && v.len() == 2, "type {}", v.ty());
         let key = Table::from_value(v.get(0).unwrap()).unwrap();
         let val = Table::from_value(v.get(1).unwrap()).unwrap();
         assert_eq!(key.column_names(), ["k"]);

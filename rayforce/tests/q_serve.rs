@@ -94,7 +94,7 @@ fn an_async_push_reaches_a_rayfall_function() {
             .unwrap();
 
         let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
-        assert!(got.is_dict(), "got {}", got.format());
+        assert!(got.is_dict(), "got {got}");
         assert_eq!(got.dict_keys()?.get(0)?.as_sym()?, "trade");
         assert_eq!(got.dict_values()?.get(0)?.as_slice::<i64>()?, &[10, 11, 12]);
         Ok(())

@@ -12,7 +12,7 @@ use rayforce::{ErrorCode, Runtime, Value};
 fn eval_arithmetic() {
     Runtime::scope(|rt| {
         let v = rt.eval("(+ 1 1)").unwrap();
-        assert_eq!(v.format(), "2");
+        assert_eq!(v.to_string(), "2");
         Ok(())
     })
     .unwrap();
@@ -23,14 +23,14 @@ fn recreate_runtime_after_scope() {
     assert!(!support::runtime_on_this_thread());
     Runtime::scope(|rt| {
         assert!(support::runtime_on_this_thread());
-        assert_eq!(rt.eval("(* 6 7)").unwrap().format(), "42");
+        assert_eq!(rt.eval("(* 6 7)").unwrap().to_string(), "42");
         Ok(())
     })
     .unwrap();
     assert!(!support::runtime_on_this_thread());
     // A second runtime in the same process must work (tests depend on this).
     Runtime::scope(|rt| {
-        assert_eq!(rt.eval("(- 10 3)").unwrap().format(), "7");
+        assert_eq!(rt.eval("(- 10 3)").unwrap().to_string(), "7");
         Ok(())
     })
     .unwrap();

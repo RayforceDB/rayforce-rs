@@ -1,6 +1,6 @@
 # :material-function-variant: Functions (Lambda)
 
-A `Fn` is a user-defined **lambda function** (type code `100`, `RAY_LAMBDA`). It
+A `Fn` is a user-defined **lambda function** (`Type::Lambda`). It
 wraps a compiled function object built from Rayfall source — for example
 `(fn [x] (* x x))` — and can be applied either directly or inside a
 [query](../query-guide/select.md).

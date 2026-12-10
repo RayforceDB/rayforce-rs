@@ -38,7 +38,7 @@ The empty string is the string null:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-assert!(Value::string("").is_atom_null());
+assert!(Value::string("").is_null());
 # Ok(())
 # }).unwrap();
 ```

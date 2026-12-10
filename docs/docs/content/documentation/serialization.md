@@ -43,7 +43,7 @@ use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     let v = Value::vec(&[7i64, 8, 9]);
     let back = Value::deserialize(&v.serialize()?)?;
-    assert_eq!(v.format(), back.format());
+    assert_eq!(v.to_string(), back.to_string());
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

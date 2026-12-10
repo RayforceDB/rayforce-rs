@@ -1,0 +1,244 @@
+//! [`Type`] and [`Elem`]: the engine's types, by name rather than by code.
+
+use crate::raw::type_id;
+use rayforce_sys as sys;
+use std::fmt;
+
+/// The element type of an atom or a vector, by the core's name: `B8`, not
+/// `Bool`.
+///
+/// It names the type where a function takes one, such as
+/// [`Value::typed_null`](crate::Value::typed_null) and
+/// [`Value::empty_vec`](crate::Value::empty_vec). The core adds types, so a
+/// `match` on this outside the crate needs a `_` arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Elem {
+    /// Boolean.
+    B8,
+    /// Unsigned byte.
+    U8,
+    /// 16-bit integer.
+    I16,
+    /// 32-bit integer.
+    I32,
+    /// 64-bit integer.
+    I64,
+    /// 32-bit float.
+    F32,
+    /// 64-bit float.
+    F64,
+    /// Days since 2000-01-01.
+    Date,
+    /// Milliseconds since midnight.
+    Time,
+    /// Nanoseconds since 2000-01-01.
+    Timestamp,
+    /// Signed nanosecond duration.
+    Timespan,
+    /// 16-byte GUID.
+    Guid,
+    /// Interned symbol.
+    Sym,
+    /// String.
+    Str,
+}
+
+impl Elem {
+    const ALL: [Self; 14] = [
+        Self::B8,
+        Self::U8,
+        Self::I16,
+        Self::I32,
+        Self::I64,
+        Self::F32,
+        Self::F64,
+        Self::Date,
+        Self::Time,
+        Self::Timestamp,
+        Self::Timespan,
+        Self::Guid,
+        Self::Sym,
+        Self::Str,
+    ];
+
+    /// The core's code for a vector of this type; an atom's is its negation.
+    pub(crate) const fn code(self) -> i8 {
+        type_id(match self {
+            Self::B8 => sys::RAY_BOOL,
+            Self::U8 => sys::RAY_U8,
+            Self::I16 => sys::RAY_I16,
+            Self::I32 => sys::RAY_I32,
+            Self::I64 => sys::RAY_I64,
+            Self::F32 => sys::RAY_F32,
+            Self::F64 => sys::RAY_F64,
+            Self::Date => sys::RAY_DATE,
+            Self::Time => sys::RAY_TIME,
+            Self::Timestamp => sys::RAY_TIMESTAMP,
+            Self::Timespan => sys::RAY_TIMESPAN,
+            Self::Guid => sys::RAY_GUID,
+            Self::Sym => sys::RAY_SYM,
+            Self::Str => sys::RAY_STR,
+        })
+    }
+
+    /// The element type whose vector code is `code`.
+    fn of_vector_code(code: i8) -> Option<Self> {
+        Self::ALL.into_iter().find(|e| e.code() == code)
+    }
+
+    /// The core's names for an atom and a vector of this type.
+    const fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::B8 => ("b8", "B8"),
+            Self::U8 => ("u8", "U8"),
+            Self::I16 => ("i16", "I16"),
+            Self::I32 => ("i32", "I32"),
+            Self::I64 => ("i64", "I64"),
+            Self::F32 => ("f32", "F32"),
+            Self::F64 => ("f64", "F64"),
+            Self::Date => ("date", "DATE"),
+            Self::Time => ("time", "TIME"),
+            Self::Timestamp => ("timestamp", "TIMESTAMP"),
+            Self::Timespan => ("timespan", "TIMESPAN"),
+            Self::Guid => ("guid", "GUID"),
+            Self::Sym => ("sym", "SYM"),
+            Self::Str => ("str", "STR"),
+        }
+    }
+}
+
+/// The engine's type of a value, as [`Value::ty`](crate::Value::ty) answers
+/// it. An atom and a vector of one element type are different answers.
+///
+/// It prints in the core's own spelling, the name the core's `type` builtin
+/// reports: lower case for an atom (`i64`), upper case for a vector (`I64`).
+///
+/// ```no_run
+/// use rayforce::{Elem, Runtime, Type};
+///
+/// Runtime::scope(|rt| {
+///     let xs = rt.eval("[1 2 3]")?;
+///     assert_eq!(xs.ty(), Type::Vector(Elem::I64));
+///     assert_eq!(xs.ty().to_string(), "I64");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// The core adds types, so a `match` on this outside the crate needs a `_`
+/// arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Type {
+    /// A single value of an element type.
+    Atom(Elem),
+    /// A homogeneous vector of an element type.
+    Vector(Elem),
+    /// A list of values of any types.
+    List,
+    /// A dict.
+    Dict,
+    /// A table.
+    Table,
+    /// A user-defined function.
+    Lambda,
+    /// The untyped null singleton, which the core returns for a missing value
+    /// whose type it does not know. Prints as `null`.
+    Null,
+    /// A type the crate does not model: a builtin, a lazy value, a parted
+    /// column, the accelerator index, or one the core adds later. Prints as
+    /// `?`, the core's name for a type it does not know.
+    Other,
+}
+
+impl Type {
+    /// The type the core's type code `code` names.
+    pub(crate) fn of_code(code: i8) -> Self {
+        match u32::try_from(code) {
+            Ok(sys::RAY_LIST) => Self::List,
+            Ok(sys::RAY_DICT) => Self::Dict,
+            Ok(sys::RAY_TABLE) => Self::Table,
+            Ok(sys::RAY_LAMBDA) => Self::Lambda,
+            Ok(sys::RAY_NULL) => Self::Null,
+            Ok(_) => Elem::of_vector_code(code).map_or(Self::Other, Self::Vector),
+            Err(_) => code
+                .checked_neg()
+                .and_then(Elem::of_vector_code)
+                .map_or(Self::Other, Self::Atom),
+        }
+    }
+
+    /// The core's spelling of this type, as its `type` builtin reports it.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Atom(e) => e.names().0,
+            Self::Vector(e) => e.names().1,
+            Self::List => "LIST",
+            Self::Dict => "DICT",
+            Self::Table => "TABLE",
+            Self::Lambda => "LAMBDA",
+            Self::Null => "null",
+            Self::Other => "?",
+        }
+    }
+}
+
+impl fmt::Display for Type {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The core's name for type code `t`, as `ray_type_name` (src/lang/format.c)
+/// gives it: lower case for an atom, upper case for a vector. `None` for a
+/// code it has no name of its own for.
+///
+/// [`Type::name`], plus the builtins and the index, which `Type` folds into
+/// `Other`, and the core's habit of naming a negated container code as the
+/// container. Not a call: an error keeps the name as a `&'static str`, and the
+/// core builds some names (a parted column's) in a thread-local buffer. A
+/// test checks it against the core.
+pub(crate) fn type_name(t: i8) -> Option<&'static str> {
+    const UNMODELED: [(u32, &str); 4] = [
+        (sys::RAY_INDEX, "INDEX"),
+        (sys::RAY_UNARY, "UNARY"),
+        (sys::RAY_BINARY, "BINARY"),
+        (sys::RAY_VARY, "VARY"),
+    ];
+    let named = |ty: Type| match ty {
+        Type::Null | Type::Other => None,
+        ty => Some(ty.name()),
+    };
+    if let Some(name) = named(Type::of_code(t)) {
+        return Some(name);
+    }
+    let abs = t.checked_abs()?;
+    named(Type::of_code(abs)).or_else(|| {
+        UNMODELED
+            .iter()
+            .find(|&&(c, _)| u32::try_from(abs) == Ok(c))
+            .map(|&(_, name)| name)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CStr;
+
+    #[test]
+    fn type_name_is_the_cores() {
+        let parted = type_id(32)..=type_id(64);
+        for t in i8::MIN..=i8::MAX {
+            if parted.contains(&t) || parted.contains(&t.saturating_neg()) {
+                continue; // named by the core per column, not a type of their own
+            }
+            // SAFETY: takes any code, and answers a NUL-terminated name.
+            let name = unsafe { sys::ray_type_name(t) };
+            // SAFETY: outside the parted range above, a static name.
+            let core = unsafe { CStr::from_ptr(name) }.to_str().unwrap();
+            assert_eq!(type_name(t).unwrap_or("?"), core, "type {t}");
+        }
+    }
+}

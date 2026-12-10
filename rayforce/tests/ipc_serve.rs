@@ -234,7 +234,7 @@ impl UnaryFn for AwaitCancel {
         let deadline =
             Instant::now() + Duration::from_millis(u64::try_from(ms.as_i64().unwrap()).unwrap());
         // SAFETY: reads the core's cancel word, on the runtime's thread.
-        while !unsafe { rayforce::sys::ray_interrupted() } && Instant::now() < deadline {
+        while !unsafe { rayforce_sys::ray_interrupted() } && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(1));
         }
         Value::null()
@@ -574,11 +574,10 @@ impl UnaryFn for SocketOf {
     fn call(_rt: &Runtime, handle: Value) -> Value {
         // SAFETY: called by the engine on the runtime's thread, with the
         // runtime live; answers the poll it borrows.
-        let poll = unsafe { rayforce::sys::ray_runtime_get_poll() };
+        let poll = unsafe { rayforce_sys::ray_runtime_get_poll() };
         // SAFETY: the runtime's own poll, live while the request runs; the
         // core bounds-checks `id` and answers NULL for one it does not hold.
-        let selector =
-            unsafe { rayforce::sys::ray_poll_get(poll.cast(), handle.as_i64().unwrap()) };
+        let selector = unsafe { rayforce_sys::ray_poll_get(poll.cast(), handle.as_i64().unwrap()) };
         assert!(!selector.is_null(), "the handle has a selector");
         // SAFETY: the poll's selector for a connection that stays open while
         // the request runs, so not freed under this read.

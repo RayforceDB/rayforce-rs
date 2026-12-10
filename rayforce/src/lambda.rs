@@ -242,7 +242,7 @@ impl std::fmt::Display for Fn {
         // The core formatter only prints `lambda`; prefer the original source.
         match &self.source {
             Some(src) => f.write_str(src),
-            None => f.write_str(&self.value.format()),
+            None => std::fmt::Display::fmt(&self.value, f),
         }
     }
 }
