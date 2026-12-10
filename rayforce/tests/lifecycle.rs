@@ -97,8 +97,9 @@ thread_local! {
 }
 
 /// `x` squared by a **Lambda** compiled at the scope's first call and cached
-/// in [`SQUARE`]. It is also applied, so the cache's drop at teardown unbinds
-/// the **Global** `apply` generated.
+/// in [`SQUARE`]. It is also applied, so the cache drops at teardown holding
+/// a generated **Global**, and its drop runs the unbind with the runtime
+/// still alive.
 fn square(rt: &Runtime, x: i64) -> rayforce::Result<i64> {
     SQUARE.with(|cell| {
         let mut slot = cell.borrow_mut();

@@ -129,6 +129,18 @@ fn a_wrong_argument_count_is_the_cores_error() {
 }
 
 #[test]
+fn a_wrong_argument_count_in_a_query_is_the_cores_error_from_execute() {
+    Runtime::scope(|rt| {
+        let add = lambda(rt, "(fn [x y] (+ x y))")?;
+        let e = add.apply([col("a")])?;
+        let err = table()?.select().agg("b", e).execute().unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn a_value_of_another_kind_is_refused_naming_it() {
     Runtime::scope(|rt| {
         let err = Value::<Lambda>::try_from(rt.eval("42")?).unwrap_err();
