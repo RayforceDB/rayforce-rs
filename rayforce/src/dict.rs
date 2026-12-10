@@ -93,7 +93,7 @@ impl Value<Dict> {
     /// Runtime::scope(|rt| {
     ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
     ///     let keys: Value<Vector<Sym>> = d.keys().try_into()?;
-    ///     assert_eq!(keys.get(1).flatten().unwrap(), "b");
+    ///     assert_eq!(keys.get(1)?.flatten().unwrap(), "b");
     ///     Ok(())
     /// })
     /// # .unwrap();

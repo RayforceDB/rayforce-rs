@@ -24,9 +24,9 @@ fn a_string_that_is_not_utf8_reads_raw_strict_and_lossy() {
             assert_eq!(err.code(), ErrorCode::Domain, "{err}");
             assert_eq!(text.to_string_lossy(), "a\u{fffd}");
             assert_eq!(format!("{text:?}"), r#""a\xFF""#);
-        });
+        })?;
         // The copies keep the bytes; `String` refuses them.
-        let copy = v.get(0).flatten().expect("a string that is not empty");
+        let copy = v.get(0)?.flatten().expect("a string that is not empty");
         assert_eq!(copy.as_bytes(), b"a\xff");
         assert_eq!(copy.to_string_lossy(), "a\u{fffd}");
         let back = copy.clone().into_string().unwrap_err();
@@ -52,7 +52,7 @@ fn string_takes_raw_bytes_and_stores_them_exactly() {
         assert!(atom.with_text(|t| t.unwrap().as_bytes() == b"a\xffb")?);
         let v = Value::<Vector<Str>>::try_from([string(&bytes[..]), string("c")])?;
         assert_eq!(
-            v.with_text(0, |t| t.unwrap().as_bytes() == b"a\xffb"),
+            v.with_text(0, |t| t.unwrap().as_bytes() == b"a\xffb")?,
             Some(true)
         );
         Ok(())
@@ -140,9 +140,9 @@ fn the_text_nulls_write_a_null_that_reads_none() {
         assert!(t.is_null());
 
         let syms = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL])?;
-        assert_eq!(syms.get(1), Some(None));
+        assert_eq!(syms.get(1)?, Some(None));
         let strs = Value::<Vector<Str>>::try_from([Str::NULL, string("b")])?;
-        assert_eq!(strs.get(0), Some(None));
+        assert_eq!(strs.get(0)?, Some(None));
         // The core counts each as null.
         rt.set_global("syms", &syms)?;
         rt.set_global("strs", &strs)?;
@@ -160,7 +160,7 @@ fn text_vectors_build_from_arrays_and_vecs_and_iterate() {
         let strs = Value::<Vector<Str>>::try_from(vec![string("x"), string("yy")])?;
         assert_eq!(syms.ty(), Type::Vector(Elem::Sym));
         assert_eq!(strs.ty(), Type::Vector(Elem::Str));
-        assert_eq!(syms.get(3), None, "None only past the end");
+        assert_eq!(syms.get(3)?, None, "None only past the end");
 
         let it = syms.iter();
         assert_eq!(it.len(), 3);
@@ -185,8 +185,8 @@ fn an_empty_element_of_a_text_vector_reads_none() {
     Runtime::scope(|rt| {
         let syms: Value<Vector<Sym>> = rt.eval("[a ' b]")?.try_into()?;
         let strs: Value<Vector<Str>> = rt.eval("[\"a\" \"\" \"b\"]")?.try_into()?;
-        assert_eq!(syms.get(1), Some(None));
-        assert_eq!(strs.get(1), Some(None));
+        assert_eq!(syms.get(1)?, Some(None));
+        assert_eq!(strs.get(1)?, Some(None));
         Ok(())
     })
     .unwrap();

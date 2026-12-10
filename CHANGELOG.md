@@ -144,10 +144,12 @@ else, which the compiler will not point out.
   where the old reads put U+FFFD in their place; `v.with_text(|t| ..)`
   lends the bytes as `Option<&Text>`, whose `.as_bytes()` gives them as
   they are and `.to_string_lossy()` replaces them.
-- `get(i)` on a symbol or string vector → an `Option<Option<TextBuf>>`,
-  `Some(None)` for the empty value, and `iter()` yields `Option<TextBuf>`:
-  call `.into_string()` for a `String`, or `.to_string_lossy()` for the old
-  replacement. `with_text(i, |t| ..)` lends the element's bytes.
+- `get(i)` on a symbol or string vector → a
+  `Result<Option<Option<TextBuf>>>`: add `?`; `Some(None)` is the empty
+  value, and `iter()` yields `Option<TextBuf>`: call `.into_string()` for a
+  `String`, or `.to_string_lossy()` for the old replacement.
+  `with_text(i, |t| ..)` lends the element's bytes and answers a
+  `Result<Option<R>>`: add `?`.
 - `column_names()`, a `Vec<String>` decoded with U+FFFD → a
   `Result<Vec<TextBuf>>` of the exact bytes: add `?`, then
   `name.into_string()` or `name.to_string_lossy()` for a `String`. It
@@ -602,10 +604,15 @@ else, which the compiler will not point out.
     reads a symbol or a string atom alike and fails on a null with
     `expected sym or str, found null`; `Option::<String>::try_from(&v)`
     reads the null as `None`.
-  - `get(i)` on a symbol or string vector answers `Option<Option<TextBuf>>`,
-    `None` past the end and `Some(None)` for the empty value, where it boxed
-    an atom; `iter()` and `for t in &v` yield `Option<TextBuf>`, know their
-    length and run from both ends. `with_text(i, f)` lends element `i`.
+  - `get(i)` on a symbol or string vector answers
+    `Result<Option<Option<TextBuf>>>`, `None` past the end and `Some(None)`
+    for the empty value, where it boxed an atom; `iter()` and `for t in &v`
+    yield `Option<TextBuf>`, know their length and run from both ends.
+    `with_text(i, f)` lends element `i` and answers `Result<Option<R>>`.
+    Both are `Err` with `ErrorCode::Oom` where the core cannot make a loaded
+    symbol's text, and with `ErrorCode::Corrupt` for a string with bytes and
+    no pool to hold them; the iterator panics there, as an `Iterator` has no
+    `Result` to answer.
   - `column_names()` answers `Result<Vec<TextBuf>>`, where it decoded each
     name lossily into a `String`, `Err` with `ErrorCode::Oom` where it
     panicked; a `TextBuf` compares with `&str`, so

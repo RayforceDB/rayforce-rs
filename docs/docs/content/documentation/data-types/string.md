@@ -87,7 +87,8 @@ No bare `&str` converts into a value: `string("x")` writes a string, while
 ## Vectors
 
 An array or `Vec` of `string(..)` builds a `Value<Vector<Str>>` of strings of
-any length. `get(i)` and `iter()` copy each element's exact bytes out as a
+any length. `get(i)`, which answers a `Result`, and `iter()` copy each
+element's exact bytes out as a
 `TextBuf`, the owned `Text`: `into_string()` gives a `String` or the buffer
 back, and `to_string_lossy()` replaces bytes that are not UTF-8.
 `with_text(i, f)` lends element `i`'s bytes to `f` without a copy.
@@ -98,9 +99,9 @@ back, and `to_string_lossy()` replaces bytes that are not UTF-8.
 # Runtime::scope(|rt| {
 let strs = Value::<Vector<Str>>::try_from([string("hello"), string("a longer value here"), Str::NULL])?;
 assert_eq!(strs.len(), 3);
-assert_eq!(strs.get(0).flatten().unwrap(), "hello");
-assert_eq!(strs.with_text(1, |t| t.map(|t| t.as_bytes().len())), Some(Some(19)));
-assert_eq!(strs.get(2), Some(None)); // the null
+assert_eq!(strs.get(0)?.flatten().unwrap(), "hello");
+assert_eq!(strs.with_text(1, |t| t.map(|t| t.as_bytes().len()))?, Some(Some(19)));
+assert_eq!(strs.get(2)?, Some(None)); // the null
 # Ok(())
 # }).unwrap();
 ```

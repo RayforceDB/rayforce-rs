@@ -276,7 +276,7 @@ fn insert_row() {
             ])
             .unwrap();
         assert_eq!(r.nrows(), 6);
-        assert_eq!(column::<Sym>(&r, "sym").get(5).flatten().unwrap(), "TSLA");
+        assert_eq!(column::<Sym>(&r, "sym").get(5)?.flatten().unwrap(), "TSLA");
         Ok(())
     })
     .unwrap();

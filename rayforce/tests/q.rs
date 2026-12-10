@@ -110,8 +110,8 @@ fn q_pulls_a_table() {
             [Some(1), Some(2), Some(3)]
         );
         let sym = col::<Vector<Sym>>(&t, "sym");
-        assert_eq!(sym.get(0).flatten().unwrap(), "AAPL");
-        assert_eq!(sym.get(2).flatten().unwrap(), "GOOG");
+        assert_eq!(sym.get(0)?.flatten().unwrap(), "AAPL");
+        assert_eq!(sym.get(2)?.flatten().unwrap(), "GOOG");
         Ok(())
     })
     .unwrap();
@@ -473,12 +473,12 @@ fn decode_response_cols_keeps_the_named_columns_in_order() {
             [Some(1), Some(2), Some(3)]
         );
         let sym = col::<Vector<Sym>>(&t, "sym");
-        assert_eq!(sym.get(1).flatten().unwrap(), "MSFT");
+        assert_eq!(sym.get(1)?.flatten().unwrap(), "MSFT");
         // A string vector, as `decode_response` gives it, not a list.
         let note = col::<Vector<Str>>(&t, "note");
-        assert_eq!(note.get(0).flatten().unwrap(), "a");
-        assert_eq!(note.get(1).flatten().unwrap(), "bc");
-        assert_eq!(note.get(2), Some(None), "the empty string is the null");
+        assert_eq!(note.get(0)?.flatten().unwrap(), "a");
+        assert_eq!(note.get(1)?.flatten().unwrap(), "bc");
+        assert_eq!(note.get(2)?, Some(None), "the empty string is the null");
         Ok(())
     })
     .unwrap();
@@ -622,7 +622,7 @@ fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q
         let whole: Value<Table> = q::decode_response(rt, &m)?.try_into()?;
         let c = col::<Vector<Str>>(&whole, "c");
         assert_eq!(c.ty(), Type::Vector(Elem::Str));
-        assert_eq!(c.get(2).flatten().unwrap(), "c");
+        assert_eq!(c.get(2)?.flatten().unwrap(), "c");
 
         let err = q::decode_response_cols(rt, &m, &["c"]).unwrap_err();
         assert!(
@@ -730,7 +730,10 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
         let v: Value<q::KeyedTable> = v.try_into().unwrap();
         let (key, val) = (v.keys(), v.values());
         assert_eq!(key.column_names()?, ["k"]);
-        assert_eq!(col::<Vector<Sym>>(&key, "k").get(1).flatten().unwrap(), "y");
+        assert_eq!(
+            col::<Vector<Sym>>(&key, "k").get(1)?.flatten().unwrap(),
+            "y"
+        );
         assert_eq!(val.column_names()?, ["c", "a"]);
         assert_eq!(
             col::<Vector<F64>>(&val, "c")

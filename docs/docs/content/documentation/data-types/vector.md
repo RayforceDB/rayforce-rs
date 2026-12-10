@@ -178,19 +178,21 @@ assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [None, None, Some(3), Non
 ```
 
 An empty symbol or string element is the null of its type. A text vector has
-no slice, as its elements vary in width: `get(i)` answers `Option<Option<TextBuf>>`,
-`None` past the end and `Some(None)` for the null, and iteration yields
-`Option<TextBuf>`, each a copy of the exact bytes; `with_text(i, f)` lends
-element `i` to `f` as `&Text`. `Str::NULL` and `Sym::NULL` write the null, where `string("")` is
+no slice, as its elements vary in width: `get(i)` answers
+`Result<Option<Option<TextBuf>>>`, `None` past the end and `Some(None)` for
+the null, and iteration yields `Option<TextBuf>`, each a copy of the exact
+bytes; `with_text(i, f)` lends element `i` to `f` as `&Text`. A read is an
+error where the core cannot make a loaded symbol's text (`Oom`) or a string
+vector is corrupt (`Corrupt`); the iterator panics there instead. `Str::NULL` and `Sym::NULL` write the null, where `string("")` is
 refused:
 
 ```rust
 # use rayforce::{string, Runtime, Str, Value, Vector};
 # Runtime::scope(|rt| {
 let strs = Value::<Vector<Str>>::try_from([string("hello"), Str::NULL])?;
-assert_eq!(strs.get(0).flatten().unwrap(), "hello");
-assert_eq!(strs.get(1), Some(None));
-assert_eq!(strs.get(2), None);
+assert_eq!(strs.get(0)?.flatten().unwrap(), "hello");
+assert_eq!(strs.get(1)?, Some(None));
+assert_eq!(strs.get(2)?, None);
 assert!(Value::<Vector<Str>>::try_from([string("")]).is_err());
 # Ok(())
 # }).unwrap();

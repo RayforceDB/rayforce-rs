@@ -246,7 +246,7 @@ fn symbol_and_string_vectors() {
     Runtime::scope(|_rt| {
         let syms = Value::<Vector<Sym>>::try_from([sym("aaa"), sym("bbb"), sym("ccc")])?;
         assert_eq!(syms.len(), 3);
-        assert_eq!(syms.get(1).flatten().unwrap(), "bbb");
+        assert_eq!(syms.get(1)?.flatten().unwrap(), "bbb");
 
         let strs = Value::<Vector<Str>>::try_from([
             string("hello"),
@@ -254,8 +254,8 @@ fn symbol_and_string_vectors() {
             Str::NULL,
         ])?;
         assert_eq!(strs.len(), 3);
-        assert_eq!(strs.get(0).flatten().unwrap(), "hello");
-        assert_eq!(strs.get(1).flatten().unwrap(), "a longer value here");
+        assert_eq!(strs.get(0)?.flatten().unwrap(), "hello");
+        assert_eq!(strs.get(1)?.flatten().unwrap(), "a longer value here");
 
         // The empty symbol / empty string is the type's in-band null (core
         // 2.6.0): it reads as `None`.
@@ -266,7 +266,7 @@ fn symbol_and_string_vectors() {
                 .collect::<Vec<_>>(),
             [Some(Ok("a".to_owned())), None]
         );
-        assert_eq!(strs.get(2), Some(None));
+        assert_eq!(strs.get(2)?, Some(None));
         Ok(())
     })
     .unwrap();
@@ -368,7 +368,7 @@ fn dict_construction_and_lookup() {
         let d = Value::dict(keys, vals).unwrap();
         assert_eq!(d.len(), 3);
         let keys: Value<Vector<Sym>> = d.keys().try_into()?;
-        assert_eq!(keys.get(0).flatten().unwrap(), "a");
+        assert_eq!(keys.get(0)?.flatten().unwrap(), "a");
         let values: Value<Vector<I64>> = d.values().try_into()?;
         assert_eq!(
             values.iter().map(I64::get).collect::<Vec<_>>(),
@@ -411,8 +411,8 @@ fn sym_get_is_lossless() {
     Runtime::scope(|_rt| {
         // get() boxes a symbol directly from its id (no string round-trip).
         let syms = Value::<Vector<Sym>>::try_from([sym("alpha"), sym("beta")])?;
-        assert_eq!(syms.get(0).flatten().unwrap(), "alpha");
-        assert_eq!(syms.get(1).flatten().unwrap(), "beta");
+        assert_eq!(syms.get(0)?.flatten().unwrap(), "alpha");
+        assert_eq!(syms.get(1)?.flatten().unwrap(), "beta");
         Ok(())
     })
     .unwrap();

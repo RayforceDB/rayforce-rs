@@ -64,7 +64,7 @@ fn vector_roundtrips() {
         let syms = Value::<Vector<Sym>>::try_from([sym("a"), sym("bb"), sym("ccc")])?;
         let back: Value<Vector<Sym>> = roundtrip(&syms).try_into().unwrap();
         assert_eq!(back.len(), 3);
-        assert_eq!(back.get(1).flatten().unwrap(), "bb");
+        assert_eq!(back.get(1)?.flatten().unwrap(), "bb");
         Ok(())
     })
     .unwrap();
@@ -93,7 +93,7 @@ fn a_string_element_keeps_bytes_that_are_not_utf8() {
     Runtime::scope(|_rt| {
         let frame = break_utf8_in_ab(Value::<Vector<Str>>::try_from([string("ab")])?.serialize()?);
         let back: Value<Vector<Str>> = Value::deserialize(&frame)?.try_into()?;
-        let element = back.with_text(0, |t| t.map(|t| t.as_bytes().to_vec()));
+        let element = back.with_text(0, |t| t.map(|t| t.as_bytes().to_vec()))?;
         assert_eq!(element, Some(Some(b"a\xff".to_vec())));
         Ok(())
     })

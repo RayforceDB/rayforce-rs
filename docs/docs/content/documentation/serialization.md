@@ -86,7 +86,7 @@ Runtime::scope(|_rt| {
     let syms = Value::<Vector<Sym>>::try_from([sym("a"), sym("bb"), sym("ccc")])?;
     let back: Value<Vector<Sym>> = Value::deserialize(&syms.serialize()?)?.try_into()?;
     assert_eq!(back.len(), 3);
-    assert_eq!(back.get(1).flatten().unwrap(), "bb");
+    assert_eq!(back.get(1)?.flatten().unwrap(), "bb");
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

@@ -106,7 +106,7 @@ fn column_access() {
         );
 
         let syms = col::<Sym>(&t, "sym");
-        assert_eq!(syms.get(0).flatten().unwrap(), "AAPL");
+        assert_eq!(syms.get(0)?.flatten().unwrap(), "AAPL");
 
         assert!(t.column_at(9).is_err());
         Ok(())
@@ -365,8 +365,8 @@ fn splayed_sym_values_roundtrip() {
 
         assert_eq!(loaded.shape(), (2, 2));
         let k = col::<Sym>(&loaded, "k");
-        assert_eq!(k.get(0).flatten().unwrap(), "abcdef123456");
-        assert_eq!(k.get(1).flatten().unwrap(), "xyz");
+        assert_eq!(k.get(0)?.flatten().unwrap(), "abcdef123456");
+        assert_eq!(k.get(1)?.flatten().unwrap(), "xyz");
         assert_eq!(
             col::<I64>(&loaded, "v")
                 .iter()

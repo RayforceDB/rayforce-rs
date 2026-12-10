@@ -476,7 +476,7 @@ impl Runtime {
     /// // A text vector element, returned from the scope.
     /// let t = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
-    ///     Ok(v.with_text(0, |t| t))
+    ///     Ok(v.with_text(0, |t| t)?)
     /// })
     /// .unwrap();
     /// ```
@@ -501,7 +501,7 @@ impl Runtime {
     ///         let leaked_atom: &'static Option<String> =
     ///             Box::leak(Box::new(a.with_text(|t| t.map(|t| t.to_string_lossy().into_owned()))?));
     ///         let s: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
-    ///         let element = s.get(0).flatten();
+    ///         let element = s.get(0)?.flatten();
     ///         let t: Value<Table> = rt.eval("(table [a] (list [1]))")?.try_into()?;
     ///         let names = Box::leak(Box::new(t)).column_names()?;
     ///         Ok((cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names))

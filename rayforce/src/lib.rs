@@ -140,7 +140,7 @@
 //!
 //! let first = Runtime::scope(|_rt| {
 //!     let v = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
-//!     Ok(v.get(0).flatten().expect("element 0 is a symbol"))
+//!     Ok(v.get(0)?.flatten().expect("element 0 is a symbol"))
 //! })?;
 //! assert_eq!(first, "AAPL");
 //! # Ok::<(), rayforce::Error>(())

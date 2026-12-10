@@ -52,7 +52,7 @@ let d = Value::dict(keys, vals)?;
 
 // The whole keys / values collections
 let keys: Value<Vector<Sym>> = d.keys().try_into()?;
-assert_eq!(keys.get(0).flatten().unwrap(), "a");
+assert_eq!(keys.get(0)?.flatten().unwrap(), "a");
 let vals: Value<Vector<I64>> = d.values().try_into()?;
 assert_eq!(vals.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3)]);
 # Ok(())
