@@ -60,9 +60,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `.upper: takes 1 argument, got 2`. The global keeps the name you bound;
   the core keeps 13 bytes of the shown name, so a longer one shows a byte
   shorter. `pmap` calls the handler as `map` does, on the scope's thread.
-- Still compiles: `bind_vary` and `bind_unary` refuse a name under `.`
-  with `reserve`, as `set_global` does, and the empty name with `domain`;
-  bind a plain name.
+- Still compiles: `bind_vary` and `bind_unary` refuse a name under `.` with
+  `ErrorCode::Reserved`, as `set_global` does, and the empty name with
+  `ErrorCode::Domain`; bind a plain name.
 
 #### Values
 
@@ -86,7 +86,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - `Guid(bytes)` → `Guid::try_from(bytes)?`, which refuses the all-zero
   null; a `Guid` prints and parses the 8-4-4-4-12 form.
   `Option::<i64>::try_from(&v)` of another type's null, such as an empty
-  symbol, is a `type` error, where `extract` answered `None`.
+  symbol, is an `ErrorCode::Type` error, where `extract` answered `None`.
 - `v.as_i64()`, `as_i32()`, `as_i16()`, `as_u8()`, `as_f32()`, `as_f64()`
   and `as_bool()` → `i64::try_from(&v)?` and the like, or
   `I64::try_from(&v)?.get()` for the element, `None` for a null.
@@ -115,11 +115,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `&[Guid]` for the call alone, or `v.iter()` for copies; read an element
   with `.get()`, `None` for a null. A helper cannot return the slice: pass
   it a closure, or copy.
-- `v.get(i)` on a vector, a boxed atom → `v.get(i)`, an `Option<I64>`;
-  `to_vec()` → `v.iter().map(I64::get).collect()`; `is_null_at(i)` →
-  `v.get(i).and_then(I64::get).is_none()`.
+- `v.get(i)?` on a vector, which answered a boxed atom → `v.get(i)`, an
+  `Option<I64>`; `to_vec()` → `v.iter().map(I64::get).collect()`;
+  `is_null_at(i)` → `v.get(i).and_then(I64::get).is_none()`.
 - `slice(offset, len)` → `slice(offset..offset + len)`; a range past the
-  end is a `range` error.
+  end is an `ErrorCode::Range` error.
 - `set_null(i, true)` → `set_null(i)`; `set_null(i, false)`, which did
   nothing, → `set(i, value)`, which clears the null.
 - `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(k)` →
@@ -133,6 +133,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   gone.
 - `Value<List>::iter()` yields `Value`, where it yielded `Result<Value>`:
   drop the `?`.
+- `v.get(i)?` on a list → `v.get(i)` on `Value<List>`, an `Option<Value>`,
+  `None` past the end, where it was an error: replace the `?` with a
+  check for `None`, such as `.ok_or(…)?`.
 - `table.column(name)?` answers an `Option<Value>`: `None` for a name the
   table lacks, where that was an error. `get(key)` on a `Value<Dict>` answers
   `None` for a missing key too.
@@ -178,8 +181,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `name.into_string()` or `name.to_string_lossy()` for a `String`. It
   still compares with `&str`.
 - `Str<S>` → gone: `Str` is the string vector's marker.
-- `sym("")` and `string("")` fail with `range`: write `Sym::NULL` or
-  `Str::NULL` for the null.
+- `sym("")` and `string("")` fail with `ErrorCode::Range`: write
+  `Sym::NULL` or `Str::NULL` for the null.
 
 #### Time
 
@@ -191,8 +194,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `Option::<NaiveDate>::try_from(Date::try_from(&v)?)?`; likewise
   `NaiveTime` with `Time`, `DateTime<Utc>` with `Timestamp` and
   `chrono::Duration` with `Timespan`. A timestamp or duration past the
-  core's range is a `range` error, where it saturated, and so is a
-  `NaiveTime` leap second, which 1.x stored as a time past 24:00.
+  core's range is an `ErrorCode::Range` error, where it saturated, and so is
+  a `NaiveTime` leap second, which 1.x stored as a time past 24:00.
 - `Value::date_days(d)`, `time_millis(ms)`, `timestamp_nanos(ns)` and
   `timespan_nanos(ns)` → `Value::from(Date::try_from(d)?)`, and `Time`,
   `Timestamp` and `Timespan` the same; each refuses the null's raw value.
@@ -222,17 +225,20 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - `.std()` → `.stddev()`, `.median()` → `.med()`, `.deviation()` → `.dev()`.
 - `order_by(cols, true)` → `order_by(cols, Order::Desc)`, and `false` →
   `Order::Asc`.
-- `Operation::Timestamp` → `Expr::op(Operation::As, [lit(sym("timestamp")), x])`,
-  the Rayfall `(as 'timestamp x)`. `Operation::Timestamp` failed with `name`
+- `Operation::Timestamp` →
+  `Expr::op(Operation::As, [lit(sym("timestamp")), x])`, the Rayfall
+  `(as 'timestamp x)`. `Operation::Timestamp` failed with `ErrorCode::Name`
   whenever it ran.
 - A literal of `i64::MIN`, NaN or empty text makes `execute` fail with
-  `range`, where it became a null: write `I64::NULL` and the like.
+  `ErrorCode::Range`, where it became a null: write `I64::NULL` and the
+  like.
 
 #### Lambdas
 
 - `Fn` → `Value<Lambda>`: `Fn::new(src)` → `rt.eval(src)?.try_into()?`,
-  `Fn::from_global(name)` → `rt.get_global(name)?` then `try_into()`, and
-  `Fn::from_value(v)` → `v.try_into()?`.
+  `Fn::from_value(v)` → `v.try_into()?`, and `Fn::from_global(name)` →
+  `rt.get_global(name)?.ok_or_else(|| Error::new(ErrorCode::Name, name))?.try_into()?`,
+  as `get_global` answers `Ok(None)` for an unbound name.
 - `f.call(&[Value::i64(10), Value::i64(32)])` → `f.call((10, 32))`: a
   tuple of up to 8, an array, a `Vec` or a slice, `()` for none.
 - `f.apply(args)` → `f.apply((col("a"), 1))`, the same shapes.
@@ -253,15 +259,17 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   address is what `TcpListener::bind` takes, so name the interface,
   `127.0.0.1` for this host alone. `ServeIpc` is gone.
 - Still compiles: a zero `send_timeout`, `execute_timeout` or
-  `ServeOptions::budget` fails with `range`, where it was `error`.
+  `ServeOptions::budget` fails with `ErrorCode::Range`, where it was
+  `ErrorCode::Other`.
 - `ipc_server.port()` and `listener.port()` → `.local_addr().port()`.
   Native IPC serves port 0, and `local_addr` reports the port picked.
 - Still compiles, refused at run time: `poll.q().serve` on port 0, and
-  either wire on an IPv6 address, with `nyi`.
+  either wire on an IPv6 address, with `ErrorCode::Nyi`.
 - `poll.set_restricted(true)?` → `.read_only(true)` on the first server's
   `ServeOptions`, and a password, which needed the raw `ray_poll_auth_set`,
   → `.password(p)`. The runtime keeps one of each for every server on both
-  wires, so a later server that asks for another is refused with `nyi`.
+  wires, so a later server that asks for another is refused with
+  `ErrorCode::Nyi`.
 - `poll.set_restricted(true)?` before connecting, in a runtime that serves
   nothing → `.read_only(true)` on the connection's `ipc::ConnectOptions` or
   `q::ConnectOptions`, which a q connection applies at `attach`. It is that
@@ -272,7 +280,10 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `ipc::Connection::connect(rt, &format!("{host}:{port}"), &ipc::ConnectOptions::default())`,
   the address one `HOST:PORT` string, an IPv6 one in brackets,
   and with a user and password
-  `&ipc::ConnectOptions::default().credentials(user, password)`.
+  `&ipc::ConnectOptions::default().credentials(user, password)`. It is a
+  string, not the address `serve` takes, because the core resolves a host
+  name itself and tries each address it resolves to in turn; on q,
+  rayforce-q does.
 - `QConnection::connect(host, port)`, `connect_with(host, port, user,
   password, ms)`, `connect_opts` and `q::ConnectOpts` →
   `q::Connection::connect(rt, &format!("{host}:{port}"), &opts)`, with
@@ -302,8 +313,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   it answered a plain list of its two tables.
 - Still compiles: a `B8` byte a q peer sent as 2 reads `true`, where it was
   a `u8` of 2.
-- Still compiles: a connection with no credentials offers none, so a
-  native IPC server that requires them answers `access`.
+- Still compiles: a connection with no credentials offers none, so a native
+  IPC server that requires them answers `ErrorCode::Access`.
 - Still compiles: an IPC server's hook that the embedding calls itself,
   from its own eval or a timer, is no longer budgeted and has no
   `RequestEnd`.
@@ -313,28 +324,40 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - `RayError` → `Error`. `err.code` → `err.code()`, `err.code_str` →
   `err.code().as_str()`, and `err.message` → `err.to_string()`, which reads
   `<code>: <message>`, where an error the bindings raised read
-  `rayforce error: ...`.
+  `rayforce error: ...`. The printed code is the core's word, which is not
+  always the variant's name: `ErrorCode::Reserved` prints `reserve`, and
+  `ErrorCode::Other` prints `error`.
 - `err.clone()` and `err == other` → gone: compare `err.code()`s.
 - An error of your own → `Error::other(e)` or `Error::new(code, e)`, which
   leaves a `Runtime::scope` closure with `?`. `err.get_ref()`, `get_mut()`
-  and `into_inner()` reach the wrapped error, such as the `NulError` of a
-  `domain` error or the OS error of a failed connect. As with
+  and `into_inner()` reach the wrapped error, such as the `NulError` of
+  an `ErrorCode::Domain` error or the OS error of a failed connect. As with
   `std::io::Error`, `source()` is the wrapped error's own source, so a
   report that walks `source()` (anyhow's `{:#}`) prints each cause once.
 - Still compiles, finds nothing:
   `e.source().and_then(|s| s.downcast_ref::<io::Error>())`, and the same for
   a `NulError`. Write `e.get_ref().and_then(|s| s.downcast_ref::<io::Error>())`.
 - Still compiles: an arm on `ErrorCode::Other` misses most errors the
-  bindings raise, which carry a code now. Match on `Type` for a value of the
-  wrong kind or element type, `Range` for an index or count out of bounds,
-  `Domain` for text holding a NUL byte, a value the q wire cannot carry or a
-  q message that does not decode, `Io` for a refused or timed-out connect, a
-  send on a connection that is gone and a failed q exchange, and `Access`
-  for a rejected password.
+  bindings raise, which carry a code now. Match on:
+  - `ErrorCode::Type` for a value of the wrong kind or element type;
+  - `ErrorCode::Range` for an index or count out of bounds;
+  - `ErrorCode::Domain` for text holding a NUL byte, a value the q wire
+    cannot carry or a q message that does not decode;
+  - `ErrorCode::Io` for a refused or timed-out connect, a send on a
+    connection that is gone and a failed q exchange;
+  - `ErrorCode::Access` for a rejected password;
+  - `ErrorCode::Nyi` for a q server on port 0, a server on an IPv6
+    address, and a server asking for another password or read-only
+    setting than the runtime's first;
+  - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
+    `bind_unary`;
+  - `ErrorCode::Length` for `insert_columns` given columns of different
+    lengths.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
-  send that timed out, which gives `Io` now.
+  send that timed out, which gives `ErrorCode::Io` now.
 - Still compiles: a handler's sync send on a `q::Subscription` whose own
-  send is waiting fails with `Domain`, where it was `Io`.
+  send is waiting fails with `ErrorCode::Domain`, where it was
+  `ErrorCode::Io`.
 
 #### Build and minimum Rust
 
@@ -361,26 +384,26 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   engine object, as `Rc::ptr_eq` does. It compares identity, not contents.
 - **Values convert through the std traits.** `Value::try_from(42i64)` and
   `Value::try_from(4.5)` build atoms, and refuse `i64::MIN` and NaN, the
-  bits the core reads as its null, with a `range` error;
+  bits the core reads as its null, with an `ErrorCode::Range` error;
   `Value::from(true)` builds a boolean atom.
-  `Value::<Vector<I64>>::try_from(vec![1, 2])` builds a vector from a
-  `Vec`, array or slice of `i64`, scanning it once for `i64::MIN`; `f64`
-  builds a `Vector<F64>` the same way, and `bool` a `Vector<B8>` with
-  `From`. `Value::<List>::try_from(values)` builds a list, and answers an
-  error where `Value::list` panicked. `i64::try_from(&v)` reads an atom,
-  and `Option::<i64>::try_from(&v)` reads the untyped null or a null i64
-  atom as `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
+  `Value::<Vector<I64>>::try_from(vec![1, 2])` builds a vector from a `Vec`,
+  array or slice of `i64`, scanning it once for `i64::MIN`; `f64` builds a
+  `Vector<F64>` the same way, and `bool` a `Vector<B8>` with `From`.
+  `Value::<List>::try_from(values)` builds a list, and answers an error
+  where `Value::list` panicked. `i64::try_from(&v)` reads an atom, and
+  `Option::<i64>::try_from(&v)` reads the untyped null or a null i64 atom as
+  `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
 - **The time types convert to and from jiff's.** With the `jiff` feature,
-  on by default, `Date::try_from(civil::Date)`, `Time::try_from(civil::Time)`,
-  `Timestamp::try_from(jiff::Timestamp)` and
+  on by default, `Date::try_from(civil::Date)`,
+  `Time::try_from(civil::Time)`, `Timestamp::try_from(jiff::Timestamp)` and
   `Timespan::try_from(SignedDuration)` refuse a value outside the type's
-  range or on its reserved value with a `range` error, and
+  range or on its reserved value with an `ErrorCode::Range` error, and
   `Option::<civil::Date>::try_from(date)` and its siblings read the null as
   `None`, refusing a core value jiff cannot hold, such as a date past the
   year 9999 or a time outside one day. A time keeps whole milliseconds,
-  truncated toward zero, never rounded.
-  jiff builds without its time zone database.
+  truncated toward zero, never rounded. jiff builds without its time zone
+  database.
 
 - **`q::Connection` gains `send` and `close`**, so `execute`, `send` and
   `close(self)` mean the same on `ipc::Connection`, `q::Connection` and
@@ -452,11 +475,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `Value<q::KeyedTable>`. Each is the same one pointer. A method lives on
   the kind it applies to, so calling it on another kind does not compile:
 
-  - narrow with `TryFrom`: `let t: Value<Table> = rt.eval(src)?.try_into()?;`,
-    or `<&Value<Table>>::try_from(&v)` for a borrow. A miss is a `Type`
-    error, `expected TABLE, found DICT`. An empty untyped list narrows into
-    an empty typed vector by value, not by reference. Generic code narrows
-    too: `fn f<K: Typed>(v: Value) -> Result<Value<K>> { v.try_into() }`;
+  - narrow with `TryFrom`:
+    `let t: Value<Table> = rt.eval(src)?.try_into()?;`, or
+    `<&Value<Table>>::try_from(&v)` for a borrow. A miss is an
+    `ErrorCode::Type` error, `expected TABLE, found DICT`. An empty untyped
+    list narrows into an empty typed vector by value, not by reference.
+    Generic code narrows too:
+    `fn f<K: Typed>(v: Value) -> Result<Value<K>> { v.try_into() }`;
   - try one kind with `v.downcast_ref::<Table>()`, an `Option`;
   - widen with `into_any()`, `Value::from(&t)` (a clone), or `as_any()` for
     a borrow. A function that took `&Value` and only reads it, such as
@@ -499,13 +524,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 - **A function that takes any value takes anything that converts into
   one.** `set_global`, `ipc::Connection::send`, `send_timeout` and
-  `send_async`, `q::Connection::send`, `q::Subscription::send`, `push` on
-  a list and `Value::dict` take
-  `impl TryInto<Value, Error: Into<Error>>`: a handle of any kind, by value
-  or by reference, an `i64`, `f64` or `bool`, or a `Vec`, array, slice,
-  `&Vec` or `&[T; N]` of them. `rt.set_global("x", 42)` stores an i64
-  atom, as the engine's own `42` is. A value the core would read as null
-  is refused with the conversion's `range` error.
+  `send_async`, `q::Connection::send`, `q::Subscription::send`, `push` on a
+  list and `Value::dict` take `impl TryInto<Value, Error: Into<Error>>`: a
+  handle of any kind, by value or by reference, an `i64`, `f64` or `bool`,
+  or a `Vec`, array, slice, `&Vec` or `&[T; N]` of them.
+  `rt.set_global("x", 42)` stores an i64 atom, as the engine's own `42` is.
+  A value the core would read as null is refused with the conversion's
+  `ErrorCode::Range` error.
 
 - **Breaking: `ToValue`, `FromValue`, `Value::new`, `extract` and the
   `Value::i64`, `Value::f64`, `Value::bool` and `Value::list` constructors
@@ -517,9 +542,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   - `Value::bool(b)` and `b.to_value()` to `Value::from(b)`;
   - `Value::list(&items)` to `Value::<List>::try_from(&items[..])?`;
   - `v.extract::<T>()` to `T::try_from(&v)`, and `Option<T>` the same way.
-    An `Option<T>` read of
-    a null atom of another type, such as `Option<i64>` from an empty
-    symbol, is now a `type` error, where `extract` answered `None`;
+    An `Option<T>` read of a null atom of another type, such as
+    `Option<i64>` from an empty symbol, is now an `ErrorCode::Type` error,
+    where `extract` answered `None`;
   - `Str(s).to_value()` to `Value::try_from(string(s))?`, `Guid(b).to_value()`
     to `Value::from(Guid::try_from(b)?)`, and the chrono types' `to_value()`
     to `Value::from(Date::try_from(d)?)` and the like;
@@ -547,14 +572,14 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
     a negative `n` takes the last `|n|` rows.
   - `upsert_columns(key_columns, ..)` takes a `usize`.
   - `slice(offset, len)` is `slice(range)` over any `usize` range:
-    `v.slice(1, 3)` is `v.slice(1..4)`. A range that ends past the vector
-    or starts after its end is a `range` error, never clamped.
+    `v.slice(1, 3)` is `v.slice(1..4)`. A range that ends past the vector or
+    starts after its end is an `ErrorCode::Range` error, never clamped.
   - `read_csv`, `write_csv`, `save_splayed`, `load_splayed` and
-    `load_parted` take `impl AsRef<Path>`, so a `PathBuf` passes as is.
-    The symbol-file path of `save_splayed` and `load_splayed` has the
-    same type as the directory, so a bare `None` still compiles.
-    A path with an interior NUL is a `domain` error, as `std::fs` refuses
-    it, where the core cut it at the NUL and opened another file.
+    `load_parted` take `impl AsRef<Path>`, so a `PathBuf` passes as is. The
+    symbol-file path of `save_splayed` and `load_splayed` has the same type
+    as the directory, so a bare `None` still compiles. A path with an
+    interior NUL is an `ErrorCode::Domain` error, as `std::fs` refuses it,
+    where the core cut it at the NUL and opened another file.
   - `read_csv(rt, &["SYMBOL", "F64"], path)` is
     `read_csv(rt, &[Elem::Sym, Elem::F64], path)`; a misspelled type is a
     compile error, and the string aliases (`BOOL`, `STRING`, lower case)
@@ -562,12 +587,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 - **Breaking: a vector's elements are the core's own values, newtypes named
   as the core names them.** `I64`, `F64`, `Date`, `Guid` and the rest were
-  markers; each is now the core's value, null included, laid out as the
-  core stores it. `x.get()` is the only way out to Rust and answers `None`
-  for the core's null; `I64::try_from(n)` is the only way in and refuses
-  `i64::MIN` with a `range` error naming `I64::NULL`, which writes the null.
-  `B8` and `U8` have no `NULL`, as their vectors hold none, and a `B8` byte
-  a q peer sent as 2 reads `true` where it was a `u8` of 2. Move each call:
+  markers; each is now the core's value, null included, laid out as the core
+  stores it. `x.get()` is the only way out to Rust and answers `None` for
+  the core's null; `I64::try_from(n)` is the only way in and refuses
+  `i64::MIN` with an `ErrorCode::Range` error naming `I64::NULL`, which
+  writes the null. `B8` and `U8` have no `NULL`, as their vectors hold none,
+  and a `B8` byte a q peer sent as 2 reads `true` where it was a `u8` of 2.
+  Move each call:
 
   - `v.with_slice(..)` lends `&[I64]`, not `&[i64]`: read with
     `v.iter().map(I64::get)` or `for x in &v`. `v.get(i)` answers
@@ -605,22 +631,28 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - **Breaking: `Value<List>::iter()` yields `Value`**, where it yielded
   `Result<Value>`: drop the `?` on each item.
 
+- **Breaking: `Value<List>::get(i)` answers `Option<Value>`, `None` past the
+  end**, where it was a `Result` erring past the end. Past the end is the
+  only way it fails, and every other `get` answers `None` there, as
+  `slice::get` does: a vector's, a text vector's and a dict's for a missing
+  key.
+
 - **Breaking: text is written with `sym` and `string`, and read as its
-  exact bytes.** `sym("A")` is a symbol and `string("A")` a
-  string, so the kind of text shows at every call site; `string` also takes
-  raw bytes. The core reads the empty value as its text null, so writing
-  `sym("")` or `string("")` fails with a `range` error naming `Sym::NULL` or
+  exact bytes.** `sym("A")` is a symbol and `string("A")` a string, so the
+  kind of text shows at every call site; `string` also takes raw bytes. The
+  core reads the empty value as its text null, so writing `sym("")` or
+  `string("")` fails with an `ErrorCode::Range` error naming `Sym::NULL` or
   `Str::NULL`, which write the null. `String::try_from(&v)` fails on bytes
   that are not UTF-8, where the old reads replaced them with U+FFFD. Every
   other read keeps the bytes: a copy is a `TextBuf`, the owned twin of
   `Text` as `PathBuf` is of `Path`, whose `into_string()` gives a `String`
-  or the buffer back, as `OsString::into_string` does, and `with_text`
-  lends the bytes to a closure as `&Text`, with no copy, for that call
-  alone. Both leave the decoding to you: `as_str()` fails on bytes that are
-  not UTF-8, `as_bytes()` gives them as they are, and `to_string_lossy()`
-  replaces them. Both compare, hash and order by their bytes, as `OsStr`
-  and `OsString` do, so column names key a `HashSet` or a `BTreeMap`. Move
-  each call:
+  or the buffer back, as `OsString::into_string` does, and `with_text` lends
+  the bytes to a closure as `&Text`, with no copy, for that call alone. Both
+  leave the decoding to you: `as_str()` fails on bytes that are not UTF-8,
+  `as_bytes()` gives them as they are, and `to_string_lossy()` replaces
+  them. Both compare, hash and order by their bytes, as `OsStr` and
+  `OsString` do, so column names key a `HashSet` or a `BTreeMap`. Move each
+  call:
 
   - `Value::sym("A")` and `Value::string("A")` are
     `Value::try_from(sym("A"))?` and `Value::try_from(string("A"))?`; a
@@ -632,8 +664,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
     `Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?`, and
     `Value::str_vec` the same with `string`; a `Vec` or slice of them works
     too. Both answer the core's error where they panicked: a string vector
-    past 4 GiB is a `range` error, and a symbol the core cannot intern is
-    `oom`, where it was appended as id -1.
+    past 4 GiB is an `ErrorCode::Range` error, and a symbol the core cannot
+    intern is `ErrorCode::Oom`, where it was appended as id -1.
   - `v.as_sym()` and `v.as_string()` are `String::try_from(&v)`, which
     reads a symbol or a string atom alike and fails on a null with
     `expected sym or str, found null`; `Option::<String>::try_from(&v)`
@@ -685,9 +717,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
     `rt.set_global` and named with `col`. A literal is copied into the
     engine each time its query runs.
   - A native literal the core would read as a null, `i64::MIN`, NaN or
-    empty text, makes `execute` fail with a `range` error naming the value,
-    where it became a null. `I64::NULL`, `Sym::NULL` and the rest write a
-    null.
+    empty text, makes `execute` fail with an `ErrorCode::Range` error naming
+    the value, where it became a null. `I64::NULL`, `Sym::NULL` and the rest
+    write a null.
   - `Expr::compile()` is gone, with no public lowered form; `{:?}` shows
     the tree. `Expr::execute()` takes the runtime token:
     `e.execute(rt)`.
@@ -725,21 +757,24 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   warning: it removes the guard, and the port goes on serving unguarded.
 
 - **Breaking: each protocol has one `connect`, taking the runtime token and
-  that protocol's `ConnectOptions`.** `ipc::Connection::connect(rt, addr,
-  &ipc::ConnectOptions)` and `q::Connection::connect(rt, addr,
-  &q::ConnectOptions)` replace `TcpClient::connect(host, port, user,
-  password)`, `QConnection::connect`, `connect_with` and `connect_opts`.
-  `addr` is `HOST:PORT` in one string, an IPv6 address in brackets
-  (`[::1]:5000`), and the core or rayforce-q resolves a host name as before;
-  one without a host or a port from 1 to 65535 is refused with `domain`. The
-  two options types have the same methods where the wires share a setting:
+  that protocol's `ConnectOptions`.**
+  `ipc::Connection::connect(rt, addr, &ipc::ConnectOptions)` and
+  `q::Connection::connect(rt, addr, &q::ConnectOptions)` replace
+  `TcpClient::connect(host, port, user, password)`, `QConnection::connect`,
+  `connect_with` and `connect_opts`. `addr` is `HOST:PORT` in one string, an
+  IPv6 address in brackets (`[::1]:5000`). The core or rayforce-q
+  resolves a host name as before and tries each address in turn, which is
+  why `addr` is a string where a server takes `ToSocketAddrs`: resolving
+  it here would hand the core one address to try. An `addr` without a host
+  or a port from 1 to 65535 is refused with `ErrorCode::Domain`. The two
+  options types have the same methods where the wires share a setting:
   `.credentials(user, password)`, `.connect_timeout(Duration)` and
   `.request_timeout(Duration)`; `q::ConnectOptions` adds
   `.keepalive(Keepalive)`. The default is no credentials, the protocol's
   default connect timeout, no request timeout and, on q, `Keepalive::Auto`.
-  A dropped result is a warning, the fields are private, and `{:?}` shows the
-  user and `<redacted>` for the password. `q::ConnectOpts` is gone. Move each
-  call:
+  A dropped result is a warning, the fields are private, and `{:?}` shows
+  the user and `<redacted>` for the password. `q::ConnectOpts` is gone. Move
+  each call:
 
   - `TcpClient::connect(host, port, "", "")` is
     `ipc::Connection::connect(rt, &format!("{host}:{port}"), &ipc::ConnectOptions::default())`,
@@ -752,20 +787,21 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
   Without credentials none are offered, so a native IPC server that requires
   them answers `access: ... server requires authentication`, where empty
-  strings made it a rejected password. The connect timeout bounds the connect
-  and the handshake on both protocols; a native IPC connection takes one now,
-  where the core's 5 s was fixed. The request timeout is the deadline of
-  every request on the connection: on native IPC each `execute` and `send`
-  without a `_timeout` of its own, where they waited as long as the server
-  took; on q every request, a `q::Subscription`'s included, which the one
-  q timeout bounded before. A zero timeout is refused with `range` on both
-  protocols, where q refused it with `error` and native IPC could not take
-  one, and so is a zero keepalive budget; a value under 1 ms rounds up and
-  one past `i32::MAX` ms is refused with `range`. Native IPC has no
-  keepalive setting: the core's public API has none for its own client
+  strings made it a rejected password. The connect timeout bounds the
+  connect and the handshake on both protocols; a native IPC connection takes
+  one now, where the core's 5 s was fixed. The request timeout is the
+  deadline of every request on the connection: on native IPC each `execute`
+  and `send` without a `_timeout` of its own, where they waited as long as
+  the server took; on q every request, a `q::Subscription`'s included, which
+  the one q timeout bounded before. A zero timeout is refused with
+  `ErrorCode::Range` on both protocols, where q refused it with
+  `ErrorCode::Other` and native IPC could not take one, and so is a zero
+  keepalive budget; a value under 1 ms rounds up and one past `i32::MAX` ms
+  is refused with `ErrorCode::Range`. Native IPC has no keepalive setting:
+  the core's public API has none for its own client
   (RayforceDB/rayforce#2602). A password holding a NUL is refused with
-  `domain` as before, but no longer carries the `NulError` as its source,
-  whose `Debug` printed the whole password.
+  `ErrorCode::Domain` as before, but no longer carries the `NulError` as its
+  source, whose `Debug` printed the whole password.
 
 - **Breaking: `q::encode` takes the message type.**
   `q::encode(&msg, MsgType::Async)` stamps the header's message-type byte,
@@ -784,9 +820,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   call that would reach the loop is refused, naming itself.
 
   `Poll::run_for` takes a `Duration` and returns `Result<()>`:
-  `run_for(200)` is `run_for(Duration::from_millis(200))`. The slice
-  follows the connect timeout's rule: zero and one past `i32::MAX` ms are
-  refused with `range`, and one under 1 ms rounds up. A negative slice
+  `run_for(200)` is `run_for(Duration::from_millis(200))`. The slice follows
+  the connect timeout's rule: zero and one past `i32::MAX` ms are refused
+  with `ErrorCode::Range`, and one under 1 ms rounds up. A negative slice
   blocked until `Poll::exit`; both are gone, with the exit code `run_for`
   returned. `q::Listener::selector_id` is gone too: no public call takes the
   id.
@@ -812,12 +848,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   arguments, and `Fn` is gone.** Importing `rayforce::Fn` hid the prelude's
   `Fn` trait, so an `F: Fn()` bound in that file failed. A lambda comes only
   from evaluation and is typed with `try_into`, as every kind is; a value of
-  another kind is refused with `type`, naming it. Move each use:
+  another kind is refused with `ErrorCode::Type`, naming it. Move each use:
 
-  - `Fn::new(src)` is `rt.eval(src)?.try_into()?`, `Fn::from_global(name)`
-    is `rt.get_global(name)?` then `try_into`, and `Fn::from_value(v)` is
-    `v.try_into()?`. The check that source is a `(fn ...)` form is gone with
-    `new`.
+  - `Fn::new(src)` is `rt.eval(src)?.try_into()?`, `Fn::from_value(v)` is
+    `v.try_into()?`, and `Fn::from_global(name)` is
+    `rt.get_global(name)?.ok_or_else(|| Error::new(ErrorCode::Name, name))?.try_into()?`,
+    as `get_global` answers `Ok(None)` for an unbound name. The check that
+    source is a `(fn ...)` form is gone with `new`.
   - `call` and `apply` take a tuple of up to 8, an array, a `Vec` or a slice,
     `()` for none: `add.call(&[Value::i64(10), Value::i64(32)])` is
     `add.call((10i64, 32i64))`, and `add.apply((col("a"), 1i64))` mixes a
@@ -832,8 +869,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `call` quotes every argument, so a symbol reaches the lambda as a symbol,
   where it was looked up as a name and failed with "'A' undefined", and a
   list as a list, where it ran as a call. `call((i64::MIN,))` is refused
-  with `range` before the lambda runs. A wrong argument count is the core's
-  `domain` error, from `call` or from the query's `execute`.
+  with `ErrorCode::Range` before the lambda runs. A wrong argument count is
+  the core's `ErrorCode::Domain` error, from `call` or from the query's
+  `execute`.
 
   `apply` binds one generated global per lambda object, however many
   handles, clones and conversions refer to it, where each `Fn` value bound
@@ -842,10 +880,10 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   list element or under another global, by the first `apply` after the
   engine lets go. `apply` never takes a generated name already bound, and
   never removes a global it did not bind. An `Expr` whose lambda was freed,
-  or run in another scope, fails with `name`. The core never frees an
-  interned symbol, so each generated name stays in its symbol table:
-  applying a fresh lambda object per request grows that table by one entry
-  per object.
+  or run in another scope, fails with `ErrorCode::Name`. The core never
+  frees an interned symbol, so each generated name stays in its symbol
+  table: applying a fresh lambda object per request grows that table by one
+  entry per object.
 
 - **Breaking: `jiff` is the default time feature, and `chrono` is off by
   default.** A new project gets jiff's conversions with no configuration.
@@ -908,10 +946,10 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
   `std::io::Error`.** Its fields are private: read the code with
   `err.code()`, the text with `Display`, and a wrapped error with
-  `err.get_ref()` (`get_mut()`, `into_inner()`).
-  `Display` is one line, `<code>: <message>`, where the code is
-  `ErrorCode::as_str()`, the core's own word (`type`, `io`, `reserve`, and
-  `error` for `ErrorCode::Other`). An error the bindings raised printed
+  `err.get_ref()` (`get_mut()`, `into_inner()`). `Display` is one line,
+  `<code>: <message>`, where the code is `ErrorCode::as_str()`, the core's
+  own word (`type`, `io`, `reserve` for `ErrorCode::Reserved`, and `error`
+  for `ErrorCode::Other`). An error the bindings raised printed
   `rayforce error: ...` before. `code_str` is gone; use
   `err.code().as_str()`. `Error` is no longer `Clone` or `PartialEq`, as
   `std::io::Error` is neither: compare `err.code()`s. `ErrorCode` gains
@@ -922,52 +960,54 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   own source, not the wrapped error, whose text `Display` already prints, so
   a report that walks `source()` (anyhow's `{:#}`) prints each cause once.
   The compiler does not flag code that downcasts the wrapped error through
-  `source()`: `e.source().and_then(|s| s.downcast_ref::<io::Error>())`
-  still compiles but no longer finds the wrapped error. Write
+  `source()`: `e.source().and_then(|s| s.downcast_ref::<io::Error>())` still
+  compiles but no longer finds the wrapped error. Write
   `e.get_ref().and_then(|s| s.downcast_ref::<io::Error>())` instead.
   `Result<T, E = Error>` takes another error type.
 
   Errors the bindings raise carry the core code that names the failure,
   where most carried `ErrorCode::Other`. Match on the new code where you
-  matched `Other`:
+  matched `ErrorCode::Other`:
 
   - a value of the wrong kind or element type (`i64::try_from(&v)` on a
     symbol, `try_into` a kind the value is not, such as `Value<Table>` from
-    a dict or `Value<Lambda>` from a number, and
-    `Value::table` given a column that is no vector or list) gives
-    `Type`. Its text names what was expected and what was found, and a
-    failed check allocates nothing, so trying one kind after another is
-    cheap;
-  - an index or count out of bounds (`get`, `set`, `column_at`, a chrono
-    date, time or timestamp past chrono's range, a q timeout or keepalive
-    past `i32::MAX` ms, more q column names than an `i32` counts) gives
-    `Range`;
+    a dict or `Value<Lambda>` from a number, and `Value::table` given a
+    column that is no vector or list) gives `ErrorCode::Type`. Its text
+    names what was expected and what was found, and a failed check allocates
+    nothing, so trying one kind after another is cheap;
+  - an index or count out of bounds (`set`, `column_at`, a chrono date,
+    time or timestamp past chrono's range, a q timeout or keepalive past
+    `i32::MAX` ms, more q column names than an `i32` counts) gives
+    `ErrorCode::Range`;
   - text holding an interior NUL byte (`eval` source, a bound function's
-    name, a host, user, password or q column name) gives `Domain`,
-    wrapping the `NulError`, except for a password;
-  - a value q's wire cannot carry, such as a lambda, gives `Domain` from
-    `q::encode` and `q::Connection::send`, as from `q::Subscription::send`;
-  - a q message that does not decode gives `Domain`, from
-    `q::decode_response`, `q::decode_response_cols` and a
-    `q::Connection` reply, whatever the cause;
+    name, a host, user, password or q column name) gives
+    `ErrorCode::Domain`, wrapping the `NulError`, except for a password;
+  - a value q's wire cannot carry, such as a lambda, gives
+    `ErrorCode::Domain` from `q::encode` and `q::Connection::send`, as from
+    `q::Subscription::send`;
+  - a q message that does not decode gives `ErrorCode::Domain`, from
+    `q::decode_response`, `q::decode_response_cols` and a `q::Connection`
+    reply, whatever the cause;
   - the scope's thread or the `serve_ipc` watcher thread failing to start
-    still gives `Other`, now wrapping the OS error.
+    still gives `ErrorCode::Other`, now wrapping the OS error.
 
-  A closed event loop still refuses with `Other` and a message naming the
-  refusing call.
+  A closed event loop still refuses with `ErrorCode::Other` and a message
+  naming the refusing call.
 
   A failed connect carries a code a caller can match, where every one
-  carried `Other`. `ipc::Connection::connect` gives `Io` for a refused
-  connection, a timeout, a socket error (wrapping the OS error),
-  a handshake cut short, a transport policy refusal and a failed upgrade;
-  `Access` for a missing or rejected password; `Version` for another wire
-  version; `Range` for a `user:password` past 254 bytes; and `Limit` when
-  the core runs out of memory or connections. `q::Connection::connect`
-  gives `Io` for a socket failure or a timeout, and `Access`
-  for a failed login, which rayforce-q also reports for a peer that hangs
-  up during it. Match on `ErrorCode::Io` where you matched `Other` for a
-  refused or timed-out connect, and on `ErrorCode::Access` for a rejected
-  password. `q::Connection::execute`'s move to `Io` is under #89, below.
+  carried `ErrorCode::Other`. `ipc::Connection::connect` gives
+  `ErrorCode::Io` for a refused connection, a timeout, a socket error
+  (wrapping the OS error), a handshake cut short, a transport policy refusal
+  and a failed upgrade; `ErrorCode::Access` for a missing or rejected
+  password; `ErrorCode::Version` for another wire version;
+  `ErrorCode::Range` for a `user:password` past 254 bytes; and
+  `ErrorCode::Limit` when the core runs out of memory or connections.
+  `q::Connection::connect` gives `ErrorCode::Io` for a socket failure or a
+  timeout, and `ErrorCode::Access` for a failed login, which rayforce-q also
+  reports for a peer that hangs up during it. Match on `ErrorCode::Io` where
+  you matched `ErrorCode::Other` for a refused or timed-out connect, and on
+  `ErrorCode::Access` for a rejected password. `q::Connection::execute`'s
+  move to `ErrorCode::Io` is under #89, below.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
@@ -988,35 +1028,38 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   connections alone. Each refusal names the API that refused.
 
 - **Breaking: an `ipc::Connection` or `q::Subscription` whose connection is
-  gone fails with `ErrorCode::Io`, where it failed with `ErrorCode::Other` or
-  `ErrorCode::Domain` (#86).** After a send timed out, or the server went away
-  mid-exchange, every later call on an `ipc::Connection` gave a `binding`
-  error, and so did `q::Subscription::send` once its q peer hung up. A
-  `q::Subscription::send` that timed out gave `Domain`, with the code string
-  `timeout`. All now give the `io` error the core gives a send on a closed
-  connection. Match on `ErrorCode::Io` where you matched `Other` or `Domain`
-  for a send timeout and a server going away. A closed event loop still refuses with `Other`, and
-  `Subscription::send` and `Subscription::execute` now each name themselves
-  there, where they said the subscription was closed.
+  gone fails with `ErrorCode::Io`, where it failed with `ErrorCode::Other`
+  or `ErrorCode::Domain` (#86).** After a send timed out, or the server went
+  away mid-exchange, every later call on an `ipc::Connection` gave a
+  `binding` error, and so did `q::Subscription::send` once its q peer hung
+  up. A `q::Subscription::send` that timed out gave `ErrorCode::Domain`,
+  with the code string `timeout`. All now give the `ErrorCode::Io` error the
+  core gives a send on a closed connection. Match on `ErrorCode::Io` where
+  you matched `ErrorCode::Other` or `ErrorCode::Domain` for a send timeout
+  and a server going away. A closed event loop still refuses with
+  `ErrorCode::Other`, and `Subscription::send` and `Subscription::execute`
+  now each name themselves there, where they said the subscription was
+  closed.
 
-- **Breaking: `q::Connection::execute` fails with `ErrorCode::Io` when its q
-  server goes away, its timeout runs out or its reply is not a well-formed
+- **Breaking: `q::Connection::execute` fails with `ErrorCode::Io` when its
+  q server goes away, its timeout runs out or its reply is not a well-formed
   response frame, where it failed with `ErrorCode::Other` (#89).** It called
   rayforce-q's `q_send`, which returns the same null for a failed send or
   receive as for a message it cannot encode or a reply it cannot decode. It
-  now calls `q_encode`, `q_exchange` and `q_decode` itself, as `q.h` suggests
-  for bindings, so a failed exchange gives `Io`, as an `ipc::Connection` and
-  a `q::Subscription` do (#86). The exchange shuts the socket, so every later call
-  on that connection fails with `Io` too. Match on `ErrorCode::Io` where you
-  matched `Other` for a q server going away or a timeout. A reply that is not
-  a well-formed response frame, such as an async message the server pushed or
-  a body of 2 GiB or more, is a failed exchange too: it gives `Io` where it
-  gave `Other`, and may come back on a new connection. A reply that arrives
-  whole but cannot be decoded no longer shuts the connection, so the next call
-  works. A message that cannot be encoded fails with `Domain`, as it does on
-  a `q::Subscription`. A server's
-  own error, such as `'io`, leaves the connection open, so `Io` alone does not
-  mean it is shut.
+  now calls `q_encode`, `q_exchange` and `q_decode` itself, as `q.h`
+  suggests for bindings, so a failed exchange gives `ErrorCode::Io`, as an
+  `ipc::Connection` and a `q::Subscription` do (#86). The exchange shuts the
+  socket, so every later call on that connection fails with `ErrorCode::Io`
+  too. Match on `ErrorCode::Io` where you matched `ErrorCode::Other` for a q
+  server going away or a timeout. A reply that is not a well-formed response
+  frame, such as an async message the server pushed or a body of 2 GiB or
+  more, is a failed exchange too: it gives `ErrorCode::Io` where it gave
+  `ErrorCode::Other`, and may come back on a new connection. A reply that
+  arrives whole but cannot be decoded no longer shuts the connection, so the
+  next call works. A message that cannot be encoded fails with
+  `ErrorCode::Domain`, as it does on a `q::Subscription`. A server's own
+  error, such as `'io`, leaves the connection open, so `ErrorCode::Io` alone
+  does not mean it is shut.
 
 - **`rayforce` builds for Linux and macOS only (#78).** A handle kept in a
   `thread_local!` is safe because the scope's thread drops its thread-locals
@@ -1065,9 +1108,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   table has 3 rows, and `head(2)` of an empty table has none. They passed
   `n` to the core's `take`, which cycles, so `head(5)` repeated rows 1 and
   2, and an empty table answered `n` rows. A count past `i64::MAX` now
-  answers every row, where it was a `Range` error. `take(n)` is unchanged
-  and still cycles; code that relied on `head` or `tail` cycling calls
-  `take` with the count as an `i64`, negated for the last rows.
+  answers every row, where it was an `ErrorCode::Range` error. `take(n)` is
+  unchanged and still cycles; code that relied on `head` or `tail` cycling
+  calls `take` with the count as an `i64`, negated for the last rows.
 
 - **Breaking: `Operation::Timestamp` is removed.** It named `timestamp`,
   which the core does not define, so every expression using it failed when
@@ -1086,16 +1129,17 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   (RayforceDB/rayforce#2589, RayforceDB/rayforce-q#79).
 
 - **Breaking: a keepalive budget of 65,536 s or more is refused with
-  `range`.** Linux refuses the idle time it implies and the core ignores
-  that, so the first probe silently waited the system's own, two hours by
-  default (RayforceDB/rayforce#2587).
+  `ErrorCode::Range`.** Linux refuses the idle time it implies and the core
+  ignores that, so the first probe silently waited the system's own, two
+  hours by default (RayforceDB/rayforce#2587).
 
 - **Breaking: `save_splayed` and `load_splayed` refuse a path the core
-  cannot hold with `range`, naming its length and the limit.** An empty
-  path or one of 1024 bytes or more failed as `type: expects a string dir
-  path`, a save's dir with no room for `/<column>.tmp` failed as `the save
-  failed`, and an over-long symbol file path was dropped silently, so a
-  load reported no symbol file (RayforceDB/rayforce#2588).
+  cannot hold with `ErrorCode::Range`, naming its length and the limit.** An
+  empty path or one of 1024 bytes or more failed as
+  `type: expects a string dir path`, a save's dir with no room for
+  `/<column>.tmp` failed as `the save failed`, and an over-long symbol file
+  path was dropped silently, so a load reported no symbol file
+  (RayforceDB/rayforce#2588).
 
 - **Breaking: a server is served per wire, on the address it is given.**
   `poll.ipc().serve(addr, &ipc::ServeOptions)` and
@@ -1113,10 +1157,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   - `poll.serve_q(port)?` is
     `poll.q().serve(("0.0.0.0", port), &q::ServeOptions::default())?`.
 
-  Native IPC takes port 0, where `start` refused it with `error`. The q
-  listener still refuses it, now with `nyi` (RayforceDB/rayforce-q#80),
-  and both refuse IPv6 with `nyi` (RayforceDB/rayforce#2600). A port the q
-  listener cannot bind is `io`, where it was `error`.
+  Native IPC takes port 0, where `start` refused it with `ErrorCode::Other`.
+  The q listener still refuses it, now with `ErrorCode::Nyi`
+  (RayforceDB/rayforce-q#80), and both refuse IPv6 with `ErrorCode::Nyi`
+  (RayforceDB/rayforce#2600). A port the q listener cannot bind is
+  `ErrorCode::Io`, where it was `ErrorCode::Other`.
 
 - **Breaking: a server takes a password, and read-only moves onto it.**
   `ServeOptions::password` and `ServeOptions::read_only`, on both wires,
@@ -1124,13 +1169,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   pointed to, which `serve` now calls. The core keeps one password and one
   read-only flag per runtime, for every server on both wires, so the first
   server sets them and a later one that asks for another password or
-  read-only setting is refused with `nyi` (RayforceDB/rayforce#2601), where
-  a second `ray_poll_auth_set` silently re-keyed the servers already
-  running. A password that is empty or holds a NUL is refused with
-  `domain`, and one past 253 bytes with `range`, before anything listens.
-  The options are plain data: `Clone`, and `{:?}` shows `<redacted>` for
-  the password, whose copies the crate wipes. `poll.set_restricted(true)?`
-  before `serve_q(port)` is
+  read-only setting is refused with `ErrorCode::Nyi`
+  (RayforceDB/rayforce#2601), where a second `ray_poll_auth_set` silently
+  re-keyed the servers already running. A password that is empty or holds a
+  NUL is refused with `ErrorCode::Domain`, and one past 253 bytes with
+  `ErrorCode::Range`, before anything listens. The options are plain data:
+  `Clone`, and `{:?}` shows `<redacted>` for the password, whose copies the
+  crate wipes. `poll.set_restricted(true)?` before `serve_q(port)` is
   `poll.q().serve(addr, &q::ServeOptions::default().read_only(true))?`; a
   runtime that restricted only its outbound connections sets `read_only` on
   their `ConnectOptions`, as the next entry says.
@@ -1145,22 +1190,23 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   ask takes the runtime's setting, as before.
 
 - **Breaking: a zero `send_timeout`, `execute_timeout` or server budget is
-  refused with `range`**, as a zero connect or request timeout and a zero
-  `run_for` slice are, where it was `error`.
+  refused with `ErrorCode::Range`**, as a zero connect or request timeout
+  and a zero `run_for` slice are, where it was `ErrorCode::Other`.
 
-- **Breaking: a q message that does not decode is `domain`, whatever the
-  cause.** `q::decode_response`, `q::decode_response_cols` and a
-  `q::Connection` reply refuse a message that is not a whole little-endian
+- **Breaking: a q message that does not decode is `ErrorCode::Domain`,
+  whatever the cause.** `q::decode_response`, `q::decode_response_cols` and
+  a `q::Connection` reply refuse a message that is not a whole little-endian
   response, an empty body, one that does not decompress or has bytes left
-  over, and a column named twice with `domain`, as they did a body the
-  decoder cannot read and a column the table lacks, where those gave
-  `error`. More column names than an `i32` counts stays `range`.
+  over, and a column named twice with `ErrorCode::Domain`, as they did a
+  body the decoder cannot read and a column the table lacks, where those
+  gave `ErrorCode::Other`. More column names than an `i32` counts stays
+  `ErrorCode::Range`.
 
-- **Breaking: a handler's sync send on a subscription whose send is
-  waiting is refused with `domain`.** It failed with `io` while the
-  connection stayed open, which read as a connection gone. Nothing is sent,
-  and the waiting send still gets its answer. A handler the poll dispatches
-  outside any send can send sync, as before.
+- **Breaking: a handler's sync send on a subscription whose send is waiting
+  is refused with `ErrorCode::Domain`.** It failed with `ErrorCode::Io`
+  while the connection stayed open, which read as a connection gone. Nothing
+  is sent, and the waiting send still gets its answer. A handler the poll
+  dispatches outside any send can send sync, as before.
 
 - **An IPC server that fails to start leaves nothing bound.** When the
   listener or the hooks failed, `.serve.guard`, the native function the
@@ -1169,7 +1215,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - **Breaking: `Value::table` refuses names and columns of different counts,
   or columns of different lengths, with `ErrorCode::Domain`**, the code the
   core's own `table` gives, where it gave `ErrorCode::Other`. Match on
-  `Domain` where you matched `Other`.
+  `ErrorCode::Domain` where you matched `ErrorCode::Other`.
 
 - **Breaking: binding a handler takes the names `set_global` takes.**
   `bind_vary` and `bind_unary` refuse a name under `.`, the system
@@ -1183,7 +1229,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   function answers a `Result`.** A query's `execute`, `Expr::execute`,
   `insert_row`, `insert_columns`, `upsert_columns`, `head`, `tail`,
   `take`, the joins, `Lambda::call`, `execute` on a native or q
-  connection, the file functions and `List::get` panicked when the core
+  connection and the file functions panicked when the core
   could not allocate the form, the path or the atom they build; they
   answer `ErrorCode::Oom`. `column_names()` answers
   `Result<Vec<TextBuf>>` for the same reason. What still panics on it is
@@ -1193,8 +1239,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - **Breaking: `insert_columns` refuses columns of different lengths with
   `ErrorCode::Length`.** The core appended each column as it was, so the
   table's columns disagreed on its row count, and a later `select` with a
-  filter failed with `length`; its docs said the core padded the short
-  ones. The check goes once the core refuses them
+  filter failed with `ErrorCode::Length`; its docs said the core padded the
+  short ones. The check goes once the core refuses them
   (RayforceDB/rayforce#2606).
 
 - **Breaking: `set_null(i)` takes no flag.** `set_null(i, false)` did

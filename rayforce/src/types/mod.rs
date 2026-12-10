@@ -12,6 +12,20 @@
 //! - [`Type`] and [`Elem`], the engine's types, by name rather than by code.
 //! - The iterators [`VectorIter`], [`ListIter`] and [`DictIter`], the
 //!   arguments of a lambda call, [`IntoArgs`], and [`WithCapacity`].
+//!
+//! # Reading one element with `get`
+//!
+//! Every `get` answers `None` past the end, or for a key the dict lacks, as
+//! [`slice::get`] does. A `Result` around it is there only where the core
+//! can fail to make the answer, and a text vector's inner `Option` is its
+//! null.
+//!
+//! | `get` on | answers | past the end | the other layers |
+//! |---|---|---|---|
+//! | `Value<Vector<E>>`, `E` fixed-width | `Option<E>` | `None` | none: a null element is `Some(I64::NULL)` and the like, which `I64::get` reads as `None` |
+//! | `Value<Vector<Sym>>`, `Value<Vector<Str>>` | `Result<Option<Option<TextBuf>>>` | `Ok(None)` | `Err` when the core cannot make a symbol's text ([`Oom`](crate::ErrorCode::Oom)) or a string's bytes have no pool ([`Corrupt`](crate::ErrorCode::Corrupt)); `Ok(Some(None))` for the empty value, the core's null |
+//! | `Value<List>` | `Option<Value>` | `None` | none: the list hands out its own item |
+//! | `Value<Dict>`, by key | `Result<Option<Value>>` | `Ok(None)` for a missing key | `Err` when the core cannot make the value, such as [`Oom`](crate::ErrorCode::Oom) |
 
 // Crate-visible only for what other modules implement or call and no
 // public path gives: the sealed traits, `Lambdas` and `bulk!`.
