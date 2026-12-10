@@ -9,10 +9,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 - **Every public type implements `Debug`.** `Runtime`, `Poll`, `TcpClient`,
   `QConnection`, `QListener`, `Subscription`, `IpcServer`, `ServeIpc`,
-  `Monotonic`, `Expr`, `Select`, `Update` and `VecIter` had none, so a
+  `Monotonic`, `Expr`, `Select` and `Update` had none, so a
   type of yours that holds one could not derive it. A handle prints what it
   refers to, a port, an fd, a connection slot or a subscription id, and
   never a pointer.
+- **Lists and dicts iterate with `for`.** `for item in &list` yields each
+  `Value`, and `for (key, value) in &dict` each pair, whether the dict
+  keeps its keys in a typed vector or in a list. Breaking:
+  `Value<List>::iter()` yields `Value` where it yielded `Result<Value>`.
+  Vector, list and dict
+  iterators know their length and run from both ends.
 - **`Value::ptr_eq(&a, &b)`** tells whether two handles refer to the same
   engine object, as `Rc::ptr_eq` does. It compares identity, not contents.
 - **Values convert through the std traits.** `Value::try_from(42i64)` and
@@ -171,6 +177,47 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `read_csv(rt, &[Elem::Sym, Elem::F64], path)`; a misspelled type is a
     compile error, and the string aliases (`BOOL`, `STRING`, lower case)
     are gone.
+
+- **Breaking: a vector's elements are the core's own values, newtypes named
+  as the core names them.** `I64`, `F64`, `Date`, `Guid` and the rest were
+  markers; each is now the core's value, null included, laid out as the
+  core stores it. `x.get()` is the only way out to Rust and answers `None`
+  for the core's null; `I64::try_from(n)` is the only way in and refuses
+  `i64::MIN` with a `range` error naming `I64::NULL`, which writes the null.
+  `B8` and `U8` have no `NULL`, as their vectors hold none, and a `B8` byte
+  a q peer sent as 2 reads `true` where it was a `u8` of 2. Move each call:
+
+  - `v.as_slice()` answers `&[I64]`, not `&[i64]`: read with
+    `v.iter().map(I64::get)`, `v[i]` or `for x in &v`. `v.get(i)` answers
+    `Option<I64>`, `None` only past the end, where it boxed an atom;
+    `to_vec`, `is_null_at` and the public `VecIter` are gone.
+  - `push`, `set`, `collect` and `extend` take the newtype and never fail
+    on its value: `v.push(I64::NULL)` writes a null the core counts, where
+    `push(i64::MIN)` stored bits the core read as a number until another
+    element was nulled.
+  - `Value::vec(&[1i64, 2])` is `Value::<Vector<I64>>::try_from([1, 2])?`,
+    which refuses `i64::MIN`, or `Value::<Vector<I64>>::from(newtypes)`.
+    A column with missing values is built from newtypes:
+    `Value::<Vector<F64>>::from([F64::try_from(1.5)?, F64::NULL])` stores
+    the null with the core's null flag raised, so the engine skips it.
+    `Value::bool_vec(&bs)` is `Value::<Vector<B8>>::from(bs)`, and
+    `Value::guid_vec(&gs)` is `Value::<Vector<Guid>>::from(guids)`.
+  - `Value::i32(x)`, `i16`, `u8`, `f32`, `date_days`, `time_millis`,
+    `timestamp_nanos`, `timespan_nanos` and `guid` are
+    `Value::from(I32::try_from(x)?)` and the like, `Value::from(U8::from(x))`
+    for a byte; `Value::from(I64::NULL)` builds the typed null.
+  - `v.as_i64()` and the other `as_*` readers of a number, a time or a GUID
+    are `i64::try_from(&v)` or `I64::try_from(&v)`. `i64::try_from` of a
+    null atom fails with `expected i64, found null`, where it answered
+    `i64::MIN`; `Option::<i64>::try_from` reads it as `None`.
+  - `Guid(bytes)` is `Guid::try_from(bytes)?`, which refuses the all-zero
+    null; a `Guid` prints and parses the 8-4-4-4-12 form.
+  - The chrono conversions sit on the time types: `Date::try_from(date)?`
+    and `Option::<NaiveDate>::try_from(d)?` replace `Value::from(date)` and
+    `NaiveDate::try_from(&v)`. A timestamp or a duration past the core's
+    range is refused, where it saturated.
+  - The refusal of `i64::MIN` and NaN names the null to write instead:
+    `i64::MIN is the core's I64 null; write I64::NULL to store a null`.
 
 - **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
   where it was an error, and interns nothing to find out.

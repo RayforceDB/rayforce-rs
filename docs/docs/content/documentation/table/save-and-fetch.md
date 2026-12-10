@@ -16,8 +16,8 @@ Runtime::scope(|_rt| {
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
-            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
-            Value::vec(&[10i64, 20, 30]).into_any(),
+            Value::try_from([101.5f64, 202.0, 303.25])?,
+            Value::try_from([10i64, 20, 30])?,
         ],
     )?;
 
@@ -37,13 +37,13 @@ CSV's column order. A path is anything path-like: a `&str`, a `Path` or a
 ```rust
 # use rayforce::{Elem, Runtime, Table, Value, Vector, F64};
 Runtime::scope(|rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     # t.write_csv("/tmp/trades.csv")?;
     let loaded = Value::read_csv(rt, &[Elem::Sym, Elem::F64, Elem::I64], "/tmp/trades.csv")?;
 
     assert_eq!(loaded.shape(), (3, 3));
     let price: Value<Vector<F64>> = loaded.column("price")?.expect("a price column").try_into()?;
-    assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
+    assert_eq!(price.iter().map(F64::get).collect::<Vec<_>>(), [Some(101.5), Some(202.0), Some(303.25)]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

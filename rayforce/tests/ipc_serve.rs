@@ -196,10 +196,10 @@ struct Ask;
 
 impl UnaryFn for Ask {
     fn call(_rt: &Runtime, port: Value) -> Value {
-        let port = u16::try_from(port.as_i64().unwrap()).unwrap();
+        let port = u16::try_from(i64::try_from(&port).unwrap()).unwrap();
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
         let answer = client.execute("1").unwrap();
-        ASKED.store(answer.as_i64().unwrap(), Ordering::SeqCst);
+        ASKED.store(i64::try_from(&answer).unwrap(), Ordering::SeqCst);
         answer
     }
 }
@@ -231,8 +231,8 @@ struct AwaitCancel;
 impl UnaryFn for AwaitCancel {
     fn call(_rt: &Runtime, ms: Value) -> Value {
         NESTED_WAITS.store(true, Ordering::SeqCst);
-        let deadline =
-            Instant::now() + Duration::from_millis(u64::try_from(ms.as_i64().unwrap()).unwrap());
+        let deadline = Instant::now()
+            + Duration::from_millis(u64::try_from(i64::try_from(&ms).unwrap()).unwrap());
         // SAFETY: reads the core's cancel word, on the runtime's thread.
         while !unsafe { rayforce_sys::ray_interrupted() } && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(1));
@@ -277,7 +277,7 @@ fn request_nesting(rt: &Runtime) -> rayforce::Result<String> {
 /// The [`NESTED`] request began, and was cancelled before its end.
 #[track_caller]
 fn assert_nested_cancelled(rt: &Runtime) {
-    let began = rt.eval("nestedBegan").and_then(|v| v.as_i64());
+    let began = rt.eval("nestedBegan").and_then(|v| i64::try_from(&v));
     assert_eq!(began.ok(), Some(1), "the nested request began");
     assert!(
         rt.eval("nestedEnded").is_err(),
@@ -504,7 +504,7 @@ fn an_async_write_lands_after_its_client_hangs_up() {
         });
         let ends = pump_until(&poll, || Some(ipc.drain()).filter(|ends| !ends.is_empty()));
         assert_eq!(ended(&ends.unwrap_or_default()), [Ended::Answered]);
-        assert_eq!(rt.eval("written")?.as_i64()?, 1);
+        assert_eq!(i64::try_from(&rt.eval("written")?)?, 1);
         Ok(())
     })
     .unwrap();
@@ -547,7 +547,7 @@ fn a_hook_called_outside_a_request_runs_unbudgeted() {
         let poll = rt.poll()?;
         let ipc = serve_lapsing(&poll)?;
         let value = rt.eval("(.ipc.on.sync \"(do (.test.sleep 100) (.test.sleep 100) 5)\")")?;
-        assert_eq!(value.as_i64()?, 5);
+        assert_eq!(i64::try_from(&value)?, 5);
         assert!(ipc.drain().is_empty(), "no request ended");
         Ok(())
     })
@@ -560,7 +560,7 @@ struct Sleep;
 impl UnaryFn for Sleep {
     fn call(_rt: &Runtime, ms: Value) -> Value {
         thread::sleep(Duration::from_millis(
-            u64::try_from(ms.as_i64().unwrap()).unwrap(),
+            u64::try_from(i64::try_from(&ms).unwrap()).unwrap(),
         ));
         Value::null()
     }
@@ -577,7 +577,8 @@ impl UnaryFn for SocketOf {
         let poll = unsafe { rayforce_sys::ray_runtime_get_poll() };
         // SAFETY: the runtime's own poll, live while the request runs; the
         // core bounds-checks `id` and answers NULL for one it does not hold.
-        let selector = unsafe { rayforce_sys::ray_poll_get(poll.cast(), handle.as_i64().unwrap()) };
+        let selector =
+            unsafe { rayforce_sys::ray_poll_get(poll.cast(), i64::try_from(&handle).unwrap()) };
         assert!(!selector.is_null(), "the handle has a selector");
         // SAFETY: the poll's selector for a connection that stays open while
         // the request runs, so not freed under this read.
@@ -601,7 +602,7 @@ struct TakeNumber;
 
 impl UnaryFn for TakeNumber {
     fn call(_rt: &Runtime, fd: Value) -> Value {
-        let fd = RawFd::try_from(fd.as_i64().unwrap()).unwrap();
+        let fd = RawFd::try_from(i64::try_from(&fd).unwrap()).unwrap();
         let spare = SPARE.lock().unwrap().as_ref().unwrap().as_raw_fd();
         // SAFETY: F_GETFD only reads the descriptor's flags.
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
@@ -833,7 +834,11 @@ fn on_a_restricted_poll_update_runs_on_a_table_value_and_not_on_a_name() {
         });
         assert_eq!(value, Reply::Long(2), "the new table has a and b");
         assert_eq!(named, Reply::Error("access".into()));
-        assert_eq!(rt.eval("(count (key t))")?.as_i64()?, 1, "t is unchanged");
+        assert_eq!(
+            i64::try_from(&rt.eval("(count (key t))")?)?,
+            1,
+            "t is unchanged"
+        );
         Ok(())
     })
     .unwrap();
@@ -911,7 +916,7 @@ fn a_connection_accepted_before_restricting_keeps_its_mode() {
         });
         assert_eq!(early, Reply::Long(1), "accepted before, so unrestricted");
         assert_eq!(late, Reply::Error("access".into()), "accepted after");
-        assert_eq!(rt.eval("x")?.as_i64()?, 1);
+        assert_eq!(i64::try_from(&rt.eval("x")?)?, 1);
         Ok(())
     })
     .unwrap();
@@ -965,7 +970,7 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
         assert_eq!(direct, Reply::Error("access".into()));
         assert_eq!(dispatched, Reply::Long(42), "the hook answered");
         assert_eq!(source, Reply::Error("access".into()), "string refused");
-        assert_eq!(rt.eval("(count seen)")?.as_i64()?, 2);
+        assert_eq!(i64::try_from(&rt.eval("(count seen)")?)?, 2);
         assert_eq!(rt.eval("(last (at seen 'head))")?.as_sym()?, "eod");
         Ok(())
     })

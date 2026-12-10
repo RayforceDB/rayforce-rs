@@ -224,7 +224,7 @@ impl Runtime {
     ///
     /// ```
     /// # use rayforce::Runtime;
-    /// let sum = Runtime::scope(|rt| Ok(rt.eval("(+ 1 1)")?.as_i64()?))?;
+    /// let sum = Runtime::scope(|rt| Ok(i64::try_from(&rt.eval("(+ 1 1)")?)?))?;
     /// assert_eq!(sum, 2);
     /// # Ok::<(), rayforce::Error>(())
     /// ```

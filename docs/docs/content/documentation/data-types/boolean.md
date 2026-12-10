@@ -1,7 +1,7 @@
 # :material-toggle-switch: Boolean
 
-The `B8` type is a one-byte boolean. Atoms are built with `Value::from(true)`,
-vectors with `Value::bool_vec`.
+The `B8` type is the core's one-byte boolean. Atoms are built with
+`Value::from(true)`, vectors with `Value::<Vector<B8>>::from([true, false])`.
 
 /// note | Assume a live runtime
 ```rust
@@ -18,60 +18,36 @@ Runtime::scope(|rt| {
 ## Atoms
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
-assert!(Value::from(true).as_bool()?);
-assert!(!Value::from(false).as_bool()?);
+assert!(bool::try_from(&Value::from(true))?);
+assert!(!bool::try_from(&Value::from(false))?);
 # Ok(())
 # }).unwrap();
 ```
 
 ## Vectors
 
+A `Value<Vector<B8>>` stores one byte per element. Its `as_slice()` is a
+zero-copy `&[B8]`, and `B8::get()` reads a byte as `Some(true)` when it is not
+zero, as the core reads it, so a byte a q peer sent as 2 is still `true`. A
+boolean vector holds no null, so `get()` is always `Some`, and `B8` has no
+`NULL`.
+
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Runtime, Value, Vector, B8};
 # Runtime::scope(|rt| {
-let b = Value::bool_vec(&[true, false, true]);
+let b = Value::<Vector<B8>>::from([true, false, true]);
 assert_eq!(b.len(), 3);
+assert_eq!(b.iter().map(B8::get).collect::<Vec<_>>(), [Some(true), Some(false), Some(true)]);
+assert_eq!(b[1], B8::from(false));
 # Ok(())
 # }).unwrap();
 ```
 
-### Reading the buffer
-
-Booleans are stored one per byte. `Value::bool_vec` returns a
-`Value<Vector<B8>>`, whose `as_slice()` is the raw `&[u8]` backing store, where `1` is `true` and `0` is `false` — zero-copy, no allocation.
-
-```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
-# Runtime::scope(|rt| {
-let b = Value::bool_vec(&[true, false, true]);
-assert_eq!(b.as_slice(), &[1u8, 0, 1]);
-# Ok(())
-# }).unwrap();
-```
-
-To get a `Value` per element instead, use `get`:
-
-```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
-# Runtime::scope(|rt| {
-let b = Value::bool_vec(&[true, false]);
-assert!(b.get(0)?.as_bool()?);
-assert!(!b.get(1)?.as_bool()?);
-# Ok(())
-# }).unwrap();
-```
-
-!!! tip "A `B8` slice is bytes, not `bool`s"
-    `as_slice()` on a `Vector<B8>` returns `&[u8]` because that is the on-wire
-    layout. A `Vector<U8>` reads as `&[u8]` too, but the two are different
-    kinds: neither narrows into the other. Use it when you want to scan
-    or memcpy a boolean column without boxing each element.
+!!! tip "A `B8` is not a `U8`"
+    A `Vector<U8>` is one byte per element too, but the two are different
+    kinds: neither narrows into the other.
 
 See [Vectors](vector.md) for indexing, slicing, and mutation that apply to every
 vector type.

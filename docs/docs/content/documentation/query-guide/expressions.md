@@ -6,7 +6,7 @@ combine them with operators and methods, and either hand the tree to a
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{col, lit, sum, avg, count, min, max, Expr, Operation, Runtime, Value};
+use rayforce::{avg, col, count, lit, max, min, sum, Expr, Operation, Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -25,18 +25,17 @@ There are two leaves in every expression tree:
 - `lit(value)` — a literal `Value` folded into the tree.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let by_name    = col("price");                 // resolved at execution time
-let literal    = lit(Value::vec(&[1i64, 2, 3]));
+let literal    = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3])?);
 # Ok(())
 # }).unwrap();
 ```
@@ -53,13 +52,12 @@ implemented for:
 - `Str(s)` for an explicit string atom
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -89,21 +87,19 @@ the right operand is any `impl IntoExpr`.
 | unary `!` | not |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
-#     Vector, I64};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let v = lit(Value::vec(&[1i64, 2, 3]));
+let v = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3])?);
 let e = (v - 1i64) * 2i64;
 let out: Value<Vector<I64>> = e.execute()?.try_into()?;
-assert_eq!(out.as_slice(), &[0, 2, 4]);
+assert_eq!(out.iter().map(I64::get).collect::<Vec<_>>(), [Some(0), Some(2), Some(4)]);
 # Ok(())
 # }).unwrap();
 ```
@@ -126,39 +122,36 @@ Rust's comparison operators cannot return a custom type, so comparisons are
 | `.filter(mask)` | keep only elements where the mask is true |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
-#     Vector, B8};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, B8, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 // A comparison produces a bool mask.
-let mask = lit(Value::vec(&[1i64, 2, 3, 4])).gt(2i64);
+let mask = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?).gt(2i64);
 let r: Value<Vector<B8>> = mask.execute()?.try_into()?;
-assert!(!r.get(0)?.as_bool()?);   // 1 > 2  -> false
-assert!( r.get(3)?.as_bool()?);   // 4 > 2  -> true
+assert_eq!(r[0].get(), Some(false)); // 1 > 2
+assert_eq!(r[3].get(), Some(true));  // 4 > 2
 # Ok(())
 # }).unwrap();
 ```
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 // Combine masks with .and / & — both compile to the same tree.
-rt.set_global("v", &Value::vec(&[1i64, 5, 10, 15]))?;
+rt.set_global("v", &Value::<Vector<I64>>::try_from([1i64, 5, 10, 15])?)?;
 let e = col("v").gt(2i64).and(col("v").lt(12i64));
 // equivalently: col("v").gt(2i64) & col("v").lt(12i64)
 let r = e.execute()?;                 // -> [false, true, true, false]
@@ -167,19 +160,18 @@ let r = e.execute()?;                 // -> [false, true, true, false]
 ```
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 // within yields the in-range mask.
-rt.set_global("p", &Value::vec(&[100i64, 200, 300, 150]))?;
-let r = col("p").within(Value::vec(&[150i64, 250])).execute()?;
+rt.set_global("p", &Value::<Vector<I64>>::try_from([100i64, 200, 300, 150])?)?;
+let r = col("p").within(Value::<Vector<I64>>::try_from([150i64, 250])?).execute()?;
 // -> [false, true, false, true]
 # Ok(())
 # }).unwrap();
@@ -209,23 +201,22 @@ Aggregations exist in two equivalent spellings: a free function and a method.
 | `.deviation()` / `.std()` | (methods) deviation / standard deviation |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let data = Value::vec(&[1i64, 2, 3, 4]);
+let data = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?;
 
 // Free-function form
-assert_eq!(sum(lit(data.clone())).execute()?.as_i64()?, 10);
+assert_eq!(i64::try_from(&sum(lit(data.clone())).execute()?)?, 10);
 
 // Method form — identical
-assert_eq!(lit(data).sum().execute()?.as_i64()?, 10);
+assert_eq!(i64::try_from(&lit(data).sum().execute()?)?, 10);
 # Ok(())
 # }).unwrap();
 ```
@@ -246,25 +237,23 @@ Outside a table, `col(name)` resolves against the engine's globals. Bind a
 value, reference it by name, and evaluate:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
-#     Vector, I64};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let xs = Value::vec(&[10i64, 20, 30]);
+let xs = Value::<Vector<I64>>::try_from([10i64, 20, 30])?;
 rt.set_global("xs", &xs)?;
 
 let e = col("xs") + 5i64;
 let out: Value<Vector<I64>> = e.execute()?.try_into()?;
-assert_eq!(out.as_slice(), &[15, 25, 35]);
+assert_eq!(out.iter().map(I64::get).collect::<Vec<_>>(), [Some(15), Some(25), Some(35)]);
 
-assert_eq!(sum(col("xs")).execute()?.as_i64()?, 60);
+assert_eq!(i64::try_from(&sum(col("xs")).execute()?)?, 60);
 # Ok(())
 # }).unwrap();
 ```
@@ -274,14 +263,12 @@ returns the compiled `Value` tree (useful for inspection); inside builders this
 happens for you.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
-#     List};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, List, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -298,22 +285,21 @@ For operations without a dedicated helper, assemble a node from an `Operation`
 and its operands. This is what the masked-sum rewrite uses under the hood:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, B8, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-rt.set_global("c", &Value::vec(&[10i64, 20, 30, 40]))?;
-rt.set_global("m", &Value::bool_vec(&[true, false, true, false]))?;
+rt.set_global("c", &Value::<Vector<I64>>::try_from([10i64, 20, 30, 40])?)?;
+rt.set_global("m", &Value::<Vector<B8>>::from([true, false, true, false]))?;
 
 // sum(filter(c, m)) keeps [10, 30] -> 40
 let e = Expr::op(Operation::Sum, vec![col("c").filter(col("m"))]);
-assert_eq!(e.execute()?.as_i64()?, 40);
+assert_eq!(i64::try_from(&e.execute()?)?, 40);
 # Ok(())
 # }).unwrap();
 ```

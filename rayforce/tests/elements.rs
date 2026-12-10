@@ -1,0 +1,343 @@
+//! The element newtypes: the core's null rules, read and written through the
+//! public API, one test per row of the null table where the rows differ.
+
+use rayforce::{
+    Date, Dict, Elem, ErrorCode, Guid, List, Runtime, Time, Timespan, Timestamp, Value, Vector, B8,
+    F32, F64, I16, I32, I64, U8,
+};
+use std::collections::HashSet;
+
+/// For each nullable element type: a vector with a null set through the
+/// core reads `None` at that index through `as_slice`, indexing and
+/// iteration alike; its atom null reads as `NULL`, as `None` through the
+/// `Option` convenience where it has one, and the native door refuses the
+/// reserved value.
+macro_rules! nullable_row {
+    ($($test:ident: $e:ident, $native:ty, $one:expr, $reserved:expr, $msg:literal;)+) => {$(
+        #[test]
+        fn $test() {
+            Runtime::scope(|_rt| {
+                let one = $e::try_from($one)?;
+                let mut v = Value::<Vector<$e>>::from([one, one, one]);
+                v.set_null(1, true)?;
+                assert_eq!(v.as_slice()[1].get(), None);
+                assert_eq!(v[1].get(), None);
+                assert_eq!(
+                    v.iter().map($e::get).collect::<Vec<_>>(),
+                    [one.get(), None, one.get()]
+                );
+                assert_eq!(v[1], $e::NULL);
+
+                let null = Value::typed_null(Elem::$e)?;
+                assert_eq!($e::try_from(&null)?, $e::NULL);
+                assert_eq!(Value::from($e::NULL).ty(), null.ty());
+                assert!(Value::from($e::NULL).is_null());
+
+                let err = $e::try_from($reserved).unwrap_err();
+                assert_eq!(err.code(), ErrorCode::Range);
+                assert_eq!(err.to_string(), $msg);
+                Ok(())
+            })
+            .unwrap();
+        }
+    )+};
+}
+nullable_row!(
+    i16_row: I16, i16, 7i16, i16::MIN,
+        "range: i16::MIN is the core's I16 null; write I16::NULL to store a null";
+    i32_row: I32, i32, 7i32, i32::MIN,
+        "range: i32::MIN is the core's I32 null; write I32::NULL to store a null";
+    i64_row: I64, i64, 7i64, i64::MIN,
+        "range: i64::MIN is the core's I64 null; write I64::NULL to store a null";
+    date_row: Date, i32, 9000i32, i32::MIN,
+        "range: i32::MIN is the core's Date null; write Date::NULL to store a null";
+    time_row: Time, i32, 3_600_000i32, i32::MIN,
+        "range: i32::MIN is the core's Time null; write Time::NULL to store a null";
+    timestamp_row: Timestamp, i64, 1_000i64, i64::MIN,
+        "range: i64::MIN is the core's Timestamp null; write Timestamp::NULL to store a null";
+    timespan_row: Timespan, i64, -1_500i64, i64::MIN,
+        "range: i64::MIN is the core's Timespan null; write Timespan::NULL to store a null";
+    f32_row: F32, f32, 1.5f32, f32::NAN,
+        "range: NaN is the core's F32 null; write F32::NULL to store a null";
+    f64_row: F64, f64, 1.5f64, f64::NAN,
+        "range: NaN is the core's F64 null; write F64::NULL to store a null";
+    guid_row: Guid, [u8; 16], [7u8; 16], [0u8; 16],
+        "range: an all-zero GUID is the core's Guid null; write Guid::NULL to store a null";
+);
+
+#[test]
+fn the_native_reads_never_show_a_reserved_value() {
+    Runtime::scope(|_rt| {
+        let null = Value::from(I64::NULL);
+        assert_eq!(I64::try_from(&null)?, I64::NULL);
+        assert_eq!(Option::<i64>::try_from(&null)?, None);
+        let err = i64::try_from(&null).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type);
+        assert_eq!(err.to_string(), "type: expected i64, found null");
+        let err = f64::try_from(&Value::from(F64::NULL)).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected f64, found null");
+        assert_eq!(Option::<i16>::try_from(&Value::from(I16::NULL))?, None);
+        assert_eq!(Option::<i32>::try_from(&Value::from(I32::NULL))?, None);
+        assert_eq!(Option::<f32>::try_from(&Value::from(F32::NULL))?, None);
+        // The newtype read takes only its own type.
+        let err = I64::try_from(&Value::try_from(1.5)?).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected i64, found f64");
+        Ok(())
+    })
+    .unwrap();
+}
+
+// bool and u8: the core keeps a typed-null bit on the atom only, and a
+// vector of them holds no null.
+#[test]
+fn bool_and_u8_vectors_always_read_some_and_their_atoms_keep_the_null_bit() {
+    Runtime::scope(|_rt| {
+        let b = Value::<Vector<B8>>::from([true, false]);
+        assert_eq!(
+            b.iter().map(B8::get).collect::<Vec<_>>(),
+            [Some(true), Some(false)]
+        );
+        let u = Value::<Vector<U8>>::from([U8::from(0), U8::from(255)]);
+        assert_eq!(
+            u.iter().map(U8::get).collect::<Vec<_>>(),
+            [Some(0), Some(255)]
+        );
+
+        let null_b = Value::typed_null(Elem::B8)?;
+        assert_eq!(Option::<bool>::try_from(&null_b)?, None);
+        assert_eq!(
+            bool::try_from(&null_b).unwrap_err().to_string(),
+            "type: expected b8, found null"
+        );
+        assert_eq!(Option::<bool>::try_from(&Value::from(true))?, Some(true));
+        let null_u = Value::typed_null(Elem::U8)?;
+        assert_eq!(Option::<u8>::try_from(&null_u)?, None);
+        assert_eq!(Option::<u8>::try_from(&Value::from(U8::from(9)))?, Some(9));
+        Ok(())
+    })
+    .unwrap();
+}
+
+// A q peer may send a bool as any nonzero byte. `B8` keeps the byte, so
+// the slice stays sound, and reads it as the core does: true.
+#[test]
+fn a_bool_byte_of_two_reads_true() {
+    Runtime::scope(|_rt| {
+        let v = Value::<Vector<B8>>::from([true, false, false]);
+        let mut frame = v.serialize()?;
+        // The payload is the frame's last three bytes, one per element.
+        let n = frame.len();
+        assert_eq!(&frame[n - 3..], &[1, 0, 0]);
+        frame[n - 3] = 2;
+        let back: Value<Vector<B8>> = Value::deserialize(&frame)?.try_into()?;
+        assert_eq!(back.as_slice()[0].get(), Some(true));
+        assert_eq!(back.get(0).and_then(B8::get), Some(true));
+        assert_eq!(back[0], B8::from(true), "equality compares the truth value");
+        Ok(())
+    })
+    .unwrap();
+}
+
+// The refusal of a bulk build names the first reserved value and its index.
+#[test]
+fn a_bulk_build_from_natives_refuses_the_reserved_value() {
+    Runtime::scope(|_rt| {
+        let err = Value::<Vector<I64>>::try_from(vec![1, 2, i64::MIN]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        assert_eq!(
+            err.to_string(),
+            "range: i64::MIN at index 2 is the core's I64 null; write I64::NULL to store a null"
+        );
+        let err = Value::<Vector<F64>>::try_from(&[f64::NAN][..]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "range: NaN at index 0 is the core's F64 null; write F64::NULL to store a null"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+// A column with missing values is built from newtypes: the null is stored
+// as the core's null with its flag raised, so the engine skips it.
+#[test]
+fn a_column_with_missing_values_builds_from_newtypes() {
+    Runtime::scope(|rt| {
+        let prices = vec![F64::try_from(1.5)?, F64::NULL, F64::try_from(2.5)?];
+        let col = Value::<Vector<F64>>::from(prices.clone());
+        assert_eq!(
+            col.iter().map(F64::get).collect::<Vec<_>>(),
+            [Some(1.5), None, Some(2.5)]
+        );
+        rt.set_global("missing_prices", &col)?;
+        assert_eq!(f64::try_from(&rt.eval("(sum missing_prices)")?)?, 4.0);
+        assert_eq!(f64::try_from(&rt.eval("(avg missing_prices)")?)?, 2.0);
+
+        // An array and a slice build the same vector.
+        for v in [
+            Value::<Vector<F64>>::from(&prices[..]),
+            Value::<Vector<F64>>::from([prices[0], prices[1], prices[2]]),
+            prices.iter().copied().collect(),
+        ] {
+            rt.set_global("missing_prices", &v)?;
+            assert_eq!(f64::try_from(&rt.eval("(sum missing_prices)")?)?, 4.0);
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_pushed_null_is_one_the_core_counts() {
+    Runtime::scope(|rt| {
+        let mut v = Value::<Vector<I64>>::try_from([1i64, 2])?;
+        v.push(I64::NULL)?;
+        assert_eq!(v[2].get(), None);
+        rt.set_global("pushed_null", &v)?;
+        assert_eq!(i64::try_from(&rt.eval("(sum pushed_null)")?)?, 3);
+        assert_eq!(
+            i64::try_from(&rt.eval("(count (where (nil? pushed_null)))")?)?,
+            1
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn vector_iterators_know_their_length_and_run_both_ways() {
+    Runtime::scope(|_rt| {
+        let v = Value::<Vector<I32>>::from_iter([1, 2, 3].map(|x| I32::try_from(x).unwrap()));
+        let it = v.iter();
+        assert_eq!(it.len(), 3);
+        let back: Vec<I32> = v.iter().rev().collect();
+        assert_eq!(back, v.as_slice().iter().rev().copied().collect::<Vec<_>>());
+        let mut n = 0;
+        for x in &v {
+            assert_eq!(x, v[n]);
+            n += 1;
+        }
+        assert_eq!(n, v.len());
+
+        let mut w = Value::<Vector<I32>>::with_capacity(0);
+        w.extend(v.iter());
+        w.extend([I32::NULL]);
+        assert_eq!(&w.as_slice()[..3], v.as_slice());
+        assert_eq!(w[3].get(), None);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_list_iterates_its_values() {
+    Runtime::scope(|rt| {
+        let l: Value<List> = rt.eval("(list 1 'a [2 3])")?.try_into()?;
+        assert_eq!(l.iter().len(), 3);
+        let shown: Vec<String> = (&l).into_iter().map(|v| v.to_string()).collect();
+        let back: Vec<String> = l.iter().rev().map(|v| v.to_string()).collect();
+        assert_eq!(shown.iter().rev().cloned().collect::<Vec<_>>(), back);
+        assert_eq!(i64::try_from(&l.iter().next().unwrap())?, 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_dict_iterates_its_pairs_whether_its_keys_are_a_vector_or_a_list() {
+    Runtime::scope(|rt| {
+        let typed: Value<Dict> = rt.eval("(dict [a b] [1 2])")?.try_into()?;
+        let keys = Value::<List>::try_from([Value::try_from(1)?, Value::sym("b")])?;
+        let listed = Value::dict(keys, [3, 4])?;
+        let pairs: Vec<(String, i64)> = (&typed)
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), i64::try_from(&v).unwrap()))
+            .collect();
+        assert_eq!(pairs, [("a".to_string(), 1), ("b".to_string(), 2)]);
+        let keys: Vec<String> = listed.iter().map(|(k, _)| k.to_string()).collect();
+        assert_eq!(keys, ["1", "b"]);
+        assert_eq!(listed.iter().len(), 2);
+        let last = listed.iter().next_back().unwrap();
+        assert_eq!(i64::try_from(&last.1)?, 4);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn time_values_round_trip_through_the_engine() {
+    Runtime::scope(|rt| {
+        let d: Value = rt.eval("2000.01.02")?;
+        assert_eq!(Date::try_from(&d)?.get(), Some(1));
+        let t: Value = rt.eval("00:00:01.000")?;
+        assert_eq!(Time::try_from(&t)?.get(), Some(1000));
+        for (name, v) in [
+            ("rt_date", Value::from(Date::try_from(9000)?)),
+            ("rt_time", Value::from(Time::try_from(3_600_000)?)),
+            ("rt_ts", Value::from(Timestamp::try_from(1_000)?)),
+            ("rt_span", Value::from(Timespan::try_from(-7)?)),
+            ("rt_null", Value::from(Date::NULL)),
+        ] {
+            rt.set_global(name, &v)?;
+            assert_eq!(rt.eval(name)?.to_string(), v.to_string());
+        }
+        assert_eq!(Date::try_from(&rt.eval("rt_null")?)?.get(), None);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn equality_and_order_compare_what_get_answers() {
+    assert_eq!(F64::NULL, F64::NULL);
+    assert!(F64::NULL < F64::try_from(-1.0).unwrap());
+    assert_eq!(I64::NULL, I64::NULL);
+    assert!(I64::NULL < I64::try_from(i64::MIN + 1).unwrap());
+    assert!(Guid::NULL < Guid::try_from([1; 16]).unwrap());
+    let set: HashSet<I64> = [I64::NULL, I64::NULL, I64::try_from(1).unwrap()].into();
+    assert_eq!(set.len(), 2);
+    assert_eq!(format!("{:?}", I64::NULL), "0Nl");
+    assert_eq!(format!("{:?}", F32::NULL), "0Ne");
+    assert_eq!(format!("{:?}", Guid::NULL), "0Ng");
+    assert_eq!(format!("{:?}", I64::try_from(5).unwrap()), "5");
+}
+
+#[test]
+fn a_guid_prints_and_parses_the_8_4_4_4_12_form() {
+    let text = "01234567-89ab-cdef-fedc-ba9876543210";
+    let g: Guid = text.parse().unwrap();
+    assert_eq!(g.to_string(), text);
+    assert_eq!(text.to_uppercase().parse::<Guid>().unwrap(), g);
+    for bad in [
+        "",
+        "0123456789abcdeffedcba9876543210",
+        "+1234567-89ab-cdef-fedc-ba9876543210",
+    ] {
+        assert_eq!(
+            bad.parse::<Guid>().unwrap_err().code(),
+            ErrorCode::Parse,
+            "{bad}"
+        );
+    }
+    let err = "00000000-0000-0000-0000-000000000000"
+        .parse::<Guid>()
+        .unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Range);
+}
+
+#[cfg(feature = "chrono")]
+#[test]
+fn chrono_conversions_refuse_what_the_type_cannot_hold() {
+    use chrono::NaiveDate;
+    Runtime::scope(|_rt| {
+        let d = NaiveDate::from_ymd_opt(2000, 1, 2).unwrap();
+        assert_eq!(Date::try_from(d)?.get(), Some(1));
+        assert_eq!(Option::<NaiveDate>::try_from(Date::try_from(1)?)?, Some(d));
+        assert_eq!(Option::<NaiveDate>::try_from(Date::NULL)?, None);
+        let time = Time::try_from(-1)?;
+        let err = Option::<chrono::NaiveTime>::try_from(time).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        Ok(())
+    })
+    .unwrap();
+}

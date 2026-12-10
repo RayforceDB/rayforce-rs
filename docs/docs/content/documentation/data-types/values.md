@@ -7,7 +7,7 @@ owns the [`Runtime`](../../get-started/overview.md).
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{Runtime, Value, Str, Guid};
+use rayforce::{Guid, Runtime, Str, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -20,8 +20,7 @@ Runtime::scope(|rt| {
 ## Inspecting a value
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # use rayforce::{Elem, Type};
 # Runtime::scope(|rt| {
 let v = Value::try_from(42)?;
@@ -41,8 +40,7 @@ Values are built and read through the std traits: `From` and `TryFrom`, and
 their `Into` and `TryInto` twins.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let v = Value::try_from(42i64)?; // an i64 atom
 let n = i64::try_from(&v)?;
@@ -59,8 +57,7 @@ each as its null, `i64::MIN` and NaN. A number meant as data is refused with a
 `range` error rather than stored as a missing value:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, I32, I64, U8};
 # use rayforce::ErrorCode;
 # Runtime::scope(|rt| {
 let err = Value::try_from(i64::MIN).unwrap_err();
@@ -70,11 +67,18 @@ assert_eq!(err.code(), ErrorCode::Range);
 ```
 
 `bool` converts with `From`. No other native number converts directly, so an
-unsuffixed literal is always an `i64` or an `f64`; an `i16`, `i32`, `u8` or
-`f32` atom has its own constructor, such as `Value::i32(7)`. Reads go the
-other way, for `bool`, `u8`, `i16`, `i32`, `i64`, `f32`, `f64`, `String` (a
-symbol or a string atom), `Guid`, and with the `chrono` feature the
-[temporal](temporal.md) types.
+unsuffixed literal is always an `i64` or an `f64`. Every other width goes
+through the core's own type for it, one per element type: `B8`, `U8`, `I16`,
+`I32`, `I64`, `F32`, `F64`, `Date`, `Time`, `Timestamp`, `Timespan` and `Guid`.
+Each converts into a value with `From`, its null included:
+`Value::from(I32::try_from(7)?)`, `Value::from(U8::from(7))`.
+
+Reads go the other way. `I64::try_from(&value)` reads an i64 atom as the core's
+value, null included, and fails only on an atom of another type. The native
+reads, for `bool`, `u8`, `i16`, `i32`, `i64`, `f32` and `f64`, never answer a
+reserved value as a number: `i64::try_from` fails on a null with "expected i64,
+found null", and `Option::<i64>::try_from` reads it as `None`. `String` reads a
+symbol or a string atom.
 
 A function that takes a value, such as `set_global`, takes any of these as it
 is: `rt.set_global("x", 42)?` stores an i64 atom, and
@@ -87,8 +91,7 @@ No bare `&str` converts into a value, so you say which text type you mean:
 through `From`, builds a **string atom** (a character vector).
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert_eq!(Value::sym("sym").as_sym()?, "sym"); // SYMBOL
 assert_eq!(Value::from(Str("str")).as_string()?, "str"); // STRING
@@ -102,42 +105,66 @@ See [Symbols](symbol.md) and [Strings](string.md) for why the two differ.
     Inside the query DSL a bare `&str` compiles to a *string* atom so that
     `col("sym").eq("MSFT")` reads naturally.
 
-## Nulls with `Option<T>`
+## Nulls { #nulls }
 
-Reading an `Option<T>` turns the untyped null, or a null atom of `T`'s own
-type, into `None`; a null atom of another type is a type error, as any value of
-that type is. Reading a plain `T` from the untyped null fails, and from a typed
-null answers the bits the core stores for it, so read through `Option` where a
-null may come. `Value::typed_null` builds a typed null.
+The core stores a null in-band, as a reserved value of the element's own type,
+so the core's i64 has one value fewer than a Rust `i64`: its minimum means
+"missing". Each element type is the core's value, null included, with one way
+out, `get()`, which answers `None` for the null, and one way in, `TryFrom`,
+which refuses the reserved value. `NULL` names the null.
+
+| Element type | Rust type | Null stored as | Atom can be null | Vector can hold a null |
+|---|---|---|---|---|
+| i16, i32, i64 | `I16`, `I32`, `I64` | the type's minimum | yes | yes |
+| date, time (32-bit) | `Date`, `Time` | `i32::MIN` | yes | yes |
+| timestamp, timespan (64-bit) | `Timestamp`, `Timespan` | `i64::MIN` | yes | yes |
+| f32, f64 | `F32`, `F64` | NaN | yes | yes |
+| guid | `Guid` | 16 zero bytes | yes | yes |
+| bool, u8 | `B8`, `U8` | a separate typed-null bit, atoms only | yes | no |
+| symbol, string | — | the empty value | yes | yes |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
-# use rayforce::Elem;
+# use rayforce::{Runtime, Value, I64};
 # Runtime::scope(|rt| {
-assert_eq!(Option::<i64>::try_from(&Value::try_from(7)?)?, Some(7));
-assert_eq!(Option::<i64>::try_from(&Value::typed_null(Elem::I64)?)?, None);
+let null = Value::from(I64::NULL);
+assert_eq!(I64::try_from(&null)?.get(), None);
+assert_eq!(Option::<i64>::try_from(&null)?, None);
 assert_eq!(Option::<i64>::try_from(&Value::null())?, None);
+assert_eq!(
+    i64::try_from(&null).unwrap_err().to_string(),
+    "type: expected i64, found null"
+);
+assert_eq!(Option::<i64>::try_from(&Value::try_from(7)?)?, Some(7));
 # Ok(())
 # }).unwrap();
 ```
 
+An `Option` read turns the untyped null, or a null atom of its own type, into
+`None`; a null atom of another type is a type error, as any value of that type
+is. No `Option` converts into a value: write the null by name, `I64::NULL`, or
+build one with `Value::typed_null(Elem::I64)`.
+
+!!! note "Where the crate and the core's vector test differ"
+    An element the engine appended as the reserved value while its vector held
+    no null reads as `None` here, though the core's own vector null test calls
+    it "not null" until the vector's null flag is raised. The two agree once the
+    core keeps a separate validity mask (RayforceDB/rayforce#2520).
+
 ## Guid
 
-A 16-byte globally-unique identifier is carried by the `Guid([u8; 16])` wrapper,
-which converts into a value with `From` and reads back with `TryFrom`.
+A 16-byte globally-unique identifier is a `Guid`, which converts into a value
+with `From` and reads back with `TryFrom`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Guid, Runtime, Value};
 # Runtime::scope(|rt| {
-let g = Guid([7u8; 16]);
+let g = Guid::try_from([7u8; 16])?;
 assert_eq!(Guid::try_from(&Value::from(g))?, g);
 # Ok(())
 # }).unwrap();
 ```
 
-See the [GUID](guid.md) page for the dedicated `Value::guid` constructor.
+See the [GUID](guid.md) page for its text form and its vectors.
 
 ## Constructed values match the engine
 
@@ -145,8 +172,7 @@ Values you build in Rust are bit-for-bit the same as ones the engine produces, s
 they format identically:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert_eq!(Value::try_from(2)?.to_string(), rt.eval("(+ 1 1)")?.to_string());
 # Ok(())

@@ -21,8 +21,8 @@ Runtime::scope(|_rt| {
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
-            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
-            Value::vec(&[10i64, 20, 30]).into_any(),
+            Value::try_from([101.5f64, 202.0, 303.25])?,
+            Value::try_from([10i64, 20, 30])?,
         ],
     )?;
 
@@ -45,7 +45,7 @@ Runtime::scope(|_rt| {
     // numeric-only table: no symfile required
     let nums = Value::table(
         &["a", "b"],
-        &[Value::vec(&[1i64, 2, 3]).into_any(), Value::vec(&[1.0f64, 2.0, 3.0]).into_any()],
+        &[Value::try_from([1i64, 2, 3])?, Value::try_from([1.0f64, 2.0, 3.0])?],
     )?;
     nums.save_splayed("/tmp/db/nums", None)?;
     Ok(())
@@ -61,13 +61,13 @@ same `sym_path` you saved with (or `None` for numeric-only tables).
 ```rust
 # use rayforce::{Runtime, Table, Value, Vector, I64};
 Runtime::scope(|rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     # t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
     let loaded = Value::load_splayed(rt, "/tmp/db/trades", Some("/tmp/db/sym"))?;
 
     assert_eq!(loaded.shape(), (3, 3));
     let size: Value<Vector<I64>> = loaded.column("size")?.expect("a size column").try_into()?;
-    assert_eq!(size.as_slice(), &[10, 20, 30]);
+    assert_eq!(size.iter().map(I64::get).collect::<Vec<_>>(), [Some(10), Some(20), Some(30)]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

@@ -122,8 +122,8 @@ fn is_null_is_false_for_a_value_and_for_every_container() {
     Runtime::scope(|rt| {
         assert!(!Value::try_from(0)?.is_null());
         // A vector holding a null is not itself one.
-        let holes = Value::vec(&[1i64, i64::MIN]);
-        assert!(holes.is_null_at(1));
+        let holes = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL]);
+        assert_eq!(holes[1].get(), None);
         assert!(!holes.is_null());
         for src in [
             "(list)",
@@ -141,8 +141,8 @@ fn is_null_is_false_for_a_value_and_for_every_container() {
 #[test]
 fn ptr_eq_tells_a_clone_from_an_equal_value() {
     Runtime::scope(|_rt| {
-        let a = Value::vec(&[1i64, 2, 3]);
-        let b = Value::vec(&[1i64, 2, 3]);
+        let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+        let b = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         assert!(Value::ptr_eq(&a, &a.clone()));
         assert!(!Value::ptr_eq(&a, &b));
         assert!(Value::ptr_eq(&Value::null(), &Value::null()));
@@ -155,7 +155,10 @@ fn ptr_eq_tells_a_clone_from_an_equal_value() {
 fn display_writes_the_cores_text() {
     Runtime::scope(|rt| {
         assert_eq!(rt.eval("(+ 1 1)")?.to_string(), "2");
-        assert_eq!(Value::vec(&[1i64, 2, 3]).to_string(), "[1 2 3]");
+        assert_eq!(
+            Value::<Vector<I64>>::try_from([1i64, 2, 3])?.to_string(),
+            "[1 2 3]"
+        );
         assert_eq!(Value::null().to_string(), "null");
         Ok(())
     })
@@ -167,7 +170,7 @@ fn debug_names_the_handle_the_type_the_length_and_the_text() {
     Runtime::scope(|rt| {
         assert_eq!(format!("{:?}", Value::try_from(7)?), r#"Value(i64, "7")"#);
         assert_eq!(
-            format!("{:?}", Value::vec(&[1i64, 2, 3])),
+            format!("{:?}", Value::<Vector<I64>>::try_from([1i64, 2, 3])?),
             r#"Value<Vector<I64>>(I64, len 3, "[1 2 3]")"#
         );
         assert_eq!(format!("{:?}", Value::null()), r#"Value(null, "null")"#);
@@ -211,7 +214,10 @@ fn a_value_narrows_to_its_own_kind() {
         let lambda: Value<Lambda> = rt.eval("(fn [x] x)")?.try_into()?;
         assert_eq!(lambda.ty(), Type::Lambda);
         let ints: Value<Vector<I64>> = rt.eval("[1 2 3]")?.try_into()?;
-        assert_eq!(ints.as_slice(), &[1, 2, 3]);
+        assert_eq!(
+            ints.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
         let syms: Value<Vector<Sym>> = rt.eval("[a b]")?.try_into()?;
         assert_eq!(syms.len(), 2);
         Ok(())
@@ -283,8 +289,8 @@ fn downcast_ref_hits_its_kind_and_misses_every_other() {
         let v = rt.eval("[1 2 3]")?;
         assert_eq!(
             v.downcast_ref::<Vector<I64>>()
-                .map(Value::<Vector<I64>>::as_slice),
-            Some(&[1, 2, 3][..])
+                .map(|v| v.iter().map(I64::get).collect::<Vec<_>>()),
+            Some(vec![Some(1), Some(2), Some(3)])
         );
         assert!(v.downcast_ref::<Vector<I32>>().is_none());
         assert!(v.downcast_ref::<List>().is_none());
@@ -303,7 +309,7 @@ fn downcast_ref_hits_its_kind_and_misses_every_other() {
 #[test]
 fn a_typed_handle_widens_back_to_the_same_object() {
     Runtime::scope(|_rt| {
-        let v = Value::vec(&[1i64, 2]);
+        let v = Value::<Vector<I64>>::try_from([1i64, 2])?;
         let by_ref: &Value = v.as_any();
         assert!(Value::ptr_eq(by_ref, &v.clone().into_any()));
         let cloned = Value::from(&v);
@@ -376,7 +382,9 @@ fn a_dict_lookup_miss_is_none() {
     Runtime::scope(|rt| {
         let d: Value<Dict> = rt.eval("(dict [a b] (list 1 2))")?.try_into()?;
         assert_eq!(
-            d.get(&Value::sym("a"))?.map(|v| v.as_i64()).transpose()?,
+            d.get(&Value::sym("a"))?
+                .map(|v| i64::try_from(&v))
+                .transpose()?,
             Some(1)
         );
         assert!(d.get(&Value::sym("zz_missing"))?.is_none());
@@ -390,7 +398,7 @@ type Narrow = fn(Value) -> rayforce::Result<()>;
 
 /// The core's symbol table size, as `.sys.mem` reports it.
 fn sym_count(rt: &Runtime) -> rayforce::Result<i64> {
-    rt.eval("(at (.sys.mem) 'sym-count)")?.as_i64()
+    i64::try_from(&rt.eval("(at (.sys.mem) 'sym-count)")?)
 }
 
 #[test]
@@ -398,7 +406,10 @@ fn a_column_lookup_miss_is_none_and_interns_nothing() {
     Runtime::scope(|rt| {
         let t: Value<Table> = rt.eval("(table [a] (list [1 2]))")?.try_into()?;
         let hit: Value<Vector<I64>> = t.column("a")?.expect("a column").try_into()?;
-        assert_eq!(hit.as_slice(), &[1, 2]);
+        assert_eq!(
+            hit.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2)]
+        );
         // The first `.sys.mem` interns its own key names; the second reads a
         // count that reading does not change.
         sym_count(rt)?;

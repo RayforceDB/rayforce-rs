@@ -84,11 +84,11 @@ Runtime::scope(|_rt| {
 
     // A scalar result.
     let sum = client.execute("(+ 1 2)")?;
-    assert_eq!(sum.as_i64()?, 3);
+    assert_eq!(i64::try_from(&sum)?, 3);
 
     // A vector result: narrow it to its kind, then read it back zero-copy.
     let v: Value<Vector<I64>> = client.execute("(til 5)")?.try_into()?;
-    assert_eq!(v.as_slice(), &[0, 1, 2, 3, 4]);
+    assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(0), Some(1), Some(2), Some(3), Some(4)]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -113,11 +113,11 @@ To send a `Value` (rather than a source string), use `send`. It transmits the
 value to the server, waits for the response, and returns it as a `Value`:
 
 ```rust no_run
-use rayforce::{Runtime, TcpClient, Value};
+use rayforce::{Runtime, TcpClient, Value, Vector, I64};
 Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
 
-    let payload = Value::vec(&[1i64, 2, 3]);
+    let payload = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     let reply = client.send(&payload)?;
     Ok(())
 })?;
@@ -137,7 +137,7 @@ Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
 
     match client.execute_timeout("(+ 1 2)", Duration::from_secs(2)) {
-        Ok(v) => println!("{}", v.as_i64()?),
+        Ok(v) => println!("{}", i64::try_from(&v)?),
         Err(e) if e.code() == ErrorCode::Io => println!("gave up: {e}"),
         Err(e) => return Err(e),
     }
@@ -186,7 +186,7 @@ fn main() -> rayforce::Result<()> {
 
         // Run a query remotely.
         let result = client.execute("(+ 1 2)")?;
-        println!("server says: {}", result.as_i64()?);
+        println!("server says: {}", i64::try_from(&result)?);
 
         // The connection closes automatically when `client` is dropped.
         Ok(())

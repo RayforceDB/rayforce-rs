@@ -10,7 +10,7 @@ Every example in this guide assumes a single live [`Runtime`](../../get-started/
 and the trades table built below.
 
 ```rust
-use rayforce::{col, lit, sum, avg, count, min, max, Runtime, Table, Value};
+use rayforce::{avg, col, count, lit, max, min, sum, Runtime, Table, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -34,13 +34,12 @@ A query is built in three steps:
    `Result<Value<Table>>` (for builders) or a `Result<Value>` (for a standalone `Expr`).
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -63,13 +62,12 @@ The whole guide reuses one small trades table — five rows of `sym`, `price`,
 `size`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 fn trades() -> Value<Table> {
     let sym   = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-    let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-    let size  = Value::vec(&[10i64, 20, 30, 40, 50]);
+    let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+    let size  = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 }
 
@@ -151,13 +149,12 @@ named methods instead.
 Group the trades by `sym` and compute five statistics per group in one pass:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();

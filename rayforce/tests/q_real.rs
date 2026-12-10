@@ -34,7 +34,10 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
             .unwrap()
             .try_into()
             .unwrap();
-        assert_eq!(v.as_slice(), &[1, 2, 3, 4, 5]);
+        assert_eq!(
+            v.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3), Some(4), Some(5)]
+        );
 
         // full table
         let t: Value<Table> = conn
@@ -44,7 +47,10 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
             .unwrap();
         assert_eq!(t.shape(), (5, 4));
         let seq: Value<Vector<I64>> = t.column("seq").unwrap().unwrap().try_into().unwrap();
-        assert_eq!(seq.as_slice(), &[1, 2, 3, 4, 5]);
+        assert_eq!(
+            seq.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3), Some(4), Some(5)]
+        );
         let sym: Value<Vector<Sym>> = t.column("sym").unwrap().unwrap().try_into().unwrap();
         assert_eq!(sym.get(0).unwrap().as_sym().unwrap(), "AAPL");
         assert_eq!(sym.get(4).unwrap().as_sym().unwrap(), "TSLA");
@@ -57,7 +63,10 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
             .unwrap();
         assert_eq!(t.shape(), (2, 4));
         let seq: Value<Vector<I64>> = t.column("seq").unwrap().unwrap().try_into().unwrap();
-        assert_eq!(seq.as_slice(), &[4, 5]);
+        assert_eq!(
+            seq.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(4), Some(5)]
+        );
 
         // server-side error surfaces as Err
         assert!(conn.execute("1+`a").is_err());

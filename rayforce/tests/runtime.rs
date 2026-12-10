@@ -92,7 +92,7 @@ fn an_unbound_global_is_none_until_it_is_set() {
         assert!(rt.get_global("unbound_xyz")?.is_none());
         rt.set_global("unbound_xyz", 7)?;
         let bound = rt.get_global("unbound_xyz")?.expect("bound by set_global");
-        assert_eq!(bound.as_i64()?, 7);
+        assert_eq!(i64::try_from(&bound)?, 7);
         Ok(())
     })
     .unwrap();
@@ -165,12 +165,12 @@ fn a_bulk_argument_holding_a_reserved_value_is_refused_by_index() {
         assert_eq!(err.code(), ErrorCode::Range);
         assert_eq!(
             err.to_string(),
-            "range: i64::MIN at index 1 is the core's I64 null; mark a null element with set_null"
+            "range: i64::MIN at index 1 is the core's I64 null; write I64::NULL to store a null"
         );
         let err = rt.set_global("arg_x", &[f64::NAN][..]).unwrap_err();
         assert_eq!(
             err.to_string(),
-            "range: NaN at index 0 is the core's F64 null; mark a null element with set_null"
+            "range: NaN at index 0 is the core's F64 null; write F64::NULL to store a null"
         );
         assert!(rt.get_global("arg_x")?.is_none());
         Ok(())
@@ -182,11 +182,20 @@ fn a_bulk_argument_holding_a_reserved_value_is_refused_by_index() {
 fn a_typed_vector_builds_from_native_data_by_naming_its_kind() {
     Runtime::scope(|_rt| {
         let v = Value::<Vector<F64>>::try_from(vec![1.0, 2.0])?;
-        assert_eq!(v.as_slice(), &[1.0, 2.0]);
+        assert_eq!(
+            v.iter().map(F64::get).collect::<Vec<_>>(),
+            [Some(1.0), Some(2.0)]
+        );
         let v = Value::<Vector<I64>>::try_from(&[1, 2, 3][..])?;
-        assert_eq!(v.as_slice(), &[1, 2, 3]);
+        assert_eq!(
+            v.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
         let v = Value::<Vector<B8>>::from([true, false]);
-        assert_eq!(v.as_slice(), &[1, 0]);
+        assert_eq!(
+            v.iter().map(B8::get).collect::<Vec<_>>(),
+            [Some(true), Some(false)]
+        );
         let err = Value::<Vector<I64>>::try_from([0, i64::MIN]).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range);
         Ok(())

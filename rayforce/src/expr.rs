@@ -54,16 +54,17 @@ impl<K: Kind> IntoExpr for Value<K> {
     }
 }
 
-/// A literal operand from a native number or `bool`, built as it is: a
-/// reserved value such as `i64::MIN` stays the core's null here.
+/// A literal operand from a native number or `bool`, built through its
+/// element newtype `$e` as it is: a reserved value such as `i64::MIN` stays
+/// the core's null here.
 macro_rules! into_expr_lit {
-    ($($t:ident),*) => {$(
+    ($($t:ident => $e:ident),*) => {$(
         impl IntoExpr for $t {
-            fn into_expr(self) -> Expr { Expr::Lit(Value::$t(self)) }
+            fn into_expr(self) -> Expr { Expr::Lit(Value::from(crate::vector::$e::from_bits(self.into()))) }
         }
     )*};
 }
-into_expr_lit!(bool, u8, i16, i32, i64, f32, f64);
+into_expr_lit!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F32, f64 => F64);
 
 // In expressions, bare string literals become STRING atoms (matching the
 // Python query compiler): the select/DAG path compares symbol columns against

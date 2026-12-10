@@ -98,7 +98,7 @@ fn client_executes_arithmetic() {
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
         let r = client.execute("(+ 1 2)").unwrap();
-        assert_eq!(r.as_i64().unwrap(), 3);
+        assert_eq!(i64::try_from(&r).unwrap(), 3);
         Ok(())
     })
     .unwrap();
@@ -113,7 +113,10 @@ fn client_roundtrips_vector() {
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
         let r: Value<Vector<I64>> = client.execute("(til 5)").unwrap().try_into().unwrap();
-        assert_eq!(r.as_slice(), &[0, 1, 2, 3, 4]);
+        assert_eq!(
+            r.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(0), Some(1), Some(2), Some(3), Some(4)]
+        );
         Ok(())
     })
     .unwrap();
@@ -272,13 +275,16 @@ fn a_client_is_closed_before_its_scope_ends() {
 
     Runtime::scope(|_rt| {
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
-        assert_eq!(client.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
+        assert_eq!(
+            i64::try_from(&client.execute("(+ 1 2)").unwrap()).unwrap(),
+            3
+        );
         Ok(())
     })
     .unwrap();
 
     // The close ran against a mapped heap, so the next scope starts cleanly.
-    Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap();
+    Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)).unwrap();
 }
 
 /// A handshake peer that hangs up straight after the handshake.
@@ -291,7 +297,7 @@ fn spawn_hangup_peer() -> u16 {
 /// before and after, to know the next one took the stale client's slot.
 fn open_handles(rt: &Runtime) -> rayforce::Result<Vec<i64>> {
     let handles: Value<Vector<I64>> = rt.eval("(at (.ipc.handles) 'handle)")?.try_into()?;
-    handles.to_vec()
+    Ok(handles.iter().filter_map(I64::get).collect())
 }
 
 /// The message for a next connection that landed in another slot than the
@@ -332,7 +338,7 @@ fn send_timeout_answers_within_its_budget() {
         let r = client
             .execute_timeout("(+ 1 2)", Duration::from_secs(5))
             .unwrap();
-        assert_eq!(r.as_i64().unwrap(), 3);
+        assert_eq!(i64::try_from(&r).unwrap(), 3);
         Ok(())
     })
     .unwrap();
@@ -404,7 +410,10 @@ fn a_server_error_leaves_the_connection_open() {
         assert!(client
             .execute_timeout("(undefined_symbol_xyz)", Duration::from_secs(5))
             .is_err());
-        assert_eq!(client.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
+        assert_eq!(
+            i64::try_from(&client.execute("(+ 1 2)").unwrap()).unwrap(),
+            3
+        );
         Ok(())
     })
     .unwrap();
@@ -432,7 +441,7 @@ fn a_timed_out_client_does_not_reach_the_next_connection() {
         assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
         assert!(stale.execute("(+ 1 2)").is_err());
         drop(stale);
-        assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
+        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
         Ok(())
     })
     .unwrap();
@@ -462,7 +471,7 @@ fn a_client_whose_server_died_does_not_reach_the_next_connection() {
             .expect_err("the stale client reached the next connection");
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
         drop(stale);
-        assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
+        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
         Ok(())
     })
     .unwrap();
@@ -493,7 +502,7 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
         assert_eq!(e.code().as_str(), "io");
         drop(stale);
-        assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
+        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
         Ok(())
     })
     .unwrap();

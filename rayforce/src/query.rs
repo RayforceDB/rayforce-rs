@@ -383,7 +383,7 @@ impl Value<Table> {
     ///     let t = rt.eval("(table [x] (list [1 2 3 4 5]))")?;
     ///     let t: Value<Table> = t.try_into()?;
     ///     let last: Value<Vector<I64>> = t.take(-2)?.column("x")?.expect("x").try_into()?;
-    ///     assert_eq!(last.as_slice(), &[4, 5]);
+    ///     assert_eq!(last.iter().map(I64::get).collect::<Vec<_>>(), [Some(4), Some(5)]);
     ///     Ok(())
     /// })
     /// # .unwrap();

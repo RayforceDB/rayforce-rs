@@ -50,7 +50,7 @@ fn a_handler_sees_its_arguments_as_a_slice_and_evaluates_through_its_token() {
         assert_eq!(rt.eval("(arity 1)")?.as_sym()?, "one");
         assert_eq!(rt.eval("(arity 1 'b)")?.as_sym()?, "two");
         assert_eq!(rt.eval("(arity 1 2 3 4)")?.as_sym()?, "many");
-        assert_eq!(rt.eval("(twice 21)")?.as_i64()?, 42);
+        assert_eq!(i64::try_from(&rt.eval("(twice 21)")?)?, 42);
         Ok(())
     })
     .unwrap();
@@ -88,13 +88,16 @@ fn a_handler_bound_under_a_pure_builtins_name_runs_only_on_the_scope_thread() {
         // means a worker besides this thread took part in the map, so the
         // refusal was exercised. `xs` is built outside, so only the map counts.
         rt.eval("(set measured (.mem.ts (pmap upper xs)))")?;
-        let workers = rt.eval("(at measured 'workers)")?.as_i64()?;
+        let workers = i64::try_from(&rt.eval("(at measured 'workers)")?)?;
         assert!(
             workers > 1,
             "the map never reached the pool: {workers} worker(s)"
         );
         let mapped: Value<Vector<I64>> = rt.eval("(at measured 'result)")?.try_into()?;
-        assert_eq!(mapped.as_slice(), (0..2000).collect::<Vec<_>>());
+        assert_eq!(
+            mapped.iter().map(I64::get).collect::<Vec<_>>(),
+            (0..2000).map(Some).collect::<Vec<_>>()
+        );
         let ran_on = RAN_ON.lock().unwrap().take().unwrap_or_default();
         assert_eq!(ran_on, HashSet::from([thread::current().id()]));
         Ok(())

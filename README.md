@@ -57,8 +57,8 @@ Runtime::scope(|_rt| {
         &["symbol", "bid", "ask"],
         &[
             Value::sym_vec(&["AAPL", "AAPL", "AAPL", "GOOG", "GOOG", "GOOG"]).into_any(),
-            Value::vec(&[100.0f64, 101.0, 102.0, 200.0, 201.0, 202.0]).into_any(),
-            Value::vec(&[110.0f64, 111.0, 112.0, 210.0, 211.0, 212.0]).into_any(),
+            Value::try_from([100.0f64, 101.0, 102.0, 200.0, 201.0, 202.0])?,
+            Value::try_from([110.0f64, 111.0, 112.0, 210.0, 211.0, 212.0])?,
         ],
     )?;
 

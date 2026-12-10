@@ -95,7 +95,13 @@ fn q_pulls_a_table() {
 
         let t: Value<Table> = v.try_into().unwrap();
         assert_eq!(t.shape(), (3, 2));
-        assert_eq!(col::<Vector<I64>>(&t, "seq").as_slice(), &[1, 2, 3]);
+        assert_eq!(
+            col::<Vector<I64>>(&t, "seq")
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
         let sym = col::<Vector<Sym>>(&t, "sym");
         assert_eq!(sym.get(0).unwrap().as_sym().unwrap(), "AAPL");
         assert_eq!(sym.get(2).unwrap().as_sym().unwrap(), "GOOG");
@@ -140,7 +146,7 @@ fn execute_keeps_the_connection_after_a_reply_it_cannot_decode() {
         assert_eq!(err.code(), ErrorCode::Other, "{err}");
 
         let v: Value<Vector<I64>> = conn.execute("7").unwrap().try_into().unwrap();
-        assert_eq!(v.as_slice(), &[7]);
+        assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(7)]);
         Ok(())
     })
     .unwrap();
@@ -217,7 +223,7 @@ fn encode_round_trips_through_decode() {
     Runtime::scope(|rt| {
         // `q::encode` produces a complete message; `q::decode_response` consumes
         // one. Together they are the two halves of a transport you own yourself.
-        let v = rayforce::Value::vec(&[1i64, 2, 3]);
+        let v = rayforce::Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let mut frame = rayforce::q::encode(&v).unwrap();
 
         // Header: little-endian, SYNC (the encoder always stamps SYNC), not
@@ -236,7 +242,10 @@ fn encode_round_trips_through_decode() {
             .unwrap()
             .try_into()
             .unwrap();
-        assert_eq!(back.as_slice(), &[1, 2, 3]);
+        assert_eq!(
+            back.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
         Ok(())
     })
     .unwrap();
@@ -297,8 +306,20 @@ fn decode_response_cols_keeps_the_named_columns_in_order() {
         let t: Value<Table> = v.try_into().unwrap();
         assert_eq!(t.shape(), (3, 4));
         assert_eq!(t.column_names(), ["px", "note", "seq", "sym"]);
-        assert_eq!(col::<Vector<F64>>(&t, "px").as_slice(), &[1.5, 2.5, 3.5]);
-        assert_eq!(col::<Vector<I64>>(&t, "seq").as_slice(), &[1, 2, 3]);
+        assert_eq!(
+            col::<Vector<F64>>(&t, "px")
+                .iter()
+                .map(F64::get)
+                .collect::<Vec<_>>(),
+            [Some(1.5), Some(2.5), Some(3.5)]
+        );
+        assert_eq!(
+            col::<Vector<I64>>(&t, "seq")
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
         let sym = col::<Vector<Sym>>(&t, "sym");
         assert_eq!(sym.get(1).unwrap().as_sym().unwrap(), "MSFT");
         // A string vector, as `decode_response` gives it, not a list.
@@ -352,15 +373,17 @@ fn decode_response_decodes_a_timespan_column() {
         let span = col::<Vector<Timespan>>(&t, "span");
         assert_eq!(span.ty(), Type::Vector(Elem::Timespan));
         assert_eq!(span.len(), 3);
-        assert_eq!(span.as_slice(), &[1_500, i64::MIN, -7]);
-        assert_eq!(span.get(0)?.as_timespan_nanos()?, 1_500);
-        // 0Nn is the null timespan, and its cell boxes as the untyped null.
-        assert!(span.is_null_at(1));
-        assert!(span.get(1)?.is_null());
-        assert_eq!(span.get(2)?.as_timespan_nanos()?, -7);
+        // 0Nn is the null timespan.
+        assert_eq!(
+            span.iter().map(Timespan::get).collect::<Vec<_>>(),
+            [Some(1_500), None, Some(-7)]
+        );
+        assert_eq!(span[1], Timespan::NULL);
         #[cfg(feature = "chrono")]
         assert_eq!(
-            span.to_vec::<Option<chrono::Duration>>()?,
+            span.iter()
+                .map(Option::<chrono::Duration>::try_from)
+                .collect::<rayforce::Result<Vec<_>>>()?,
             [
                 Some(chrono::Duration::nanoseconds(1_500)),
                 None,
@@ -500,7 +523,10 @@ fn decode_response_cols_without_a_table_or_names_is_decode_response() {
             .unwrap()
             .try_into()
             .unwrap();
-        assert_eq!(v.as_slice(), &[1, 2, 3]);
+        assert_eq!(
+            v.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
 
         // No names: every column, as `decode_response` would.
         let narrow = msg(&table(
@@ -560,7 +586,13 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
             "y"
         );
         assert_eq!(val.column_names(), ["c", "a"]);
-        assert_eq!(col::<Vector<F64>>(&val, "c").as_slice(), &[0.5, 1.5]);
+        assert_eq!(
+            col::<Vector<F64>>(&val, "c")
+                .iter()
+                .map(F64::get)
+                .collect::<Vec<_>>(),
+            [Some(0.5), Some(1.5)]
+        );
 
         let err = q::decode_response_cols(rt, &kt, &["k", "b"]).unwrap_err();
         assert!(err.to_string().contains("`b`"), "unexpected error: {err}");
@@ -617,7 +649,11 @@ fn connect_opts_connects_with_every_keepalive() {
             let conn = QConnection::connect_opts("127.0.0.1", port, &opts)
                 .unwrap_or_else(|e| panic!("{keepalive:?}: {e}"));
             let v: Value<Vector<I64>> = conn.execute("7").unwrap().try_into().unwrap();
-            assert_eq!(v.as_slice(), &[7], "{keepalive:?}");
+            assert_eq!(
+                v.iter().map(I64::get).collect::<Vec<_>>(),
+                [Some(7)],
+                "{keepalive:?}"
+            );
         }
         Ok(())
     })

@@ -15,62 +15,6 @@ use rayforce_sys as sys;
 impl Value {
     // ---- constructors ----
 
-    /// A boolean atom (`-RAY_BOOL`): `Value::from(b)`.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub(crate) fn bool(v: bool) -> Self {
-        assert_on_runtime_thread("Value::from");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_bool(v) };
-        // SAFETY: `ray_bool`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-    /// An unsigned byte atom (`-RAY_U8`).
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn u8(v: u8) -> Self {
-        assert_on_runtime_thread("Value::u8");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_u8(v) };
-        // SAFETY: `ray_u8`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-    /// A 16-bit signed integer atom (`-RAY_I16`).
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn i16(v: i16) -> Self {
-        assert_on_runtime_thread("Value::i16");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_i16(v) };
-        // SAFETY: `ray_i16`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-    /// A 32-bit signed integer atom (`-RAY_I32`).
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn i32(v: i32) -> Self {
-        assert_on_runtime_thread("Value::i32");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_i32(v) };
-        // SAFETY: `ray_i32`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
     /// A 64-bit signed integer atom (`-RAY_I64`), `i64::MIN` included:
     /// `Value::try_from(x)` refuses that one.
     ///
@@ -94,46 +38,6 @@ impl Value {
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_i64(v) };
         // SAFETY: `ray_i64`'s answer, an owned atom or error, not yet used, on
-        // this thread: what `owned` takes.
-        unsafe { owned(p) }
-    }
-    /// A 32-bit float atom (`-RAY_F32`).
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn f32(v: f32) -> Self {
-        assert_on_runtime_thread("Value::f32");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_f32(v) };
-        // SAFETY: `ray_f32`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-    /// A 64-bit float atom (`-RAY_F64`), NaN included: `Value::try_from(x)`
-    /// refuses that one.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-    /// and when the core cannot allocate the atom.
-    #[expect(
-        clippy::panic,
-        reason = "a constructor has no Result: failing to allocate panics, as Box's does"
-    )]
-    pub(crate) fn f64(v: f64) -> Self {
-        Self::try_f64(v).unwrap_or_else(|e| panic!("rayforce: failed to construct atom: {e}"))
-    }
-
-    /// [`Value::f64`], `Err` with [`ErrorCode::Oom`](crate::ErrorCode::Oom)
-    /// where that panics: for a conversion, which answers a `Result`.
-    pub(crate) fn try_f64(v: f64) -> Result<Self> {
-        assert_on_runtime_thread("Value::try_from");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_f64(v) };
-        // SAFETY: `ray_f64`'s answer, an owned atom or error, not yet used, on
         // this thread: what `owned` takes.
         unsafe { owned(p) }
     }
@@ -200,81 +104,6 @@ impl Value {
         v
     }
 
-    /// A date atom: raw days since 2000-01-01.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn date_days(days: i32) -> Self {
-        assert_on_runtime_thread("Value::date_days");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_date(i64::from(days)) };
-        // SAFETY: `ray_date`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-    /// A time atom: raw milliseconds since midnight.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn time_millis(ms: i32) -> Self {
-        assert_on_runtime_thread("Value::time_millis");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_time(i64::from(ms)) };
-        // SAFETY: `ray_time`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-    /// A timestamp atom: raw nanoseconds since 2000-01-01 UTC.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn timestamp_nanos(ns: i64) -> Self {
-        assert_on_runtime_thread("Value::timestamp_nanos");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_timestamp(ns) };
-        // SAFETY: `ray_timestamp`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-    /// A timespan atom: a signed duration in raw nanoseconds, what subtracting
-    /// two timestamps yields and how a q timespan decodes. `i64::MIN` is its
-    /// null.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn timespan_nanos(ns: i64) -> Self {
-        assert_on_runtime_thread("Value::timespan_nanos");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
-        // constructor answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_timespan(ns) };
-        // SAFETY: `ray_timespan`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-
-    /// A GUID atom from 16 raw bytes.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn guid(bytes: &[u8; 16]) -> Self {
-        assert_on_runtime_thread("Value::guid");
-        // SAFETY: on the runtime's thread (asserted above); `bytes` is 16
-        // readable bytes, which the core copies, and the constructor answers an
-        // owned atom or an owned error.
-        let p = unsafe { sys::ray_guid(bytes.as_ptr()) };
-        // SAFETY: `ray_guid`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
-    }
-
     /// The typed null atom of `elem`: `0Nl` for [`Elem::I64`], and for
     /// [`Elem::B8`] and [`Elem::U8`] the typed null atom the core allows for
     /// them, though their vectors hold no null.
@@ -317,60 +146,6 @@ impl Value {
 
     // ---- readers ----
 
-    /// Read a boolean atom.
-    pub fn as_bool(&self) -> Result<bool> {
-        self.expect_atom(Elem::B8)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_BOOL` atom (checked above), whose value `as_b8` reads.
-        Ok(unsafe { raw::as_b8(self.as_ptr()) })
-    }
-    /// Read an unsigned-byte atom.
-    pub fn as_u8(&self) -> Result<u8> {
-        self.expect_atom(Elem::U8)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_U8` atom (checked above), whose value `as_u8` reads.
-        Ok(unsafe { raw::as_u8(self.as_ptr()) })
-    }
-    /// Read an `i16` atom.
-    pub fn as_i16(&self) -> Result<i16> {
-        self.expect_atom(Elem::I16)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_I16` atom (checked above), whose value `as_i16` reads.
-        Ok(unsafe { raw::as_i16(self.as_ptr()) })
-    }
-    /// Read an `i32` atom.
-    pub fn as_i32(&self) -> Result<i32> {
-        self.expect_atom(Elem::I32)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_I32` atom (checked above), whose value `as_i32` reads.
-        Ok(unsafe { raw::as_i32(self.as_ptr()) })
-    }
-    /// Read an `i64` atom.
-    pub fn as_i64(&self) -> Result<i64> {
-        self.expect_atom(Elem::I64)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_I64` atom (checked above), whose value `as_i64` reads.
-        Ok(unsafe { raw::as_i64(self.as_ptr()) })
-    }
-    /// Read an `f32` atom.
-    #[expect(
-        clippy::cast_possible_truncation,
-        reason = "the core keeps an f32 atom widened in its f64 slot, so narrowing it back is exact"
-    )]
-    pub fn as_f32(&self) -> Result<f32> {
-        self.expect_atom(Elem::F32)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_F32` atom (checked above), whose value `as_f64` reads.
-        Ok(unsafe { raw::as_f64(self.as_ptr()) as f32 })
-    }
-    /// Read an `f64` atom.
-    pub fn as_f64(&self) -> Result<f64> {
-        self.expect_atom(Elem::F64)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_F64` atom (checked above), whose value `as_f64` reads.
-        Ok(unsafe { raw::as_f64(self.as_ptr()) })
-    }
-
     /// Read a symbol atom as an owned `String`.
     pub fn as_sym(&self) -> Result<String> {
         self.expect_atom(Elem::Sym)?;
@@ -393,43 +168,6 @@ impl Value {
         // SAFETY: a `Value` is live on the runtime's thread, and a string atom
         // (checked above).
         Ok(unsafe { read_str_atom(self.as_ptr()) })
-    }
-
-    /// Read a date atom as raw days since 2000-01-01.
-    pub fn as_date_days(&self) -> Result<i32> {
-        self.expect_atom(Elem::Date)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_DATE` atom (checked above), whose value `as_i32` reads.
-        Ok(unsafe { raw::as_i32(self.as_ptr()) })
-    }
-    /// Read a time atom as raw milliseconds since midnight.
-    pub fn as_time_millis(&self) -> Result<i32> {
-        self.expect_atom(Elem::Time)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_TIME` atom (checked above), whose value `as_i32` reads.
-        Ok(unsafe { raw::as_i32(self.as_ptr()) })
-    }
-    /// Read a timestamp atom as raw nanoseconds since 2000-01-01 UTC.
-    pub fn as_timestamp_nanos(&self) -> Result<i64> {
-        self.expect_atom(Elem::Timestamp)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_TIMESTAMP` atom (checked above), whose value `as_i64` reads.
-        Ok(unsafe { raw::as_i64(self.as_ptr()) })
-    }
-    /// Read a timespan atom as raw nanoseconds.
-    pub fn as_timespan_nanos(&self) -> Result<i64> {
-        self.expect_atom(Elem::Timespan)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and is a
-        // `RAY_TIMESPAN` atom (checked above), whose value `as_i64` reads.
-        Ok(unsafe { raw::as_i64(self.as_ptr()) })
-    }
-
-    /// Read a GUID atom as 16 raw bytes.
-    pub fn as_guid(&self) -> Result<[u8; 16]> {
-        self.expect_atom(Elem::Guid)?;
-        // SAFETY: a `Value` is live on the runtime's thread, and a GUID atom
-        // (checked above), what `guid_bytes` reads.
-        Ok(unsafe { raw::guid_bytes(self.as_ptr()) }.unwrap_or([0u8; 16]))
     }
 
     /// Verify this is an atom of `elem`.

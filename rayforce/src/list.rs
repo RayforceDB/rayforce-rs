@@ -6,10 +6,11 @@
 
 use crate::error::{owned, Error, Result};
 use crate::kinds::List;
+use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
-use crate::vector::VecIter;
 use rayforce_sys as sys;
+use std::iter::FusedIterator;
 
 impl Value<List> {
     /// Build a list from values (each is retained by the list), for the
@@ -73,9 +74,29 @@ impl Value<List> {
         self.as_any().element(idx)
     }
 
-    /// Iterate over the items.
-    pub fn iter(&self) -> VecIter<'_> {
-        VecIter::new(self.as_any(), self.len())
+    /// Item `idx`, a new reference to it.
+    ///
+    /// # Panics
+    ///
+    /// Past the end; the crate's iterator never asks for one.
+    fn item(&self, idx: usize) -> Value {
+        assert!(idx < self.len(), "list item {idx} past the end");
+        // SAFETY: `self` is a live list, which the core borrows; `idx` is
+        // below its length (asserted above), so the answer is not NULL.
+        let e = unsafe { sys::ray_list_get(self.as_ptr(), raw::to_i64(idx)) };
+        // SAFETY: `e` is the list's own reference to a live item, valid while
+        // `self` holds it; the new `Value` takes one of its own, on the
+        // runtime's thread (`self` is a `Value`).
+        unsafe { Value::from_borrowed(e) }
+    }
+
+    /// The items, each a new reference, front to back or back to front.
+    pub fn iter(&self) -> ListIter<'_> {
+        ListIter {
+            list: self,
+            front: 0,
+            back: self.len(),
+        }
     }
 
     /// Append a value (the list retains it). Copy-on-write move semantics.
@@ -135,5 +156,50 @@ impl<const N: usize> TryFrom<[Value; N]> for Value<List> {
     type Error = Error;
     fn try_from(items: [Value; N]) -> Result<Self> {
         Self::try_from(items.as_slice())
+    }
+}
+
+/// The items of a [`Value<List>`], each a new reference: `for item in &list`.
+#[derive(Debug, Clone)]
+pub struct ListIter<'a> {
+    list: &'a Value<List>,
+    front: usize,
+    back: usize,
+}
+
+impl Iterator for ListIter<'_> {
+    type Item = Value;
+    fn next(&mut self) -> Option<Value> {
+        if self.front == self.back {
+            return None;
+        }
+        let item = self.list.item(self.front);
+        self.front += 1;
+        Some(item)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = self.back - self.front;
+        (n, Some(n))
+    }
+}
+
+impl DoubleEndedIterator for ListIter<'_> {
+    fn next_back(&mut self) -> Option<Value> {
+        if self.front == self.back {
+            return None;
+        }
+        self.back -= 1;
+        Some(self.list.item(self.back))
+    }
+}
+
+impl ExactSizeIterator for ListIter<'_> {}
+impl FusedIterator for ListIter<'_> {}
+
+impl<'a> IntoIterator for &'a Value<List> {
+    type Item = Value;
+    type IntoIter = ListIter<'a>;
+    fn into_iter(self) -> ListIter<'a> {
+        self.iter()
     }
 }

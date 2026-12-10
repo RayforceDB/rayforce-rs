@@ -6,7 +6,7 @@ or high-cardinality text.
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{Runtime, Value, Str};
+use rayforce::{Runtime, Str, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -19,8 +19,7 @@ Runtime::scope(|rt| {
 ## Atoms
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let s = Value::string("a longer string value");
 assert_eq!(s.as_string()?, "a longer string value");
@@ -35,8 +34,7 @@ assert_eq!(Value::string("").as_string()?, "");
 The empty string is the string null:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert!(Value::string("").is_null());
 # Ok(())
@@ -49,8 +47,7 @@ No bare `&str` converts into a value. The `Str` wrapper converts into a
 *string* atom with `From`, so it can go where a function takes any value.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert_eq!(Value::from(Str("str")).as_string()?, "str");
 # Ok(())
@@ -65,8 +62,7 @@ atom, while `Value::sym("x")` produces a symbol.
 `Value::str_vec` builds a vector of strings of any length.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let strs = Value::str_vec(&["hello", "a longer value here", ""]);
 assert_eq!(strs.len(), 3);

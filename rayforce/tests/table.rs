@@ -13,8 +13,8 @@ use std::path::Path;
 fn sample_table() -> Value<Table> {
     // 3 rows: sym, price (f64), size (i64)
     let sym = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any();
-    let price = Value::vec(&[101.5f64, 202.0, 303.25]).into_any();
-    let size = Value::vec(&[10i64, 20, 30]).into_any();
+    let price = Value::try_from([101.5f64, 202.0, 303.25]).unwrap();
+    let size = Value::try_from([10i64, 20, 30]).unwrap();
     Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
 }
 
@@ -56,10 +56,16 @@ fn column_access() {
         let t = sample_table();
 
         let price = col::<F64>(&t, "price");
-        assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
+        assert_eq!(
+            price.iter().map(F64::get).collect::<Vec<_>>(),
+            [Some(101.5), Some(202.0), Some(303.25)]
+        );
 
         let size: Value<Vector<I64>> = t.column_at(2).unwrap().try_into().unwrap();
-        assert_eq!(size.as_slice(), &[10, 20, 30]);
+        assert_eq!(
+            size.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(10), Some(20), Some(30)]
+        );
 
         let sym0 = col::<Sym>(&t, "sym").get(0).unwrap().as_sym().unwrap();
         assert_eq!(sym0, "AAPL");
@@ -76,7 +82,7 @@ fn column_access() {
 fn a_missing_column_is_none_and_interns_nothing() {
     Runtime::scope(|rt| {
         let t = sample_table();
-        let symbols = |rt: &Runtime| rt.eval("(at (.sys.mem) 'sym-count)")?.as_i64();
+        let symbols = |rt: &Runtime| i64::try_from(&rt.eval("(at (.sys.mem) 'sym-count)")?);
         let name = format!("no_such_column_{}", std::process::id());
         // The first read interns `.sys.mem`'s own keys after counting.
         symbols(rt)?;
@@ -95,7 +101,10 @@ fn all_columns() {
         let cols = t.columns().unwrap();
         assert_eq!(cols.len(), 3);
         let price: &Value<Vector<F64>> = (&cols[1]).try_into().unwrap();
-        assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
+        assert_eq!(
+            price.iter().map(F64::get).collect::<Vec<_>>(),
+            [Some(101.5), Some(202.0), Some(303.25)]
+        );
         Ok(())
     })
     .unwrap();
@@ -154,7 +163,10 @@ fn csv_roundtrip() {
         assert_eq!(loaded.ncols(), 3);
         assert_eq!(loaded.nrows(), 3);
         let price: Value<Vector<F64>> = loaded.column_at(1).unwrap().try_into().unwrap();
-        assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
+        assert_eq!(
+            price.iter().map(F64::get).collect::<Vec<_>>(),
+            [Some(101.5), Some(202.0), Some(303.25)]
+        );
 
         let _ = std::fs::remove_file(&path);
         Ok(())
@@ -205,10 +217,7 @@ fn read_csv_takes_every_element_type() {
 
 /// The bytes the core's heap holds, as `.sys.mem` reports them.
 fn bytes_allocated(rt: &Runtime) -> i64 {
-    rt.eval("(at (.sys.mem) 'bytes-allocated)")
-        .unwrap()
-        .as_i64()
-        .unwrap()
+    i64::try_from(&rt.eval("(at (.sys.mem) 'bytes-allocated)").unwrap()).unwrap()
 }
 
 #[test]
@@ -275,7 +284,13 @@ fn splayed_roundtrip() {
         t.save_splayed(&dir, Some(&sym)).unwrap();
         let loaded = Value::load_splayed(rt, &dir, Some(&sym)).unwrap();
         assert_eq!(loaded.shape(), (3, 3));
-        assert_eq!(col::<I64>(&loaded, "size").as_slice(), &[10, 20, 30]);
+        assert_eq!(
+            col::<I64>(&loaded, "size")
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(10), Some(20), Some(30)]
+        );
 
         let _ = std::fs::remove_dir_all(&base);
         Ok(())
@@ -295,7 +310,7 @@ fn splayed_sym_values_roundtrip() {
             &["k", "v"],
             &[
                 Value::sym_vec(&["abcdef123456", "xyz"]).into_any(),
-                Value::vec(&[1i64, 2]).into_any(),
+                Value::try_from([1i64, 2])?,
             ],
         )
         .unwrap();
@@ -314,7 +329,13 @@ fn splayed_sym_values_roundtrip() {
         let k = col::<Sym>(&loaded, "k");
         assert_eq!(k.get(0).unwrap().as_sym().unwrap(), "abcdef123456");
         assert_eq!(k.get(1).unwrap().as_sym().unwrap(), "xyz");
-        assert_eq!(col::<I64>(&loaded, "v").as_slice(), &[1, 2]);
+        assert_eq!(
+            col::<I64>(&loaded, "v")
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(1), Some(2)]
+        );
 
         let _ = std::fs::remove_dir_all(&base);
         Ok(())
@@ -395,7 +416,13 @@ fn a_non_utf8_path_reads_back_what_was_written() {
         t.write_csv(&path).unwrap();
         assert!(path.exists(), "nothing at {path:?}");
         let loaded = Value::read_csv(rt, &[Elem::Sym, Elem::F64, Elem::I64], &path).unwrap();
-        assert_eq!(col::<I64>(&loaded, "size").as_slice(), &[10, 20, 30]);
+        assert_eq!(
+            col::<I64>(&loaded, "size")
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(10), Some(20), Some(30)]
+        );
 
         let _ = std::fs::remove_dir_all(&base);
         Ok(())

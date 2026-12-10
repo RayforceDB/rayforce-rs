@@ -571,7 +571,7 @@ fn text_of(payload: &Value) -> String {
 /// hook runs, and the loop resolves it to its selector. `None` when it cannot
 /// be found or copied, which only costs the hang-up check.
 fn client_socket() -> Option<OwnedFd> {
-    let handle = eval("(.ipc.handle)").and_then(|v| v.as_i64()).ok()?;
+    let handle = eval("(.ipc.handle)").and_then(|v| i64::try_from(&v)).ok()?;
     // The loop serving this request is the runtime's poll, so this finds it
     // and installs none.
     let fd = Poll::install_for(GUARD).ok()?.selector_fd(handle)?;

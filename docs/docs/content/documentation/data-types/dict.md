@@ -24,11 +24,10 @@ kind — and returns `Result<Value<Dict>>`. Keys and values of different lengths
 not a vector or a list, give an error with `ErrorCode::Domain`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, I64};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
-let vals = Value::vec(&[1i64, 2, 3]);
+let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 let d = Value::dict(keys, vals)?; // a Value<Dict>
 
 assert_eq!(d.len(), 3);
@@ -42,19 +41,17 @@ assert_eq!(d.len(), 3);
 a plain `Value`; narrow it to read it as a vector.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
-#     Sym, Vector, I64};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
-let vals = Value::vec(&[1i64, 2, 3]);
+let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 let d = Value::dict(keys, vals)?;
 
 // The whole keys / values collections
 let keys: Value<Vector<Sym>> = d.keys().try_into()?;
 assert_eq!(keys.get(0)?.as_sym()?, "a");
 let vals: Value<Vector<I64>> = d.values().try_into()?;
-assert_eq!(vals.as_slice(), &[1, 2, 3]);
+assert_eq!(vals.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3)]);
 # Ok(())
 # }).unwrap();
 ```
@@ -65,15 +62,14 @@ assert_eq!(vals.as_slice(), &[1, 2, 3]);
 when the key is absent.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, I64};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
-let vals = Value::vec(&[1i64, 2, 3]);
+let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 let d = Value::dict(keys, vals)?;
 
 let got = d.get(&Value::sym("b"))?;
-assert_eq!(got.unwrap().as_i64()?, 2);
+assert_eq!(i64::try_from(&got.unwrap())?, 2);
 
 assert!(d.get(&Value::sym("missing"))?.is_none());
 # Ok(())

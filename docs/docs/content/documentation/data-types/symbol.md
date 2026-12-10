@@ -20,8 +20,7 @@ Runtime::scope(|rt| {
 ## Atoms
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let s = Value::sym("hello");
 assert_eq!(s.as_sym()?, "hello"); // as_sym -> Result<String>
@@ -33,8 +32,7 @@ assert_eq!(s.as_sym()?, "hello"); // as_sym -> Result<String>
 symbol or a string atom the same way:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert_eq!(String::try_from(&Value::sym("AAPL"))?, "AAPL");
 # Ok(())
@@ -46,8 +44,7 @@ assert_eq!(String::try_from(&Value::sym("AAPL"))?, "AAPL");
 `Value::sym_vec` interns each entry and stores the ids contiguously.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let syms = Value::sym_vec(&["aaa", "bbb", "ccc"]);
 assert_eq!(syms.len(), 3);
@@ -60,8 +57,7 @@ Indexing is lossless and cheap: `get` boxes a symbol straight from its id with n
 string round-trip.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let syms = Value::sym_vec(&["alpha", "beta"]);
 assert_eq!(syms.get(0)?.as_sym()?, "alpha");
