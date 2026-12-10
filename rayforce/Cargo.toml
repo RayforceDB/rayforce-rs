@@ -21,6 +21,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 rayforce-sys = { workspace = true }
 chrono = { version = "0.4", optional = true }
+# The default time library: civil dates and times, timestamps and signed
+# durations, none of which needs jiff's time zone database, so its default
+# features stay off. jiff 1 declares Rust 1.85, the crate's minimum.
+jiff = { version = "1", default-features = false, optional = true }
 # The stack limit that sizes a scope's thread (getrlimit), which std does not
 # read. The tests use it too: the IPC tests send TCP urgent data, the core's
 # cancel, which std cannot, and the lifecycle tests read and set the stack
@@ -34,7 +38,8 @@ criterion = "0.8"
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [features]
-default = []
+default = ["jiff"]
+jiff = ["dep:jiff"]
 chrono = ["dep:chrono"]
 
 [[bench]]

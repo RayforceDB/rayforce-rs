@@ -10,7 +10,7 @@ goes through [SECURITY.md](SECURITY.md), not a public issue.
 You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`, and
 [rustup](https://rustup.rs). In this repository rustup picks the compiler that
 `rust-toolchain.toml` names, so you install no Rust by hand; the crates themselves
-build with Rust 1.83 or later. The C core and the rayforce-q client are git submodules
+build with Rust 1.85 or later. The C core and the rayforce-q client are git submodules
 under `rayforce-sys/vendor/`:
 
 ```sh

@@ -22,7 +22,7 @@
 [![Crates.io](https://img.shields.io/crates/v/rayforce.svg)](https://crates.io/crates/rayforce)
 [![Docs.rs](https://img.shields.io/docsrs/rayforce)](https://docs.rs/rayforce)
 [![License: MIT](https://img.shields.io/badge/License-MIT-e5601f.svg)](LICENSE)
-![Rust Version](https://img.shields.io/badge/rustc-1.83%2B-orange.svg)
+![Rust Version](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)
 
 Rust bindings for [RayforceDB](https://github.com/RayforceDB/rayforce), a high-performance columnar
 database designed for analytics and data operations. The core is written in pure C with
@@ -42,7 +42,7 @@ copied element by element.
 - **Zero-Copy & High Performance** — build a column in a single `memcpy`, read it back as a
   borrow; minimal overhead between Rust and the RayforceDB runtime via the C API.
 - **Type-Safe** — a full value model (atoms, vectors, lists, dicts, tables) with
-  std `From`/`TryFrom` conversions and optional `chrono` temporals.
+  std `From`/`TryFrom` conversions and `jiff` temporals, `chrono` optional.
 - **Lightweight** — the core is less than a 1 MB footprint.
 - **Batteries included** — CSV & splayed I/O, binary serialization, and a TCP/IPC client.
 
@@ -167,7 +167,8 @@ Command Line Tools installed (`xcode-select --install`), nothing needs setting. 
 and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `libclang`, see
 [Installation](https://rs.rayforcedb.com/content/get-started/installation.html).
 
-The `chrono` feature, off by default, adds date/time/timestamp conversions.
+The `jiff` feature, on by default, adds date/time/timestamp conversions to and from jiff's
+types; the `chrono` feature, off by default, adds the same for chrono's.
 
 ---
 
