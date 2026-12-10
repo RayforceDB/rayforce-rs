@@ -442,8 +442,7 @@ impl Error {
         }
     }
 
-    /// An error with `code` whose source is `cause`, met while doing
-    /// `context`.
+    /// An error with `code` wrapping `cause`, met while doing `context`.
     pub(crate) fn caused(
         code: ErrorCode,
         context: impl Into<Cow<'static, str>>,
@@ -594,7 +593,7 @@ impl fmt::Debug for Error {
                 d.field("expected", expected).field("found", found)
             }
             Repr::Wrapped { context, cause, .. } => {
-                d.field("context", context).field("source", cause)
+                d.field("context", context).field("error", cause)
             }
         };
         d.finish()
