@@ -1,4 +1,16 @@
 //! What a connection takes beyond its address, for both protocols.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
+)]
 
 use std::ffi::CString;
 use std::fmt;
@@ -91,6 +103,28 @@ impl ConnectOptions {
     /// [`Access`](ErrorCode::Access), `server requires authentication`. A q
     /// peer sends one code for a refused login and a failed handshake, so q
     /// reports both as `Access`.
+    ///
+    /// `connect` refuses a NUL byte in either before anything connects, with
+    /// [`Domain`](ErrorCode::Domain); the password's refusal does not quote
+    /// it. On native IPC the core sends the pair only to a server that asks
+    /// for it, and refuses `user:password` past the 254 bytes the handshake
+    /// carries then, with [`Range`](ErrorCode::Range), after the socket has
+    /// connected. A server that asks for nothing never sees the pair.
+    ///
+    /// `{:?}` prints `<redacted>` in place of the password, and that is all
+    /// the protection it gets. Nothing wipes it when dropped: not the options
+    /// or their clones, which hold it as a plain `String`, not the copy
+    /// `connect` makes for the C call, and not the core's or rayforce-q's own
+    /// login buffers. It stays in freed memory, and in a core dump, until
+    /// overwritten.
+    ///
+    /// ```
+    /// use rayforce::ConnectOptions;
+    /// let opts = ConnectOptions::default().credentials("me", "secret");
+    /// let shown = format!("{opts:?}");
+    /// assert!(shown.contains(r#"user: Some("me")"#), "{shown}");
+    /// assert!(shown.contains("<redacted>") && !shown.contains("secret"), "{shown}");
+    /// ```
     #[must_use]
     pub fn credentials(mut self, user: impl Into<String>, password: impl Into<String>) -> Self {
         self.credentials = Some((user.into(), password.into()));
@@ -112,6 +146,19 @@ impl ConnectOptions {
     /// no timeout at all; it rounds up to whole milliseconds, so one under 1 ms
     /// is 1 ms; and one past `i32::MAX` milliseconds, the most the core takes,
     /// is refused with `Range`.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::{ipc, ConnectOptions, ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     // Refused before any socket opens, so no server is needed.
+    ///     let zero = ConnectOptions::default().timeout(Duration::ZERO);
+    ///     let err = ipc::Connection::connect(rt, "127.0.0.1", 5000, &zero).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Range);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
@@ -123,7 +170,23 @@ impl ConnectOptions {
     ///
     /// q only: the core's public API has no keepalive setting for its own IPC
     /// client, so a native IPC `connect` refuses anything but
-    /// [`Keepalive::Auto`] rather than ignore it.
+    /// [`Keepalive::Auto`] rather than ignore it, with
+    /// [`Other`](ErrorCode::Other). On q, `connect` refuses a zero budget,
+    /// or one past `i32::MAX` milliseconds, with [`Range`](ErrorCode::Range),
+    /// as it does a timeout.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::{ipc, q::Keepalive, ConnectOptions, ErrorCode, Runtime};
+    /// let opts = ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_secs(25)));
+    /// Runtime::scope(|rt| {
+    ///     // Refused before any socket opens, so no server is needed.
+    ///     let err = ipc::Connection::connect(rt, "127.0.0.1", 5000, &opts).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Other);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
     #[must_use]
     pub fn keepalive(mut self, keepalive: Keepalive) -> Self {
         self.keepalive = keepalive;

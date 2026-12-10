@@ -42,6 +42,18 @@
 //! restricts the poll's other connections made later too, and
 //! [`Poll::set_restricted`] lists them and what a restricted client can still
 //! reach.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
+)]
 
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
@@ -206,27 +218,34 @@ pub struct RequestEnd {
     /// How long it was evaluated for, on the monotonic clock. The time it
     /// waited behind other requests is not in it.
     pub duration: Duration,
+    /// How it ended: answered, failed with an error code, or cancelled, and
+    /// by whom.
     pub ended: Ended,
 }
 
 impl Poll {
     /// Serve Rayforce's IPC on `port`, every request guarded. Nothing is
-    /// served until [`ServerBuilder::start`].
+    /// served until [`ServerBuilder::start`], which checks the port and the
+    /// budget; this only records them. The [module overview](crate::ipc)
+    /// says what the guard does and what it cannot reach.
     ///
-    /// ```no_run
-    /// # use std::time::Duration;
-    /// # use rayforce::{Poll, Runtime};
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::Runtime;
+    /// # let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let ipc = poll.serve_ipc(5011).budget(Duration::from_secs(10)).start()?;
-    ///     loop {
-    ///         poll.run_for(Duration::from_millis(100))?;   // requests are served in here
+    ///     let ipc = poll.serve_ipc(port).budget(Duration::from_secs(10)).start()?;
+    ///     // A server runs the loop for as long as it serves; three slices here.
+    ///     for _ in 0..3 {
+    ///         poll.run_for(Duration::from_millis(10))?; // requests are served in here
     ///         for end in ipc.drain() {
     ///             println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
     ///         }
     ///     }
+    ///     Ok(())
     /// })?;
-    /// # Ok::<(), rayforce::Error>(())
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn serve_ipc(&self, port: u16) -> ServerBuilder {
         ServerBuilder {
@@ -263,6 +282,26 @@ impl ServerBuilder {
     /// The longest a request may evaluate before it is cancelled. Without
     /// one, a request runs until it ends, its client leaves, or its client
     /// cancels it.
+    ///
+    /// The watcher looks every 10 ms, so a cancel lands up to that late, plus
+    /// however long the core takes to reach its next check. A request ended
+    /// this way is answered `cancel` and reported as
+    /// [`Ended::Cancelled`]`(`[`By::Budget`]`)`. The time a request waits
+    /// behind others does not count. [`start`](Self::start) refuses a zero
+    /// budget, which would cancel every request:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::{ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     // Refused before the port is touched.
+    ///     let err = rt.poll()?.serve_ipc(5011).budget(Duration::ZERO).start().unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Other);
+    ///     assert!(err.to_string().contains("zero budget"), "{err}");
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
     pub fn budget(mut self, budget: Duration) -> Self {
         self.budget = Some(budget);
         self
@@ -278,9 +317,37 @@ impl ServerBuilder {
 
     /// Listen on the port, install the guard and start its watcher.
     ///
-    /// Refused when the budget is zero, which would cancel every request;
-    /// when the port is 0 or cannot be bound; and when this process already
-    /// serves IPC through here, because the core's hooks are one per process.
+    /// The guard is the core's `.ipc.on.sync` and `.ipc.on.async` hooks,
+    /// installed as globals, and a watcher thread. The listener is the core's
+    /// own, `.sys.listen`, on every interface. Requests are served while
+    /// [`Poll::run_for`] runs; [`Poll::serve_ipc`] has the whole loop.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorCode::Other`]: the budget is zero, which would cancel every
+    ///   request; the port is 0; this process already serves IPC through
+    ///   here, because the core's hooks are one per process; the event loop is
+    ///   closed, from step 1 of the runtime's [teardown](crate::Runtime::scope)
+    ///   on; or the watcher thread did not start.
+    /// - [`ErrorCode::Io`]: the core cannot listen on the port, such as one
+    ///   another socket holds.
+    /// - The core's error when it refuses the hooks.
+    ///
+    /// After an error this call's watcher is stopped. When the hooks or the
+    /// listener failed, the hooks are deleted too, but the native function
+    /// they call, `.serve.guard`, stays bound. When this process already
+    /// serves IPC, the running server's guard is left as it is.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let err = rt.poll()?.serve_ipc(0).start().unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Other);
+    ///     assert!(err.to_string().contains("port 0"), "{err}");
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
     pub fn start(self) -> Result<Server> {
         debug_assert_on_runtime_thread("ServerBuilder::start");
         self.poll.check_current_for("ServerBuilder::start")?;
@@ -393,12 +460,34 @@ impl std::fmt::Debug for Server {
 }
 
 impl Server {
-    /// The port being served.
+    /// The port being served, the one [`Poll::serve_ipc`] was given.
+    #[must_use]
     pub fn port(&self) -> u16 {
         self.port
     }
 
-    /// The requests that ended since the last call, oldest first.
+    /// The requests that ended since the last call, oldest first, each
+    /// handed back once.
+    ///
+    /// The list grows until drained, one [`RequestEnd`] per request the
+    /// server evaluated, so a server that never drains holds every request's
+    /// text. A request its client cancelled while queued, and a hook the
+    /// embedding called itself, have no end here.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::Runtime;
+    /// # let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    /// Runtime::scope(|rt| {
+    ///     let poll = rt.poll()?;
+    ///     let ipc = poll.serve_ipc(port).start()?;
+    ///     poll.run_for(Duration::from_millis(10))?;
+    ///     assert!(ipc.drain().is_empty(), "no client has sent anything");
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
     pub fn drain(&self) -> Vec<RequestEnd> {
         std::mem::take(&mut *lock(&self.shared.ends))
     }

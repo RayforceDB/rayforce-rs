@@ -7,9 +7,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Added
 
-- **Every public type implements `Debug`.** `Runtime`, `Poll`, `TcpClient`,
-  `QConnection`, `QListener`, `Subscription`, `IpcServer`, `ServeIpc`,
-  `Expr`, `Select` and `Update` had none, so a
+- **Every public type implements `Debug`.** `Runtime`, `Poll`,
+  `ipc::Connection`, `q::Connection`, `q::Listener`, `q::Subscription`,
+  `ipc::Server`, `ipc::ServerBuilder`, `Expr`, `Select` and `Update` had none, so a
   type of yours that holds one could not derive it. A handle prints what it
   refers to, a host and port or a port, and whether its connection or loop
   is open, and never a pointer or a credential.
@@ -400,6 +400,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and only the server builds a `RequestEnd`, whose fields stay public to
   read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
 
+- **The reads on the IPC and q handles are `#[must_use]`.**
+  `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::port`,
+  `ipc::Server::port`, `ipc::Server::drain`, and `keys` and `values` on
+  `Value<q::KeyedTable>` warn when their answer is dropped, where nothing
+  warned. A dropped `drain` loses the request ends it took.
+
 - **Breaking: a lambda is `Value<Lambda>`, called with plain Rust
   arguments, and `Fn` is gone.** Importing `rayforce::Fn` hid the prelude's
   `Fn` trait, so an `F: Fn()` bound in that file failed. A lambda comes only
@@ -554,7 +560,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   for a failed login, which rayforce-q also reports for a peer that hangs
   up during it. Match on `ErrorCode::Io` where you matched `Other` for a
   refused or timed-out connect, and on `ErrorCode::Access` for a rejected
-  password. `q::Connection::execute`'s move to `Io` already shipped in #89.
+  password. `q::Connection::execute`'s move to `Io` is under #89, below.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
@@ -574,26 +580,26 @@ All notable changes to `rayforce` are documented here. This project adheres to
   send, a close hook's send included, and dropping one leaves the
   connections alone. Each refusal names the API that refused.
 
-- **Breaking: a `TcpClient` or `Subscription` whose connection is gone fails
-  with `ErrorCode::Io`, where it failed with `ErrorCode::Other` or
+- **Breaking: an `ipc::Connection` or `q::Subscription` whose connection is
+  gone fails with `ErrorCode::Io`, where it failed with `ErrorCode::Other` or
   `ErrorCode::Domain` (#86).** After a send timed out, or the server went away
-  mid-exchange, every later call on a `TcpClient` gave a `binding` error, and
-  so did `Subscription::send` once its q peer hung up. A `Subscription::send`
-  that timed out gave `Domain`, with the code string `timeout`. All now give
-  the `io` error the core gives a send on a closed connection. Match on
-  `ErrorCode::Io` where you matched `Other` or `Domain` for a send timeout and
-  a server going away. A closed event loop still refuses with `Other`, and
+  mid-exchange, every later call on an `ipc::Connection` gave a `binding`
+  error, and so did `q::Subscription::send` once its q peer hung up. A
+  `q::Subscription::send` that timed out gave `Domain`, with the code string
+  `timeout`. All now give the `io` error the core gives a send on a closed
+  connection. Match on `ErrorCode::Io` where you matched `Other` or `Domain`
+  for a send timeout and a server going away. A closed event loop still refuses with `Other`, and
   `Subscription::send` and `Subscription::execute` now each name themselves
   there, where they said the subscription was closed.
 
-- **Breaking: `QConnection::execute` fails with `ErrorCode::Io` when its q
+- **Breaking: `q::Connection::execute` fails with `ErrorCode::Io` when its q
   server goes away, its timeout runs out or its reply is not a well-formed
   response frame, where it failed with `ErrorCode::Other` (#89).** It called
   rayforce-q's `q_send`, which returns the same null for a failed send or
   receive as for a message it cannot encode or a reply it cannot decode. It
   now calls `q_encode`, `q_exchange` and `q_decode` itself, as `q.h` suggests
-  for bindings, so a failed exchange gives `Io`, as a `TcpClient` and a
-  `Subscription` do (#86). The exchange shuts the socket, so every later call
+  for bindings, so a failed exchange gives `Io`, as an `ipc::Connection` and
+  a `q::Subscription` do (#86). The exchange shuts the socket, so every later call
   on that connection fails with `Io` too. Match on `ErrorCode::Io` where you
   matched `Other` for a q server going away or a timeout. A reply that is not
   a well-formed response frame, such as an async message the server pushed or
@@ -694,8 +700,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   program that held 2^31 or more references to one object ran before and
   now aborts.
 
-- **A `TcpClient` whose connection the event loop closed no longer reaches a
-  later connection (#86).** A connection's handle is its slot in the loop, and
+- **An `ipc::Connection` whose connection the event loop closed no longer
+  reaches a later connection (#86).** A connection's handle is its slot in the loop, and
   the next connection opened takes a free slot. When the loop read a peer's
   hang-up and closed the connection, the client never heard of it, so its
   next send went to, and its drop closed, whichever connection took the slot
@@ -721,7 +727,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   belongs to the scope's thread, so it works for the whole scope and starts
   empty in the next.
 
-- **A forgotten `IpcServer` no longer blocks `serve_ipc` in later runtimes
+- **A forgotten `ipc::Server` no longer blocks `serve_ipc` in later runtimes
   (#80).** Only its `Drop` released the process's guard, so after a
   `mem::forget` every later `serve_ipc` was refused and the watcher thread
   kept running, where it could cancel a later runtime's request. The
@@ -742,7 +748,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
 - **A request past its budget, or whose client hung up, is cancelled even
   when a sync send took the cancel (#92).** The `serve_ipc` watcher raised
   the core's process cancel once. A sync send the request was waiting in
-  (`TcpClient::execute`, `.ipc.send`) takes that cancel for itself and
+  (`ipc::Connection::execute`, `.ipc.send`) takes that cancel for itself and
   forwards it to its server, and a server that answered anyway left the
   request running with no cancel pending. It ran on, past its budget or for
   a client that was gone, and was reported `Answered`. The watcher now
@@ -775,8 +781,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   error`. The watcher now checks for a hang-up only while a SYNC request
   runs, as the core's own check does. The budget still bounds an ASYNC one.
 
-- **A `Subscription` kept in a `thread_local!` no longer aborts the process
-  at thread exit (#81).** Its drop read the crate's registry of attached
+- **A `q::Subscription` kept in a `thread_local!` no longer aborts the
+  process at thread exit (#81).** Its drop read the crate's registry of attached
   connections after that registry was destroyed, and the panic inside a
   destructor aborted the process.
 

@@ -20,6 +20,18 @@
 //! })?;
 //! # Ok::<(), rayforce::Error>(())
 //! ```
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
+)]
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
@@ -32,6 +44,27 @@ use crate::connect::millis;
 use crate::error::{Error, ErrorCode, Result};
 
 /// The runtime's event loop.
+///
+/// [`Runtime::poll`](crate::Runtime::poll) returns it. The loop reads every
+/// connection it holds, and accepts on every listener, while
+/// [`run_for`](Self::run_for) runs. A server
+/// ([`serve_ipc`](Self::serve_ipc), [`serve_q`](Self::serve_q)) or a
+/// [`crate::q::Subscription`] calls it in a loop for as long as it serves or
+/// listens. A blocking sync call, such as
+/// [`crate::ipc::Connection::execute`], needs none: while it waits for its
+/// answer it reads its own connection, and dispatches what else arrives
+/// there.
+///
+/// ```
+/// use std::time::Duration;
+/// use rayforce::Runtime;
+/// Runtime::scope(|rt| {
+///     let poll = rt.poll()?;
+///     poll.run_for(Duration::from_millis(10))?; // nothing registered, so it waits out the slice
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
 ///
 /// `!Send`/`!Sync` like the rest of the crate: every frame this loop reads is
 /// decoded into engine objects, so it must run on the thread that owns the
@@ -141,7 +174,27 @@ impl Poll {
     ///
     /// False from step 1 of [teardown](crate::Runtime::scope) on, and off the
     /// runtime's own thread, where the loop exists but must not be touched.
+    /// While it is false, every method that reaches the loop returns an
+    /// error.
+    ///
+    /// The loop is the runtime's, one per runtime, so every handle answers
+    /// the same; the handle is how the question is asked.
+    ///
+    /// ```
+    /// use rayforce::Runtime;
+    /// Runtime::scope(|rt| {
+    ///     assert!(rt.poll()?.is_current());
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
     #[inline]
+    #[must_use]
+    #[expect(
+        clippy::unused_self,
+        reason = "asked of a handle: the loop is the runtime's, and a handle \
+                  kept past teardown reads false"
+    )]
     pub fn is_current(&self) -> bool {
         crate::runtime::loop_open()
     }
@@ -173,6 +226,33 @@ impl Poll {
     /// refused with [`Range`](ErrorCode::Range), since the core reads 0 as
     /// "no wait"; it rounds up to whole milliseconds; and one past `i32::MAX`
     /// milliseconds is refused with `Range`.
+    ///
+    /// The slice is the most it waits for something to happen. It does not
+    /// bound a request the loop evaluates, which runs to its end, or to a
+    /// [`budget`](crate::ipc::ServerBuilder::budget), before the call returns.
+    /// Handlers and hooks the loop dispatches run inside this call, on this
+    /// thread.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::{ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let poll = rt.poll()?;
+    ///     poll.run_for(Duration::from_millis(10))?;
+    ///     let err = poll.run_for(Duration::ZERO).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Range);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorCode::Range`]: `slice` is zero or past `i32::MAX`
+    ///   milliseconds.
+    /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
+    ///   runtime's [teardown](crate::Runtime::scope) on, naming this function;
+    ///   or the core's loop failed.
     pub fn run_for(&self, slice: Duration) -> Result<()> {
         let slice_ms = millis("Poll::run_for slice", slice)?;
         self.check_current_for("Poll::run_for")?;
@@ -233,7 +313,20 @@ impl Poll {
     /// restricted mode)" and "Errors with the server's frames". rayforce-q's
     /// README has the q one, in "Restricted connections".
     ///
-    /// Fails, as [`Poll::run_for`] does, when this handle outlived its loop.
+    /// ```
+    /// use rayforce::Runtime;
+    /// Runtime::scope(|rt| {
+    ///     let poll = rt.poll()?;
+    ///     poll.set_restricted(true)?; // before the first listener accepts
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Other`], as [`Poll::run_for`] gives, when this handle
+    /// outlived its loop.
     pub fn set_restricted(&self, restricted: bool) -> Result<()> {
         self.check_current_for("Poll::set_restricted")?;
         // SAFETY: the poll is live, since `check_current_for` holds on this

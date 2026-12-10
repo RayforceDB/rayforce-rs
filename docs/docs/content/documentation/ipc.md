@@ -1,8 +1,12 @@
 # :material-network: IPC — Inter-Process Communication
 
-`rayforce` ships a TCP **client** for talking to a running RayforceDB server over
-RayforceDB's native IPC protocol. This lets you run queries on a remote (or
-local) RayforceDB instance and exchange `Value`s with it.
+`rayforce` speaks two wire protocols over TCP. `rayforce::ipc` is RayforceDB's
+native IPC: a client that runs queries on a RayforceDB server and exchanges
+`Value`s with it, and a guarded server of your own. `rayforce::q` is the q
+wire: a client for kdb+ and other q peers, a subscriber for a tickerplant's
+pushes, and a q listener. The API reference for each is on docs.rs:
+[`rayforce::ipc`](https://docs.rs/rayforce/latest/rayforce/ipc/index.html) and
+[`rayforce::q`](https://docs.rs/rayforce/latest/rayforce/q/index.html).
 
 /// note | Assume a live runtime
 ```rust
@@ -78,8 +82,11 @@ it, so a `match` on `err.code()` tells them apart without reading the text:
 | `Access` | `server requires authentication` | The server requires credentials and the options carry none |
 | `Access` | `authentication failed` | The server rejected the credentials |
 | `Version` | `wire version mismatch` | The peer speaks a serialization version this build would misparse |
-| `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries |
+| `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries, checked when the server asks for credentials |
 | `Range` | `a timeout must be greater than zero`, `… is past the 2147483647 ms the core takes` | The timeout is zero, or too long for the core |
+| `Domain` | `host contains NUL`, `user contains NUL`, `password contains NUL` | A NUL byte in the host, the user or the password |
+| `Other` | `keepalive is not supported on native IPC …` | The options set a keepalive other than `Keepalive::Auto` |
+| `Other` | `the runtime's event loop is closed` | The runtime is tearing down |
 | `Limit` | `out of memory or connections` | The core ran out of memory, or the poll took no more connections |
 
 A q connection, `q::Connection::connect(rt, host, port, &opts)`, takes the
@@ -290,7 +297,11 @@ let conn = q::Connection::connect(rt, "127.0.0.1", 5010, &opts)?;
 ```
 
 The budget is roughly when a silent peer counts as dead. On Linux it can be
-up to one probe interval late, because the kernel acts on a probe tick.
+up to one probe interval late, because the kernel acts on a probe tick. Linux
+also bounds it at both ends, and nothing reports either. From about 18.2 hours
+the first probe waits the system's own idle time, two hours by default. A short
+budget still limits every acknowledgement, so one of 500 ms fails a live peer
+that takes longer than that to acknowledge.
 ///
 
 /// note | A handler is a type, not a closure
@@ -336,6 +347,16 @@ refuses to let either leave the closure. What closes when, and what a
   only the columns you keep.
 
 ## :material-server-network: Serving the Q wire
+
+!!! warning "Anyone who can reach the port can run code"
+    `Poll::serve_q` and `Poll::serve_ipc` listen on every interface, and there
+    is no way to name one yet. With no password set, any client that connects
+    can evaluate code in your runtime. Keep the port behind a firewall, or
+    require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
+    exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
+    wires; this crate has no safe call for it yet. `Poll::set_restricted`
+    narrows what a client may run, but a restricted client still reads and
+    queries.
 
 `Poll::serve_q(port)` registers a Q-protocol listener on the runtime's event
 loop. Each peer that connects is served for as long as the loop runs: a string
@@ -394,6 +415,16 @@ hook has to check.
 
 ## :material-shield-check: Serving IPC
 
+!!! warning "Anyone who can reach the port can run code"
+    `Poll::serve_q` and `Poll::serve_ipc` listen on every interface, and there
+    is no way to name one yet. With no password set, any client that connects
+    can evaluate code in your runtime. Keep the port behind a firewall, or
+    require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
+    exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
+    wires; this crate has no safe call for it yet. `Poll::set_restricted`
+    narrows what a client may run, but a restricted client still reads and
+    queries.
+
 `Poll::serve_ipc(port)` serves the native IPC, the wire `rayforce -p` serves and
 `ipc::Connection` speaks, from a runtime, with every request guarded. The server
 evaluates one request at a time, so a request that runs for minutes holds every
@@ -447,7 +478,8 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   `.ipc.handle`, keeps it open until the request ends; the client sees the
   close then.
 - A zero budget, which would cancel every request, and port 0 are refused.
-  `clock` sets the clock the budget is measured on, for a test that moves time.
+  A port another socket holds is refused with `ErrorCode::Io`.
+- The core listens on every interface, not only on localhost.
 - The budget and the hang-up check are a stopgap until a core release has a
   time limit per request and a stop on a hang-up, asked for in
   [RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505).

@@ -1,12 +1,102 @@
 //! Rayforce's own IPC: the wire `rayforce -p` serves and `.ipc.open` speaks.
 //! The q protocol is in [`crate::q`].
 //!
-//! [`Connection`] is the client. It wraps the core's blocking client API
-//! (`ray_ipc_connect` / `ray_ipc_send_timeout` / `ray_ipc_send_async` /
-//! `ray_ipc_close`); its handles are process-local, and it is `!Send`/`!Sync`
-//! like the rest of the crate. [`Poll::serve_ipc`] serves the wire from a
-//! runtime, every request guarded, through a [`ServerBuilder`] and the
-//! [`Server`] it starts.
+//! The wire carries values in the core's own serialization, the bytes
+//! [`Value::serialize`] writes, over TCP. A connection opens with a handshake
+//! that offers credentials and agrees on a wire version. A client then sends
+//! a request, Rayfall source text as a string or any other value, and the
+//! server evaluates it: a sync request is answered with the result, and an
+//! async one gets no answer. Answers carry no request id, so a connection
+//! has one sync request in flight at a time.
+//!
+//! # A client's lifecycle
+//!
+//! [`Connection::connect`] opens a connection with what a
+//! [`ConnectOptions`] sets: credentials and a connect timeout. Its
+//! [`execute`](Connection::execute) and [`send`](Connection::send) block
+//! until the server answers, and their `_timeout` forms give up after a
+//! deadline. [`send_async`](Connection::send_async) sends and returns at once.
+//! An error the server answers with leaves the connection open. A deadline
+//! that passes, or a server that goes away, closes it for good: every later
+//! call fails with [`ErrorCode::Io`], and the cure is a new `connect`.
+//! Dropping the client, or [`close`](Connection::close), closes the
+//! connection.
+//!
+//! ```no_run
+//! // Needs a server: rayforce -p 5000
+//! use std::time::Duration;
+//! use rayforce::{ipc, ConnectOptions, Runtime};
+//! Runtime::scope(|rt| {
+//!     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+//!     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
+//!     let sum = conn.execute_timeout("(sum (til 1000))", Duration::from_secs(2))?;
+//!     println!("{sum}");
+//!     Ok(())
+//! })?;
+//! # Ok::<(), rayforce::Error>(())
+//! ```
+//!
+//! # The event loop
+//!
+//! The connection lives in the runtime's event loop, the [`Poll`] that
+//! [`Runtime::poll`](crate::Runtime::poll) returns, which `connect` creates
+//! if nothing has yet. A blocking call runs its own exchange and needs no
+//! [`Poll::run_for`]. A frame the server pushes unasked, and a hang-up, are
+//! read while a sync call waits for its answer or while the loop runs. The
+//! runtime's
+//! [teardown](crate::Runtime::scope) closes the loop, and every connection in
+//! it, before anything else; a client kept past that refuses every call.
+//!
+//! # Serving
+//!
+//! **Anyone who can reach the port can run code in the runtime.** The
+//! listener binds every interface, and there is no way to name one yet. With
+//! no password set, any client that connects can evaluate code in this
+//! runtime. Keep the port behind a firewall, or require a password: the core's
+//! `ray_poll_auth_set`, which `rayforce-sys` exports, sets one on the
+//! runtime's poll (`ray_runtime_get_poll`) for both wires; this crate has no
+//! safe call for it yet. [`Poll::set_restricted`] narrows what a client may
+//! run, but a restricted client still reads and queries.
+//!
+//! [`Poll::serve_ipc`] serves the same wire from a runtime, every request
+//! guarded by a time budget and a stop when its client hangs up. A
+//! [`ServerBuilder`] sets the budget, [`ServerBuilder::start`] listens and
+//! returns the [`Server`], and the loop serves requests while
+//! [`Poll::run_for`] runs. [`Server::drain`] reports how each request ended,
+//! as a [`RequestEnd`].
+//!
+//! - The server evaluates one request at a time, so a request holds every
+//!   other client, and every writer on the q wire, until it ends. The budget
+//!   bounds that wait to one budget per request queued ahead.
+//! - Only a client's request is guarded. What arrives on the q wire, and a
+//!   hook the embedding calls itself, runs to its end unbudgeted. An async
+//!   request runs to its end after its client hangs up; the budget still
+//!   bounds it.
+//! - The guard works through the core's `.ipc.on.sync` and `.ipc.on.async`
+//!   hooks, one per process, so a second server is refused. They are globals
+//!   a client can redefine: a server that holds its budget against its own
+//!   clients calls [`Poll::set_restricted`] before [`ServerBuilder::start`],
+//!   and a client's `set` or `del` of a hook is refused with `access`.
+//! - Dropping the [`Server`] removes the guard, but the port goes on serving,
+//!   unguarded, until the runtime's teardown: the core has no way to stop
+//!   listening.
+//! - The guard is a stopgap until the core has a per-request time limit and
+//!   a stop on a hang-up (RayforceDB/rayforce#2505).
+//!
+//! Everything here reaches the engine, so it runs on the thread of a live
+//! [`Runtime::scope`](crate::Runtime::scope), and every handle is `!Send`.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
+)]
 
 pub use crate::serve::{By, Ended, RequestEnd, Server, ServerBuilder};
 
@@ -88,12 +178,17 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
     Error::msg(kind, format!("{context}: {reason}"))
 }
 
-/// A synchronous IPC connection to a RayforceDB server.
+/// A synchronous IPC connection to a RayforceDB server, made by
+/// [`Connection::connect`]. Closed on drop.
+///
+/// The [module overview](crate::ipc) walks through its lifecycle. `{:?}` shows the
+/// address and whether the connection is still usable, never the
+/// credentials.
 ///
 /// Confined to its [`crate::Runtime::scope`], like a [`Value`]: `ray_ipc_close`
 /// runs on drop and reaches into the runtime, so the heap has to still be mapped
-/// then. Being `!Send` is what keeps it inside — the bounds on `Runtime::scope`
-/// are spelled in terms of `Send`.
+/// then. Being `!Send` is what keeps it inside, because the bounds on
+/// `Runtime::scope` are spelled in terms of `Send`.
 ///
 /// Its connection lives in the runtime's event loop, which closes in step 1 of
 /// [teardown](crate::Runtime::scope). From then on a client kept in a
@@ -165,6 +260,7 @@ impl Connection {
     /// [`Runtime::poll`] has not.
     ///
     /// ```no_run
+    /// // Needs a server: rayforce -p 5000
     /// use rayforce::{ipc, ConnectOptions, Runtime};
     /// Runtime::scope(|rt| {
     ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
@@ -173,6 +269,23 @@ impl Connection {
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
+    ///
+    /// A port nothing listens on is refused at once, so this runs without a
+    /// server, provided nothing listens on port 1:
+    ///
+    /// ```
+    /// use rayforce::{ipc, ConnectOptions, ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let err = ipc::Connection::connect(rt, "127.0.0.1", 1, &ConnectOptions::default())
+    ///         .unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Io);
+    ///     assert!(err.to_string().ends_with("connection refused"), "{err}");
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
     ///
     /// A failure names its cause, and its [`ErrorCode`]
     /// sorts it:
@@ -191,14 +304,18 @@ impl Connection {
     ///   `i32::MAX` milliseconds.
     /// - [`Limit`](crate::ErrorCode::Limit): the core ran out of memory or
     ///   connections; back off and retry.
+    /// - [`Domain`](crate::ErrorCode::Domain): `host`, the user or the
+    ///   password holds a NUL byte.
     /// - [`Other`](crate::ErrorCode::Other): `opts` sets a keepalive other
     ///   than [`Keepalive::Auto`], which the core's
-    ///   public API has no setting for on its own client.
+    ///   public API has no setting for on its own client; or the runtime's
+    ///   event loop is closed, from step 1 of its
+    ///   [teardown](crate::Runtime::scope) on.
     ///
     /// Two of those read less plainly than they look:
     ///
     /// - `timed out` also covers a server that is alive and listening but busy
-    ///   inside a long evaluation — the core folds `EAGAIN`/`EWOULDBLOCK` in
+    ///   inside a long evaluation: the core folds `EAGAIN`/`EWOULDBLOCK` in
     ///   with `ETIMEDOUT`, because from here they are the same silence.
     /// - The OS error text behind the last case comes from `errno`, which the
     ///   core does not reliably bridge from `WSAGetLastError()` on Windows.
@@ -259,13 +376,57 @@ impl Connection {
     }
 
     /// Send a Rayfall source string for the server to evaluate, returning the
-    /// response.
+    /// response. Waits as long as the server takes; see
+    /// [`execute_timeout`](Self::execute_timeout) for a deadline.
+    ///
+    /// The server reads the bytes of `query` as source text, as its own REPL
+    /// would.
+    ///
+    /// ```no_run
+    /// // Needs a server: rayforce -p 5000
+    /// use rayforce::{ipc, ConnectOptions, Runtime, ErrorCode};
+    /// Runtime::scope(|rt| {
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
+    ///     // The server's own error; the connection stays open.
+    ///     let err = conn.execute("(undefined_symbol_xyz)").unwrap_err();
+    ///     assert_ne!(err.code(), ErrorCode::Io);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`send`](Self::send).
     pub fn execute(&self, query: &str) -> Result<Value> {
         self.send(Value::string_bytes(query.as_bytes()))
     }
 
     /// [`execute`](Self::execute), giving up once `timeout` has passed; see
-    /// [`send_timeout`](Self::send_timeout).
+    /// [`send_timeout`](Self::send_timeout) for what an expiry does to the
+    /// connection.
+    ///
+    /// ```no_run
+    /// // Needs a server: rayforce -p 5000
+    /// use rayforce::{ipc, ConnectOptions, Runtime, ErrorCode};
+    /// Runtime::scope(|rt| {
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     use std::time::Duration;
+    ///     match conn.execute_timeout("(sum (til 1000000))", Duration::from_millis(500)) {
+    ///         Ok(v) => println!("{v}"),
+    ///         // The deadline passed: the connection is closed, so connect again.
+    ///         Err(e) if e.code() == ErrorCode::Io => println!("gave up: {e}"),
+    ///         Err(e) => return Err(e),
+    ///     }
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As [`send_timeout`](Self::send_timeout).
     pub fn execute_timeout(&self, query: &str, timeout: Duration) -> Result<Value> {
         self.send_timeout(Value::string_bytes(query.as_bytes()), timeout)
     }
@@ -273,8 +434,36 @@ impl Connection {
     /// Send a pre-built message value, returning the response. Waits as long as
     /// the server takes.
     ///
+    /// `msg` is anything that converts into a [`Value`]: a handle of any
+    /// kind, by value or by reference, or a Rust value such as an `i64`. The
+    /// server evaluates a string as source text, as
+    /// [`execute`](Self::execute) sends it, and a list whose first item is a
+    /// function name as a call.
+    ///
     /// If the server goes away mid-exchange, this fails and the client is
     /// closed, as after a [`send_timeout`](Self::send_timeout) expiry.
+    ///
+    /// ```no_run
+    /// // Needs a server: rayforce -p 5000
+    /// use rayforce::{ipc, ConnectOptions, Runtime, sym, List, Value};
+    /// Runtime::scope(|rt| {
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
+    ///     println!("{}", conn.send(&call)?);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - The error converting `msg` into a [`Value`]; nothing is sent.
+    /// - The server's error, with its own code. The connection stays open.
+    /// - [`ErrorCode::Io`]: the server went away mid-exchange, or this client
+    ///   was closed before the call by an earlier expiry or hang-up.
+    /// - [`ErrorCode::Other`]: the runtime's event loop is closed, from step 1
+    ///   of its [teardown](crate::Runtime::scope) on, or the core failed the
+    ///   send without an answer.
     pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
         self.round_trip(&msg.try_into().map_err(Into::into)?, 0)
     }
@@ -286,11 +475,32 @@ impl Connection {
     /// the connection, and this returns an `io` error. The client stays closed:
     /// every later call on it fails with an `io` error too, without touching
     /// the network, so connect again to carry on. Closing is the core's call,
-    /// and a forced one — a response carries no request id, so a late one
+    /// and a forced one: a response carries no request id, so a late one
     /// would be taken as the answer to the next request.
     ///
     /// `timeout` is rounded up to whole milliseconds. Zero is refused with a
-    /// [`ErrorCode::Other`] error before anything is sent.
+    /// [`ErrorCode::Other`] error before anything is sent. One too long for
+    /// the core's clock is cut to about 146 million years, the most it can
+    /// add without overflow.
+    ///
+    /// ```no_run
+    /// // Needs a server: rayforce -p 5000
+    /// use rayforce::{ipc, ConnectOptions, Runtime, Value};
+    /// Runtime::scope(|rt| {
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     use std::time::Duration;
+    ///     let reply = conn.send_timeout(Value::try_from(42)?, Duration::from_secs(1))?;
+    ///     assert_eq!(i64::try_from(&reply)?, 42);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - As [`send`](Self::send).
+    /// - [`ErrorCode::Io`]: the deadline passed. The connection is closed.
+    /// - [`ErrorCode::Other`]: `timeout` is zero.
     pub fn send_timeout(
         &self,
         msg: impl TryInto<Value, Error: Into<Error>>,
@@ -359,7 +569,30 @@ impl Connection {
         Ok(self.handle)
     }
 
-    /// Fire-and-forget send (no response).
+    /// Send `msg` for the server to evaluate, and return without waiting: the
+    /// server sends no answer, and an error it hits is not reported here.
+    ///
+    /// `Ok` means the core wrote the message, not that the server evaluated
+    /// it.
+    ///
+    /// ```no_run
+    /// // Needs a server: rayforce -p 5000
+    /// use rayforce::{ipc, ConnectOptions, Runtime, sym, Value};
+    /// Runtime::scope(|rt| {
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     conn.send_async(Value::try_from(sym("ping"))?)?;
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// - The error converting `msg` into a [`Value`]; nothing is sent.
+    /// - [`ErrorCode::Io`]: this client was closed before the call.
+    /// - The core's error when the write fails.
+    /// - [`ErrorCode::Other`]: the runtime's event loop is closed, from step 1
+    ///   of its [teardown](crate::Runtime::scope) on.
     pub fn send_async(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<()> {
         let msg: Value = msg.try_into().map_err(Into::into)?;
         let handle = self.live_handle()?;
@@ -370,7 +603,22 @@ impl Connection {
         Error::check_code(e, || "ipc send_async".into())
     }
 
-    /// Close the connection (also done on drop).
+    /// Close the connection now rather than on drop.
+    ///
+    /// Closing a client the core has already closed, after an expiry or a
+    /// hang-up, or once the event loop is closed, does nothing.
+    ///
+    /// ```no_run
+    /// // Needs a server: rayforce -p 5000
+    /// use rayforce::{ipc, ConnectOptions, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     conn.execute("(set x 1)")?;
+    ///     conn.close();
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
     pub fn close(self) {
         drop(self);
     }
