@@ -603,15 +603,15 @@ impl Value {
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
+        assert_on_runtime_thread("Value::deserialize");
         // Wrap the bytes in a U8 vector for ray_de.
         // SAFETY: `U8` is `#[repr(transparent)]` over a byte, so the same
         // memory is `bytes.len()` valid elements, borrowed for as long as
         // `bytes`.
         let elems = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<U8>(), bytes.len()) };
         let buf = Value::<Vector<U8>>::try_from_elems(elems)?;
-        // SAFETY: `buf` is a live U8 vector on the runtime's thread (building
-        // it asserted that); `ray_de` borrows it and answers an owned value or
-        // error.
+        // SAFETY: `buf` is a live U8 vector on the runtime's thread (asserted
+        // above); `ray_de` borrows it and answers an owned value or error.
         let de = unsafe { sys::ray_de(buf.ptr) };
         if de.is_null() {
             return Err(crate::error::Error::msg(
