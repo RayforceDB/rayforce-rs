@@ -400,6 +400,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and only the server builds a `RequestEnd`, whose fields stay public to
   read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
 
+- **The reads on the IPC and q handles are `#[must_use]`.**
+  `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::port`,
+  `ipc::Server::port`, `ipc::Server::drain`, and `keys` and `values` on
+  `Value<q::KeyedTable>` warn when their answer is dropped. A dropped
+  `drain` loses the request ends it took.
+
 - **Breaking: a lambda is `Value<Lambda>`, called with plain Rust
   arguments, and `Fn` is gone.** Importing `rayforce::Fn` hid the prelude's
   `Fn` trait, so an `F: Fn()` bound in that file failed. A lambda comes only
