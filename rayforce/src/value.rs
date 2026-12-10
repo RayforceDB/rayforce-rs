@@ -22,9 +22,9 @@
 use crate::error::{self, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
-use crate::types::kinds::{Any, Kind, Vector};
-use crate::types::vector::U8;
 use crate::types::Type;
+use crate::types::U8;
+use crate::types::{Any, Kind, Vector};
 use rayforce_sys as sys;
 use std::ffi::{CStr, CString};
 use std::fmt;
@@ -60,13 +60,16 @@ fn refcount_overflow() -> ! {
 ///
 /// # Kinds
 ///
-/// A handle carries its object's kind in its type: [`Value<Table>`](crate::types::Table),
-/// [`Value<Dict>`](crate::types::Dict), [`Value<List>`](crate::types::List),
-/// [`Value<Lambda>`](crate::types::Lambda), [`Value<Vector<E>>`](crate::types::Vector),
+/// A handle carries its object's kind in its type:
+/// [`Value<Table>`](crate::types::Table), [`Value<Dict>`](crate::types::Dict),
+/// [`Value<List>`](crate::types::List),
+/// [`Value<Lambda>`](crate::types::Lambda),
+/// [`Value<Vector<E>>`](crate::types::Vector),
 /// [`Value<q::KeyedTable>`](crate::q::KeyedTable), and `Value` alone,
-/// [`Value<Any>`](crate::types::Any), when the kind is not known. The kind costs nothing:
-/// every handle is the same one pointer. Each kind's methods are on its own
-/// impl block below, so calling a table method on a dict does not compile.
+/// [`Value<Any>`](crate::types::Any), when the kind is not known. The kind
+/// costs nothing: every handle is the same one pointer. Each kind's methods are
+/// on its own impl block below, so calling a table method on a dict does not
+/// compile.
 ///
 /// - **Narrowing** checks the engine's type once: `let t: Value<Table> =
 ///   rt.eval(src)?.try_into()?;`, or `<&Value<Table>>::try_from(&v)` for a
@@ -144,7 +147,8 @@ fn refcount_overflow() -> ! {
 /// the sends of [`ipc::Connection`](crate::ipc::Connection),
 /// [`q::Connection`](crate::q::Connection) and
 /// [`q::Subscription`](crate::q::Subscription), the arguments of
-/// [`Value<Lambda>::call`](Value::call), `push` on a [`Value<List>`](crate::types::List)
+/// [`Value<Lambda>::call`](Value::call), `push` on a
+/// [`Value<List>`](crate::types::List)
 /// and [`Value::dict`], takes `impl TryInto<Value, Error: Into<Error>>`: a
 /// handle of any kind, by value or by reference, an element newtype, an
 /// `i64`, `f64` or `bool`, or a `Vec`, array, slice, `&Vec` or `&[T; N]` of

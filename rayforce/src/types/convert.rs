@@ -26,9 +26,9 @@
 
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::assert_on_runtime_thread;
-use crate::types::kinds::Vector;
 use crate::types::vector::sealed::Sealed;
-use crate::types::vector::{
+use crate::types::Vector;
+use crate::types::{
     Date, FixedElem, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8,
 };
 use crate::types::{Elem, Type};
@@ -397,7 +397,7 @@ native_reads!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F
 #[cfg(feature = "chrono")]
 mod chrono_impls {
     use super::{Error, ErrorCode, Result};
-    use crate::types::vector::{Date, Time, Timespan, Timestamp};
+    use crate::types::{Date, Time, Timespan, Timestamp};
     use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 
     /// Day 0 of the engine's dates, and midnight of it in UTC, its timestamps'.
@@ -567,7 +567,7 @@ mod chrono_impls {
 #[cfg(feature = "jiff")]
 mod jiff_impls {
     use super::{Error, ErrorCode, Result};
-    use crate::types::vector::{Date, Time, Timespan, Timestamp};
+    use crate::types::{Date, Time, Timespan, Timestamp};
     use jiff::civil;
     use jiff::SignedDuration;
 

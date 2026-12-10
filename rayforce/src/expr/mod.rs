@@ -6,8 +6,7 @@
 //! Building one touches no engine: it needs no [`Runtime`], never panics, and
 //! is `Send`, `Sync`, `Clone`, `Debug` and `PartialEq`. The binding lowers it
 //! to the engine's form only when a query runs it, in
-//! [`Select::execute`](crate::expr::Select::execute),
-//! [`Update::execute`](crate::expr::Update::execute) and [`Expr::execute`].
+//! [`Select::execute`], [`Update::execute`] and [`Expr::execute`].
 //!
 //! ```
 //! use rayforce::expr::col;
@@ -105,8 +104,8 @@ pub use query::{Order, Select, Update};
 use crate::error::Result;
 use crate::runtime::{eval_value, Runtime};
 use crate::text::{string, sym, StrText, SymText, Text};
-use crate::types::kinds::Vector;
-use crate::types::vector::{
+use crate::types::Vector;
+use crate::types::{
     Date, Guid, Str, Sym, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8,
 };
 use crate::value::Value;

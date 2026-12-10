@@ -52,15 +52,16 @@
 //!
 //! # Values and kinds
 //!
-//! A [`Value`] is a handle to one engine object: an atom, a vector, a list,
-//! a dict, a table or a lambda. Cloning it bumps the core's reference count
-//! and copies nothing. The handle names its kind in its type:
+//! A [`Value`] is a handle to one engine object: an atom, a vector, a list, a
+//! dict, a table or a lambda. Cloning it bumps the core's reference count and
+//! copies nothing. The handle names its kind in its type:
 //! [`Value<Table>`](types::Table), [`Value<Vector<I64>>`](types::Vector),
-//! [`Value<List>`](types::List), [`Value<Dict>`](types::Dict), [`Value<Lambda>`](types::Lambda),
-//! and plain `Value`, which is [`Value<Any>`](types::Any), when the kind is not
-//! known, as for an `eval` result or an IPC reply. Every handle is the same
-//! one pointer. A method lives on the kind it applies to, so a table method
-//! called on a dict does not compile.
+//! [`Value<List>`](types::List), [`Value<Dict>`](types::Dict),
+//! [`Value<Lambda>`](types::Lambda), and plain `Value`, which is
+//! [`Value<Any>`](types::Any), when the kind is not known, as for an `eval`
+//! result or an IPC reply. Every handle is the same one pointer. A method lives
+//! on the kind it applies to, so a table method called on a dict does not
+//! compile.
 //!
 //! `try_into` narrows a `Value` to a kind, checking the engine's type once,
 //! and fails with [`ErrorCode::Type`], naming what it found.
@@ -229,8 +230,8 @@
 //!
 //! # Lambdas
 //!
-//! A function written in Rayfall is a [`Value<Lambda>`](types::Lambda). It comes
-//! from evaluation, and `try_into` narrows it, as it does every kind.
+//! A function written in Rayfall is a [`Value<Lambda>`](types::Lambda). It
+//! comes from evaluation, and `try_into` narrows it, as it does every kind.
 //! [`call`](Value::call) runs it with plain Rust arguments: a tuple, an
 //! array, a `Vec` or a slice. [`apply`](Value::apply) builds an [`Expr`]
 //! that runs it inside a query. To have the engine call Rust instead, bind a

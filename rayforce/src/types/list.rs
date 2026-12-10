@@ -19,7 +19,7 @@
 use crate::error::{owned, Error, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
-use crate::types::kinds::List;
+use crate::types::List;
 use crate::value::{Value, WithCapacity};
 use rayforce_sys as sys;
 use std::iter::FusedIterator;

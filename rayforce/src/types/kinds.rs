@@ -20,8 +20,8 @@
 )]
 
 use crate::error::{Error, ErrorCode, Result};
-use crate::types::vector::VecElem;
 use crate::types::Type;
+use crate::types::VecElem;
 use crate::value::Value;
 use std::marker::PhantomData;
 

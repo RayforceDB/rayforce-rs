@@ -31,10 +31,10 @@
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
-use crate::types::kinds::Vector;
 use crate::types::vector::sealed::Sealed;
-use crate::types::vector::{Str, Sym, VecElem};
+use crate::types::Vector;
 use crate::types::{Elem, Type};
+use crate::types::{Str, Sym, VecElem};
 use crate::value::Value;
 use core::ffi::c_void;
 use rayforce_sys as sys;
@@ -716,12 +716,12 @@ impl TryFrom<&Value> for String {
 
 pub(crate) mod sealed {
     use super::Text;
-    use crate::types::kinds::Vector;
+    use crate::types::Vector;
     use crate::value::Value;
     use crate::Result;
 
     /// A text element: how a vector of them reads element `idx`.
-    pub trait TextCell: crate::types::vector::VecElem + Sized {
+    pub trait TextCell: crate::types::VecElem + Sized {
         /// Element `idx`, `None` for the empty value.
         ///
         /// # Errors

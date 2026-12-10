@@ -106,7 +106,7 @@ use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, materialize, Error, ErrorCode, Result};
 use crate::poll::Poll;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
-use crate::types::kinds::Kind;
+use crate::types::Kind;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::Cell;

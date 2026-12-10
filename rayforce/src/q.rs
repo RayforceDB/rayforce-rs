@@ -103,7 +103,7 @@ use crate::connect::{millis, ClientOptions, HostPort};
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::poll::{Access, Poll};
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
-use crate::types::kinds::{Kind, List, Table};
+use crate::types::{Kind, List, Table};
 use crate::value::Value;
 
 /// How a [`Connection`] notices a peer that vanished without closing, such as
@@ -1730,7 +1730,7 @@ impl crate::types::kinds::sealed::Sealed for KeyedTable {
     }
 }
 impl Kind for KeyedTable {}
-impl crate::types::kinds::Typed for KeyedTable {}
+impl crate::types::Typed for KeyedTable {}
 
 impl Value<KeyedTable> {
     /// The key table, a new reference to it: its columns are the key

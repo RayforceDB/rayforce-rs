@@ -29,8 +29,8 @@ use crate::text::{StrText, SymText};
 pub use crate::types::elem::{
     Date, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8,
 };
-use crate::types::kinds::{Kind, Vector};
 use crate::types::Elem;
+use crate::types::{Kind, Vector};
 use crate::value::{Value, WithCapacity};
 use core::ffi::c_void;
 use core::ops::{Bound, Range, RangeBounds};

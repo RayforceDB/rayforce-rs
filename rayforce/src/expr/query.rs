@@ -22,8 +22,8 @@ use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::expr::Operation;
 use crate::expr::{col, Expr, Node};
 use crate::runtime::eval_value;
-use crate::types::kinds::{Dict, Kind, List, Table, Vector};
-use crate::types::vector::Sym;
+use crate::types::Sym;
+use crate::types::{Dict, Kind, List, Table, Vector};
 use crate::value::Value;
 use rayforce_sys as sys;
 

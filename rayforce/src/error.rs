@@ -19,7 +19,7 @@
 )]
 
 use crate::raw::{self, Raw};
-use crate::types::kinds::Kind;
+use crate::types::Kind;
 use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;

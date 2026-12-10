@@ -44,7 +44,7 @@ use crate::expr::Operation;
 use crate::expr::{call, Expr};
 use crate::raw::{self, Raw};
 use crate::runtime::{eval_value, Runtime};
-use crate::types::kinds::{Lambda, List};
+use crate::types::{Lambda, List};
 use crate::value::Value;
 
 pub(crate) mod sealed {

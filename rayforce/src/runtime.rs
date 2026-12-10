@@ -64,8 +64,8 @@
 use crate::env::{UnaryFn, VaryFn};
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::poll::Poll;
-use crate::types::kinds::Kind;
 use crate::types::lambda::Lambdas;
+use crate::types::Kind;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::{Cell, OnceCell};

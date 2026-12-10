@@ -25,6 +25,8 @@
               re-enables what lib.rs allows; the release removes both"
 )]
 
+// Crate-visible only for what other modules implement or call and no
+// public path gives: the sealed traits, `Lambdas` and `bulk!`.
 pub(crate) mod convert;
 mod dict;
 mod elem;
