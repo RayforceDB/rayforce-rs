@@ -1,5 +1,17 @@
 //! Dictionaries (`RAY_DICT`): `Value<Dict>`, a `[keys, values]` pair of
 //! parallel vectors or lists.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{owned, Error, Result};
 use crate::kinds::Dict;
@@ -11,10 +23,25 @@ use std::iter::FusedIterator;
 
 impl Value<Dict> {
     /// Build a dict from a keys vector or list and a values vector or list,
-    /// handles of any kind.
+    /// each anything that converts into a value, by [the argument
+    /// rule](Value#the-argument-rule). Keys are not checked for duplicates.
     ///
     /// Consumes both arguments (the core takes ownership of each); a borrowed
     /// handle is cloned first, one reference-count increment.
+    ///
+    /// ```
+    /// use rayforce::{sym, ErrorCode, Runtime, Value, Vector, Sym};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?;
+    ///     let d = Value::dict(&keys, [10i64, 20])?;
+    ///     assert_eq!(d.to_string(), "{a:10 b:20}");
+    ///     let short = Value::dict(&keys, [10i64]).unwrap_err();
+    ///     assert_eq!(short.code(), ErrorCode::Domain);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Errors
     /// The conversion's error, such as [`ErrorCode::Range`](crate::ErrorCode::Range)
@@ -44,7 +71,21 @@ impl Value<Dict> {
         Ok(unsafe { d.into_kind() })
     }
 
-    /// The keys, a new reference to the vector or list the dict holds.
+    /// The keys, a new handle to the vector or list the dict holds, of
+    /// unknown kind: narrow it to read it as a typed vector.
+    ///
+    /// ```
+    /// use rayforce::{Dict, Runtime, Sym, Value, Vector};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
+    ///     let keys: Value<Vector<Sym>> = d.keys().try_into()?;
+    ///     assert_eq!(keys.get(1).flatten().unwrap(), "b");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn keys(&self) -> Value {
         // SAFETY: `self` is a live dict on the runtime's thread; the keys are
         // borrowed from it.
@@ -56,7 +97,21 @@ impl Value<Dict> {
         unsafe { Value::from_borrowed(keys) }
     }
 
-    /// The values, a new reference to the vector or list the dict holds.
+    /// The values, a new handle to the vector or list the dict holds, of
+    /// unknown kind.
+    ///
+    /// ```
+    /// use rayforce::{sym, Runtime, Sym, Value, Vector};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?;
+    ///     let d = Value::dict(keys, [1i64, 2])?;
+    ///     assert_eq!(d.values().to_string(), "[1 2]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn values(&self) -> Value {
         // SAFETY: `self` is a live dict on the runtime's thread; the values
         // are borrowed from it.
@@ -69,6 +124,18 @@ impl Value<Dict> {
     }
 
     /// Number of key/value pairs.
+    ///
+    /// ```
+    /// use rayforce::{Dict, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
+    ///     assert_eq!(d.len(), 2);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn len(&self) -> usize {
         // SAFETY: `self` is a live dict on the runtime's thread; the core
         // borrows it and reads its keys' length.
@@ -76,12 +143,46 @@ impl Value<Dict> {
     }
 
     /// True if the dict has no entries.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let none = Value::<Vector<I64>>::with_capacity(0);
+    ///     assert!(Value::dict(&none, &none)?.is_empty());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// The entries as key and value pairs, each a new value, whether the
-    /// dict keeps its keys or values in a typed vector or in a list.
+    /// dict keeps its keys or values in a typed vector or in a list. An
+    /// element of a typed vector comes boxed as an atom.
+    ///
+    /// ```
+    /// use rayforce::{Dict, Runtime, Text, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
+    ///     let mut total = 0;
+    ///     for (k, v) in d.iter() {
+    ///         assert!(<&Text>::try_from(&k).is_ok());
+    ///         total += i64::try_from(&v)?;
+    ///     }
+    ///     assert_eq!(total, 3);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// The iterator panics where [`DictIter`] says.
+    #[must_use]
     pub fn iter(&self) -> DictIter {
         DictIter {
             keys: self.keys(),
@@ -91,8 +192,28 @@ impl Value<Dict> {
         }
     }
 
-    /// The value at `key`: `Ok(None)` for a key the dict does not hold, and
-    /// an error when the core fails to produce the value.
+    /// The value at `key`: `Ok(None)` for a key the dict does not hold, a key
+    /// of another type included. With a key held twice, the first entry's
+    /// value.
+    ///
+    /// ```
+    /// use rayforce::{sym, Dict, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
+    ///     let b = d.get(&Value::try_from(sym("b"))?)?.unwrap();
+    ///     assert_eq!(i64::try_from(&b)?, 2);
+    ///     assert!(d.get(&Value::try_from(sym("z"))?)?.is_none());
+    ///     assert!(d.get(&Value::try_from(1)?)?.is_none());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The core's error when it fails to produce the value, such as
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom).
     pub fn get(&self, key: &Value) -> Result<Option<Value>> {
         // SAFETY: `self` (a dict) and `key` are live on the runtime's thread;
         // the core borrows both and answers an owned value, an owned error, or
