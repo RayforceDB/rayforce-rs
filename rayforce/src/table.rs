@@ -57,9 +57,10 @@ impl Value<Table> {
     /// # Errors
     ///
     /// [`ErrorCode::Type`] for a column that is neither a vector nor a list;
-    /// [`ErrorCode::Other`] when the counts of names and columns differ, or
-    /// a column's length differs from the first's; the core's error, such
-    /// as [`ErrorCode::Oom`], when it cannot build the table.
+    /// [`ErrorCode::Domain`] when the counts of names and columns differ, or
+    /// a column's length differs from the first's, as the core's own
+    /// `table` answers; the core's error, such as [`ErrorCode::Oom`], when
+    /// it cannot build the table.
     ///
     /// # Panics
     ///
@@ -68,7 +69,7 @@ impl Value<Table> {
         assert_on_runtime_thread("Value::table");
         if names.len() != columns.len() {
             return Err(Error::msg(
-                ErrorCode::Other,
+                ErrorCode::Domain,
                 format!("table: {} names but {} columns", names.len(), columns.len()),
             ));
         }
@@ -88,7 +89,7 @@ impl Value<Table> {
             let nrows = first.count();
             if let Some((i, c)) = columns.iter().enumerate().find(|(_, c)| c.count() != nrows) {
                 return Err(Error::msg(
-                    ErrorCode::Other,
+                    ErrorCode::Domain,
                     format!("table: column {i} has {} rows, expected {nrows}", c.count()),
                 ));
             }

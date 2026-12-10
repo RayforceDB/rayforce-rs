@@ -1112,6 +1112,10 @@ else, which the compiler will not point out.
   listener or the hooks failed, `.serve.guard`, the native function the
   hooks call, stayed bound; it is removed with the hooks now.
 
+- **`Value::table` refuses names and columns of different counts, or
+  columns of different lengths, with `ErrorCode::Domain`**, the code the
+  core's own `table` gives, where it gave `ErrorCode::Other`.
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**

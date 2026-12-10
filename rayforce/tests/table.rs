@@ -49,6 +49,29 @@ fn rejects_non_vector_columns() {
     .unwrap();
 }
 
+/// A count mismatch is `domain`, the code the core's own `table` gives
+/// `(table [a b] (list [1 2] [3]))`.
+#[test]
+fn mismatched_names_or_columns_are_domain() {
+    Runtime::scope(|rt| {
+        let core = rt.eval("(table [a b] (list [1 2] [3]))").unwrap_err();
+        assert_eq!(core.code(), ErrorCode::Domain, "{core}");
+        let a = Value::try_from([1i64, 2])?;
+        let short = Value::try_from([1i64])?;
+        let counts = Value::table(&["a", "b"], std::slice::from_ref(&a)).unwrap_err();
+        assert_eq!(counts.code(), ErrorCode::Domain, "{counts}");
+        assert_eq!(counts.to_string(), "domain: table: 2 names but 1 columns");
+        let rows = Value::table(&["a", "b"], &[a, short]).unwrap_err();
+        assert_eq!(rows.code(), ErrorCode::Domain, "{rows}");
+        assert_eq!(
+            rows.to_string(),
+            "domain: table: column 1 has 1 rows, expected 2"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn column_access() {
     Runtime::scope(|_rt| {
