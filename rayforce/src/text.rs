@@ -84,7 +84,7 @@ fn refuse_empty<E: Sealed>(what: &str, at: Option<usize>) -> Error {
 
 /// The id of symbol `s` in the runtime's table, interning it; `Err` with
 /// [`ErrorCode::Oom`] when the core cannot intern it.
-fn intern(s: &str) -> Result<i64> {
+pub(crate) fn intern(s: &str) -> Result<i64> {
     // SAFETY: on the runtime's thread (each caller asserts it); the core
     // reads the `s.len()` bytes at `s` during the call and copies them.
     let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };

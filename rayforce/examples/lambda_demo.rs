@@ -1,4 +1,4 @@
-//! Демо: как работают лямбды (`Fn`) в rayforce-rs.
+//! Демо: как работают лямбды (`Value<Lambda>`) в rayforce-rs.
 //! Запуск: `cargo run -p rayforce --example lambda_demo`
 #![allow(
     clippy::unwrap_used,
@@ -6,37 +6,32 @@
 )]
 
 use rayforce::expr::sum;
-use rayforce::{col, sym, Fn, Runtime, Sym, Value, Vector, I64};
+use rayforce::{col, sym, Lambda, Runtime, Sym, Value, Vector, I64};
 
 fn main() {
     // Нужен живой рантайм (один на процесс).
-    Runtime::scope(|_rt| {
-        // 1. Создаём лямбду из исходника Rayfall.
-        let square = Fn::new("(fn [x] (* x x))").unwrap();
+    Runtime::scope(|rt| {
+        // 1. Лямбда получается только вычислением исходника Rayfall.
+        let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
         println!("лямбда:        {square}");
 
         // 2. Прямой вызов на скаляре — режим `call` (немедленное вычисление).
-        let r = square.call(&[Value::try_from(5)?]).unwrap();
+        let r = square.call((5i64,)).unwrap();
         println!("square(5)    = {}", i64::try_from(&r).unwrap());
 
         // 3. Прямой вызов на векторе (лямбда применяется поэлементно).
-        let r: Value<Vector<I64>> = square
-            .call(&[Value::try_from([2i64, 3, 4])?])
-            .unwrap()
-            .try_into()
-            .unwrap();
+        let r: Value<Vector<I64>> = square.call(([2i64, 3, 4],)).unwrap().try_into().unwrap();
         println!("square([2 3 4]) = {:?}", r.as_slice());
 
         // 4. Несколько аргументов.
-        let add = Fn::new("(fn [x y] (+ x y))").unwrap();
-        let r = add
-            .call(&[Value::try_from(10)?, Value::try_from(32)?])
-            .unwrap();
+        let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
+        let r = add.call((10i64, 32i64)).unwrap();
         println!("add(10, 32)  = {}", i64::try_from(&r).unwrap());
 
         // 5. Применение внутри запроса — режим `apply`.
         //    Лямбда биндится в глобальный env под уникальным именем, чтобы
-        //    DAG-компилятор запроса мог её раскрыть по имени.
+        //    DAG-компилятор запроса мог её раскрыть по имени; имя снимается,
+        //    когда уходит последний хэндл.
         let table = Value::table(
             &["id", "value"],
             &[

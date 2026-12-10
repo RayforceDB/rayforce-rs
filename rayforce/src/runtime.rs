@@ -23,8 +23,8 @@
 //!   thread-locals are dropped before its runtime is destroyed. The teardown
 //!   order is on [`Runtime::scope`].
 //!
-//! So a `thread_local!` cache of a compiled [`crate::Fn`] works for the whole
-//! scope, and the next scope starts with it empty.
+//! So a `thread_local!` cache of a compiled [`crate::Lambda`] works for the
+//! whole scope, and the next scope starts with it empty.
 //!
 //! The last point holds on Linux and macOS only. It rests on a thread's
 //! thread-locals being dropped newest first, which `std` leaves unspecified.
@@ -45,6 +45,7 @@
 use crate::env::{UnaryFn, VaryFn};
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::kinds::Kind;
+use crate::lambda::Lambdas;
 use crate::poll::Poll;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -152,9 +153,7 @@ impl Phase {
 /// ([`crate::q::decode_response`]), loading a table from files
 /// ([`Value::read_csv`]) and running an expression ([`crate::Expr::execute`]).
 /// A `&Runtime` cannot reach another thread, so
-/// such a call from a thread spawned inside the scope does not compile. A few
-/// still take none and follow the panic rule below instead:
-/// [`crate::Fn::new`] and [`crate::Fn::from_global`].
+/// such a call from a thread spawned inside the scope does not compile.
 ///
 /// ```compile_fail
 /// rayforce::Runtime::scope(|rt| {
@@ -211,6 +210,9 @@ impl Phase {
 /// ```
 pub struct Runtime {
     rt: *mut sys::ray_runtime_s,
+    /// The **Globals** `apply` generated, dropped with the runtime, after
+    /// every handle.
+    lambdas: Lambdas,
     _not_send: PhantomData<*mut ()>,
 }
 
@@ -288,8 +290,8 @@ impl Runtime {
     /// # Why the `Send` bounds
     ///
     /// Nothing engine-backed may leave the closure: the heap it points into is
-    /// unmapped on the way out. Every such type — [`Value`], [`crate::Table`],
-    /// [`crate::Fn`], [`crate::ipc::Connection`], [`crate::q::Connection`] — is already
+    /// unmapped on the way out. Every such type — [`Value`] of every kind,
+    /// [`crate::ipc::Connection`], [`crate::q::Connection`] — is already
     /// `!Send` and `!Sync` because the core's VM is thread-local, so requiring
     /// `Send` of the return type and of the closure rejects exactly them.
     ///
@@ -416,6 +418,7 @@ impl Runtime {
         PHASE.set(Phase::Open);
         Ok(Self {
             rt,
+            lambdas: Lambdas::default(),
             _not_send: PhantomData,
         })
     }
@@ -504,6 +507,11 @@ impl Runtime {
             return None;
         }
         RUNTIME.try_with(|slot| slot.get().map(f)).ok().flatten()
+    }
+
+    /// The **Globals** [`Value::<Lambda>::apply`](crate::Lambda) generated.
+    pub(crate) fn lambdas(&self) -> &Lambdas {
+        &self.lambdas
     }
 
     /// Step 1 of [teardown](Runtime::scope): close the event loop, close hooks
@@ -674,9 +682,7 @@ pub(crate) fn debug_assert_on_runtime_thread(what: &str) {
 /// [`Runtime`] on this thread.
 pub(crate) fn set_global<K: Kind>(name: &str, value: &Value<K>) -> Result<()> {
     assert_on_runtime_thread("set_global");
-    // SAFETY: on the runtime's thread (asserted above); the core reads
-    // `name.len()` bytes at `name`, during the call.
-    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+    let id = crate::text::intern(name)?;
     // SAFETY: `value` is live; the core retains it for the binding and the
     // caller keeps its own reference.
     let e = unsafe { sys::ray_env_set(id, value.as_ptr()) };
@@ -687,9 +693,7 @@ pub(crate) fn set_global<K: Kind>(name: &str, value: &Value<K>) -> Result<()> {
 /// [`Runtime`] on this thread.
 pub(crate) fn get_global(name: &str) -> Result<Option<Value>> {
     assert_on_runtime_thread("get_global");
-    // SAFETY: on the runtime's thread (asserted above); the core reads
-    // `name.len()` bytes at `name`, during the call.
-    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
+    let id = crate::text::intern(name)?;
     // SAFETY: on the runtime's thread, and `id` is a symbol id; answers the
     // binding's own value, borrowed, or NULL.
     let v = unsafe { sys::ray_env_get(id) };

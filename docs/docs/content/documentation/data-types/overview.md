@@ -76,7 +76,7 @@ with `From`. `i64`, `f64` and `bool` also convert directly.
 | [List](list.md) | `Value::<List>::try_from([..])?` | — | `get` |
 | [Dict](dict.md) | `Value::dict(keys, values)` | — | `get` |
 | [Table](../table/overview.md) | `Value::table(..)` | — | `column(..)` |
-| [Function](functions.md) | `Fn::new("(fn …)")` | — | `call` / `apply` |
+| [Function](functions.md) | `rt.eval("(fn …)")?.try_into()?` | — | `call` / `apply` |
 
 !!! tip "An unsuffixed literal is an `i64` or an `f64`"
     Only `i64` and `f64` convert directly, so `Value::try_from(42)?` is an i64

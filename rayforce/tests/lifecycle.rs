@@ -27,7 +27,9 @@ use std::time::Duration;
 
 use rayforce::env::UnaryFn;
 use rayforce::q::Subscription;
-use rayforce::{col, q, string, ConnectOptions, ErrorCode, Fn, Poll, Runtime, Value, Vector, I64};
+use rayforce::{
+    col, q, string, ConnectOptions, ErrorCode, Lambda, Poll, Runtime, Value, Vector, I64,
+};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
@@ -91,20 +93,32 @@ fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<rayforce::ipc::Con
 }
 
 thread_local! {
-    static SQUARE: Fn = Fn::new("(fn [x] (* x x))").unwrap();
+    static SQUARE: RefCell<Option<Value<Lambda>>> = const { RefCell::new(None) };
 }
 
-fn square(x: i64) -> rayforce::Result<i64> {
-    SQUARE.with(|f| i64::try_from(&f.call(&[Value::try_from(x)?])?))
+/// `x` squared by a **Lambda** compiled at the scope's first call and cached
+/// in [`SQUARE`]. It is also applied, so the cache drops at teardown holding
+/// a generated **Global**, and its drop runs the unbind with the runtime
+/// still alive.
+fn square(rt: &Runtime, x: i64) -> rayforce::Result<i64> {
+    SQUARE.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let f = match &mut *slot {
+            Some(f) => f,
+            empty => empty.insert(rt.eval("(fn [x] (* x x))")?.try_into()?),
+        };
+        let _ = f.apply([col("x")])?;
+        i64::try_from(&f.call((x,))?)
+    })
 }
 
 #[test]
-fn a_fn_cached_in_a_thread_local_is_built_again_in_the_next_scope() {
+fn a_lambda_cached_in_a_thread_local_is_built_again_in_the_next_scope() {
     in_child(
-        "a_fn_cached_in_a_thread_local_is_built_again_in_the_next_scope",
+        "a_lambda_cached_in_a_thread_local_is_built_again_in_the_next_scope",
         || {
-            assert_eq!(Runtime::scope(|_| square(3)).unwrap(), 9);
-            assert_eq!(Runtime::scope(|_| square(4)).unwrap(), 16);
+            assert_eq!(Runtime::scope(|rt| square(rt, 3)).unwrap(), 9);
+            assert_eq!(Runtime::scope(|rt| square(rt, 4)).unwrap(), 16);
         },
     );
 }
@@ -526,33 +540,6 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
             );
         },
     );
-}
-
-/// The global name `f.apply` binds `f` under.
-fn bound_name(f: &Fn) -> rayforce::Result<String> {
-    // A call prints as `(name x)`.
-    let call = format!("{:?}", f.apply([col("x")])?);
-    let name = call.strip_prefix('(').and_then(|c| c.strip_suffix(" x)"));
-    Ok(name.expect("apply builds a call by name").to_owned())
-}
-
-#[test]
-fn a_lambda_name_from_one_scope_is_undefined_in_another() {
-    let escaped =
-        thread::spawn(|| Runtime::scope(|_| bound_name(&Fn::new("(fn [x] (* x x))")?)).unwrap())
-            .join()
-            .unwrap();
-    let reused = thread::spawn(move || {
-        Runtime::scope(|rt| {
-            bound_name(&Fn::new("(fn [x] (- 0 x))")?)?;
-            Ok(rt.eval(&format!("({escaped} 3)")).map(|v| v.to_string()))
-        })
-        .unwrap()
-    })
-    .join()
-    .unwrap();
-    let err = reused.expect_err("the name escaped its runtime");
-    assert_eq!(err.code(), ErrorCode::Name, "{err}");
 }
 
 #[test]

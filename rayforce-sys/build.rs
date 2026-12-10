@@ -149,6 +149,10 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_fn_vary",
     "ray_env_bind",
     "ray_env_bind_flat",
+    // The global binding of a name alone, past any local frame that
+    // shadows it: what the safe crate checks before it reuses or deletes a
+    // global it generated.
+    "ray_env_get_global",
     // src/mem/heap.h — copy a shared block before an in-place write. Answers
     // its argument when the caller holds the only reference or the block is an
     // arena block; otherwise a copy, releasing one reference of the argument.
