@@ -811,13 +811,6 @@ impl Value {
     }
 }
 
-/// A new handle to the same object: one reference-count increment, no copy.
-/// A write through either handle copies the object first, so the other
-/// keeps its value.
-///
-/// Aborts the process when the count is at 2^31 - 1 or above, as
-/// `Arc::clone` does near `isize::MAX`: past `u32::MAX` the core's count
-/// would wrap and free the object under every handle (#25).
 /// An empty value with room for `capacity` items, as `Vec::with_capacity`:
 /// implemented by `Value<List>` and every `Value<Vector<E>>`.
 ///
@@ -849,6 +842,13 @@ pub trait WithCapacity: Sized {
     fn with_capacity(capacity: usize) -> Self;
 }
 
+/// A new handle to the same object: one reference-count increment, no copy.
+/// A write through either handle copies the object first, so the other
+/// keeps its value.
+///
+/// Aborts the process when the count is at 2^31 - 1 or above, as
+/// `Arc::clone` does near `isize::MAX`: past `u32::MAX` the core's count
+/// would wrap and free the object under every handle (#25).
 impl<K: Kind> Clone for Value<K> {
     fn clone(&self) -> Self {
         // SAFETY: `self` is live and on the runtime's thread (a `Value`'s

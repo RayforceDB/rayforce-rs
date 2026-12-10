@@ -45,8 +45,9 @@
 //!   core's code `error`, which reads back as [`ErrorCode::Domain`], as any
 //!   code the core does not know does.
 //! - A panic in it does not unwind into the core. The call fails with an
-//!   [`ErrorCode::Other`] error naming the handler's type and the panic's
-//!   message, which `try` catches as any other.
+//!   error naming the handler's type and the panic's message, raised with
+//!   the code `error`, which `try` catches as any other and
+//!   [`Runtime::eval`] returns as [`ErrorCode::Domain`].
 //! - A binding lasts until the name is bound again or the scope ends. The
 //!   next scope starts with no handlers bound.
 //!
