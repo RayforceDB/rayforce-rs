@@ -156,10 +156,12 @@ pub enum Keepalive {
 }
 
 impl Keepalive {
-    /// The longest budget, in milliseconds, whose idle time Linux takes:
-    /// the core sets it to `budget_ms / 2000` seconds, and Linux refuses one
-    /// past 32,767 s.
-    const MAX_BUDGET_MS: c_int = 65_535_999;
+    /// The longest idle time, in seconds, Linux takes (`TCP_KEEPIDLE`).
+    const MAX_IDLE_S: c_int = 32_767;
+
+    /// The longest budget, in milliseconds, whose idle time Linux takes: the
+    /// core sets it to `budget_ms / 2000` seconds.
+    const MAX_BUDGET_MS: c_int = (Self::MAX_IDLE_S + 1) * 2000 - 1;
 
     /// The `keepalive_ms` `q_connect_opts` takes.
     fn c_ms(self) -> Result<c_int> {
@@ -173,8 +175,9 @@ impl Keepalive {
                         ErrorCode::Range,
                         format!(
                             "a keepalive budget of {budget:?} is past {} ms: the first \
-                             probe waits half the budget, and Linux takes at most 32767 s",
-                            Self::MAX_BUDGET_MS
+                             probe waits half the budget, and Linux takes at most {} s",
+                            Self::MAX_BUDGET_MS,
+                            Self::MAX_IDLE_S
                         ),
                     ));
                 }
