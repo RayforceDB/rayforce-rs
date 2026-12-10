@@ -26,8 +26,8 @@ use support::wire::{
     silent_q_peer, sym_atom, sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
-    free_port, install_recording_sync_hook, linger, one_client_peer, pump_until, refusal,
-    with_client, CREATE_SEEN, Q_SUBSCRIBE_PORTS, RECORDING_HOOK,
+    install_recording_sync_hook, linger, one_client_peer, pump_until, refusal, with_client,
+    CREATE_SEEN, RECORDING_HOOK,
 };
 
 /// A publisher: handshake, answer one sync request, then push `pushes`.
@@ -691,7 +691,7 @@ impl env::VaryFn for OnLanded {
     }
 }
 
-/// The port of a `serve_ipc` server [`Pump`] asks once the push has landed,
+/// The port of an IPC server [`Pump`] asks once the push has landed,
 /// or 0 for none.
 static IPC_PORT: AtomicU16 = AtomicU16::new(0);
 
@@ -763,7 +763,7 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
 }
 
 /// The same refusal keeps a q peer from shadowing the `.ipc.on.sync` hook
-/// [`Poll::serve_ipc`] installed, for a Rayforce IPC request dispatched while
+/// `poll.ipc().serve` installed, for a Rayforce IPC request dispatched while
 /// the embedder's frame is open. Bound there, the peer's lambda would answer
 /// the request in place of the guard, which would then never see it.
 #[test]
@@ -780,11 +780,11 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
 
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        let server = poll
-            .serve_ipc(free_port(Q_SUBSCRIBE_PORTS))
-            .budget(Duration::from_secs(10))
-            .start()?;
-        IPC_PORT.store(server.port(), Ordering::SeqCst);
+        let server = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(Duration::from_secs(10)),
+        )?;
+        IPC_PORT.store(server.local_addr().port(), Ordering::SeqCst);
         rt.bind_vary::<OnLanded>("landed")?;
         rt.bind_unary::<Pump>("pump")?;
         let sub = q::Connection::connect(

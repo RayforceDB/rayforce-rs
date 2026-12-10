@@ -1,4 +1,4 @@
-//! `Poll::serve_ipc`: Rayforce's own IPC served from an embedding, each request
+//! `poll.ipc().serve`: Rayforce's own IPC served from an embedding, each request
 //! stopped when it runs past the budget or its client leaves, and each one's
 //! end handed back whole.
 //!
@@ -75,9 +75,10 @@ fn ended(ends: &[RequestEnd]) -> Vec<Ended> {
 
 /// Serve IPC on `poll` with the [`SPENT`] budget.
 fn serve_spent(poll: &Poll) -> rayforce::Result<rayforce::ipc::Server> {
-    poll.serve_ipc(free_port(IPC_SERVE_PORTS))
-        .budget(SPENT)
-        .start()
+    poll.ipc().serve(
+        "127.0.0.1:0",
+        &rayforce::ipc::ServeOptions::default().budget(SPENT),
+    )
 }
 
 /// The request `send` puts on the wire, served on `poll` with a budget, is
@@ -88,7 +89,7 @@ fn assert_cancelled_by_budget(
     send: impl FnOnce(&mut TcpStream) + Send + 'static,
 ) -> rayforce::Result<()> {
     let ipc = serve_spent(poll)?;
-    let port = ipc.port();
+    let port = ipc.local_addr().port();
     let reply = with_client(poll, move || {
         let mut sock = ipc::connect(port);
         send(&mut sock);
@@ -110,11 +111,11 @@ fn assert_cancelled_by_budget(
 fn a_request_is_answered_and_handed_back_whole() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         // Longer than the 256 characters the core's query log keeps.
         let text = format!(";; {}\n(+ 1 2)", "x".repeat(300));
         let sent = text.clone();
@@ -139,11 +140,11 @@ fn a_request_is_answered_and_handed_back_whole() {
 fn a_request_is_evaluated_from_its_bytes() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let reply = with_client(&poll, move || ipc::ask_bytes(port, b"(count \"a\xffb\")"));
         assert_eq!(reply, Reply::Long(3));
         Ok(())
@@ -155,11 +156,11 @@ fn a_request_is_evaluated_from_its_bytes() {
 fn an_error_is_answered_and_handed_back_as_failed() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let reply = with_client(&poll, move || ipc::ask(port, "(no_such_name 1)"));
         assert_eq!(reply, Reply::Error("name".into()));
         assert_eq!(ended(&ipc.drain()), [Ended::Failed(ErrorCode::Name)]);
@@ -242,7 +243,7 @@ fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
 }
 
 /// As the server module's unit test of a budget's cancel and a nested request
-/// (it injects a clock, which `ServerBuilder` keeps crate-private), for the
+/// (it injects a clock, which `ipc::Wire` keeps crate-private), for the
 /// cancel a hang-up raises.
 #[test]
 fn a_hang_ups_cancel_outlasts_a_request_nested_in_the_sync_send() {
@@ -264,8 +265,10 @@ fn hang_up_during_a_sync_send(
     hang_up_after: fn(),
 ) -> rayforce::Result<()> {
     let poll = rt.poll()?;
-    let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
-    let port = ipc.port();
+    let ipc = poll
+        .ipc()
+        .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
+    let port = ipc.local_addr().port();
     with_client(&poll, move || {
         let mut sock = ipc::connect(port);
         ipc::send(&mut sock, &request);
@@ -284,11 +287,11 @@ fn a_request_whose_client_hangs_up_is_cancelled() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
         let poll = rt.poll()?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let probe = with_client(&poll, move || {
             let mut sock = ipc::connect(port);
             ipc::send(&mut sock, &slow());
@@ -319,8 +322,10 @@ fn ends_of_a_request_left_by(
 ) -> rayforce::Result<Vec<Ended>> {
     rt.bind_unary::<Sleep>(".test.sleep")?;
     let poll = rt.poll()?;
-    let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
-    let port = ipc.port();
+    let ipc = poll
+        .ipc()
+        .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
+    let port = ipc.local_addr().port();
     with_client(&poll, move || {
         let mut sock = ipc::connect(port);
         ipc::send(&mut sock, SLEEPS);
@@ -369,8 +374,10 @@ fn an_async_write_lands_after_its_client_hangs_up() {
     Runtime::scope(|rt| {
         rt.bind_unary::<Sleep>(".test.sleep")?;
         let poll = rt.poll()?;
-        let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
-        let port = ipc.port();
+        let ipc = poll
+            .ipc()
+            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
+        let port = ipc.local_addr().port();
         with_client(&poll, move || {
             let mut sock = ipc::connect(port);
             ipc::send_async(&mut sock, "(do (.test.sleep 200) (set written 1))");
@@ -392,7 +399,7 @@ fn an_async_write_past_its_budget_is_cancelled() {
         rt.bind_unary::<Sleep>(".test.sleep")?;
         let poll = rt.poll()?;
         let ipc = serve_spent(&poll)?;
-        let port = ipc.port();
+        let port = ipc.local_addr().port();
         with_client(&poll, move || {
             let mut sock = ipc::connect(port);
             let write =
@@ -506,8 +513,10 @@ fn a_request_that_closes_its_own_connection_ends_when_it_is_done() {
         });
 
         let poll = rt.poll()?;
-        let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
-        let port = ipc.port();
+        let ipc = poll
+            .ipc()
+            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
+        let port = ipc.local_addr().port();
         with_client(&poll, move || {
             let mut sock = ipc::connect(port);
             ipc::send(
@@ -537,11 +546,11 @@ fn a_cancel_from_the_client_is_reported_as_the_clients() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
         let poll = rt.poll()?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let reply = with_client(&poll, move || {
             let mut sock = ipc::connect(port);
             ipc::send(&mut sock, &slow());
@@ -574,9 +583,14 @@ fn a_push_is_answered_once_the_queries_ahead_of_it_end() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
         let poll = rt.poll()?;
-        let ipc = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
-        let listener = poll.serve_q(free_port(IPC_SERVE_PORTS))?;
-        let (ipc_port, q_port) = (ipc.port(), listener.port());
+        let ipc = poll
+            .ipc()
+            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
+        let listener = poll.q().serve(
+            ("127.0.0.1", free_port(IPC_SERVE_PORTS)),
+            &rayforce::q::ServeOptions::default(),
+        )?;
+        let (ipc_port, q_port) = (ipc.local_addr().port(), listener.local_addr().port());
         let (first, second, push, reply) = with_client(&poll, move || {
             let start = Instant::now();
             let query = move || {
@@ -616,14 +630,8 @@ fn a_push_is_answered_once_the_queries_ahead_of_it_end() {
 fn a_zero_budget_is_refused() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let builder = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(Duration::ZERO);
-        assert!(
-            format!("{builder:?}").ends_with("open: true, .. }"),
-            "{builder:?}"
-        );
-        assert!(builder.start().is_err());
+        let opts = rayforce::ipc::ServeOptions::default().budget(Duration::ZERO);
+        assert!(poll.ipc().serve("127.0.0.1:0", &opts).is_err());
         Ok(())
     })
     .unwrap();
@@ -633,11 +641,77 @@ fn a_zero_budget_is_refused() {
 fn a_second_server_in_one_process_is_refused() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let _first = poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start()?;
+        let _first = poll
+            .ipc()
+            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
         assert!(
-            poll.serve_ipc(free_port(IPC_SERVE_PORTS)).start().is_err(),
+            poll.ipc()
+                .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())
+                .is_err(),
             "the core's hooks are one per process"
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Port 0 binds a port the kernel picks, which the server reports, and a
+/// client reaches it there.
+#[test]
+fn port_zero_serves_on_the_port_the_kernel_picks() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let server = poll
+            .ipc()
+            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
+        let addr = server.local_addr();
+        assert_eq!(addr.ip(), std::net::Ipv4Addr::LOCALHOST);
+        assert_ne!(addr.port(), 0);
+        let port = addr.port();
+        let answer = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
+        assert_eq!(answer, Reply::Long(3));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The listener binds the address it is given, not every interface: a client
+/// that reaches this host through another address finds nothing there.
+#[test]
+fn the_server_binds_the_address_it_is_given() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let server = poll
+            .ipc()
+            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?;
+        assert_eq!(server.local_addr().ip(), std::net::Ipv4Addr::LOCALHOST);
+        let port = server.local_addr().port();
+        if let Some(other) = support::other_local_address() {
+            assert!(
+                TcpStream::connect_timeout(&(other, port).into(), Duration::from_secs(1)).is_err(),
+                "served on {other} too"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The core's listener is IPv4 alone (RayforceDB/rayforce#2600). An address
+/// that resolves to IPv6 first is tried as std's `TcpListener::bind` does:
+/// the IPv4 one after it is bound.
+#[test]
+fn ipv6_is_not_served_yet_and_the_next_address_is_tried() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let opts = rayforce::ipc::ServeOptions::default();
+        let err = poll.ipc().serve("[::1]:0", &opts).expect_err("IPv6");
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        assert!(err.to_string().contains("rayforce#2600"), "{err}");
+        let v6_then_v4: [std::net::SocketAddr; 2] =
+            ["[::1]:0".parse().unwrap(), "127.0.0.1:0".parse().unwrap()];
+        let server = poll.ipc().serve(&v6_then_v4[..], &opts)?;
+        assert!(server.local_addr().is_ipv4(), "{server:?}");
         Ok(())
     })
     .unwrap();
@@ -661,11 +735,11 @@ fn on_a_restricted_poll_a_read_is_answered_and_a_write_refused() {
         rt.eval(SMALL)?;
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let (read, write) = with_client(&poll, move || {
             (ipc::ask(port, "(count t)"), ipc::ask(port, "(set x 1)"))
         });
@@ -687,11 +761,11 @@ fn on_a_restricted_poll_update_runs_on_a_table_value_and_not_on_a_name() {
         rt.eval(SMALL)?;
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let (value, named) = with_client(&poll, move || {
             (
                 ipc::ask(port, "(count (key (update {b: (+ a 1) from: t})))"),
@@ -715,11 +789,11 @@ fn a_restricted_client_cannot_replace_the_guards_hooks() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let replies = with_client(&poll, move || {
             let mut sock = ipc::connect(port);
             ["(set .ipc.on.sync 0)", "(del .ipc.on.sync)", "(+ 1 2)"].map(|text| {
@@ -768,11 +842,11 @@ fn a_request_past_its_budget_is_cancelled_on_a_restricted_poll() {
 fn a_connection_accepted_before_restricting_keeps_its_mode() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         // The server answers the handshake after it accepted.
         let mut early = with_client(&poll, move || ipc::connect(port));
         poll.set_restricted(true)?;
@@ -797,11 +871,11 @@ fn a_restricted_client_cannot_install_a_q_hook() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let reply = with_client(&poll, move || ipc::ask(port, "(.q.on 'async 0)"));
         assert_eq!(reply, Reply::Error("access".into()));
         Ok(())
@@ -821,11 +895,11 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
         install_recording_sync_hook(rt)?;
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .start()?;
-        let port = ipc.port();
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
         let (direct, dispatched, source) = with_client(&poll, move || {
             (
                 ipc::ask(port, "(insert 'seen (list 'direct 1))"),

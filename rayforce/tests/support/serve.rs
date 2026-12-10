@@ -1,7 +1,7 @@
 //! Native functions and requests the IPC-serving tests share: a request
 //! that waits in a sync send, and one that nests a request pushed back to it.
 //! `tests/ipc_serve.rs` uses them, and so does the server module's unit test
-//! that injects a clock, which `ServerBuilder` keeps crate-private.
+//! that injects a clock, which `ipc::Wire` keeps crate-private.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::thread;

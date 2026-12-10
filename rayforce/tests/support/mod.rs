@@ -209,8 +209,17 @@ pub(crate) fn panic_message(payload: &(dyn Any + Send)) -> &str {
         .unwrap_or("")
 }
 
+/// An address of this host other than loopback, `None` when it has no route
+/// off the box. A UDP socket's connect sends nothing; it only picks the
+/// interface that would carry the packet.
+pub(crate) fn other_local_address() -> Option<std::net::IpAddr> {
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    probe.connect("192.0.2.1:9").ok()?;
+    Some(probe.local_addr().ok()?.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+}
+
 /// A port for a listener, counted up from `base`, one of the ranges above.
-/// `serve_q` refuses 0, so the number is chosen here: no two calls in this
+/// The q listener refuses 0, so the number is chosen here: no two calls in this
 /// process share one, and the bind skips a port another process on the box
 /// already holds.
 pub(crate) fn free_port(base: u16) -> u16 {

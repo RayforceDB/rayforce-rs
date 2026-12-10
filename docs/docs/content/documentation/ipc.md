@@ -32,11 +32,11 @@ rayforce -p 5000
 The server now listens for IPC connections on port `5000`.
 
 !!! info "Serving from Rust"
-    `Poll::serve_ipc(port)` serves this wire from a runtime, with a budget on
-    each request; see [Serving IPC](#serving-ipc) below. The **Q** listener is
-    there too: `Poll::serve_q(port)` makes a runtime accept q peers, answer what
-    they send synchronously and dispatch what they push, which is what the
-    `rayforce -q` binary does. See [Serving the Q wire](#serving-the-q-wire)
+    `poll.ipc().serve(addr, &opts)` serves this wire from a runtime, with a
+    budget on each request; see [Serving IPC](#serving-ipc) below. The **Q**
+    listener is there too: `poll.q().serve(addr, &opts)` makes a runtime accept
+    q peers, answer what they send synchronously and dispatch what they push,
+    which is what the `rayforce -q` binary does. See [Serving the Q wire](#serving-the-q-wire)
     below.
 
 ## :material-lan-connect: Connecting
@@ -377,17 +377,19 @@ refuses to let either leave the closure. What closes when, and what a
 ## :material-server-network: Serving the Q wire
 
 !!! warning "Anyone who can reach the port can run code"
-    `Poll::serve_q` and `Poll::serve_ipc` listen on every interface, and there
-    is no way to name one yet. With no password set, any client that connects
-    can evaluate code in your runtime. Keep the port behind a firewall, or
+    A server listens on the address it is given, and `0.0.0.0` is every
+    interface. With no password set, any client that connects can evaluate
+    code in your runtime. Keep the port behind a firewall, or
     require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
     exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
     wires; this crate has no safe call for it yet. `Poll::set_restricted`
     narrows what a client may run, but a restricted client still reads and
     queries.
 
-`Poll::serve_q(port)` registers a Q-protocol listener on the runtime's event
-loop. Each peer that connects is served for as long as the loop runs: a string
+`poll.q().serve(addr, &q::ServeOptions::default())` registers a Q-protocol
+listener on the runtime's event loop. The address is what std's
+`TcpListener::bind` takes, `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, tried
+the same way: each address it resolves to in turn. Each peer that connects is served for as long as the loop runs: a string
 sent synchronously is evaluated as Rayfall and answered, and a call pushed
 asynchronously, `(upd; payload)`, is dispatched to whatever `upd` names in the
 global environment, a function defined in Rayfall or one bound with
@@ -395,12 +397,12 @@ global environment, a function defined in Rayfall or one bound with
 
 ```rust no_run
 use std::time::Duration;
-use rayforce::{Poll, Runtime};
+use rayforce::{q, Runtime};
 
 Runtime::scope(|rt| {
     rt.eval("(set upd (fn [p] (set last p)))")?;
     let poll = rt.poll()?;
-    let _listener = poll.serve_q(5010)?;
+    let _listener = poll.q().serve("127.0.0.1:5010", &q::ServeOptions::default())?;
     loop {
         poll.run_for(Duration::from_millis(200))?;   // peers are accepted and served in here
     }
@@ -409,8 +411,13 @@ Runtime::scope(|rt| {
 ```
 
 The `q::Listener` is a handle, not an owner: the socket belongs to the poll and
-closes with the runtime, and dropping the handle does not stop serving. Port 0
-is refused, so pick the port yourself.
+closes with the runtime, and dropping the handle does not stop serving.
+`local_addr()` is the address it is bound to. Two addresses are not served
+yet, and are refused with `ErrorCode::Nyi`, naming the issue: port 0, which
+rayforce-q refuses
+([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)),
+so pick the port yourself; and IPv6, as the core's listener is IPv4 alone
+([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
 
 Every runtime has rayforce-q's own `.q.*` verbs, as its binary does: `.q.on`
 installs a hook for the q frames of every connection, inbound or attached, and
@@ -422,14 +429,14 @@ as data in place of evaluating it:
 
 ```rust no_run
 use std::time::Duration;
-use rayforce::{Poll, Runtime};
+use rayforce::{q, Runtime};
 
 Runtime::scope(|rt| {
     rt.eval("(set seen (table [head n] (list ['none] [0])))")?;
     rt.eval("(.q.on 'async (fn [r] (insert 'seen (list (first r) (count r)))))")?;
     let poll = rt.poll()?;
     poll.set_restricted(true)?;   // before the first accept or attach
-    let _listener = poll.serve_q(5010)?;
+    let _listener = poll.q().serve("127.0.0.1:5010", &q::ServeOptions::default())?;
     loop {
         poll.run_for(Duration::from_millis(200))?;
     }
@@ -444,16 +451,16 @@ hook has to check.
 ## :material-shield-check: Serving IPC
 
 !!! warning "Anyone who can reach the port can run code"
-    `Poll::serve_q` and `Poll::serve_ipc` listen on every interface, and there
-    is no way to name one yet. With no password set, any client that connects
-    can evaluate code in your runtime. Keep the port behind a firewall, or
+    A server listens on the address it is given, and `0.0.0.0` is every
+    interface. With no password set, any client that connects can evaluate
+    code in your runtime. Keep the port behind a firewall, or
     require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
     exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
     wires; this crate has no safe call for it yet. `Poll::set_restricted`
     narrows what a client may run, but a restricted client still reads and
     queries.
 
-`Poll::serve_ipc(port)` serves the native IPC, the wire `rayforce -p` serves and
+`poll.ipc().serve(addr, &opts)` serves the native IPC, the wire `rayforce -p` serves and
 `ipc::Connection` speaks, from a runtime, with every request guarded. The server
 evaluates one request at a time, so a request that runs for minutes holds every
 other client for minutes. The guard cancels a request that runs past the budget,
@@ -463,11 +470,12 @@ bounds it. A client's own cancel works as before.
 
 ```rust no_run
 use std::time::Duration;
-use rayforce::{Poll, Runtime};
+use rayforce::{ipc, Runtime};
 
 Runtime::scope(|rt| {
     let poll = rt.poll()?;
-    let ipc = poll.serve_ipc(5011).budget(Duration::from_secs(10)).start()?;
+    let opts = ipc::ServeOptions::default().budget(Duration::from_secs(10));
+    let ipc = poll.ipc().serve("127.0.0.1:5011", &opts)?;
     loop {
         poll.run_for(Duration::from_millis(100))?;   // requests are served in here
         for end in ipc.drain() {
@@ -488,10 +496,10 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   queued ahead of it, because the core takes what is ready on the two wires in
   an order of its own. Each wait is at most a budget.
 - The guard works through the core's `.ipc.on.sync` and `.ipc.on.async` hooks,
-  which are one per process, so a second `serve_ipc` is refused. They are
+  which are one per process, so a second IPC server is refused. They are
   globals a client can redefine, so a server that holds the budget against its
   clients serves them in restricted mode, with `poll.set_restricted(true)?`
-  before `start`. The core then answers `access` to a client's `set` or `del`
+  before `serve`. The core then answers `access` to a client's `set` or `del`
   of a hook, and to any other builtin it marks restricted, and `drain` hands
   back such a request as `Failed(ErrorCode::Access)`. The flag belongs to
   the poll, so it restricts the poll's other connections made after it too.
@@ -505,9 +513,12 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
 - A sync request that closes its own connection, `.ipc.close` of
   `.ipc.handle`, keeps it open until the request ends; the client sees the
   close then.
-- A zero budget, which would cancel every request, and port 0 are refused.
-  A port another socket holds is refused with `ErrorCode::Io`.
-- The core listens on every interface, not only on localhost.
+- The address is taken as the Q listener takes it. Port 0 binds a port the
+  kernel picks, which `local_addr()` reports. IPv6 is refused with
+  `ErrorCode::Nyi`, as the core's listener is IPv4 alone
+  ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
+- A zero budget, which would cancel every request, is refused. A port
+  another socket holds is refused with `ErrorCode::Io`.
 - The budget and the hang-up check are a stopgap until a core release has a
   time limit per request and a stop on a hang-up, asked for in
   [RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505).

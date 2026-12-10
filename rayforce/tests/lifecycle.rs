@@ -306,17 +306,23 @@ impl Drop for LateLoop {
                 refused_by(&self.poll.set_restricted(true), "Poll::set_restricted"),
             ),
             (
-                "serve_q fails, naming itself",
+                "q serve fails, naming itself",
                 refused_by(
-                    &self.poll.serve_q(free_port(LIFECYCLE_PORTS)),
-                    "Poll::serve_q",
+                    &self.poll.q().serve(
+                        ("127.0.0.1", free_port(LIFECYCLE_PORTS)),
+                        &rayforce::q::ServeOptions::default(),
+                    ),
+                    "q::Wire::serve",
                 ),
             ),
             (
-                "ServerBuilder::start fails, naming itself",
+                "ipc serve fails, naming itself",
                 refused_by(
-                    &self.poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start(),
-                    "ServerBuilder::start",
+                    &self
+                        .poll
+                        .ipc()
+                        .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default()),
+                    "ipc::Wire::serve",
                 ),
             ),
             (
@@ -419,14 +425,19 @@ fn the_null_singleton_prints_with_no_runtime() {
 fn a_forgotten_ipc_server_does_not_block_serving_in_a_later_scope() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
+        std::mem::forget(
+            poll.ipc()
+                .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?,
+        );
         Ok(())
     })
     .unwrap();
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
         let port = free_port(LIFECYCLE_PORTS);
-        let _server = poll.serve_ipc(port).start()?;
+        let _server = poll
+            .ipc()
+            .serve(("127.0.0.1", port), &rayforce::ipc::ServeOptions::default())?;
         let answer = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
         assert_eq!(answer, Reply::Long(3));
         Ok(())
@@ -468,7 +479,10 @@ fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
             let before = thread_count();
             Runtime::scope(|rt| {
                 let poll = rt.poll()?;
-                std::mem::forget(poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start()?);
+                std::mem::forget(
+                    poll.ipc()
+                        .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?,
+                );
                 Ok(())
             })
             .unwrap();

@@ -35,7 +35,9 @@
 
 use std::ffi::c_void;
 use std::marker::PhantomData;
-use std::os::fd::RawFd;
+use std::mem::ManuallyDrop;
+use std::net::{SocketAddr, SocketAddrV4, TcpListener, ToSocketAddrs};
+use std::os::fd::{FromRawFd, RawFd};
 use std::time::Duration;
 
 use rayforce_sys as sys;
@@ -48,7 +50,7 @@ use crate::error::{Error, ErrorCode, Result};
 /// [`Runtime::poll`](crate::Runtime::poll) returns it. The loop reads every
 /// connection it holds, and accepts on every listener, while
 /// [`run_for`](Self::run_for) runs. A server
-/// ([`serve_ipc`](Self::serve_ipc), [`serve_q`](Self::serve_q)) or a
+/// ([`ipc`](Self::ipc)`().serve`, [`q`](Self::q)`().serve`) or a
 /// [`crate::q::Subscription`] calls it in a loop for as long as it serves or
 /// listens. A blocking sync call, such as
 /// [`crate::ipc::Connection::execute`], needs none: while it waits for its
@@ -229,7 +231,7 @@ impl Poll {
     ///
     /// The slice is the most it waits for something to happen. It does not
     /// bound a request the loop evaluates, which runs to its end, or to a
-    /// [`budget`](crate::ipc::ServerBuilder::budget), before the call returns.
+    /// [`budget`](crate::ipc::ServeOptions::budget), before the call returns.
     /// Handlers and hooks the loop dispatches run inside this call, on this
     /// thread.
     ///
@@ -299,7 +301,7 @@ impl Poll {
     ///
     /// The flag is the poll's, one for all its listeners, and every connection
     /// on the poll copies it when it is made. Inbound, that is a Rayforce IPC
-    /// connection the listener accepts and a q connection [`Poll::serve_q`]
+    /// connection the listener accepts and a q connection [`Poll::q`]`().serve`
     /// accepts. Outbound, it is a [`crate::ipc::Connection`] or `.ipc.open`, and a q
     /// connection from [`crate::q::Connection::attach`] or `.q.connect`. On
     /// an outbound connection it restricts what the server pushes back. A
@@ -333,6 +335,69 @@ impl Poll {
         // thread, and the header asks for the owning thread, which this is.
         unsafe { sys::ray_poll_set_restricted(self.ptr, restricted) };
         Ok(())
+    }
+
+    /// Listen on the first address `addr` resolves to that `bind` takes,
+    /// trying each in turn, as std's `TcpListener::bind` does, and answer
+    /// the address the listener is bound to. `bind` listens on one IPv4
+    /// address and answers the listener's selector id. An IPv6 address is
+    /// refused with [`ErrorCode::Nyi`]: the core's listener is IPv4 alone
+    /// (RayforceDB/rayforce#2600). When none is taken, the last refusal is
+    /// the error, naming `api`.
+    pub(crate) fn listen_on(
+        &self,
+        api: &str,
+        addr: impl ToSocketAddrs,
+        mut bind: impl FnMut(SocketAddrV4) -> Result<i64>,
+    ) -> Result<SocketAddr> {
+        let addrs = addr.to_socket_addrs().map_err(|e| {
+            Error::caused(
+                ErrorCode::Io,
+                format!("{api}: the address does not resolve"),
+                e,
+            )
+        })?;
+        let mut last = None;
+        for addr in addrs {
+            let tried = match addr {
+                SocketAddr::V4(v4) => bind(v4).and_then(|id| {
+                    self.listener_addr(id).ok_or_else(|| {
+                        Error::msg(
+                            ErrorCode::Other,
+                            format!("{api}: the listener on {v4} did not resolve"),
+                        )
+                    })
+                }),
+                SocketAddr::V6(v6) => Err(Error::msg(
+                    ErrorCode::Nyi,
+                    format!(
+                        "{api}: {v6} is IPv6, and the core listens on IPv4 alone \
+                         (RayforceDB/rayforce#2600)"
+                    ),
+                )),
+            };
+            match tried {
+                Ok(bound) => return Ok(bound),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| {
+            Error::msg(
+                ErrorCode::Io,
+                format!("{api}: the address resolves to no address"),
+            )
+        }))
+    }
+
+    /// The address the listener with selector `id` is bound to, its port
+    /// the kernel's choice when it was asked for port 0.
+    fn listener_addr(&self, id: i64) -> Option<SocketAddr> {
+        let fd = self.selector_fd(id)?;
+        // SAFETY: the live listener's socket, which the core owns and keeps
+        // open while the loop is; the `TcpListener` borrows it for one
+        // `getsockname` and never closes it: `ManuallyDrop`.
+        let listener = ManuallyDrop::new(unsafe { TcpListener::from_raw_fd(fd) });
+        listener.local_addr().ok()
     }
 
     /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error naming

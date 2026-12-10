@@ -51,17 +51,17 @@
 //! # Serving
 //!
 //! **Anyone who can reach the port can run code in the runtime.** The
-//! listener binds every interface, and there is no way to name one yet. With
-//! no password set, any client that connects can evaluate code in this
-//! runtime. Keep the port behind a firewall, or require a password: the core's
+//! listener binds the address it is given, and `0.0.0.0` is every
+//! interface. With no password set, any client that connects can evaluate
+//! code in this runtime. Keep the port behind a firewall, or require a password: the core's
 //! `ray_poll_auth_set`, which `rayforce-sys` exports, sets one on the
 //! runtime's poll (`ray_runtime_get_poll`) for both wires; this crate has no
 //! safe call for it yet. [`Poll::set_restricted`] narrows what a client may
 //! run, but a restricted client still reads and queries.
 //!
-//! [`Poll::serve_ipc`] serves the same wire from a runtime, every request
-//! guarded by a time budget and a stop when its client hangs up. A
-//! [`ServerBuilder`] sets the budget, [`ServerBuilder::start`] listens and
+//! `poll.ipc().serve(addr, &opts)`, [`Wire::serve`], serves the same wire
+//! from a runtime, every request guarded by a time budget and a stop when its
+//! client hangs up. The [`ServeOptions`] set the budget, `serve` listens and
 //! returns the [`Server`], and the loop serves requests while
 //! [`Poll::run_for`] runs. [`Server::drain`] reports how each request ended,
 //! as a [`RequestEnd`].
@@ -76,7 +76,7 @@
 //! - The guard works through the core's `.ipc.on.sync` and `.ipc.on.async`
 //!   hooks, one per process, so a second server is refused. They are globals
 //!   a client can redefine: a server that holds its budget against its own
-//!   clients calls [`Poll::set_restricted`] before [`ServerBuilder::start`],
+//!   clients calls [`Poll::set_restricted`] before [`Wire::serve`],
 //!   and a client's `set` or `del` of a hook is refused with `access`.
 //! - Dropping the [`Server`] removes the guard, but the port goes on serving,
 //!   unguarded, until the runtime's teardown: the core has no way to stop
@@ -99,7 +99,7 @@
               release; the release removes both"
 )]
 
-pub use crate::serve::{By, Ended, RequestEnd, Server, ServerBuilder};
+pub use crate::serve::{By, Ended, RequestEnd, ServeOptions, Server, Wire};
 
 use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, materialize, Error, ErrorCode, Result};

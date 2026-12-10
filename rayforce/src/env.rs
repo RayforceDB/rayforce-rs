@@ -5,7 +5,7 @@
 //! [`Runtime::bind_unary`] bind it under a global name, and from then on
 //! everything that calls that name calls the handler: Rayfall source run with
 //! [`Runtime::eval`], a query, a request a client sends to
-//! [`Poll::serve_ipc`](crate::Poll::serve_ipc), and a frame a q publisher
+//! [`ipc::Wire::serve`](crate::ipc::Wire::serve), and a frame a q publisher
 //! pushes. When a q publisher pushes `` (`upd; payload) `` down an attached
 //! [`crate::q::Subscription`], the event loop looks `upd` up in this
 //! environment and calls whatever it finds. Binding a Rust function under that

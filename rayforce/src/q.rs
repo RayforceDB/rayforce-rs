@@ -51,19 +51,19 @@
 //! # Serving q peers
 //!
 //! **Anyone who can reach the port can run code in the runtime.** The
-//! listener binds every interface, and there is no way to name one yet. With
-//! no password set, any client that connects can evaluate code in this
-//! runtime. Keep the port behind a firewall, or require a password: the core's
+//! listener binds the address it is given, and `0.0.0.0` is every
+//! interface. With no password set, any client that connects can evaluate
+//! code in this runtime. Keep the port behind a firewall, or require a password: the core's
 //! `ray_poll_auth_set`, which `rayforce-sys` exports, sets one on the
 //! runtime's poll (`ray_runtime_get_poll`) for both wires; this crate has no
 //! safe call for it yet. [`Poll::set_restricted`] narrows what a client may
 //! run, but a restricted client still reads and queries.
 //!
-//! [`Poll::serve_q`] listens on a port of the same loop, as `rayforce -q`
-//! does: a string a peer sends sync is evaluated as Rayfall and answered, and
-//! a call it pushes, `(upd; payload)`, runs whatever `upd` names. A runtime
-//! that defines `upd` and serves a port is an RDB a q publisher can write
-//! into. [`Poll::set_restricted`] limits what such peers may do.
+//! `poll.q().serve(addr, &opts)`, [`Wire::serve`], listens on an address of
+//! the same loop, as `rayforce -q` does: a string a peer sends sync is
+//! evaluated as Rayfall and answered, and a call it pushes,
+//! `(upd; payload)`, runs whatever `upd` names. A runtime that defines `upd`
+//! and serves a port is an RDB a q publisher can write into. [`Poll::set_restricted`] limits what such peers may do.
 //!
 //! # Messages read elsewhere
 //!
@@ -93,7 +93,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::marker::PhantomData;
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::fd::FromRawFd;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
@@ -766,26 +766,57 @@ impl Drop for Connection {
 }
 
 impl Poll {
-    /// Serve the Q wire on `port`: accept peers, evaluate what they send
-    /// synchronously and answer it, dispatch what they push asynchronously to
-    /// the function they name. This is the `rayforce -q` listener, available
-    /// to an embedding: a runtime that defines `upd` in Rayfall and serves a
-    /// port is an RDB a q publisher can write into.
+    /// The q wire on this loop, to [`serve`](Wire::serve):
+    /// `poll.q().serve(addr, &opts)`. [`Poll::ipc`] is Rayforce's own wire's
+    /// twin.
+    #[must_use]
+    pub fn q(&self) -> Wire<'_> {
+        Wire { poll: self }
+    }
+}
+
+/// The q wire on a [`Poll`], which [`Poll::q`] returns.
+#[derive(Debug, Clone, Copy)]
+pub struct Wire<'a> {
+    poll: &'a Poll,
+}
+
+/// What [`Wire::serve`] takes beyond the address.
+/// [`ipc::ServeOptions`](crate::ipc::ServeOptions) is its twin for
+/// Rayforce's own wire, with the same methods where the wires share a
+/// setting.
+///
+/// The fields are private, so a later option is not a breaking change.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct ServeOptions {}
+
+impl Wire<'_> {
+    /// Serve the q wire on `addr`: accept peers, evaluate what they send
+    /// synchronously and answer it, dispatch what they push asynchronously
+    /// to the function they name. This is the `rayforce -q` listener,
+    /// available to an embedding: a runtime that defines `upd` in Rayfall
+    /// and serves a port is an RDB a q publisher can write into.
     ///
-    /// The port has to be a real one: `q_serve` refuses 0, and a port another
-    /// process holds is refused the same way. Frames arrive only while the loop
-    /// runs, so the caller keeps calling [`Poll::run_for`]. The listener lives
-    /// as long as the loop does; see [`Listener`].
+    /// `addr` is what [`std::net::TcpListener::bind`] takes, such as
+    /// `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, and it is tried the same
+    /// way: each address it resolves to in turn, until one is bound. Name
+    /// the interface: `0.0.0.0` serves every one, and anyone who reaches
+    /// the port can run code in the runtime.
+    ///
+    /// Frames arrive only while the loop runs, so the caller keeps calling
+    /// [`Poll::run_for`]. The listener lives as long as the loop does; see
+    /// [`Listener`].
     ///
     /// ```
     /// use std::time::Duration;
-    /// use rayforce::Runtime;
+    /// use rayforce::{q, Runtime};
     /// # let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
     /// Runtime::scope(|rt| {
     ///     rt.eval("(set upd (fn [p] (set last p)))")?;
     ///     let poll = rt.poll()?;
-    ///     let listener = poll.serve_q(port)?;
-    ///     assert_eq!(listener.port(), port);
+    ///     let listener = poll.q().serve(("127.0.0.1", port), &q::ServeOptions::default())?;
+    ///     assert_eq!(listener.local_addr().port(), port);
     ///     // A server runs the loop for as long as it serves; three slices here.
     ///     for _ in 0..3 {
     ///         poll.run_for(Duration::from_millis(10))?; // peers are accepted and served in here
@@ -797,30 +828,66 @@ impl Poll {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Other`] when the loop is closed, from step 1 of the
-    /// runtime's [teardown](crate::Runtime::scope) on, and when rayforce-q
-    /// cannot listen on `port`: 0, or a port already bound. rayforce-q also
-    /// prints that reason to standard error.
-    pub fn serve_q(&self, port: u16) -> Result<Listener> {
-        debug_assert_on_runtime_thread("Poll::serve_q");
-        let poll = self.live_ptr("Poll::serve_q")?;
-        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
-        // thread), which owns the listener the call registers.
-        let id = unsafe { sys::q_serve(poll, i32::from(port)) };
-        if id < 0 {
-            return Err(Error::msg(
-                ErrorCode::Other,
-                format!("Q: could not listen on port {port}"),
-            ));
-        }
+    /// - [`ErrorCode::Nyi`]: every address `addr` resolves to is IPv6, as
+    ///   the core listens on IPv4 alone
+    ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)),
+    ///   or its port is 0, which rayforce-q refuses
+    ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
+    ///   pick the port yourself.
+    /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
+    ///   listen on it, such as a port already bound or an address that is
+    ///   not this host's. rayforce-q also prints that reason to standard
+    ///   error.
+    /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
+    ///   runtime's [teardown](crate::Runtime::scope) on.
+    ///
+    /// ```
+    /// use rayforce::{q, ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let err = rt.poll()?.q().serve("127.0.0.1:0", &q::ServeOptions::default()).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Nyi);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    pub fn serve(self, addr: impl ToSocketAddrs, opts: &ServeOptions) -> Result<Listener> {
+        const API: &str = "q::Wire::serve";
+        let ServeOptions {} = opts;
+        debug_assert_on_runtime_thread(API);
+        let poll = self.poll.live_ptr(API)?;
+        let local_addr = self.poll.listen_on(API, addr, |addr| {
+            if addr.port() == 0 {
+                return Err(Error::msg(
+                    ErrorCode::Nyi,
+                    format!(
+                        "{API}: rayforce-q does not listen on port 0 \
+                         (RayforceDB/rayforce-q#80): pick the port"
+                    ),
+                ));
+            }
+            let host = CString::new(addr.ip().to_string())
+                .map_err(|e| Error::nul("host contains NUL", e))?;
+            // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on
+            // this thread), which owns the listener the call registers;
+            // `host` is NUL-terminated and outlives the call, which only
+            // reads it.
+            let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
+            if id < 0 {
+                return Err(Error::msg(
+                    ErrorCode::Io,
+                    format!("{API}: could not listen on {addr}"),
+                ));
+            }
+            Ok(id)
+        })?;
         Ok(Listener {
-            port,
-            poll: self.clone(),
+            local_addr,
+            poll: self.poll.clone(),
         })
     }
 }
 
-/// A Q listener registered on the [`Poll`] by [`Poll::serve_q`].
+/// A Q listener registered on the [`Poll`] by [`Wire::serve`].
 ///
 /// A handle, not an owner: the listening socket belongs to the poll, which
 /// belongs to the runtime, and it is closed when the runtime is torn down.
@@ -850,7 +917,7 @@ impl Poll {
 /// assert_exists::<rayforce::q::Listener>();
 /// ```
 pub struct Listener {
-    port: u16,
+    local_addr: SocketAddr,
     /// The loop the listener is registered on.
     poll: Poll,
 }
@@ -858,18 +925,17 @@ pub struct Listener {
 impl std::fmt::Debug for Listener {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Listener")
-            .field("port", &self.port)
+            .field("local_addr", &self.local_addr)
             .field("open", &self.poll.is_current())
             .finish_non_exhaustive()
     }
 }
 
 impl Listener {
-    /// The port being served, the one [`Poll::serve_q`] was given. The
-    /// example on [`Poll::serve_q`] calls it.
+    /// The address being served. The example on [`Wire::serve`] calls it.
     #[must_use]
-    pub fn port(&self) -> u16 {
-        self.port
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
     }
 }
 

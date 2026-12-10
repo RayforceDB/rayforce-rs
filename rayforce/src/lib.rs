@@ -243,18 +243,20 @@
 //! # IPC and q
 //!
 //! [`ipc`] speaks RayforceDB's own wire: [`ipc::Connection`] sends queries
-//! and values to a server, and [`Poll::serve_ipc`] serves the runtime's
-//! engine to clients, with an optional time budget per request. [`q`]
-//! speaks the q wire, to kdb+ and other q peers: [`q::Connection`] for
-//! requests, [`q::Subscription`] for a tickerplant's pushes, and
-//! [`Poll::serve_q`] to listen. A connection takes the runtime token and a
+//! and values to a server, and `poll.ipc().serve(addr, &opts)`
+//! ([`ipc::Wire::serve`]) serves the runtime's engine to clients, with an
+//! optional time budget per request. [`q`] speaks the q wire, to kdb+ and
+//! other q peers: [`q::Connection`] for requests, [`q::Subscription`] for a
+//! tickerplant's pushes, and `poll.q().serve(addr, &opts)`
+//! ([`q::Wire::serve`]) to listen. A connection takes the runtime token and a
 //! `ConnectOptions` of its wire's own, [`ipc::ConnectOptions`] or
 //! [`q::ConnectOptions`]. Pushes and served requests arrive on the runtime's
 //! event loop, a [`Poll`] from [`Runtime::poll`], which you run for a slice
 //! at a time.
 //!
-//! A server on either wire listens on every interface, so anyone who
-//! reaches its port can run code in the runtime. Read *Serving* on the
+//! A server on either wire listens on the address it is given, and
+//! `0.0.0.0` is every interface, so anyone who reaches its port can run
+//! code in the runtime. Read *Serving* on the
 //! [`ipc`] page before you serve.
 //!
 //! # Features

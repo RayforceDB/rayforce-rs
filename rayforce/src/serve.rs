@@ -1,6 +1,6 @@
 //! Rayforce's own IPC, served from an embedding with every request guarded:
 //! the wire `rayforce -p` serves and `.ipc.open` and [`crate::ipc::Connection`]
-//! speak, as opposed to the Q wire [`Poll::serve_q`] serves.
+//! speak, as opposed to the Q wire [`Poll::q`] serves.
 //!
 //! # Why a guard
 //!
@@ -37,7 +37,7 @@
 //!
 //! The hooks are globals a client can redefine. A server that has to hold its
 //! budget against its own clients serves them in restricted mode: call
-//! [`Poll::set_restricted`] before [`ServerBuilder::start`], and a client's `set` or
+//! [`Poll::set_restricted`] before [`Wire::serve`], and a client's `set` or
 //! `del` of a hook is refused with `access`. The flag is the poll's, so it
 //! restricts the poll's other connections made later too, and
 //! [`Poll::set_restricted`] lists them and what a restricted client can still
@@ -56,6 +56,7 @@
 )]
 
 use std::ffi::CString;
+use std::net::{SocketAddr, SocketAddrV4, TcpListener, ToSocketAddrs};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -105,7 +106,7 @@ impl Installed {
 
 /// Stop the process's guard, if one is installed. The runtime's teardown
 /// calls it, so a forgotten [`Server`] neither blocks the next runtime's
-/// `serve_ipc` nor leaves a watcher that could interrupt its requests.
+/// `serve` nor leaves a watcher that could interrupt its requests.
 pub(crate) fn stop_installed() {
     // Taken out first: the join must not hold the lock.
     let installed = lock(&INSTALLED).take();
@@ -224,61 +225,33 @@ pub struct RequestEnd {
 }
 
 impl Poll {
-    /// Serve Rayforce's IPC on `port`, every request guarded. Nothing is
-    /// served until [`ServerBuilder::start`], which checks the port and the
-    /// budget; this only records them. The [module overview](crate::ipc)
-    /// says what the guard does and what it cannot reach.
-    ///
-    /// ```
-    /// use std::time::Duration;
-    /// use rayforce::Runtime;
-    /// # let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
-    /// Runtime::scope(|rt| {
-    ///     let poll = rt.poll()?;
-    ///     let ipc = poll.serve_ipc(port).budget(Duration::from_secs(10)).start()?;
-    ///     // A server runs the loop for as long as it serves; three slices here.
-    ///     for _ in 0..3 {
-    ///         poll.run_for(Duration::from_millis(10))?; // requests are served in here
-    ///         for end in ipc.drain() {
-    ///             println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
-    ///         }
-    ///     }
-    ///     Ok(())
-    /// })?;
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
-    /// ```
-    pub fn serve_ipc(&self, port: u16) -> ServerBuilder {
-        ServerBuilder {
-            poll: self.clone(),
-            port,
-            budget: None,
-            clock: Arc::new(Monotonic),
-        }
+    /// Rayforce's own IPC on this loop, to [`serve`](Wire::serve):
+    /// `poll.ipc().serve(addr, &opts)`. [`Poll::q`] is the q wire's twin.
+    #[must_use]
+    pub fn ipc(&self) -> Wire<'_> {
+        Wire { poll: self }
     }
 }
 
-/// What [`Poll::serve_ipc`] will serve, set up before it starts. It keeps a
-/// clone of the [`Poll`], as the [`Server`] it starts does, so neither carries
-/// a lifetime.
-#[must_use = "nothing is served until `start`"]
-pub struct ServerBuilder {
-    poll: Poll,
-    port: u16,
+/// Rayforce's own IPC on a [`Poll`], which [`Poll::ipc`] returns.
+#[derive(Debug, Clone, Copy)]
+pub struct Wire<'a> {
+    poll: &'a Poll,
+}
+
+/// What [`Wire::serve`] takes beyond the address. The default is no budget;
+/// set one by chaining. [`q::ServeOptions`](crate::q::ServeOptions) is its
+/// twin for the q wire, with the same methods where the wires share a
+/// setting.
+///
+/// The fields are private, so a later option is not a breaking change, and
+/// a builder method's result is `#[must_use]`.
+#[derive(Debug, Clone, Default)]
+pub struct ServeOptions {
     budget: Option<Duration>,
-    clock: Arc<dyn Clock>,
 }
 
-impl std::fmt::Debug for ServerBuilder {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ServerBuilder")
-            .field("port", &self.port)
-            .field("budget", &self.budget)
-            .field("open", &self.poll.is_current())
-            .finish_non_exhaustive()
-    }
-}
-
-impl ServerBuilder {
+impl ServeOptions {
     /// The longest a request may evaluate before it is cancelled. Without
     /// one, a request runs until it ends, its client leaves, or its client
     /// cancels it.
@@ -287,50 +260,79 @@ impl ServerBuilder {
     /// however long the core takes to reach its next check. A request ended
     /// this way is answered `cancel` and reported as
     /// [`Ended::Cancelled`]`(`[`By::Budget`]`)`. The time a request waits
-    /// behind others does not count. [`start`](Self::start) refuses a zero
+    /// behind others does not count. [`serve`](Wire::serve) refuses a zero
     /// budget, which would cancel every request:
     ///
     /// ```
     /// use std::time::Duration;
-    /// use rayforce::{ErrorCode, Runtime};
+    /// use rayforce::{ipc, ErrorCode, Runtime};
     /// Runtime::scope(|rt| {
-    ///     // Refused before the port is touched.
-    ///     let err = rt.poll()?.serve_ipc(5011).budget(Duration::ZERO).start().unwrap_err();
+    ///     // Refused before anything listens.
+    ///     let opts = ipc::ServeOptions::default().budget(Duration::ZERO);
+    ///     let err = rt.poll()?.ipc().serve("127.0.0.1:0", &opts).unwrap_err();
     ///     assert_eq!(err.code(), ErrorCode::Other);
     ///     assert!(err.to_string().contains("zero budget"), "{err}");
     ///     Ok(())
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
+    #[must_use]
     pub fn budget(mut self, budget: Duration) -> Self {
         self.budget = Some(budget);
         self
     }
+}
 
-    /// The clock the budget and each [`RequestEnd::duration`] are measured
-    /// on, in place of the monotonic one.
-    #[cfg(test)]
-    fn clock(mut self, clock: impl Clock) -> Self {
-        self.clock = Arc::new(clock);
-        self
-    }
-
-    /// Listen on the port, install the guard and start its watcher.
+impl Wire<'_> {
+    /// Serve Rayforce's IPC on `addr`, every request guarded, and return
+    /// the [`Server`]. The [module overview](crate::ipc) says what the guard
+    /// does and what it cannot reach.
     ///
-    /// The guard is the core's `.ipc.on.sync` and `.ipc.on.async` hooks,
-    /// installed as globals, and a watcher thread. The listener is the core's
-    /// own, `.sys.listen`, on every interface. Requests are served while
-    /// [`Poll::run_for`] runs; [`Poll::serve_ipc`] has the whole loop.
+    /// `addr` is what [`std::net::TcpListener::bind`] takes, such as
+    /// `"127.0.0.1:5000"` or `("0.0.0.0", 5000)`, and it is tried the same
+    /// way: each address it resolves to in turn, until one is bound. Name
+    /// the interface: `0.0.0.0` serves every one, and anyone who reaches
+    /// the port can run code in the runtime. Port 0 binds a port the kernel
+    /// picks, which [`Server::local_addr`] reports.
+    ///
+    /// The listener is the core's own, `.sys.listen`, and the guard is the
+    /// core's `.ipc.on.sync` and `.ipc.on.async` hooks, installed as globals,
+    /// and a watcher thread. Requests are served while [`Poll::run_for`]
+    /// runs:
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::{ipc, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let poll = rt.poll()?;
+    ///     let opts = ipc::ServeOptions::default().budget(Duration::from_secs(10));
+    ///     let server = poll.ipc().serve("127.0.0.1:0", &opts)?;
+    ///     println!("serving on {}", server.local_addr());
+    ///     // A server runs the loop for as long as it serves; three slices here.
+    ///     for _ in 0..3 {
+    ///         poll.run_for(Duration::from_millis(10))?; // requests are served in here
+    ///         for end in server.drain() {
+    ///             println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
+    ///         }
+    ///     }
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
     ///
     /// # Errors
     ///
+    /// - [`ErrorCode::Nyi`]: every address `addr` resolves to is IPv6, as
+    ///   the core listens on IPv4 alone
+    ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
+    /// - [`ErrorCode::Io`]: `addr` does not resolve, or the core cannot
+    ///   listen on it, such as a port another socket holds or an address
+    ///   that is not this host's.
     /// - [`ErrorCode::Other`]: the budget is zero, which would cancel every
-    ///   request; the port is 0; this process already serves IPC through
-    ///   here, because the core's hooks are one per process; the event loop is
-    ///   closed, from step 1 of the runtime's [teardown](crate::Runtime::scope)
-    ///   on; or the watcher thread did not start.
-    /// - [`ErrorCode::Io`]: the core cannot listen on the port, such as one
-    ///   another socket holds.
+    ///   request; this process already serves IPC through here, because the
+    ///   core's hooks are one per process; the event loop is closed, from
+    ///   step 1 of the runtime's [teardown](crate::Runtime::scope) on; or the
+    ///   watcher thread did not start.
     /// - The core's error when it refuses the hooks.
     ///
     /// After an error this call's watcher is stopped. When the hooks or the
@@ -339,33 +341,39 @@ impl ServerBuilder {
     /// serves IPC, the running server's guard is left as it is.
     ///
     /// ```
-    /// use rayforce::{ErrorCode, Runtime};
+    /// use rayforce::{ipc, ErrorCode, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let err = rt.poll()?.serve_ipc(0).start().unwrap_err();
-    ///     assert_eq!(err.code(), ErrorCode::Other);
-    ///     assert!(err.to_string().contains("port 0"), "{err}");
+    ///     let opts = ipc::ServeOptions::default();
+    ///     let err = rt.poll()?.ipc().serve("[::1]:0", &opts).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Nyi);
     ///     Ok(())
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
-    pub fn start(self) -> Result<Server> {
-        debug_assert_on_runtime_thread("ServerBuilder::start");
-        self.poll.check_current_for("ServerBuilder::start")?;
-        if self.budget == Some(Duration::ZERO) {
+    pub fn serve(self, addr: impl ToSocketAddrs, opts: &ServeOptions) -> Result<Server> {
+        self.serve_on(addr, opts, Arc::new(Monotonic))
+    }
+
+    /// [`serve`](Self::serve), measuring the budget and each
+    /// [`RequestEnd::duration`] on `clock`.
+    fn serve_on(
+        self,
+        addr: impl ToSocketAddrs,
+        opts: &ServeOptions,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Server> {
+        const API: &str = "ipc::Wire::serve";
+        debug_assert_on_runtime_thread(API);
+        self.poll.check_current_for(API)?;
+        if opts.budget == Some(Duration::ZERO) {
             return Err(Error::msg(
                 ErrorCode::Other,
                 "IPC: a zero budget would cancel every request",
             ));
         }
-        if self.port == 0 {
-            return Err(Error::msg(
-                ErrorCode::Other,
-                "IPC: port 0 is not a port to serve",
-            ));
-        }
         let shared = Arc::new(Shared {
-            budget: self.budget,
-            clock: self.clock,
+            budget: opts.budget,
+            clock,
             running: Mutex::new(None),
             ends: Mutex::new(Vec::new()),
             stop: AtomicBool::new(false),
@@ -386,19 +394,17 @@ impl ServerBuilder {
                 ours.stop();
                 return Err(Error::msg(
                     ErrorCode::Other,
-                    "IPC: this process already serves IPC through serve_ipc",
+                    "IPC: this process already serves IPC through ipc::Wire::serve",
                 ));
             }
             *installed = Some(ours);
         }
-        if let Err(error) = install_hooks().and_then(|()| listen(self.port)) {
-            uninstall_hooks();
-            return Err(error);
-        }
+        let listening = install_hooks().and_then(|()| self.poll.listen_on(API, addr, listen));
+        let local_addr = listening.inspect_err(|_| uninstall_hooks())?;
         Ok(Server {
-            port: self.port,
+            local_addr,
             shared,
-            poll: self.poll,
+            poll: self.poll.clone(),
         })
     }
 }
@@ -416,13 +422,37 @@ fn install_hooks() -> Result<()> {
     Ok(())
 }
 
-/// The core's own listener. The bindings wrap the Q listener only, and Rayfall
-/// is the documented way in for an embedder that owns the loop.
-fn listen(port: u16) -> Result<()> {
-    eval(&format!("(.sys.listen {port})")).map(drop)
+/// How many ports [`listen`] tries for port 0 before it gives up.
+const PORT_0_TRIES: usize = 8;
+
+/// Listen on `addr` with the core's own listener, `.sys.listen`, and answer
+/// its selector id: Rayfall is the documented way in for an embedder that
+/// owns the loop. `.sys.listen` refuses port 0, so for it the kernel picks
+/// a free port on a socket of this crate's, which is closed and the port
+/// handed to the core; another socket can take it in between, so a refusal
+/// tries the next port the kernel picks.
+fn listen(addr: SocketAddrV4) -> Result<i64> {
+    let at = |addr: SocketAddrV4| {
+        eval(&format!("(.sys.listen \"{addr}\")")).and_then(|id| i64::try_from(&id))
+    };
+    if addr.port() != 0 {
+        return at(addr);
+    }
+    let mut last = None;
+    for _ in 0..PORT_0_TRIES {
+        let port = TcpListener::bind(addr)
+            .and_then(|l| l.local_addr())
+            .map_err(|e| Error::caused(ErrorCode::Io, format!("IPC: cannot listen on {addr}"), e))?
+            .port();
+        match at(SocketAddrV4::new(*addr.ip(), port)) {
+            Ok(id) => return Ok(id),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| Error::msg(ErrorCode::Io, "IPC: no port to listen on")))
 }
 
-/// Undo what `start` did. Best effort: a hook that cannot be deleted is still
+/// Undo what `serve` did. Best effort: a hook that cannot be deleted is still
 /// unguarded once nothing is installed, because the guard then evaluates the
 /// payload as the core would.
 fn uninstall_hooks() {
@@ -434,7 +464,7 @@ fn uninstall_hooks() {
     stop_installed();
 }
 
-/// Rayforce's IPC, served and guarded. See [`Poll::serve_ipc`].
+/// Rayforce's IPC, served and guarded, which [`Wire::serve`] returns.
 ///
 /// Dropping it stops the watcher and removes the hooks, but the port goes on
 /// serving, unguarded: as with [`crate::q::Listener`], the core offers no way to
@@ -444,7 +474,7 @@ fn uninstall_hooks() {
 /// of.
 #[must_use = "dropping the server removes its guard, and the port goes on serving unguarded"]
 pub struct Server {
-    port: u16,
+    local_addr: SocketAddr,
     shared: Arc<Shared>,
     /// The loop the port is served on.
     poll: Poll,
@@ -453,17 +483,18 @@ pub struct Server {
 impl std::fmt::Debug for Server {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Server")
-            .field("port", &self.port)
+            .field("local_addr", &self.local_addr)
             .field("open", &self.poll.is_current())
             .finish_non_exhaustive()
     }
 }
 
 impl Server {
-    /// The port being served, the one [`Poll::serve_ipc`] was given.
+    /// The address being served, its port the one the kernel picked when
+    /// [`Wire::serve`] was given port 0.
     #[must_use]
-    pub fn port(&self) -> u16 {
-        self.port
+    pub fn local_addr(&self) -> SocketAddr {
+        self.local_addr
     }
 
     /// The requests that ended since the last call, oldest first, each
@@ -476,16 +507,15 @@ impl Server {
     ///
     /// ```
     /// use std::time::Duration;
-    /// use rayforce::Runtime;
-    /// # let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let ipc = poll.serve_ipc(port).start()?;
+    ///     let server = poll.ipc().serve("127.0.0.1:0", &ipc::ServeOptions::default())?;
     ///     poll.run_for(Duration::from_millis(10))?;
-    ///     assert!(ipc.drain().is_empty(), "no client has sent anything");
+    ///     assert!(server.drain().is_empty(), "no client has sent anything");
     ///     Ok(())
     /// })?;
-    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// # Ok::<(), rayforce::Error>(())
     /// ```
     #[must_use]
     pub fn drain(&self) -> Vec<RequestEnd> {
@@ -739,7 +769,7 @@ mod tests {
     use crate::test_support::serve::{
         assert_nested_cancelled, request_nesting, ASKED, NESTED_WAITS,
     };
-    use crate::test_support::{free_port, with_client, SERVE_UNIT_PORTS};
+    use crate::test_support::with_client;
 
     const BUDGET: Duration = Duration::from_secs(10);
 
@@ -771,12 +801,11 @@ mod tests {
         Runtime::scope(|rt| {
             let request = request_nesting(rt)?;
             let poll = rt.poll()?;
-            let server = poll
-                .serve_ipc(free_port(SERVE_UNIT_PORTS))
-                .budget(BUDGET)
-                .clock(UntilNested(Instant::now()))
-                .start()?;
-            let port = server.port();
+            let opts = ServeOptions::default().budget(BUDGET);
+            let server =
+                poll.ipc()
+                    .serve_on("127.0.0.1:0", &opts, Arc::new(UntilNested(Instant::now())))?;
+            let port = server.local_addr().port();
             let reply = with_client(&poll, move || {
                 let mut sock = ipc::connect(port);
                 ipc::send(&mut sock, &request);

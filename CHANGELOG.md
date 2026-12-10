@@ -209,9 +209,19 @@ else, which the compiler will not point out.
 
 #### IPC and q
 
-- `TcpClient` → `ipc::Connection`, `IpcServer` → `ipc::Server`,
-  `ServeIpc` → `ipc::ServerBuilder`, and `RequestEnd`, `Ended`, `By` →
-  `ipc::RequestEnd`, `ipc::Ended`, `ipc::By`.
+- `TcpClient` → `ipc::Connection`, `IpcServer` → `ipc::Server`, and
+  `RequestEnd`, `Ended`, `By` → `ipc::RequestEnd`, `ipc::Ended`,
+  `ipc::By`.
+- `poll.serve_ipc(port).budget(d).start()?` →
+  `poll.ipc().serve(("0.0.0.0", port), &ipc::ServeOptions::default().budget(d))?`,
+  and `poll.serve_q(port)?` →
+  `poll.q().serve(("0.0.0.0", port), &q::ServeOptions::default())?`: the
+  address is what `TcpListener::bind` takes, so name the interface,
+  `127.0.0.1` for this host alone. `ServeIpc` is gone.
+- `ipc_server.port()` and `listener.port()` → `.local_addr().port()`.
+  Native IPC serves port 0, and `local_addr` reports the port picked.
+- Still compiles, refused at run time: `poll.q().serve` on port 0, and
+  either wire on an IPv6 address, with `nyi`.
 - `QConnection` → `q::Connection`, `QListener` → `q::Listener`, and
   `Subscription`, `Keepalive` → `q::Subscription`, `q::Keepalive`.
 - `TcpClient::connect(host, port, "", "")` →
@@ -232,8 +242,8 @@ else, which the compiler will not point out.
 - `q::encode(&msg)` → `q::encode(&msg, MsgType::Sync)`.
 - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` →
   `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg, cols)`.
-- `Subscription<'_>`, `QListener<'_>`, `ServeIpc<'_>` and `IpcServer<'_>`
-  → the same types with no lifetime.
+- `Subscription<'_>`, `QListener<'_>` and `IpcServer<'_>` → the same types
+  with no lifetime.
 - `poll.run_for(200)` → `poll.run_for(Duration::from_millis(200))?`. A
   negative slice and `Poll::exit` → gone.
 - `Clock`, `Monotonic`, `ServeIpc::clock` and `QListener::selector_id` →
@@ -247,8 +257,9 @@ else, which the compiler will not point out.
   a `u8` of 2.
 - Still compiles: a connection with no credentials offers none, so a
   native IPC server that requires them answers `access`.
-- Still compiles: a `serve_ipc` hook the embedding calls itself, from its
-  own eval or a timer, is no longer budgeted and has no `RequestEnd`.
+- Still compiles: an IPC server's hook that the embedding calls itself,
+  from its own eval or a timer, is no longer budgeted and has no
+  `RequestEnd`.
 
 #### Errors
 
@@ -288,9 +299,9 @@ else, which the compiler will not point out.
 
 - **Every public type implements `Debug`.** `Runtime`, `Poll`,
   `ipc::Connection`, `q::Connection`, `q::Listener`, `q::Subscription`,
-  `ipc::Server`, `ipc::ServerBuilder`, `Expr`, `Select` and `Update` had none, so a
-  type of yours that holds one could not derive it. A handle prints what it
-  refers to, a host and port or a port, and whether its connection or loop
+  `ipc::Server`, `Expr`, `Select` and `Update` had none, so a type of yours
+  that holds one could not derive it. A handle prints what it refers to, an
+  address, and whether its connection or loop
   is open, and never a pointer or a credential.
 - **Lists and dicts iterate with `for`.** `for item in &list` yields each
   `Value`, and `for (key, value) in &dict` each pair, whether the dict
@@ -631,16 +642,15 @@ else, which the compiler will not point out.
   them.** A type no longer repeats its module's name. Move each name:
 
   - `TcpClient` is `ipc::Connection`;
-  - `IpcServer` is `ipc::Server` and `ServeIpc` is `ipc::ServerBuilder`;
-    `RequestEnd`, `Ended` and `By` are `ipc::RequestEnd`, `ipc::Ended` and
+  - `IpcServer` is `ipc::Server`, and `ServeIpc` is gone with
+    `Poll::serve_ipc`, as the servers entry below says; `RequestEnd`, `Ended` and `By` are `ipc::RequestEnd`, `ipc::Ended` and
     `ipc::By`;
   - `QConnection` is `q::Connection` and `QListener` is `q::Listener`;
     `Subscription` and `Keepalive` are `q::Subscription` and `q::Keepalive`.
 
-  An error that named `TcpClient`, `QConnection` or `ServeIpc` names
-  `ipc::Connection`, `q::Connection` or `ServerBuilder`. Dropping the
-  `ipc::Server` that `start` returns is a warning: it removes the guard,
-  and the port goes on serving unguarded.
+  An error that named `TcpClient` or `QConnection` names `ipc::Connection`
+  or `q::Connection`. Dropping the `ipc::Server` that `serve` returns is a
+  warning: it removes the guard, and the port goes on serving unguarded.
 
 - **Breaking: each protocol has one `connect`, taking the runtime token and
   that protocol's `ConnectOptions`.** `ipc::Connection::connect(rt, addr,
@@ -693,12 +703,11 @@ else, which the compiler will not point out.
 
 - **Breaking: the event-loop handles carry no lifetime.** `Poll` is
   `Clone`, a second handle to the same loop, and still `!Send`.
-  `q::Subscription`, `q::Listener`, `ipc::ServerBuilder` and `ipc::Server`
-  keep a clone of the `Poll` they were made from, where they borrowed it, so
+  `q::Subscription`, `q::Listener` and `ipc::Server` keep a clone of the `Poll` they were made from, where they borrowed it, so
   a struct can hold a `Poll` and a `Subscription` side by side, and a
   `thread_local!` can keep a `Subscription` without `Box::leak`. Drop the
   lifetime argument: `Subscription<'_>` is `Subscription`, and likewise
-  `Listener`, `ServerBuilder` and `Server`. As before, the runtime's
+  `Listener` and `Server`. As before, the runtime's
   teardown closes the loop whatever handles exist, and from then on every
   call that would reach the loop is refused, naming itself.
 
@@ -710,7 +719,7 @@ else, which the compiler will not point out.
   returned. `q::Listener::selector_id` is gone too: no public call takes the
   id.
 
-  `Clock`, `Monotonic` and `ServerBuilder::clock` are gone from the public
+  `Clock`, `Monotonic` and `ServeIpc::clock` are gone from the public
   API: a server measures its budget and each `RequestEnd::duration` on the
   monotonic clock. The injectable clock was a test seam; it stays inside the
   crate until the core enforces a request budget itself, and then goes.
@@ -722,8 +731,8 @@ else, which the compiler will not point out.
   read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
 
 - **The reads on the IPC and q handles are `#[must_use]`.**
-  `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::port`,
-  `ipc::Server::port`, `ipc::Server::drain`, and `keys` and `values` on
+  `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::local_addr`,
+  `ipc::Server::local_addr`, `ipc::Server::drain`, and `keys` and `values` on
   `Value<q::KeyedTable>` warn when their answer is dropped, where nothing
   warned. A dropped `drain` loses the request ends it took.
 
@@ -1008,6 +1017,27 @@ else, which the compiler will not point out.
   path`, a save's dir with no room for `/<column>.tmp` failed as `the save
   failed`, and an over-long symbol file path was dropped silently, so a
   load reported no symbol file (RayforceDB/rayforce#2588).
+
+- **Breaking: a server is served per wire, on the address it is given.**
+  `poll.ipc().serve(addr, &ipc::ServeOptions)` and
+  `poll.q().serve(addr, &q::ServeOptions)` replace
+  `Poll::serve_ipc(port).budget(d).start()` and `Poll::serve_q(port)`, and
+  `ipc::ServerBuilder` is gone. `addr` is what std's `TcpListener::bind`
+  takes, tried the same way, so a server binds the interface it names, where
+  both bound every interface. `ipc::Server::local_addr` and
+  `q::Listener::local_addr` replace `port`, and report the port the kernel
+  picked when given 0. Move each call:
+
+  - `poll.serve_ipc(port).budget(d).start()?` is
+    `poll.ipc().serve(("0.0.0.0", port), &ipc::ServeOptions::default().budget(d))?`,
+    or `("127.0.0.1", port)` for this host alone;
+  - `poll.serve_q(port)?` is
+    `poll.q().serve(("0.0.0.0", port), &q::ServeOptions::default())?`.
+
+  Native IPC takes port 0, where `start` refused it with `error`. The q
+  listener still refuses it, now with `nyi` (RayforceDB/rayforce-q#80),
+  and both refuse IPv6 with `nyi` (RayforceDB/rayforce#2600). A port the q
+  listener cannot bind is `io`, where it was `error`.
 
 ### Fixed
 
