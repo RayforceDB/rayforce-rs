@@ -4,6 +4,7 @@
 //! `Runtime::scope`, which also exercises create → destroy → recreate within one
 //! process — the property the whole test suite relies on.
 
+mod env;
 mod lifecycle;
 
 use crate::support;
