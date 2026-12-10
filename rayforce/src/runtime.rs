@@ -463,6 +463,15 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
+    /// # use rayforce::{string, Runtime, Text, Value};
+    /// // An atom's text, leaked inside the closure and returned.
+    /// let t: &'static Option<&'static Text> = Runtime::scope(|_rt| {
+    ///     let v: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
+    ///     v.with_text(|t| &*Box::leak(Box::new(t)))
+    /// })
+    /// .unwrap();
+    /// ```
+    /// ```compile_fail
     /// # use rayforce::{sym, Runtime, Text, Value, Vector, Sym};
     /// // A text vector element, returned from the scope.
     /// let t = Runtime::scope(|_rt| {
@@ -478,22 +487,28 @@ impl Runtime {
     /// ```
     /// use rayforce::{string, sym, Runtime, Sym, Table, Value, Vector, I64};
     ///
-    /// let (cells, sent, iterated, atom, element, names) = Runtime::scope(|rt| {
-    ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
-    ///     let cells: Vec<I64> = v.with_slice(<[I64]>::to_vec);
-    ///     let n = v.with_slice(<[I64]>::len);
-    ///     let sent = std::thread::spawn(move || n).join().unwrap();
-    ///     let iterated: Vec<I64> = v.iter().collect();
-    ///     let a: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
-    ///     let atom = String::try_from(a)?;
-    ///     let s: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
-    ///     let element = s.get(0).flatten();
-    ///     let t: Value<Table> = rt.eval("(table [a] (list [1]))")?.try_into()?;
-    ///     let names = Box::leak(Box::new(t)).column_names();
-    ///     Ok((cells, sent, iterated, atom, element, names))
-    /// })?;
-    /// assert_eq!(cells, [I64::try_from(7)?]);
-    /// assert_eq!((sent, iterated.len(), atom.as_str()), (1, 1, "hello"));
+    /// let (cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names) =
+    ///     Runtime::scope(|rt| {
+    ///         let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
+    ///         let cells: Vec<I64> = v.with_slice(<[I64]>::to_vec);
+    ///         let leaked: &'static Vec<I64> = Box::leak(Box::new(v.with_slice(<[I64]>::to_vec)));
+    ///         let n = v.with_slice(<[I64]>::len);
+    ///         let sent = std::thread::spawn(move || n).join().unwrap();
+    ///         let iterated: Vec<I64> = v.iter().collect();
+    ///         let leaked_iterated: &'static Vec<I64> = Box::leak(Box::new(v.iter().collect()));
+    ///         let a: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
+    ///         let atom = String::try_from(a)?;
+    ///         let leaked_atom: &'static Option<String> =
+    ///             Box::leak(Box::new(a.with_text(|t| t.map(|t| t.to_string_lossy().into_owned()))?));
+    ///         let s: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
+    ///         let element = s.get(0).flatten();
+    ///         let t: Value<Table> = rt.eval("(table [a] (list [1]))")?.try_into()?;
+    ///         let names = Box::leak(Box::new(t)).column_names();
+    ///         Ok((cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names))
+    ///     })?;
+    /// assert_eq!((cells.as_slice(), leaked.as_slice()), ([I64::try_from(7)?].as_slice(), cells.as_slice()));
+    /// assert_eq!((sent, iterated.len(), leaked_iterated.len()), (1, 1, 1));
+    /// assert_eq!((atom.as_str(), leaked_atom.as_deref()), ("hello", Some("hello")));
     /// assert_eq!((element.as_deref(), names), (Some("a"), vec!["a".to_owned()]));
     /// # Ok::<(), rayforce::Error>(())
     /// ```
