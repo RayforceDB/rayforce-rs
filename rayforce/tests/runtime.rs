@@ -86,6 +86,54 @@ fn set_global_reports_the_cores_code_for_a_reserved_name() {
     .unwrap();
 }
 
+struct Id;
+impl rayforce::env::UnaryFn for Id {
+    fn call(_rt: &Runtime, arg: Value) -> Value {
+        arg
+    }
+}
+
+struct Ids;
+impl rayforce::env::VaryFn for Ids {
+    fn call(_rt: &Runtime, args: &[Value]) -> Value {
+        args.first().cloned().unwrap_or_else(Value::null)
+    }
+}
+
+/// One rule for a global's name, whichever call writes or reads it: the
+/// empty name is refused with `domain` by all four, and a name under `.`,
+/// the system namespaces, with `reserve` by the three that write.
+#[test]
+fn every_global_call_takes_the_same_names() {
+    Runtime::scope(|rt| {
+        let empty = [
+            rt.bind_unary::<Id>("").unwrap_err(),
+            rt.bind_vary::<Ids>("").unwrap_err(),
+            rt.set_global("", 1).unwrap_err(),
+            rt.get_global("").unwrap_err(),
+        ];
+        for err in &empty {
+            assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        }
+        let reserved = [
+            rt.bind_unary::<Id>(".mine").unwrap_err(),
+            rt.bind_vary::<Ids>(".mine").unwrap_err(),
+            rt.set_global(".mine", 1).unwrap_err(),
+        ];
+        for err in &reserved {
+            assert_eq!(err.code(), ErrorCode::Reserved, "{err}");
+            assert!(err.to_string().contains(".mine"), "{err}");
+        }
+        assert!(rt.get_global(".mine")?.is_none());
+        // The five connection hooks are the core's exception, for all three.
+        rt.set_global(".ipc.on.open", rt.eval("(fn [h] h)")?)?;
+        rt.bind_unary::<Id>(".ipc.on.close")?;
+        rt.bind_vary::<Ids>(".ipc.on.async")?;
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn an_unbound_global_is_none_until_it_is_set() {
     Runtime::scope(|rt| {

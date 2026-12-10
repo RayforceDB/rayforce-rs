@@ -10,10 +10,10 @@ use std::time::{Duration, Instant};
 use rayforce::env::UnaryFn;
 use rayforce::{ipc, Runtime, Value};
 
-/// What the last `(.test.ask port)` was answered, -1 before one is.
+/// What the last `(test_ask port)` was answered, -1 before one is.
 pub(crate) static ASKED: AtomicI64 = AtomicI64::new(-1);
 
-/// `(.test.ask port)`: send `1` to the peer on `port` through an `ipc::Connection`,
+/// `(test_ask port)`: send `1` to the peer on `port` through an `ipc::Connection`,
 /// and answer what it answers.
 pub(crate) struct Ask;
 
@@ -32,27 +32,27 @@ impl UnaryFn for Ask {
     }
 }
 
-/// A request that waits in a sync send: `(.test.ask peer)`, to an
+/// A request that waits in a sync send: `(test_ask peer)`, to an
 /// [`super::ipc::late_peer`], which answers 300 ms later, or an
 /// [`super::ipc::pushing_peer`], which answers once the cancel comes; then 100 ms
 /// more of the loop's time, then 5. Binds the two functions it calls.
 pub(crate) fn request_in_a_sync_send(rt: &Runtime, peer: u16) -> rayforce::Result<String> {
-    rt.bind_unary::<Ask>(".test.ask")?;
-    rt.bind_unary::<Sleep>(".test.sleep")?;
-    Ok(format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"))
+    rt.bind_unary::<Ask>("test_ask")?;
+    rt.bind_unary::<Sleep>("test_sleep")?;
+    Ok(format!("(do (test_ask {peer}) (test_sleep 100) 5)"))
 }
 
 /// What an [`super::ipc::pushing_peer`] pushes in the nesting tests: it marks its
 /// start and its end, and between them waits for its cancel. Needs
-/// `.test.await_cancel` bound.
+/// `test_await_cancel` bound.
 pub(crate) const NESTED: &str =
-    "(do (set nestedBegan 1) (.test.await_cancel 10000) (set nestedEnded 1))";
+    "(do (set nestedBegan 1) (test_await_cancel 10000) (set nestedEnded 1))";
 
-/// Whether a `(.test.await_cancel ms)` waits, so the nested request has
+/// Whether a `(test_await_cancel ms)` waits, so the nested request has
 /// begun. Each nesting test clears it first.
 pub(crate) static NESTED_WAITS: AtomicBool = AtomicBool::new(false);
 
-/// `(.test.await_cancel ms)`: raise [`NESTED_WAITS`], then hold the loop's
+/// `(test_await_cancel ms)`: raise [`NESTED_WAITS`], then hold the loop's
 /// thread until the request being evaluated is cancelled, or for `ms`
 /// milliseconds. Its end is then the cancel's, not a timer's.
 pub(crate) struct AwaitCancel;
@@ -83,7 +83,7 @@ pub(crate) fn until_the_nested_request_waits() {
 /// with what it calls bound and [`NESTED_WAITS`] cleared.
 pub(crate) fn request_nesting(rt: &Runtime) -> rayforce::Result<String> {
     NESTED_WAITS.store(false, Ordering::SeqCst);
-    rt.bind_unary::<AwaitCancel>(".test.await_cancel")?;
+    rt.bind_unary::<AwaitCancel>("test_await_cancel")?;
     request_in_a_sync_send(rt, super::ipc::pushing_peer(NESTED))
 }
 
@@ -98,7 +98,7 @@ pub(crate) fn assert_nested_cancelled(rt: &Runtime) {
     );
 }
 
-/// `(.test.sleep ms)`: hold the loop's thread for `ms` milliseconds.
+/// `(test_sleep ms)`: hold the loop's thread for `ms` milliseconds.
 pub(crate) struct Sleep;
 
 impl UnaryFn for Sleep {

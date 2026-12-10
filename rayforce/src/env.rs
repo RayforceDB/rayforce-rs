@@ -335,7 +335,8 @@ fn bind_obj(name: &str, f: *mut sys::ray_t) -> Result<()> {
     unsafe { sys::ray_release(f) };
     // Both binders can refuse: `oom` once the global table is full, and
     // `type` for a dotted name whose prefix is bound to a non-dict (the
-    // dotted binder only). Neither checks for a reserved name. Silently
+    // dotted binder only). Neither checks for a reserved name: the public
+    // binders refuse one before they get here. Silently
     // returning Ok would leave the caller waiting for frames that dispatch
     // nowhere.
     let op = || format!("could not bind `{name}`");
@@ -343,7 +344,8 @@ fn bind_obj(name: &str, f: *mut sys::ray_t) -> Result<()> {
     Error::check_code(b, op)
 }
 
-/// [`Runtime::bind_vary`]'s implementation. Requires a live
+/// [`Runtime::bind_vary`]'s implementation, past its refusal of a reserved
+/// name. Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
     let obj_name = bind_name("Runtime::bind_vary", name)?;
@@ -384,9 +386,9 @@ pub(crate) fn unbind(name: &str) -> Result<()> {
     Error::check_code(b, op)
 }
 
-/// [`Runtime::bind_unary`]'s implementation, which the IPC guard also calls.
-/// Requires a live
-/// [`Runtime`] on this thread.
+/// [`Runtime::bind_unary`]'s implementation, past its refusal of a reserved
+/// name: the crate's own path, which the IPC guard calls to bind
+/// `.serve.guard`. Requires a live [`Runtime`] on this thread.
 pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
     let obj_name = bind_name("Runtime::bind_unary", name)?;
     // SAFETY: on the runtime's thread (`bind_name` asserted it); `obj_name` is
@@ -420,9 +422,7 @@ pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
 /// to drop with the core bump (#89).
 fn bind_name(api: &str, name: &str) -> Result<CString> {
     assert_on_runtime_thread(api);
-    if name.is_empty() {
-        return Err(Error::msg(ErrorCode::Other, "function name is empty"));
-    }
+    crate::runtime::refuse_empty_name(api, name)?;
     // Checked on `name` itself, so the `NulError` counts its position there.
     let nul = |e| Error::nul("function name contains NUL", e);
     let c = CString::new(name).map_err(nul)?;

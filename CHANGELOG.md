@@ -36,6 +36,9 @@ else, which the compiler will not point out.
   `.upper: takes 1 argument, got 2`. The global keeps the name you bound;
   the core keeps 13 bytes of the shown name, so a longer one shows a byte
   shorter. `pmap` calls the handler as `map` does, on the scope's thread.
+- Still compiles: `bind_vary` and `bind_unary` refuse a name under `.`
+  with `reserve`, as `set_global` does, and the empty name with `domain`;
+  bind a plain name.
 
 #### Values
 
@@ -1115,6 +1118,14 @@ else, which the compiler will not point out.
 - **`Value::table` refuses names and columns of different counts, or
   columns of different lengths, with `ErrorCode::Domain`**, the code the
   core's own `table` gives, where it gave `ErrorCode::Other`.
+
+- **Breaking: binding a handler takes the names `set_global` takes.**
+  `bind_vary` and `bind_unary` refuse a name under `.`, the system
+  namespaces, with `ErrorCode::Reserved`, as `set_global` does, the five
+  `.ipc.on.*` connection hooks excepted; they bound it. The empty name is
+  refused with `ErrorCode::Domain` by all four of `bind_vary`,
+  `bind_unary`, `set_global` and `get_global`, where the binders refused it
+  with `ErrorCode::Other` and `set_global` bound a global to it.
 
 ### Fixed
 
