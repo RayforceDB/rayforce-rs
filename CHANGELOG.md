@@ -235,8 +235,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 #### Lambdas
 
 - `Fn` → `Value<Lambda>`: `Fn::new(src)` → `rt.eval(src)?.try_into()?`,
-  `Fn::from_global(name)` → `rt.get_global(name)?` then `try_into()`, and
-  `Fn::from_value(v)` → `v.try_into()?`.
+  `Fn::from_value(v)` → `v.try_into()?`, and `Fn::from_global(name)` →
+  `rt.get_global(name)?.ok_or_else(|| Error::new(ErrorCode::Name, name))?.try_into()?`,
+  as `get_global` answers `Ok(None)` for an unbound name.
 - `f.call(&[Value::i64(10), Value::i64(32)])` → `f.call((10, 32))`: a
   tuple of up to 8, an array, a `Vec` or a slice, `()` for none.
 - `f.apply(args)` → `f.apply((col("a"), 1))`, the same shapes.
