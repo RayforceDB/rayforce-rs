@@ -95,19 +95,20 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `eval_value` and `q::encode`, takes a handle of any kind; one that
     takes `&[Value]` needs `into_any()`.
 
-  The constructors return typed handles: `Value::vec(&[1i64, 2])` is a
-  `Value<Vector<I64>>`, `Value::list` a `Value<List>`, `Value::dict` a
-  `Value<Dict>`. Move each call:
+  The constructors return typed handles: `Value::dict` a `Value<Dict>`,
+  `Value::table` a `Value<Table>`, and a vector or list built from Rust data
+  a `Value<Vector<E>>` or `Value<List>` (see the conversion entries below).
+  Move each call:
 
   - `len()`, `is_empty()`, `get()` and `iter()` to the vector, list, dict
     (entry count) or table (row count) that has them;
   - `as_slice::<T>()?` and the `*_slice` readers (`bool_slice`,
     `date_days_slice`, `guid_slice` and the rest) to `as_slice()` on the
-    vector, which returns the cells and cannot fail: `&[i32]` of days for
-    `Vector<Date>`, `&[u8]` for `Vector<B8>`;
-  - `set`, `push`, `set_null`, `is_null_at`, `to_vec`, `slice` and `concat`
-    to `Value<Vector<E>>`; a `push` of the wrong element type no longer
-    compiles;
+    vector, which cannot fail and answers the element newtypes: `&[Date]`
+    for `Vector<Date>`, `&[B8]` for `Vector<B8>`;
+  - `set`, `push`, `set_null`, `slice` and `concat` to `Value<Vector<E>>`;
+    a `push` of the wrong element type no longer compiles. `is_null_at` and
+    `to_vec` are gone (see the newtypes entry below);
   - `Value::empty_vec(elem, n)` to `Value::<Vector<E>>::with_capacity(n)`,
     whose `usize` capacity cannot be negative, and `Value::empty_list(n)`
     to `Value::<List>::with_capacity(n)`;
@@ -121,8 +122,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `len_raw` and `name_ref` are no longer public.
 
 - **A function that takes any value takes anything that converts into
-  one.** `set_global`, `TcpClient::send`, `send_timeout` and `send_async`,
-  `Subscription::send`, `push` on a list and `Value::dict` take
+  one.** `set_global`, `ipc::Connection::send`, `send_timeout` and
+  `send_async`, `q::Connection::send`, `q::Subscription::send`, `call` on a
+  lambda, `push` on a list and `Value::dict` take
   `impl TryInto<Value, Error: Into<Error>>`: a handle of any kind, by value
   or by reference, an `i64`, `f64` or `bool`, or a `Vec`, array, slice,
   `&Vec` or `&[T; N]` of them. `rt.set_global("x", 42)` stores an i64
@@ -138,21 +140,21 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `Value::typed_null(Elem::I64)`;
   - `Value::bool(b)` and `b.to_value()` to `Value::from(b)`;
   - `Value::list(&items)` to `Value::<List>::try_from(&items[..])?`;
-  - `v.extract::<T>()` to `T::try_from(&v)`, and `Option<T>` the same way;
-    `to_vec::<T>()` takes any `T: TryFrom<&Value>`. An `Option<T>` read of
+  - `v.extract::<T>()` to `T::try_from(&v)`, and `Option<T>` the same way.
+    An `Option<T>` read of
     a null atom of another type, such as `Option<i64>` from an empty
     symbol, is now a `type` error, where `extract` answered `None`;
-  - `Str(s).to_value()`, `Guid(b).to_value()` and the chrono types'
-    `to_value()` to `Value::from(..)`;
-  - `"x".to_value()` to `Value::sym("x")`: no bare `&str` or `String`
-    converts into a value;
+  - `Str(s).to_value()` to `Value::try_from(string(s))?`, `Guid(b).to_value()`
+    to `Value::from(Guid::try_from(b)?)`, and the chrono types' `to_value()`
+    to `Value::from(Date::try_from(d)?)` and the like;
+  - `"x".to_value()` to `Value::try_from(sym("x"))?`: no bare `&str` or
+    `String` converts into a value;
   - `none.to_value()` for an `Option<T>` to `Value::null()` or
     `Value::typed_null(elem)`.
 
-  An `i16`, `i32`, `u8` or `f32` atom keeps its constructor,
-  `Value::i32(x)` and the rest: no other native width converts, so an
-  unsuffixed literal stays an `i64` or an `f64`. `lit` takes
-  `impl Into<Value>`.
+  No other native width converts, so an unsuffixed literal stays an `i64`
+  or an `f64`; an `i16`, `i32`, `u8` or `f32` atom goes through its element
+  type, `Value::from(I32::try_from(x)?)` (see the newtypes entry below).
 
 - **Breaking: `Table` is `Value<Table>`.** `Table::new(names, cols)` is
   `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()`
@@ -627,21 +629,21 @@ All notable changes to `rayforce` are documented here. This project adheres to
   no `RequestEnd`. Code that relied on the budget to stop such a call, or
   counted its end in `drain`, has to bound and record it itself.
 
-- **Breaking: `Value::dict` returns `Result<Value>`, and no longer panics on
-  input the caller controls.** Keys and values of different lengths, or a
-  side that is not a vector or a list, panicked with "failed to build dict".
-  They now return the core's error, with `ErrorCode::Domain`, as
-  `Table::new` returns an error rather than panicking. Add `?` or
+- **Breaking: `Value::dict` returns `Result<Value<Dict>>`, and no longer
+  panics on input the caller controls.** Keys and values of different
+  lengths, or a side that is not a vector or a list, panicked with "failed
+  to build dict". They now return the core's error, with
+  `ErrorCode::Domain`, as `Value::table` returns an error rather than
+  panicking. Add `?` or
   `.unwrap()` where you call it.
 
 - **Breaking: `Value::typed_null` builds the typed null it is asked for, and
   returns `Result<Value>`.** It passed the positive type code its docs ask
   for to the core, which takes only the negative atom tag, and panicked on
-  the refusal, so every call panicked. It now negates the code, and a code
-  that is no atom type, such as a list's or a table's, is an error with
-  `ErrorCode::Type`, the core's code for it, rather than a panic. No call
-  could succeed before, so only the build breaks: add `?` or `.unwrap()`
-  where you call it.
+  the refusal, so every call panicked. It now takes an `Elem`, so only an
+  atom type can be asked for (see the `Type` and `Elem` entry), and fails
+  only when the core cannot build the atom. No call could succeed before,
+  so only the build breaks: add `?` or `.unwrap()` where you call it.
 
 ### Fixed
 
@@ -653,15 +655,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the core cannot map its symbols, where it answered a wrong symbol.** A
   column loaded from disk numbers its symbols in its own file, and the core
   builds the table that maps them to the process's symbols on first use.
-  When that build failed, out of memory, `Value::get` read the file's number
-  as the process's own and boxed whatever symbol had that number.
+  When that build failed, out of memory, a read (1.x `Value::get`) took the
+  file's number as the process's own and boxed whatever symbol had that
+  number.
 
-- **`Table::save_splayed` no longer keeps a reference to the table it
-  saves.** The core answers a successful save with the table, retained, and
-  the method dropped that answer without releasing it, so the table and its
-  columns stayed on the heap until the runtime ended.
+- **`save_splayed` no longer keeps a reference to the table it saves.** The
+  core answers a successful save with the table, retained, and the method
+  dropped that answer without releasing it, so the table and its columns
+  stayed on the heap until the runtime ended.
 
-- **`Table::write_csv` no longer leaks a value on every call.** The core
+- **`write_csv` no longer leaks a value on every call.** The core
   answers a successful write with a fresh `0` atom, which the method dropped
   without releasing, so each write kept one block on the heap until the
   runtime ended.
@@ -670,8 +673,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   not UTF-8.** `Value::get` on a string vector copied the element through
   `String::from_utf8_lossy`, so each invalid sequence came back as U+FFFD,
   and a string read from an IPC peer, a file or `Value::deserialize` changed
-  silently on its way through. The element atom now holds the stored bytes
-  exactly.
+  silently on its way through. A read now gives the stored bytes exactly.
 
 - **A request `serve_ipc` serves is evaluated from the bytes its client
   sent.** The hook decoded the source text lossily before handing it to the
