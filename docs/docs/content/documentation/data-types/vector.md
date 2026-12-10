@@ -178,10 +178,10 @@ assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [None, None, Some(3), Non
 ```
 
 An empty symbol or string element is the null of its type. A text vector has
-no slice, as its elements vary in width: `get(i)` answers `Option<Option<String>>`,
+no slice, as its elements vary in width: `get(i)` answers `Option<Option<TextBuf>>`,
 `None` past the end and `Some(None)` for the null, and iteration yields
-`Option<String>`, each a copy; `with_text(i, f)` lends element `i` to `f` as
-`&Text`. `Str::NULL` and `Sym::NULL` write the null, where `string("")` is
+`Option<TextBuf>`, each a copy of the exact bytes; `with_text(i, f)` lends
+element `i` to `f` as `&Text`. `Str::NULL` and `Sym::NULL` write the null, where `string("")` is
 refused:
 
 ```rust

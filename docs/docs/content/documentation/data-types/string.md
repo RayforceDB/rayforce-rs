@@ -87,9 +87,10 @@ No bare `&str` converts into a value: `string("x")` writes a string, while
 ## Vectors
 
 An array or `Vec` of `string(..)` builds a `Value<Vector<Str>>` of strings of
-any length. `get(i)` and `iter()` copy each element out as a `String`, with
-U+FFFD for bytes that are not UTF-8; `with_text(i, f)` lends element `i`'s
-bytes to `f`.
+any length. `get(i)` and `iter()` copy each element's exact bytes out as a
+`TextBuf`, the owned `Text`: `into_string()` gives a `String` or the buffer
+back, and `to_string_lossy()` replaces bytes that are not UTF-8.
+`with_text(i, f)` lends element `i`'s bytes to `f` without a copy.
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};

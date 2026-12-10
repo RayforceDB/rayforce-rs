@@ -28,7 +28,7 @@ Runtime::scope(|_rt| {
 | `nrows()` | `usize` | number of rows |
 | `shape()` | `(usize, usize)` | `(rows, cols)` |
 | `len()` | `usize` | number of rows, as `nrows()` |
-| `column_names()` | `Vec<String>` | column names, in order, copied; bytes that are not UTF-8 read as U+FFFD |
+| `column_names()` | `Vec<TextBuf>` | column names, in order, copied as they are; each compares with `&str` |
 
 The API reference for each method is on docs.rs, under
 [`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html)'s
@@ -107,7 +107,7 @@ Runtime::scope(|_rt| {
 
 On a narrowed fixed-width column, `get(i)` returns the element at row `i`, or
 `None` past the last row. On a symbol or string column, `get(i)` returns
-`Option<Option<String>>`, a copy: `None` past the last row, `Some(None)` for the
+`Option<Option<TextBuf>>`, a copy: `None` past the last row, `Some(None)` for the
 null, the empty value.
 
 ```rust

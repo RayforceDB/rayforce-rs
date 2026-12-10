@@ -509,7 +509,8 @@ impl Runtime {
     /// assert_eq!((cells.as_slice(), leaked.as_slice()), ([I64::try_from(7)?].as_slice(), cells.as_slice()));
     /// assert_eq!((sent, iterated.len(), leaked_iterated.len()), (1, 1, 1));
     /// assert_eq!((atom.as_str(), leaked_atom.as_deref()), ("hello", Some("hello")));
-    /// assert_eq!((element.as_deref(), names), (Some("a"), vec!["a".to_owned()]));
+    /// assert_eq!(element.unwrap(), "a");
+    /// assert_eq!(names, ["a"]);
     /// # Ok::<(), rayforce::Error>(())
     /// ```
     ///

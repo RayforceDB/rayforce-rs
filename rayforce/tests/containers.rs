@@ -1,8 +1,8 @@
 //! Phase 3: vectors (zero-copy), lists, dicts.
 
 use rayforce::{
-    string, sym, Date, Dict, ErrorCode, Guid, List, Runtime, Str, Sym, Timestamp, Value, Vector,
-    B8, F32, F64, I16, I32, I64, U8,
+    string, sym, Date, Dict, ErrorCode, Guid, List, Runtime, Str, Sym, TextBuf, Timestamp, Value,
+    Vector, B8, F32, F64, I16, I32, I64, U8,
 };
 
 #[test]
@@ -262,8 +262,10 @@ fn symbol_and_string_vectors() {
         // 2.6.0): it reads as `None`.
         let syms = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL])?;
         assert_eq!(
-            syms.iter().collect::<Vec<_>>(),
-            [Some("a".to_owned()), None]
+            syms.iter()
+                .map(|t| t.map(TextBuf::into_string))
+                .collect::<Vec<_>>(),
+            [Some(Ok("a".to_owned())), None]
         );
         assert_eq!(strs.get(2), Some(None));
         Ok(())

@@ -2,8 +2,8 @@
 
 use rayforce::expr::{self, sum};
 use rayforce::{
-    col, lit, string, sym, Date, Elem, ErrorCode, Expr, Guid, Operation, Runtime, Str, Sym, Type,
-    Value, Vector, B8, F64, I32, I64,
+    col, lit, string, sym, Date, Elem, ErrorCode, Expr, Guid, Operation, Runtime, Str, Sym,
+    TextBuf, Type, Value, Vector, B8, F64, I32, I64,
 };
 
 #[test]
@@ -349,8 +349,8 @@ fn a_symbol_vector_literal_lowers_to_a_symbol_vector() {
     Runtime::scope(|rt| {
         rt.set_global("A", 1)?;
         let v: Value<Vector<Sym>> = lit([sym("A"), Sym::NULL]).execute(rt)?.try_into()?;
-        let got: Vec<_> = v.iter().collect();
-        assert_eq!(got, [Some("A".to_owned()), None]);
+        let got: Vec<_> = v.iter().map(|t| t.map(TextBuf::into_string)).collect();
+        assert_eq!(got, [Some(Ok("A".to_owned())), None]);
         Ok(())
     })
     .unwrap();

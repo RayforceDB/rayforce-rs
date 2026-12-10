@@ -94,8 +94,9 @@ is: `rt.set_global("x", 42)?` stores an i64 atom, and
 
 No bare `&str` converts into a value, so you say which text type you mean:
 `sym("x")` is a **symbol**, interned, and `string("x")` a **string**, its
-bytes stored as they are. A read copies the text out as a `String`, or lends
-it to a closure as `&Text`, whichever of the two it was.
+bytes stored as they are. A read copies the exact bytes out as a `TextBuf`,
+or lends them to a closure as `&Text`, whichever of the two it was;
+`String::try_from` is the shortcut that refuses bytes that are not UTF-8.
 
 ```rust
 # use rayforce::{string, sym, Elem, Runtime, Type, Value};

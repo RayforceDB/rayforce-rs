@@ -998,7 +998,7 @@ mod tests {
             assert_eq!(err.code(), ErrorCode::Range, "{err}");
             assert_eq!(err.to_string(), "range: str_vector");
             assert_eq!(out.len(), 1, "the failed append changed the value");
-            assert_eq!(out.get(0).flatten().as_deref(), Some("kept"));
+            assert_eq!(out.get(0).flatten().unwrap(), "kept");
             Ok(())
         })
         .unwrap();

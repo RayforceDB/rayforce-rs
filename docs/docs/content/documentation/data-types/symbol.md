@@ -79,9 +79,9 @@ assert_eq!(syms.get(3), None); // past the end
 ```
 
 `get(i)` is `None` past the end only, and `Some(None)` for the null. It copies
-the symbol's text out as a `String`, with U+FFFD for bytes that are not UTF-8;
-`with_text(i, f)` lends the text to `f` with no copy. Iterating yields
-`Option<String>`:
+the symbol's exact bytes out as a `TextBuf`, the owned `Text`, which compares
+with `&str` and gives a `String` through `into_string()`; `with_text(i, f)`
+lends the text to `f` with no copy. Iterating yields `Option<TextBuf>`:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
@@ -89,7 +89,11 @@ the symbol's text out as a `String`, with U+FFFD for bytes that are not UTF-8;
 # Runtime::scope(|rt| {
 let syms = Value::<Vector<Sym>>::try_from([sym("alpha"), Sym::NULL, sym("beta")])?;
 let names: Vec<_> = syms.iter().collect();
-assert_eq!(names, [Some("alpha".into()), None, Some("beta".into())]);
+assert_eq!(names.len(), 3);
+assert_eq!(names[0].as_ref().unwrap(), "alpha");
+assert_eq!(names[1], None);
+let beta: String = names[2].clone().unwrap().into_string().unwrap();
+assert_eq!(beta, "beta");
 # Ok(())
 # }).unwrap();
 ```
@@ -104,7 +108,7 @@ Symbols and [strings](string.md) are different types with different trade-offs:
 | Best for | repeated labels, keys | free-form, unique text |
 | Written as | `sym("x")` | `string("x")`, or `string(bytes)` |
 | Null | `Sym::NULL` | `Str::NULL` |
-| Read as | `String`, or `&Text` in `with_text` | `String`, or `&Text` in `with_text` |
+| Read as | `TextBuf`, or `&Text` in `with_text` | `TextBuf`, or `&Text` in `with_text` |
 
 !!! tip "A bare `&str` is no value"
     No bare `&str` converts into a value: write a symbol with `sym("x")`, or a

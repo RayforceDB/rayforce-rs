@@ -8,10 +8,12 @@
 //! empty text fails, as it would be stored as a null; [`Sym::NULL`] and
 //! [`Str::NULL`] write the null.
 //!
-//! A read copies the text out as a `String`, or lends the engine's bytes to a
-//! closure as [`Text`] and leaves the decoding to it: [`Text::as_str`]
-//! refuses bytes that are not UTF-8, [`Text::as_bytes`] gives them as they
-//! are, and [`Text::to_string_lossy`] replaces them.
+//! A read copies the exact bytes out as a [`TextBuf`], the owned twin of
+//! [`Text`] as `PathBuf` is of `Path`, or lends them to a closure as `&Text`,
+//! and leaves the decoding to the caller: [`Text::as_str`] refuses bytes
+//! that are not UTF-8, [`Text::as_bytes`] gives them as they are, and
+//! [`Text::to_string_lossy`] replaces them. `String::try_from(&value)` is the
+//! shortcut that refuses them.
 #![warn(
     missing_docs,
     clippy::missing_errors_doc,
@@ -329,7 +331,8 @@ crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::t
 /// its value, so it cannot outlive the runtime that owns the bytes, even
 /// from a leaked value. A helper therefore cannot answer `&Text`, and a
 /// struct cannot hold one: pass the work in as a closure, or copy the text
-/// out, with `String::try_from(&value)` or a text vector's `get` and `iter`.
+/// out: a text vector's `get` and `iter` give a [`TextBuf`], and
+/// `String::try_from(&value)` a `String`.
 ///
 /// ```
 /// use rayforce::{string, sym, Runtime, Value};
@@ -500,6 +503,105 @@ impl fmt::Debug for Text {
             }
         }
         f.write_char('"')
+    }
+}
+
+/// Owned text, the exact bytes of a **Symbol** or a **String** copied out of
+/// the engine: `Text` is to `TextBuf` what `Path` is to `PathBuf`. A copying
+/// read gives one, as [`Value::<Vector<Sym>>::get`](Value::get) does, and
+/// [`Text::to_owned`](ToOwned::to_owned) makes one from a lent `&Text`.
+///
+/// It derefs to [`Text`], so [`as_str`](Text::as_str),
+/// [`as_bytes`](Text::as_bytes) and [`to_string_lossy`](Text::to_string_lossy)
+/// apply, and [`into_string`](Self::into_string) gives a `String` without a
+/// copy when the bytes are UTF-8, as `OsString::into_string` does. It owns
+/// its bytes, so it is `Send` and outlives the runtime.
+///
+/// ```
+/// use rayforce::{string, sym, Runtime, Str, Sym, TextBuf, Value, Vector};
+///
+/// let (name, raw) = Runtime::scope(|_rt| {
+///     let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), Sym::NULL])?;
+///     let strs = Value::<Vector<Str>>::try_from([string(b"a\xff")])?;
+///     Ok((syms.get(0).flatten(), strs.get(0).flatten()))
+/// })?;
+/// let name: TextBuf = name.expect("not the null");
+/// assert_eq!(name, "AAPL");
+/// assert_eq!(name.into_string().ok().as_deref(), Some("AAPL"));
+/// let raw = raw.expect("not the null");
+/// assert_eq!(raw.as_bytes(), b"a\xff");
+/// assert_eq!(raw.to_string_lossy(), "a\u{fffd}");
+/// assert_eq!(raw.clone().into_string(), Err(raw));
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+#[derive(Clone, PartialEq, Eq)]
+pub struct TextBuf(Vec<u8>);
+
+impl TextBuf {
+    /// The text as a `String`, without a copy, or the text itself back when
+    /// its bytes are not UTF-8, as `OsString::into_string` does.
+    ///
+    /// # Errors
+    ///
+    /// The text, unchanged, when its bytes are not UTF-8.
+    pub fn into_string(self) -> std::result::Result<String, Self> {
+        String::from_utf8(self.0).map_err(|e| Self(e.into_bytes()))
+    }
+}
+
+/// The text the buffer holds, for every [`Text`] method.
+impl std::ops::Deref for TextBuf {
+    type Target = Text;
+    fn deref(&self) -> &Text {
+        Text::new(&self.0)
+    }
+}
+
+impl std::borrow::Borrow<Text> for TextBuf {
+    fn borrow(&self) -> &Text {
+        self
+    }
+}
+
+impl AsRef<Text> for TextBuf {
+    fn as_ref(&self) -> &Text {
+        self
+    }
+}
+
+/// A copy of the text's bytes, as [`TextBuf::from`] makes.
+impl ToOwned for Text {
+    type Owned = TextBuf;
+    fn to_owned(&self) -> TextBuf {
+        TextBuf::from(self)
+    }
+}
+
+/// A copy of `text`'s bytes.
+impl From<&Text> for TextBuf {
+    fn from(text: &Text) -> Self {
+        Self(text.0.to_vec())
+    }
+}
+
+/// The bytes compared with `other`'s: `buf == *"AAPL"`.
+impl PartialEq<str> for TextBuf {
+    fn eq(&self, other: &str) -> bool {
+        **self == *other
+    }
+}
+
+/// The bytes compared with `other`'s: `buf == "AAPL"`.
+impl PartialEq<&str> for TextBuf {
+    fn eq(&self, other: &&str) -> bool {
+        **self == **other
+    }
+}
+
+/// The text quoted, as [`Text`]'s `Debug` prints it.
+impl fmt::Debug for TextBuf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(&**self, f)
     }
 }
 
@@ -684,18 +786,17 @@ impl<E: sealed::TextCell> Value<Vector<E>> {
 macro_rules! text_reads {
     ($($t:ty),+) => {$(
         impl Value<Vector<$t>> {
-            /// Element `idx`, copied: `None` past the end only, and
-            /// `Some(None)` for the empty value, the core's null. Bytes
-            /// that are not UTF-8 are replaced with U+FFFD, as
-            /// [`Text::to_string_lossy`] does; [`with_text`](Self::with_text)
-            /// reads them as they are.
+            /// Element `idx`, its exact bytes copied into a [`TextBuf`]:
+            /// `None` past the end only, and `Some(None)` for the empty
+            /// value, the core's null. [`with_text`](Self::with_text) reads
+            /// it without a copy.
             ///
             /// ```
             /// use rayforce::{sym, Runtime, Sym, Value, Vector};
             ///
             /// Runtime::scope(|_rt| {
             ///     let v = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL])?;
-            ///     assert_eq!(v.get(0).flatten().as_deref(), Some("a"));
+            ///     assert_eq!(v.get(0).flatten().unwrap(), "a");
             ///     assert_eq!(v.get(1), Some(None));
             ///     assert_eq!(v.get(2), None);
             ///     Ok(())
@@ -708,8 +809,8 @@ macro_rules! text_reads {
             /// When the core cannot make a loaded symbol's text, an
             /// allocation failure.
             #[must_use]
-            pub fn get(&self, idx: usize) -> Option<Option<String>> {
-                self.with_text(idx, |t| t.map(|t| t.to_string_lossy().into_owned()))
+            pub fn get(&self, idx: usize) -> Option<Option<TextBuf>> {
+                self.with_text(idx, |t| t.map(TextBuf::from))
             }
 
             /// Lends element `idx` to `f`, `None` for the empty value, the
@@ -743,12 +844,13 @@ macro_rules! text_reads {
             /// `None` for the empty value, as [`get`](Self::get) reads them.
             ///
             /// ```
-            /// use rayforce::{string, Runtime, Str, Value, Vector};
+            /// use rayforce::{string, Runtime, Str, TextBuf, Value, Vector};
             ///
             /// Runtime::scope(|_rt| {
             ///     let v = Value::<Vector<Str>>::try_from([string("x"), Str::NULL])?;
-            ///     let read: Vec<Option<String>> = v.iter().collect();
-            ///     assert_eq!(read, [Some("x".to_owned()), None]);
+            ///     let read: Vec<Option<TextBuf>> = v.iter().collect();
+            ///     assert_eq!(read[0].as_ref().unwrap(), "x");
+            ///     assert_eq!(read[1], None);
             ///     Ok(())
             /// })
             /// # .unwrap();
@@ -764,7 +866,7 @@ macro_rules! text_reads {
         }
 
         impl<'a> IntoIterator for &'a Value<Vector<$t>> {
-            type Item = Option<String>;
+            type Item = Option<TextBuf>;
             type IntoIter = TextIter<'a, $t>;
             fn into_iter(self) -> TextIter<'a, $t> {
                 self.iter()
@@ -775,8 +877,8 @@ macro_rules! text_reads {
 text_reads!(Sym, Str);
 
 /// The elements of a `Value<Vector<Sym>>` or `Value<Vector<Str>>`, copied,
-/// each `None` for the empty value: `for name in &names`. Bytes that are
-/// not UTF-8 are replaced with U+FFFD, as [`Text::to_string_lossy`] does.
+/// each a [`TextBuf`] of its exact bytes, `None` for the empty value:
+/// `for name in &names`.
 ///
 /// # Panics
 ///
@@ -793,14 +895,14 @@ impl<E: sealed::TextCell> TextIter<'_, E> {
     ///
     /// # Safety
     /// `idx` is below the length.
-    unsafe fn owned_at(&self, idx: usize) -> Option<String> {
+    unsafe fn owned_at(&self, idx: usize) -> Option<TextBuf> {
         // SAFETY: `idx` is below the length (this function's contract).
-        unsafe { self.vec.text_or_panic(idx) }.map(|t| t.to_string_lossy().into_owned())
+        unsafe { self.vec.text_or_panic(idx) }.map(TextBuf::from)
     }
 }
 
 impl<E: sealed::TextCell> Iterator for TextIter<'_, E> {
-    type Item = Option<String>;
+    type Item = Option<TextBuf>;
     fn next(&mut self) -> Option<Self::Item> {
         if self.front == self.back {
             return None;
@@ -865,6 +967,23 @@ mod miri {
         assert_eq!(text.to_string_lossy(), "a\u{fffd}b");
         assert_ne!(text, "ab");
         assert_eq!(format!("{text:?}"), r#""a\xFFb""#);
+    }
+
+    #[test]
+    fn a_textbuf_keeps_its_bytes_and_decodes_on_request() {
+        let owned = Text::new(b"a\xffb").to_owned();
+        assert_eq!(owned.as_bytes(), b"a\xffb");
+        assert_eq!(&*owned, Text::new(b"a\xffb"));
+        assert_eq!(owned.to_string_lossy(), "a\u{fffd}b");
+        assert_eq!(format!("{owned:?}"), r#""a\xFFb""#);
+        let back = owned.clone().into_string().unwrap_err();
+        assert_eq!(back, owned, "into_string gives the buffer back");
+        let ok = TextBuf::from(Text::new(b"AAPL"));
+        assert_eq!(ok, "AAPL");
+        assert_eq!(ok, *"AAPL");
+        assert_eq!(ok.clone().into_string().unwrap(), "AAPL");
+        let borrowed: &Text = std::borrow::Borrow::borrow(&ok);
+        assert_eq!(borrowed, "AAPL");
     }
 
     #[test]

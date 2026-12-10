@@ -1,8 +1,10 @@
 //! Text: symbols and strings are written with `sym` and `string`, read as a
-//! copy or lent to a closure as `Text` borrowed from the engine, and the
-//! empty value is the core's null.
+//! `TextBuf` copy of their exact bytes or lent to a closure as `Text`
+//! borrowed from the engine, and the empty value is the core's null.
 
-use rayforce::{string, sym, Elem, ErrorCode, Runtime, Str, Sym, Table, Type, Value, Vector};
+use rayforce::{
+    string, sym, Elem, ErrorCode, Runtime, Str, Sym, Table, Text, TextBuf, Type, Value, Vector,
+};
 
 // A string that is not UTF-8 arrives as the q and IPC decoders build one:
 // from a frame, here one whose element `ab` is patched to `a` and 0xff.
@@ -21,8 +23,14 @@ fn a_string_that_is_not_utf8_reads_raw_strict_and_lossy() {
             assert_eq!(text.to_string_lossy(), "a\u{fffd}");
             assert_eq!(format!("{text:?}"), r#""a\xFF""#);
         });
-        // The copies: lossy from a vector, refused from an atom.
-        assert_eq!(v.get(0).flatten().as_deref(), Some("a\u{fffd}"));
+        // The copies keep the bytes; `String` refuses them.
+        let copy = v.get(0).flatten().expect("a string that is not empty");
+        assert_eq!(copy.as_bytes(), b"a\xff");
+        assert_eq!(copy.to_string_lossy(), "a\u{fffd}");
+        let back = copy.clone().into_string().unwrap_err();
+        assert_eq!(back, copy, "into_string gives the buffer back");
+        let iterated: Vec<Option<TextBuf>> = v.iter().collect();
+        assert_eq!(iterated, [Some(copy)]);
         let atom = Value::try_from(string(b"a\xff"))?;
         assert_eq!(
             String::try_from(&atom).unwrap_err().code(),
@@ -154,13 +162,13 @@ fn text_vectors_build_from_arrays_and_vecs_and_iterate() {
 
         let it = syms.iter();
         assert_eq!(it.len(), 3);
-        let back: Vec<String> = syms.iter().rev().flatten().collect();
+        let back: Vec<TextBuf> = syms.iter().rev().flatten().collect();
         assert_eq!(back, ["ccc", "bb", "a"]);
         let mut seen = Vec::new();
         for t in &strs {
-            seen.push(t);
+            seen.push(t.map(TextBuf::into_string));
         }
-        assert_eq!(seen, [Some("x".to_owned()), Some("yy".to_owned())]);
+        assert_eq!(seen, [Some(Ok("x".to_owned())), Some(Ok("yy".to_owned()))]);
 
         // Into a value of unknown kind too, by the argument rule.
         let any: Value = Value::try_from([sym("a")])?;
@@ -192,17 +200,18 @@ fn column_names_are_copied_text() {
                 Value::try_from([1i64, 2])?,
             ],
         )?;
-        let names: Vec<String> = t.column_names();
+        let names: Vec<TextBuf> = t.column_names();
         assert_eq!(names, ["sym", "px"]);
+        assert_eq!(names[0], *"sym");
         Ok(())
     })
     .unwrap();
 }
 
-// A name that is not UTF-8 arrives in a frame; `column_names` copies it
-// with U+FFFD in place of the byte, as `String::from_utf8_lossy` does.
+// A name that is not UTF-8 arrives in a frame; `column_names` copies its
+// bytes as they are.
 #[test]
-fn a_column_name_that_is_not_utf8_reads_lossy() {
+fn a_column_name_that_is_not_utf8_reads_raw() {
     Runtime::scope(|_rt| {
         let t = Value::table(
             &["qz", "px"],
@@ -213,7 +222,23 @@ fn a_column_name_that_is_not_utf8_reads_lossy() {
         frame[at.expect("the frame holds `qz`") + 1] = 0xff;
         let back: Value<Table> = Value::deserialize(&frame)?.try_into()?;
         let names = back.column_names();
-        assert_eq!(names, ["q\u{fffd}", "px"]);
+        assert_eq!(names[0].as_bytes(), b"q\xff");
+        assert!(names[0].as_str().is_err());
+        assert_eq!(names[0].to_string_lossy(), "q\u{fffd}");
+        assert_eq!(names[1], "px");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_lent_text_converts_to_its_owned_twin() {
+    Runtime::scope(|_rt| {
+        let v = Value::try_from(string(b"a\xff"))?;
+        let owned: Option<TextBuf> = v.with_text(|t| t.map(Text::to_owned))?;
+        let from: Option<TextBuf> = v.with_text(|t| t.map(TextBuf::from))?;
+        assert_eq!(owned, from);
+        assert_eq!(owned.expect("not the null").as_bytes(), b"a\xff");
         Ok(())
     })
     .unwrap();

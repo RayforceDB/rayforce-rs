@@ -128,10 +128,10 @@
 //! UTF-8 or not. The writer says which: [`sym`]`("AAPL")` is a symbol and
 //! [`string`]`("AAPL")` a string, and no bare `&str` converts into a value.
 //!
-//! A read copies the text out as a `String`, or lends the engine's bytes to
-//! a closure as [`&Text`](Text) and leaves the decoding to you:
+//! A read copies the exact bytes out as a [`TextBuf`], or lends them to a
+//! closure as [`&Text`](Text), and leaves the decoding to you:
 //! [`Text::as_str`] refuses bytes that are not UTF-8, and [`Text::as_bytes`]
-//! gives them as they are. The empty text is the core's
+//! gives them as they are; [`TextBuf::into_string`] gives a `String`. The empty text is the core's
 //! null for both types, so writing `sym("")` fails; [`Sym::NULL`] and
 //! [`Str::NULL`] write it.
 //!
@@ -344,7 +344,7 @@ pub use ops::Operation;
 pub use poll::Poll;
 pub use query::{Order, Select, Update};
 pub use runtime::Runtime;
-pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextIter};
+pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextBuf, TextIter};
 pub use types::{Elem, Type};
 pub use value::Value;
 pub use vector::{
