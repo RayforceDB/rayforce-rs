@@ -439,6 +439,15 @@ impl Value<Table> {
     /// when `dir` is a partition. Load with the same `sym_path`. It has the
     /// type of `dir`, so a bare `None` needs no annotation.
     ///
+    /// The core holds a path in 1024 bytes with its NUL, so `sym_path` takes
+    /// at most 1023 bytes, and `dir` 1023 less what the save writes after it:
+    /// `/.write.lock`, 12 bytes, or `/<column>.tmp` for the longest column
+    /// name if that is longer, so 1011 bytes for names of up to 7 bytes. A
+    /// trailing `/` is not counted, as the core drops it. Overwriting a saved
+    /// table writes into a new generation directory under `dir`,
+    /// `.generations/g-<time>-<pid>-<n>`, about 40 bytes more, which the
+    /// core refuses with its own [`ErrorCode::Range`] when it does not fit.
+    ///
     /// ```
     /// use rayforce::{Runtime, Table, Value};
     ///
@@ -458,13 +467,28 @@ impl Value<Table> {
     /// # Errors
     ///
     /// [`ErrorCode::Io`] when a file cannot be written;
-    /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
-    /// a path it refuses, such as one past its path limit.
+    /// [`ErrorCode::Range`], before anything is written, for an empty path
+    /// or one past the lengths above; [`ErrorCode::Domain`] for a path
+    /// holding a NUL; the core's error for a path it refuses.
     ///
     /// # Panics
     ///
-    /// When the core cannot allocate the string that carries the path.
+    /// When the core cannot allocate the string that carries the path, or
+    /// the text of a column name.
     pub fn save_splayed<P: AsRef<Path>>(&self, dir: P, sym_path: Option<P>) -> Result<()> {
+        // What the save writes after `dir`: `/.write.lock`, and each column
+        // as `/<name>.tmp` before it is renamed (src/store/splay.c, col.c).
+        let longest = self
+            .column_names()
+            .iter()
+            .map(|name| name.as_bytes().len())
+            .max()
+            .unwrap_or(0);
+        let room = "/".len() + ".write.lock".len().max(longest + ".tmp".len());
+        check_splay_path("Value::save_splayed", "dir", dir.as_ref(), room)?;
+        if let Some(p) = &sym_path {
+            check_splay_path("Value::save_splayed", "symbol file", p.as_ref(), 0)?;
+        }
         let dir_v = path_atom(dir.as_ref())?;
         let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
         let r = if let Some(s) = &sym_v {
@@ -492,12 +516,18 @@ impl Value<Table> {
     /// default. `sym_path` has the type of `dir`. The example on
     /// `save_splayed` loads one.
     ///
+    /// `dir` and `sym_path` take at most 1023 bytes each, what the core
+    /// holds with the NUL. The columns are not known before the load reads
+    /// them, so a `dir` too long for `dir/<column>` and the core's other
+    /// suffixes fails in the core, with its own error.
+    ///
     /// # Errors
     ///
     /// [`ErrorCode::Io`] when `dir` or a column file cannot be read;
-    /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
-    /// a path it refuses, such as one past its path limit, and for files
-    /// that are not a splayed table.
+    /// [`ErrorCode::Range`], before anything is read, for an empty path or
+    /// one past 1023 bytes; [`ErrorCode::Domain`] for a path holding a NUL;
+    /// the core's error for a path it refuses and for files that are not a
+    /// splayed table.
     ///
     /// # Panics
     ///
@@ -508,6 +538,10 @@ impl Value<Table> {
         sym_path: Option<P>,
     ) -> Result<Self> {
         assert_on_runtime_thread("Value::load_splayed");
+        check_splay_path("Value::load_splayed", "dir", dir.as_ref(), 0)?;
+        if let Some(p) = &sym_path {
+            check_splay_path("Value::load_splayed", "symbol file", p.as_ref(), 0)?;
+        }
         let dir_v = path_atom(dir.as_ref())?;
         let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
         let r = if let Some(s) = &sym_v {
@@ -585,6 +619,48 @@ unsafe fn column_answer(col: raw::Raw) -> Result<Option<Value>> {
     // SAFETY: a column the table holds, live while it does; the `Value` takes
     // a reference of its own, on the runtime's thread.
     Ok(Some(unsafe { Value::from_borrowed(col) }))
+}
+
+/// The longest path the core's splayed builtins hold: `char dir[1024]` and
+/// `char path[1024]` with the NUL (src/ops/system.c, src/store/splay.c).
+const CORE_PATH_MAX: usize = 1023;
+
+/// Refuse, with [`ErrorCode::Range`], a splayed table's path the core would
+/// misreport or drop: empty, or past [`CORE_PATH_MAX`] bytes, or past it
+/// once the core writes `room` bytes after it. The core drops a trailing
+/// `/` before it appends, so those bytes are not counted against `room`.
+/// `call` and `what` name the call and the path in the refusal.
+fn check_splay_path(call: &str, what: &str, path: &Path, room: usize) -> Result<()> {
+    let bytes = path.as_os_str().as_bytes();
+    if bytes.is_empty() {
+        return Err(Error::msg(
+            ErrorCode::Range,
+            format!("{call}: the {what} path is empty"),
+        ));
+    }
+    // The core keeps the first byte, so `/` stays `/`.
+    let slashes = bytes
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'/')
+        .count()
+        .min(bytes.len() - 1);
+    let limit = (CORE_PATH_MAX.saturating_sub(room) + slashes).min(CORE_PATH_MAX);
+    if bytes.len() > limit {
+        let after = if room == 0 {
+            String::new()
+        } else {
+            format!(" with the {room} bytes the save writes after it")
+        };
+        return Err(Error::msg(
+            ErrorCode::Range,
+            format!(
+                "{call}: the {what} path is {} bytes, past the {limit} the core takes{after}",
+                bytes.len()
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// `path` as the string atom the core's file builtins take, its bytes

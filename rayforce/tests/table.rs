@@ -342,6 +342,138 @@ fn splayed_sym_values_roundtrip() {
     .unwrap();
 }
 
+/// A path of exactly `len` bytes under `base`, in components of at most 200
+/// bytes, which every file system here takes.
+fn path_of_len(base: &Path, len: usize) -> std::path::PathBuf {
+    let mut p = base.as_os_str().as_bytes().to_vec();
+    assert!(
+        p.len() < len,
+        "{} is already {} bytes",
+        base.display(),
+        p.len()
+    );
+    while p.len() < len {
+        let room = len - p.len() - 1;
+        p.push(b'/');
+        p.extend(std::iter::repeat_n(b'd', room.clamp(1, 200)));
+    }
+    std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&p))
+}
+
+/// `err` is the up-front refusal of a splayed path: `Range`, naming the
+/// length and the limit, where the core answered a `type` error, or
+/// nothing at all for a symbol file path.
+fn assert_refused_for_length(err: &rayforce::Error, len: usize, limit: usize) {
+    assert_eq!(err.code(), ErrorCode::Range, "{err}");
+    let shown = err.to_string();
+    assert!(
+        shown.contains(&format!("{len} bytes")) && shown.contains(&format!("{limit}")),
+        "{shown}"
+    );
+}
+
+/// The core holds a splayed path in 1024 bytes with its NUL, and a save
+/// writes `dir/.write.lock` and `dir/<column>.tmp`, so the longest dir a
+/// save takes depends on the longest column name.
+#[test]
+fn save_splayed_refuses_a_dir_with_no_room_for_its_files() {
+    Runtime::scope(|rt| {
+        let base =
+            std::env::temp_dir().join(format!("rayforce_rs_splay_len_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let base = base.canonicalize().unwrap();
+
+        // Short names: `/.write.lock`, 12 bytes, is the longest suffix.
+        let t = sample_table();
+        let dir = path_of_len(&base, 1011);
+        t.save_splayed(&dir, None).unwrap();
+        let back = Value::load_splayed(rt, &dir, None).unwrap();
+        assert_eq!(back.shape(), (3, 3));
+        let dir = path_of_len(&base, 1012);
+        assert_refused_for_length(&t.save_splayed(&dir, None).unwrap_err(), 1012, 1011);
+        assert!(!dir.exists(), "a refused save created its dir");
+
+        // A 50-byte name: `/<name>.tmp`, 55 bytes, is.
+        let name = "c".repeat(50);
+        let long = Value::table(&[name.as_str()], &[Value::try_from([1i64, 2]).unwrap()]).unwrap();
+        long.save_splayed(path_of_len(&base, 968), None).unwrap();
+        let dir = path_of_len(&base, 969);
+        assert_refused_for_length(&long.save_splayed(&dir, None).unwrap_err(), 969, 968);
+
+        // The core strips a trailing `/` before it appends. A fresh dir: a
+        // second save into one writes a generation directory under it.
+        let slashed = format!("{}/", path_of_len(&base.join("s"), 1011).display());
+        assert_eq!(slashed.len(), 1012);
+        t.save_splayed(Path::new(&slashed), None).unwrap();
+
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A load does not know the columns before it reads them, so it refuses
+/// only what the core cannot hold: a dir of 1024 bytes or more, which the
+/// core reported as `type: expects a string dir path, got str`.
+#[test]
+fn load_splayed_refuses_a_dir_the_core_cannot_hold() {
+    Runtime::scope(|rt| {
+        let base = std::env::temp_dir();
+        let err = Value::load_splayed(rt, path_of_len(&base, 1024), None).unwrap_err();
+        assert_refused_for_length(&err, 1024, 1023);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An empty dir or symbol file path is refused on both ends; the core read
+/// the dir as a `type` error and dropped the symbol file path.
+#[test]
+fn an_empty_splayed_path_is_refused() {
+    Runtime::scope(|rt| {
+        let t = sample_table();
+        let empty = Path::new("");
+        let ok =
+            std::env::temp_dir().join(format!("rayforce_rs_splay_empty_{}", std::process::id()));
+        for err in [
+            t.save_splayed(empty, None).unwrap_err(),
+            Value::load_splayed(rt, empty, None).unwrap_err(),
+            t.save_splayed(ok.as_path(), Some(empty)).unwrap_err(),
+            Value::load_splayed(rt, ok.as_path(), Some(empty)).unwrap_err(),
+        ] {
+            assert_eq!(err.code(), ErrorCode::Range, "{err}");
+            assert!(err.to_string().contains("empty"), "{err}");
+        }
+        assert!(!ok.exists(), "a refused save created its dir");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A symbol file path of 1024 bytes or more is refused on both ends: the
+/// core dropped it silently, and a load then said the table had no symbol
+/// file.
+#[test]
+fn an_over_long_symbol_file_path_is_refused() {
+    Runtime::scope(|rt| {
+        let t = sample_table();
+        let base =
+            std::env::temp_dir().join(format!("rayforce_rs_splay_symlen_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir = base.join("t");
+        let sym = path_of_len(&base, 1024);
+        assert_refused_for_length(&t.save_splayed(&dir, Some(&sym)).unwrap_err(), 1024, 1023);
+        assert!(!dir.exists(), "a refused save created its dir");
+        t.save_splayed(&dir, Some(&base.join("sym"))).unwrap();
+        let err = Value::load_splayed(rt, &dir, Some(&sym)).unwrap_err();
+        assert_refused_for_length(&err, 1024, 1023);
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// `err` refuses `path` for its interior NUL as S05 refuses one in a name:
 /// `Domain`, the path in the message, wrapping the `NulError`.
 fn assert_refused_for_nul(err: &rayforce::Error, path: &Path) {

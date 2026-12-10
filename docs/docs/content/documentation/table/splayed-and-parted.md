@@ -53,6 +53,11 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
+A path takes at most 1023 bytes, what the core holds with its NUL, and a
+save's `dir` that less what the save writes after it: `/.write.lock`, or
+`/<column>.tmp` for a longer column name. An empty path, or one past that, is
+refused with `ErrorCode::Range` before anything is written or read.
+
 ## Load splayed — `Value::load_splayed`
 
 `Value::load_splayed(rt, dir, sym_path)` reads a splayed table back. Pass the

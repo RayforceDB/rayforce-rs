@@ -965,6 +965,13 @@ else, which the compiler will not point out.
   that, so the first probe silently waited the system's own, two hours by
   default (RayforceDB/rayforce#2587).
 
+- **Breaking: `save_splayed` and `load_splayed` refuse a path the core
+  cannot hold with `range`, naming its length and the limit.** An empty
+  path or one of 1024 bytes or more failed as `type: expects a string dir
+  path`, a save's dir with no room for `/<column>.tmp` failed as `the save
+  failed`, and an over-long symbol file path was dropped silently, so a
+  load reported no symbol file (RayforceDB/rayforce#2588).
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
