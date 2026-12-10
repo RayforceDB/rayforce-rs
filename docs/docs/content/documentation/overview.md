@@ -8,6 +8,9 @@ shape them with a fluent
 [query DSL](query-guide/overview.md), and move them across the wire with
 [serialization](serialization.md) and the [IPC client](ipc.md).
 
+These pages are the guide. The API reference, each type and method with its
+edge cases, errors and an example, is on [docs.rs](https://docs.rs/rayforce).
+
 /// note | Assume a live runtime
 Every runtime-dependent example in these pages assumes you have started a
 runtime first:

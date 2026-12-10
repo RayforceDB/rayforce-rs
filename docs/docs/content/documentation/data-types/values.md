@@ -3,7 +3,9 @@
 `Value` is the universal handle for everything the engine holds. It is a cheap,
 reference-counted pointer: `clone()` bumps a refcount, and the payload lives in
 engine-owned memory. `Value` is `!Send`/`!Sync` — it stays on the thread that
-owns the [`Runtime`](../../get-started/overview.md).
+owns the [`Runtime`](../../get-started/overview.md). The API reference for
+every method and conversion is on docs.rs:
+[`Value`](https://docs.rs/rayforce/latest/rayforce/struct.Value.html).
 
 /// note | Assume a live runtime
 ```rust

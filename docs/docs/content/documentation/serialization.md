@@ -3,6 +3,9 @@
 Any [`Value`](data-types/values.md) can be turned into a byte buffer and back.
 This is useful for persistence, caching, and moving data between processes — and
 it is the **same wire format** the [IPC](ipc.md) layer uses on the network.
+The API reference is on docs.rs:
+[`Value::serialize`](https://docs.rs/rayforce/latest/rayforce/struct.Value.html#method.serialize) and
+[`Value::deserialize`](https://docs.rs/rayforce/latest/rayforce/struct.Value.html#method.deserialize).
 
 /// note | Assume a live runtime
 ```rust

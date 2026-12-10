@@ -3,7 +3,9 @@
 A table is a named collection of equal-length column vectors — a schema
 (the ordered column names) plus the data (one typed [:material-vector-line: Vector](../data-types/vector.md)
 per column). Every column carries its own [data type](../data-types/overview.md),
-and every column must have the same number of rows.
+and every column must have the same number of rows. The API reference for a
+table's methods is on docs.rs, under
+[`Value`](https://docs.rs/rayforce/latest/rayforce/struct.Value.html)'s `Value<Table>` methods.
 
 ```rust
 use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
