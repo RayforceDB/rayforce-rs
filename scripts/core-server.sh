@@ -5,7 +5,7 @@
 # RAYFORCE_BINARY at <dir>/rayforce, so the IPC tests run instead of returning
 # early.
 #
-# tests/ipc.rs spawns a real server to exercise TcpClient, the path Runtime's
+# tests/ipc.rs spawns a real server to exercise ipc::Connection, the path Runtime's
 # poll teardown lives on. Without a binary those tests report as passed.
 #
 # Only the archive follows the flavour: build.rs passes its debug flags to its

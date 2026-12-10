@@ -433,7 +433,7 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   `Poll::set_restricted`'s documentation lists them, and has a table of what
   restricted mode does on each wire.
 - As with the Q listener, the socket closes only with the runtime. Dropping the
-  `IpcServer` stops the guard, not the serving.
+  `ipc::Server` stops the guard, not the serving.
 - Only a client's request is guarded. A hook the embedding calls itself, from
   its own eval, a timer or a handler on the Q wire, runs to its end with no
   budget, and `drain` does not report it.
