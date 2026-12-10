@@ -7,7 +7,7 @@
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::raw;
-use crate::runtime::assert_on_runtime_thread;
+use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -191,7 +191,7 @@ impl Table {
     /// Read a CSV file with an explicit column schema (type names like
     /// `"I64"`, `"F64"`, `"SYMBOL"`, `"STR"`, `"DATE"`, `"TIME"`,
     /// `"TIMESTAMP"`, `"B8"`, `"GUID"`, `"I32"`, `"I16"`, `"U8"`).
-    pub fn read_csv<S: AsRef<str>>(column_types: &[S], path: &str) -> Result<Self> {
+    pub fn read_csv<S: AsRef<str>>(_rt: &Runtime, column_types: &[S], path: &str) -> Result<Self> {
         assert_on_runtime_thread("Table::read_csv");
         let upper: Vec<String> = column_types
             .iter()
@@ -251,7 +251,7 @@ impl Table {
     }
 
     /// Load a splayed table from `dir`.
-    pub fn load_splayed(dir: &str, sym_path: Option<&str>) -> Result<Self> {
+    pub fn load_splayed(_rt: &Runtime, dir: &str, sym_path: Option<&str>) -> Result<Self> {
         assert_on_runtime_thread("Table::load_splayed");
         let dir_v = Value::string(dir);
         let sym_v = sym_path.map(Value::string);
@@ -273,7 +273,7 @@ impl Table {
     }
 
     /// Load a partitioned table named `name` rooted at `root`.
-    pub fn load_parted(root: &str, name: &str) -> Result<Self> {
+    pub fn load_parted(_rt: &Runtime, root: &str, name: &str) -> Result<Self> {
         assert_on_runtime_thread("Table::load_parted");
         let root_v = Value::string(root);
         let name_v = Value::sym(name);

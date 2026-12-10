@@ -53,15 +53,15 @@ Runtime::scope(|_rt| {
 
 ## Load splayed — `Table::load_splayed`
 
-`Table::load_splayed(dir, sym_path)` reads a splayed table back. Pass the same
-`sym_path` you saved with (or `None` for numeric-only tables).
+`Table::load_splayed(rt, dir, sym_path)` reads a splayed table back. Pass the
+same `sym_path` you saved with (or `None` for numeric-only tables).
 
 ```rust
 # use rayforce::{Runtime, Table, Value};
-Runtime::scope(|_rt| {
+Runtime::scope(|rt| {
     # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
     # t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
-    let loaded = Table::load_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
+    let loaded = Table::load_splayed(rt, "/tmp/db/trades", Some("/tmp/db/sym"))?;
 
     assert_eq!(loaded.shape(), (3, 3));
     assert_eq!(loaded.column("size")?.as_slice::<i64>()?, &[10, 20, 30]);
@@ -74,14 +74,14 @@ Runtime::scope(|_rt| {
 
 A *parted* (partitioned) table is a directory whose top level is split into
 partitions (for example, one subdirectory per date), each holding a splayed copy
-of the table. `Table::load_parted(root, name)` loads the named table across all
-partitions under `root` into a single table.
+of the table. `Table::load_parted(rt, root, name)` loads the named table across
+all partitions under `root` into a single table.
 
 ```rust
 # use rayforce::{Runtime, Table};
-Runtime::scope(|_rt| {
+Runtime::scope(|rt| {
     # let _ = || -> rayforce::Result<()> {
-    let trades = Table::load_parted("/tmp/pdb", "trades")?;
+    let trades = Table::load_parted(rt, "/tmp/pdb", "trades")?;
     println!("{} rows across all partitions", trades.nrows());
     # Ok(()) };
     Ok(())

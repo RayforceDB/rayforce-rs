@@ -283,10 +283,10 @@ pub(crate) fn with_client<T: Send + 'static>(
 }
 
 /// The error a q peer read in `reply`, or a panic naming the value it read.
-pub(crate) fn refusal(reply: Option<(u8, Vec<u8>)>) -> String {
+pub(crate) fn refusal(rt: &Runtime, reply: Option<(u8, Vec<u8>)>) -> String {
     let (msgtype, body) = reply.expect("the request should be answered");
     assert_eq!(msgtype, RESPONSE);
-    q::decode_response(&frame(RESPONSE, &body))
+    q::decode_response(rt, &frame(RESPONSE, &body))
         .expect_err("an error, not a value")
         .to_string()
 }

@@ -110,7 +110,7 @@ fn matches_engine_table() {
 
 #[test]
 fn csv_roundtrip() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = sample_table();
 
         let dir = std::env::temp_dir();
@@ -120,7 +120,7 @@ fn csv_roundtrip() {
         t.write_csv(path_str).unwrap();
         assert!(path.exists());
 
-        let loaded = Table::read_csv(&["SYMBOL", "F64", "I64"], path_str).unwrap();
+        let loaded = Table::read_csv(rt, &["SYMBOL", "F64", "I64"], path_str).unwrap();
         assert_eq!(loaded.ncols(), 3);
         assert_eq!(loaded.nrows(), 3);
         assert_eq!(
@@ -194,7 +194,7 @@ fn save_splayed_keeps_no_reference_to_the_table() {
 
 #[test]
 fn splayed_roundtrip() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = sample_table();
 
         let base = std::env::temp_dir().join(format!("rayforce_rs_splay_{}", std::process::id()));
@@ -207,7 +207,7 @@ fn splayed_roundtrip() {
         let sym_str = sym.to_str().unwrap();
 
         t.save_splayed(dir_str, Some(sym_str)).unwrap();
-        let loaded = Table::load_splayed(dir_str, Some(sym_str)).unwrap();
+        let loaded = Table::load_splayed(rt, dir_str, Some(sym_str)).unwrap();
         assert_eq!(loaded.shape(), (3, 3));
         assert_eq!(
             loaded.column("size").unwrap().as_slice::<i64>().unwrap(),
@@ -227,7 +227,7 @@ fn splayed_sym_values_roundtrip() {
     // resolving them against the runtime domain (the pre-fix behaviour) yields
     // garbage (e.g. "+"). `splayed_roundtrip` above only checks an i64 column,
     // so it never exercised symbol resolution.
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = Table::new(
             &["k", "v"],
             &[
@@ -246,7 +246,7 @@ fn splayed_sym_values_roundtrip() {
 
         // <dir>/.sym dotfile convention (no explicit sym path).
         t.save_splayed(dir_str, None).unwrap();
-        let loaded = Table::load_splayed(dir_str, None).unwrap();
+        let loaded = Table::load_splayed(rt, dir_str, None).unwrap();
 
         assert_eq!(loaded.shape(), (2, 2));
         let k = loaded.column("k").unwrap();

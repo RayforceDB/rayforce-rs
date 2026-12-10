@@ -33,7 +33,7 @@ use rayforce_sys as sys;
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::poll::Poll;
-use crate::runtime::assert_on_runtime_thread;
+use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 
 /// How a [`QConnection`] notices a peer that vanished without closing, such as
@@ -816,11 +816,35 @@ unsafe fn libc_free(p: *mut std::ffi::c_void) {
 ///
 /// This is the engine-thread half of a split client: socket I/O is plain
 /// bytes and thread-safe anywhere, while this call allocates engine objects
-/// and must run on the thread that owns the [`crate::Runtime`] (like every
-/// other constructor in this crate). A Q server-side error surfaces as `Err`.
+/// and runs on the thread that owns the [`crate::Runtime`]. It takes the
+/// [runtime token](crate::Runtime#the-runtime-token) for that, so decoding on
+/// the thread that read the socket does not compile:
 ///
-/// To keep only some columns of a wide table, use [`decode_response_cols`].
-pub fn decode_response(msg: &[u8]) -> Result<Value> {
+/// ```compile_fail
+/// # use rayforce::{q, Runtime};
+/// # fn frame() -> Vec<u8> { unimplemented!() }
+/// Runtime::scope(|rt| {
+///     std::thread::scope(|s| {
+///         s.spawn(|| q::decode_response(rt, &frame()).map(drop));
+///     });
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+/// Control — read there, decode on the scope's own thread:
+/// ```no_run
+/// # use rayforce::{q, Runtime};
+/// # fn frame() -> Vec<u8> { unimplemented!() }
+/// Runtime::scope(|rt| {
+///     let msg = std::thread::scope(|s| s.spawn(frame).join().unwrap());
+///     q::decode_response(rt, &msg).map(drop)
+/// })
+/// # .unwrap();
+/// ```
+///
+/// A Q server-side error surfaces as `Err`. To keep only some columns of a
+/// wide table, use [`decode_response_cols`].
+pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response");
     let (body, compressed) = response_body(msg)?;
     decode_body(body, compressed)
@@ -838,9 +862,9 @@ pub fn decode_response(msg: &[u8]) -> Result<Value> {
 /// ```no_run
 /// # use rayforce::{q, Runtime, Table};
 /// # fn frame() -> Vec<u8> { unimplemented!() }
-/// Runtime::scope(|_rt| {
+/// Runtime::scope(|rt| {
 ///     let msg: Vec<u8> = frame(); // a response your own transport read
-///     let fills = q::decode_response_cols(&msg, &["date", "Symbol", "LastPx"])?;
+///     let fills = q::decode_response_cols(rt, &msg, &["date", "Symbol", "LastPx"])?;
 ///     let t = Table::from_value(fills)?;
 ///     assert_eq!(t.shape().1, 3);
 ///     Ok(())
@@ -868,9 +892,9 @@ pub fn decode_response(msg: &[u8]) -> Result<Value> {
 ///   (`` domain: table add_col: column must be list/vector-like ``), though
 ///   [`decode_response`] decodes it.
 ///
-/// Needs `rayforce-q` 2.5.0 or later. Like [`decode_response`], it must run on
-/// the thread that owns the [`crate::Runtime`].
-pub fn decode_response_cols<S: AsRef<str>>(msg: &[u8], cols: &[S]) -> Result<Value> {
+/// Needs `rayforce-q` 2.5.0 or later. Like [`decode_response`], it takes the
+/// runtime token.
+pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response_cols");
     let (body, compressed) = response_body(msg)?;
     let names = cols

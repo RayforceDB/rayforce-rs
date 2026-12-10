@@ -28,7 +28,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `Ok(None)` for an unbound name where it returned an error;
   - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` to
     `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`;
-  - `Poll::install()` to `rt.poll()`.
+  - `Poll::install()` to `rt.poll()`;
+  - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` to
+    `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg,
+    cols)`, so decoding on the thread that read the socket fails to
+    compile;
+  - `Table::read_csv`, `Table::load_splayed` and `Table::load_parted` take
+    `rt` first.
 
   The free functions are gone, and so is `on_runtime_thread()`, with
   nothing in its place. A Native handler receives the token and its

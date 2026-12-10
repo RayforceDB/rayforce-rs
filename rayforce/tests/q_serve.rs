@@ -117,7 +117,7 @@ fn a_restricted_listener_refuses_source_text() {
         let peer = connect(port);
         let sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
         let reply = send_sync(&sock, char_vec("(+ 1 2)"));
-        let refused = refusal(pump_until(&poll, || reply.try_recv().ok()));
+        let refused = refusal(rt, pump_until(&poll, || reply.try_recv().ok()));
         assert!(refused.contains("access"), "refused with access: {refused}");
         Ok(())
     })
@@ -143,7 +143,7 @@ fn a_restricted_peer_cannot_run_source_text_through_dispatch_sync() {
         let dispatch = |text: &str| {
             let request = list(&[sym_atom(".q.dispatch_sync"), char_vec(text)]);
             let reply = send_sync(&sock, request);
-            refusal(pump_until(&poll, || reply.try_recv().ok()))
+            refusal(rt, pump_until(&poll, || reply.try_recv().ok()))
         };
 
         for text in ["(+ 40 2)", "(set zz 1)"] {

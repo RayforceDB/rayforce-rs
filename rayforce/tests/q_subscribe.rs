@@ -594,7 +594,7 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
         let k = rt.eval("(do (let k 1) (pump 0) k)")?;
         assert!(LANDED.load(Ordering::SeqCst), "the request was answered");
         assert_eq!(k.as_i64()?, 1, "the embedder's k is its own");
-        let refused = refusal(reply.try_recv().ok());
+        let refused = refusal(rt, reply.try_recv().ok());
         assert!(refused.contains("access"), "the let was refused: {refused}");
         assert!(rt.eval("k").is_err(), "nothing bound globally");
         Ok(())
@@ -637,7 +637,7 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
         let ends = server.drain();
         assert_eq!(ends.len(), 1, "the guard saw the request: {ends:?}");
         assert_eq!(ends[0].text, "(+ 1 2)");
-        let refused = refusal(reply.try_recv().ok());
+        let refused = refusal(rt, reply.try_recv().ok());
         assert!(refused.contains("access"), "the let was refused: {refused}");
         Ok(())
     })
