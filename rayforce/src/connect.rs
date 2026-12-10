@@ -117,8 +117,8 @@ impl ConnectOptions {
     /// copies of it are overwritten with zeros before they are freed: the
     /// options' own, a clone's, one that a second `credentials` call
     /// replaces, and the copy `connect` makes for the C call, a refused one
-    /// included. Not wiped are the `&str` or `String` you pass in, which stays
-    /// yours, and the login buffers of the core and of rayforce-q, which keep
+    /// included. A `String` you pass in is moved in and wiped with them; a
+    /// `&str` is copied, and stays yours. Not wiped are the login buffers of the core and of rayforce-q, which keep
     /// it in freed memory, and in a core dump, until overwritten
     /// ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589),
     /// [RayforceDB/rayforce-q#79](https://github.com/RayforceDB/rayforce-q/issues/79)).
@@ -178,8 +178,8 @@ impl ConnectOptions {
     /// [`Keepalive::Auto`] rather than ignore it, with
     /// [`Other`](ErrorCode::Other). On q, `connect` refuses a zero budget
     /// with [`Range`](ErrorCode::Range), as it does a timeout, and one of
-    /// 65,536 s or more, whose first probe Linux would not schedule; see
-    /// [`Keepalive::Budget`].
+    /// 65,536 s or more, whose idle time Linux refuses, so the first probe
+    /// would wait the system's own; see [`Keepalive::Budget`].
     ///
     /// ```
     /// use std::time::Duration;
