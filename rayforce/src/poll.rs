@@ -29,8 +29,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "re-enables, for this module, the lints lib.rs allows crate-wide; S12's release \
-              pull request removes this block and lib.rs's allowance together"
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
 )]
 
 use std::ffi::c_void;
