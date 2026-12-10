@@ -48,6 +48,44 @@ assert_eq!(Timespan::try_from(&Value::from(Timespan::NULL))?.get(), None);
 A timespan is what subtracting two timestamps yields, and what a q timespan
 decodes to.
 
+## jiff conversions
+
+With the `jiff` feature, on by default, the temporal types convert to and from
+[`jiff`](https://docs.rs/jiff)'s, with the epoch shift handled for you:
+`civil::Date` and `Date`, `civil::Time` and `Time`, `jiff::Timestamp` and
+`Timestamp`, `SignedDuration` and `Timespan`. Into a temporal type is
+`TryFrom`, which refuses a value outside the type's range, such as a duration
+past the ±292 years an `i64` of nanoseconds holds, and the one value the core
+reserves for its null; nothing saturates. A time keeps whole milliseconds.
+Out is `TryFrom` into an `Option`, so the null comes out as `None`, and a
+core value jiff cannot hold, such as a time outside one day, is refused.
+
+```rust
+# use rayforce::{Date, Runtime, Time, Timespan, Timestamp, Value};
+# #[cfg(feature = "jiff")]
+# Runtime::scope(|rt| {
+use jiff::civil::{date, time};
+use jiff::SignedDuration;
+
+let d = date(2021, 6, 15);
+let atom = Value::from(Date::try_from(d)?);
+assert_eq!(Option::<jiff::civil::Date>::try_from(Date::try_from(&atom)?)?, Some(d));
+
+let t = time(13, 30, 45, 250_000_000);
+assert_eq!(Option::<jiff::civil::Time>::try_from(Time::try_from(t)?)?, Some(t));
+
+let ts = jiff::Timestamp::from_second(1_623_763_845).unwrap(); // 2021-06-15T13:30:45Z
+assert_eq!(Option::<jiff::Timestamp>::try_from(Timestamp::try_from(ts)?)?, Some(ts));
+
+let span = SignedDuration::from_millis(-250);
+assert_eq!(Option::<SignedDuration>::try_from(Timespan::try_from(span)?)?, Some(span));
+
+assert_eq!(Option::<jiff::civil::Date>::try_from(Date::NULL)?, None);
+assert!(Timespan::try_from(SignedDuration::from_hours(300 * 365 * 24)).is_err());
+# Ok(())
+# }).unwrap();
+```
+
 ## Chrono conversions
 
 With the `chrono` feature, which is off by default (`features = ["chrono"]`),
@@ -108,5 +146,5 @@ assert!(Value::<Vector<Timestamp>>::try_from(v).is_err());
 
 !!! tip "Everything is relative to 2000-01-01"
     Unlike Unix time (epoch 1970), Rayforce dates and timestamps count from
-    2000-01-01. The `chrono` conversions adjust automatically; the raw counts
-    do not — pass an already-relative offset.
+    2000-01-01. The jiff and chrono conversions adjust automatically; the raw
+    counts do not — pass an already-relative offset.

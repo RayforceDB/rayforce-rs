@@ -132,6 +132,9 @@ fn listed_doctests() -> BTreeMap<String, usize> {
     cmd.args(["test", "-p", "rayforce", "--doc", "--locked"]);
     cmd.arg("--no-default-features");
     cmd.arg("--target-dir").arg(target_dir);
+    if cfg!(feature = "jiff") {
+        cmd.args(["--features", "jiff"]);
+    }
     if cfg!(feature = "chrono") {
         cmd.args(["--features", "chrono"]);
     }

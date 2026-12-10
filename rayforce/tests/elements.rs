@@ -376,3 +376,103 @@ fn chrono_conversions_refuse_what_the_type_cannot_hold() {
     })
     .unwrap();
 }
+
+/// Each time type through jiff and the engine and back, the epoch shift
+/// checked against the engine's own literal.
+#[cfg(feature = "jiff")]
+#[test]
+fn jiff_conversions_round_trip() {
+    use jiff::civil::{date, time};
+    use jiff::SignedDuration;
+    Runtime::scope(|rt| {
+        let d = date(2021, 6, 15);
+        let atom = Value::from(Date::try_from(d)?);
+        assert_eq!(atom.to_string(), rt.eval("2021.06.15")?.to_string());
+        assert_eq!(
+            Option::<jiff::civil::Date>::try_from(Date::try_from(&atom)?)?,
+            Some(d)
+        );
+        assert_eq!(Date::try_from(date(1999, 12, 31))?.get(), Some(-1));
+
+        let t = time(13, 30, 45, 250_000_000);
+        let atom = Value::from(Time::try_from(t)?);
+        assert_eq!(Time::try_from(&atom)?.get(), Some(48_645_250));
+        assert_eq!(
+            Option::<jiff::civil::Time>::try_from(Time::try_from(&atom)?)?,
+            Some(t)
+        );
+        // Below a millisecond is cut, as the core holds whole milliseconds.
+        assert_eq!(Time::try_from(time(0, 0, 0, 1_999_999))?.get(), Some(1));
+
+        // 2021-06-15T13:30:45Z in Unix seconds.
+        let ts = jiff::Timestamp::from_second(1_623_763_845).unwrap();
+        let atom = Value::from(Timestamp::try_from(ts)?);
+        assert_eq!(
+            atom.to_string(),
+            rt.eval("2021.06.15D13:30:45.000000000")?.to_string()
+        );
+        assert_eq!(
+            Option::<jiff::Timestamp>::try_from(Timestamp::try_from(&atom)?)?,
+            Some(ts)
+        );
+
+        let span = SignedDuration::from_millis(-250);
+        assert_eq!(Timespan::try_from(span)?.get(), Some(-250_000_000));
+        assert_eq!(
+            Option::<SignedDuration>::try_from(Timespan::try_from(span)?)?,
+            Some(span)
+        );
+
+        // The null comes out as None.
+        assert_eq!(Option::<jiff::civil::Date>::try_from(Date::NULL)?, None);
+        assert_eq!(Option::<jiff::civil::Time>::try_from(Time::NULL)?, None);
+        assert_eq!(Option::<jiff::Timestamp>::try_from(Timestamp::NULL)?, None);
+        assert_eq!(Option::<SignedDuration>::try_from(Timespan::NULL)?, None);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Into a time type, jiff values past the core's range or on its reserved
+/// value are refused; out of one, core values past jiff's range are.
+#[cfg(feature = "jiff")]
+#[test]
+fn jiff_conversions_refuse_what_the_type_cannot_hold() {
+    use jiff::SignedDuration;
+    let range = |e: rayforce::Error| e.code() == ErrorCode::Range;
+
+    // The core's dates reach millions of years, jiff's 9999.
+    let far = Date::try_from(i32::MAX).unwrap();
+    assert!(range(
+        Option::<jiff::civil::Date>::try_from(far).unwrap_err()
+    ));
+    // A time outside one day: the core holds it, jiff does not.
+    for ms in [-1, 86_400_000] {
+        let t = Time::try_from(ms).unwrap();
+        assert!(
+            range(Option::<jiff::civil::Time>::try_from(t).unwrap_err()),
+            "{ms}"
+        );
+    }
+
+    // A value that lands on the core's null is refused, not stored as one.
+    let epoch = jiff::Timestamp::from_second(946_684_800).unwrap();
+    let at_null = epoch
+        .checked_add(SignedDuration::from_nanos(i64::MIN))
+        .unwrap();
+    let err = Timestamp::try_from(at_null).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Range);
+    assert!(err.to_string().contains("Timestamp::NULL"), "{err}");
+    let err = Timespan::try_from(SignedDuration::from_nanos(i64::MIN)).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Range);
+    assert!(err.to_string().contains("Timespan::NULL"), "{err}");
+
+    // Past what i64 nanoseconds hold, about 292 years either side, a value
+    // is refused, never saturated or turned into the null.
+    let years_300 = SignedDuration::from_hours(300 * 365 * 24);
+    for span in [years_300, -years_300] {
+        assert!(range(Timespan::try_from(span).unwrap_err()));
+        let ts = epoch.checked_add(span).unwrap();
+        assert!(range(Timestamp::try_from(ts).unwrap_err()));
+    }
+}

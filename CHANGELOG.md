@@ -31,6 +31,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and `Option::<i64>::try_from(&v)` reads the untyped null or a null i64
   atom as `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
+- **The time types convert to and from jiff's.** With the `jiff` feature,
+  on by default, `Date::try_from(civil::Date)`, `Time::try_from(civil::Time)`,
+  `Timestamp::try_from(jiff::Timestamp)` and
+  `Timespan::try_from(SignedDuration)` refuse a value outside the type's
+  range or on its reserved value with a `range` error, and
+  `Option::<civil::Date>::try_from(date)` and its siblings read the null as
+  `None`, refusing a core value jiff cannot hold, such as a date past the
+  year 9999 or a time outside one day. A time keeps whole milliseconds.
+  jiff builds without its time zone database.
+
 - **`q::Connection` gains `send` and `close`**, so `execute`, `send` and
   `close(self)` mean the same on `ipc::Connection`, `q::Connection` and
   `q::Subscription`. `send` takes any value a function that takes any value
@@ -450,9 +460,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   applying a fresh lambda object per request grows that table by one entry
   per object.
 
-- **Breaking: the `chrono` feature is off by default.** Code that uses the
-  chrono conversions turns it on: `rayforce = { version = "1", features =
-  ["chrono"] }`.
+- **Breaking: `jiff` is the default time feature, and `chrono` is off by
+  default.** A new project gets jiff's conversions with no configuration.
+  Code that uses the chrono conversions turns that feature on:
+  `rayforce = { version = "1", features = ["chrono"] }`. Either feature
+  builds alone, and both build together.
 
 - **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
   where it was an error, and interns nothing to find out.

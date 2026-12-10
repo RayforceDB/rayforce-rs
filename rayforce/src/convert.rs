@@ -544,3 +544,146 @@ mod chrono_impls {
         }
     }
 }
+
+// ---- jiff integration ----
+
+/// Conversions between the time types and jiff's, the default feature: into
+/// a time type with `TryFrom`, refusing a value outside the type's range or
+/// its reserved value; out through `get()`, so a null comes out as `None`,
+/// failing only for a value outside jiff's range.
+#[cfg(feature = "jiff")]
+mod jiff_impls {
+    use super::{Error, ErrorCode, Result};
+    use crate::vector::{Date, Time, Timespan, Timestamp};
+    use jiff::civil;
+    use jiff::SignedDuration;
+
+    /// Day 0 of the engine's dates, and midnight of it in UTC, its
+    /// timestamps'.
+    const DATE_EPOCH: civil::Date = civil::Date::constant(2000, 1, 1);
+    const EPOCH: jiff::Timestamp = jiff::Timestamp::constant(946_684_800, 0);
+
+    fn out_of_range(what: &str) -> Error {
+        Error::msg(ErrorCode::Range, format!("{what} out of range"))
+    }
+
+    /// A date, in days since 2000-01-01. Never fails: every jiff date,
+    /// years -9999 to 9999, fits the core's `i32` days.
+    #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
+    impl TryFrom<civil::Date> for Date {
+        type Error = Error;
+        fn try_from(d: civil::Date) -> Result<Self> {
+            let days = d.duration_since(DATE_EPOCH).as_hours() / 24;
+            let days = i32::try_from(days).map_err(|_| out_of_range("date"))?;
+            Self::try_from(days)
+        }
+    }
+    /// The date, `None` for the core's null.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a date past jiff's years -9999 to 9999,
+    /// which the core's `i32` days reach.
+    #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
+    impl TryFrom<Date> for Option<civil::Date> {
+        type Error = Error;
+        fn try_from(d: Date) -> Result<Self> {
+            d.get()
+                .map(|days| {
+                    DATE_EPOCH
+                        .checked_add(SignedDuration::from_hours(i64::from(days) * 24))
+                        .map_err(|_| out_of_range("date"))
+                })
+                .transpose()
+        }
+    }
+
+    /// A time of day, in whole milliseconds since midnight; what is below a
+    /// millisecond is cut. Never fails: every `civil::Time` fits the core's
+    /// `i32` milliseconds.
+    #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
+    impl TryFrom<civil::Time> for Time {
+        type Error = Error;
+        fn try_from(t: civil::Time) -> Result<Self> {
+            let ms = t.duration_since(civil::Time::midnight()).as_millis();
+            let ms = i32::try_from(ms).map_err(|_| out_of_range("time"))?;
+            Self::try_from(ms)
+        }
+    }
+    /// The time of day, `None` for the core's null.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a time outside one day, which the core
+    /// holds and jiff does not.
+    #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
+    impl TryFrom<Time> for Option<civil::Time> {
+        type Error = Error;
+        fn try_from(t: Time) -> Result<Self> {
+            t.get()
+                .map(|ms| {
+                    civil::Time::midnight()
+                        .checked_add(SignedDuration::from_millis(i64::from(ms)))
+                        .map_err(|_| out_of_range("time"))
+                })
+                .transpose()
+        }
+    }
+
+    /// A timestamp, in nanoseconds since 2000-01-01 00:00 UTC.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] past the core's `i64` nanoseconds either side of
+    /// 2000-01-01, about 292 years, and for the one instant the core
+    /// reserves for its null.
+    #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
+    impl TryFrom<jiff::Timestamp> for Timestamp {
+        type Error = Error;
+        fn try_from(ts: jiff::Timestamp) -> Result<Self> {
+            let ns = ts.duration_since(EPOCH).as_nanos();
+            let ns = i64::try_from(ns).map_err(|_| out_of_range("timestamp"))?;
+            Self::try_from(ns)
+        }
+    }
+    /// The timestamp, `None` for the core's null. Never fails: the core's
+    /// 292 years either side of 2000 lie within jiff's years -9999 to 9999.
+    #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
+    impl TryFrom<Timestamp> for Option<jiff::Timestamp> {
+        type Error = Error;
+        fn try_from(ts: Timestamp) -> Result<Self> {
+            ts.get()
+                .map(|ns| {
+                    EPOCH
+                        .checked_add(SignedDuration::from_nanos(ns))
+                        .map_err(|_| out_of_range("timestamp"))
+                })
+                .transpose()
+        }
+    }
+
+    /// A duration, in nanoseconds.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] past the core's `i64` nanoseconds, about 292
+    /// years either way, and for the one span the core reserves for its
+    /// null.
+    #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
+    impl TryFrom<SignedDuration> for Timespan {
+        type Error = Error;
+        fn try_from(span: SignedDuration) -> Result<Self> {
+            let ns = i64::try_from(span.as_nanos()).map_err(|_| out_of_range("timespan"))?;
+            Self::try_from(ns)
+        }
+    }
+    /// The duration, `None` for the core's null. Never fails: every `i64`
+    /// nanosecond count fits a `SignedDuration`.
+    #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
+    impl TryFrom<Timespan> for Option<SignedDuration> {
+        type Error = Error;
+        fn try_from(span: Timespan) -> Result<Self> {
+            Ok(span.get().map(SignedDuration::from_nanos))
+        }
+    }
+}

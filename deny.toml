@@ -24,8 +24,8 @@ targets = [
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
-# Every feature, as a user may turn on any of them. Today that is rayforce's `chrono`,
-# which is opt-in.
+# Every feature, as a user may turn on any of them. Today those are rayforce's `jiff`,
+# the default, and `chrono`, which is opt-in.
 all-features = true
 no-default-features = false
 
@@ -46,9 +46,9 @@ ignore = [
     # the time types and NaiveDate, NaiveTime, DateTime<Utc> and Duration in convert.rs.
     # The advisory marks chrono unmaintained (chronotope/chrono#1768); it reports no
     # vulnerability, and no version is patched. Removing the feature breaks users' code.
-    # Re-check when rayforce gains jiff or time conversions to move users to, or when
-    # chrono gets a maintainer again. A vulnerability in chrono has its own advisory ID
-    # and still fails.
+    # jiff, the default feature, is where users move; re-check when a later major removes
+    # the `chrono` feature, or when chrono gets a maintainer again. A vulnerability in
+    # chrono has its own advisory ID and still fails.
     { id = "RUSTSEC-2026-0543", expiry = "2027-06-01", reason = "chrono is unmaintained, not vulnerable; it backs the opt-in `chrono` feature's public conversions" },
 ]
 

@@ -168,6 +168,21 @@ or in `Cargo.toml`:
 rayforce = "1"
 ```
 
+### The `jiff` feature
+
+The `jiff` feature is on by default. It adds conversions between the
+RayforceDB temporal types and [`jiff`](https://docs.rs/jiff) types:
+`civil::Date` and `Date`, `civil::Time` and `Time`, `jiff::Timestamp` and
+`Timestamp`, `SignedDuration` and `Timespan` (the RayforceDB epoch is
+`2000-01-01`). It builds jiff without its time zone database.
+
+To build without it:
+
+```toml
+[dependencies]
+rayforce = { version = "1", default-features = false }
+```
+
 ### The `chrono` feature
 
 The `chrono` feature is off by default. It adds conversions between the
