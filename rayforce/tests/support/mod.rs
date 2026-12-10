@@ -45,7 +45,26 @@ const CHILD: &str = "RAYFORCE_TEST_CHILD";
 /// only one that hangs runs into it.
 const CHILD_WAIT: Duration = Duration::from_secs(60);
 
-/// Run this test binary again with only `test` selected and `env` added. For
+/// The name the test harness runs `test` under: the test's own name after
+/// the path of the module it is in, inside its test binary. `test` is in the
+/// module of the test calling this, whose thread the harness names after it.
+///
+/// # Panics
+/// Off the calling test's own thread, which carries no such name.
+fn test_name(test: &str) -> String {
+    let current = thread::current();
+    let running = current
+        .name()
+        .filter(|name| *name != "main")
+        .expect("a child is started from the test's own thread, named after the test");
+    match running.rsplit_once("::") {
+        Some((module, _)) => format!("{module}::{test}"),
+        None => test.to_owned(),
+    }
+}
+
+/// Run this test binary again with only `test`, a test in the calling test's
+/// module, selected and `env` added. For
 /// a case that can segfault, abort or hang, so a failure fails its own test,
 /// not the whole binary. The child runs `test` even when it is `#[ignore]`d,
 /// since the parent running it means it was asked for.
@@ -63,6 +82,7 @@ pub(crate) fn run_child(
     env: &[(&str, &str)],
     wait: Duration,
 ) -> Result<String, String> {
+    let test = &test_name(test);
     let exe = std::env::current_exe().expect("the test binary's path");
     let mut child = Command::new(exe)
         .args([
@@ -135,11 +155,12 @@ pub(crate) fn in_child_with_env(
     env: &[(&str, &str)],
     body: impl FnOnce(),
 ) -> Option<String> {
-    if std::env::var(CHILD).is_ok_and(|child| child == test) {
+    let name = test_name(test);
+    if std::env::var(CHILD).is_ok_and(|child| child == name) {
         body();
         return None;
     }
-    let env: Vec<_> = [(CHILD, test)]
+    let env: Vec<_> = [(CHILD, name.as_str())]
         .into_iter()
         .chain(env.iter().copied())
         .collect();
