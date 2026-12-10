@@ -511,17 +511,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   nothing in its place. A Native handler receives the token and its
   arguments as a slice: `VaryFn::call(rt: &Runtime, args: &[Value])` and
   `UnaryFn::call(rt: &Runtime, arg: Value)`. `env::Args` is gone; match on
-  the slice, and clone an argument to keep it. The core's parallel map can
-  call a handler bound under a pure builtin's name (`upper`, `reverse`) on
-  its pool workers; there the handler is not run, the call answers an
-  error naming it, and the map makes that element and every one after it
-  again on the scope's thread. Such a handler may therefore run more than
-  once for an element, and in another order than `map` would call it. The
-  scope's thread also runs it as the map's first worker while the other
-  workers change reference counts, which is unsound. Until that is fixed
-  (#114), do not bind a handler under a builtin's name, and make one the
-  map can reach tolerate running again: one that appends would append
-  twice.
+  the slice, and clone an argument to keep it.
 
   A value constructor such as `Value::try_from(42)` takes no token and
   still panics on a thread with no live runtime, and so do
@@ -694,6 +684,21 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `(as 'timestamp x)`.
 
 ### Fixed
+
+- **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
+  The core picks the functions its parallel map runs on worker threads by
+  the name stored in the function object, and a handler took the name it
+  was bound under, so one bound as `upper` or `reverse` passed for the core's
+  builtin. It then ran beside the map's worker threads while they changed
+  reference counts, which is unsound, and could run twice for an element. A
+  handler's function object is now named with a leading `.`, which the
+  parallel map never runs on its workers; the global keeps the name you
+  bound. Where the core prints the function itself, it shows the `.`: the
+  value of `upper` displays as `<.upper>`, and a call with the wrong number
+  of arguments fails with `.upper: takes 1 argument, got 2`. The core keeps
+  13 bytes of that name, so a longer one shows a byte shorter. This is a
+  workaround until the core decides by the function
+  (RayforceDB/rayforce#2577), and it goes with the core update (#89).
 
 - **`set_global`, `get_global`, `bind_vary` and `bind_unary` fail with
   `ErrorCode::Oom` when the core cannot intern the name**, where they passed

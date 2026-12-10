@@ -624,12 +624,11 @@ impl Runtime {
     /// Rayfall source, a request a client sends, and a frame a q publisher
     /// pushes all reach `H` by `name`; [`crate::env`] says how. Binding a name
     /// again replaces what it held, a builtin's name included, so `count`
-    /// bound here calls `H`, not the builtin, for the rest of the scope. A
-    /// handler bound under a builtin's name can run on the core's worker
-    /// threads, an open bug, [#114]. See
+    /// bound here calls `H`, not the builtin, for the rest of the scope,
+    /// though a query may still call the core's builtin by its name. `pmap`
+    /// calls `H` as `map` does, under any name, and where the core prints the
+    /// function it shows `name` behind a `.`: see
     /// [Reached from `pmap`](crate::env::VaryFn#reached-from-pmap).
-    ///
-    /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
     ///
     /// ```
     /// use rayforce::{env::VaryFn, Runtime, Value};
@@ -663,6 +662,11 @@ impl Runtime {
     ///
     /// A name that starts with `.` is not refused, unlike in
     /// [`Runtime::set_global`].
+    ///
+    /// Where the core prints the function, it keeps 13 bytes of `.name`, so
+    /// two handlers whose names share their first 12 bytes print the same and
+    /// their arity errors read the same: prefer short names, or ones that
+    /// differ early.
     pub fn bind_vary<H: VaryFn>(&self, name: &str) -> Result<()> {
         crate::env::bind_vary::<H>(name)
     }
@@ -673,11 +677,8 @@ impl Runtime {
     /// A call with any other number of arguments fails with
     /// [`ErrorCode::Domain`] before `H` runs. Otherwise as
     /// [`Runtime::bind_vary`]: binding a name again replaces what it held, a
-    /// builtin's included, and a handler under a builtin's name can run on the
-    /// core's worker threads, [#114] (see
+    /// builtin's included, and `pmap` calls `H` as `map` does (see
     /// [Reached from `pmap`](crate::env::UnaryFn#reached-from-pmap)).
-    ///
-    /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
     ///
     /// ```
     /// use rayforce::{env::UnaryFn, ErrorCode, Runtime, Value};
@@ -705,6 +706,9 @@ impl Runtime {
     /// [`ErrorCode::Type`] for a dotted name whose prefix is no dict, and
     /// [`ErrorCode::Oom`] when the core cannot build the function, intern the
     /// name or grow the global table.
+    ///
+    /// As there, names that share their first 12 bytes print the same: prefer
+    /// short names, or ones that differ early.
     pub fn bind_unary<H: UnaryFn>(&self, name: &str) -> Result<()> {
         crate::env::bind_unary::<H>(name)
     }

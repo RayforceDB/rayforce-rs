@@ -44,12 +44,9 @@
 //! - A binding lasts until the name is bound again or the scope ends. The
 //!   next scope starts with no handlers bound.
 //!
-//! One exception is open, [#114]. The core's parallel map can reach a
-//! handler bound under a builtin's name, and then the points above hold only
-//! in part. [Reached from `pmap`](VaryFn#reached-from-pmap) has the
-//! details.
-//!
-//! [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
+//! The core's parallel map, `pmap`, calls a handler as `map` would, whatever
+//! name it is bound under: [Reached from `pmap`](VaryFn#reached-from-pmap)
+//! says how.
 //!
 //! # Why a trait and not a closure
 //!
@@ -78,7 +75,7 @@
               release; the release removes both"
 )]
 
-use std::ffi::{c_int, CStr, CString};
+use std::ffi::{c_int, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use rayforce_sys as sys;
@@ -132,17 +129,28 @@ use crate::value::Value;
 ///
 /// # Reached from `pmap`
 ///
-/// The core's parallel map calls a handler bound under one of its pure
-/// builtins' names (`upper`, `reverse`) for each element. The handler runs
-/// only on the runtime's thread, but it may run more than once for an element,
-/// and in another order than `map` would call it. It also runs while the
-/// map's other worker threads change the reference counts of values it
-/// reads, which is unsound. That is an open bug in how the bindings meet
-/// `pmap`, [#114]. Until it is fixed, do not bind a handler under a builtin's
-/// name, and make one `pmap` can reach tolerate running again: one that
-/// appends, as an `upd` does, would append twice.
+/// `pmap` calls a handler as `map` does: once per element, in order, on the
+/// runtime's thread, with no worker thread running beside it. That holds
+/// under any name, a pure builtin's such as `upper` included.
+///
+/// The core picks the functions it runs on its worker threads by the name
+/// stored in the function object, not by the function itself, so a handler
+/// bound as `upper` once passed for the core's `upper` and ran beside the
+/// workers, sometimes twice for an element ([#114]). The binder therefore
+/// names the function object `name` behind a `.`, which `pmap` never runs in
+/// parallel; the global you call keeps `name`. The `.` shows where the core
+/// prints the function itself: the value of `upper` displays as `<.upper>`,
+/// and a call with the wrong number of arguments fails with
+/// `.upper: takes 1 argument, got 2`. It goes away once the core decides by
+/// the function ([RayforceDB/rayforce#2577]), with the core update in [#89].
+///
+/// A builtin's name stays a poor choice for another reason: inside a query
+/// the core may call its own builtin by that name and skip the handler, so
+/// `(select {u: (upper s) from: t})` runs the core's `upper`.
 ///
 /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
+/// [#89]: https://github.com/RayforceDB/rayforce-rs/issues/89
+/// [RayforceDB/rayforce#2577]: https://github.com/RayforceDB/rayforce/issues/2577
 pub trait VaryFn {
     /// Handle one call. `rt` is the runtime token, and `args` the call's
     /// arguments, lent for the call and empty for a call with none. The
@@ -178,17 +186,28 @@ pub trait VaryFn {
 ///
 /// # Reached from `pmap`
 ///
-/// The core's parallel map calls a handler bound under one of its pure
-/// builtins' names (`upper`, `reverse`) for each element. The handler runs
-/// only on the runtime's thread, but it may run more than once for an element,
-/// and in another order than `map` would call it. It also runs while the
-/// map's other worker threads change the reference counts of values it
-/// reads, which is unsound. That is an open bug in how the bindings meet
-/// `pmap`, [#114]. Until it is fixed, do not bind a handler under a builtin's
-/// name, and make one `pmap` can reach tolerate running again: one that
-/// appends, as an `upd` does, would append twice.
+/// `pmap` calls a handler as `map` does: once per element, in order, on the
+/// runtime's thread, with no worker thread running beside it. That holds
+/// under any name, a pure builtin's such as `upper` included.
+///
+/// The core picks the functions it runs on its worker threads by the name
+/// stored in the function object, not by the function itself, so a handler
+/// bound as `upper` once passed for the core's `upper` and ran beside the
+/// workers, sometimes twice for an element ([#114]). The binder therefore
+/// names the function object `name` behind a `.`, which `pmap` never runs in
+/// parallel; the global you call keeps `name`. The `.` shows where the core
+/// prints the function itself: the value of `upper` displays as `<.upper>`,
+/// and a call with the wrong number of arguments fails with
+/// `.upper: takes 1 argument, got 2`. It goes away once the core decides by
+/// the function ([RayforceDB/rayforce#2577]), with the core update in [#89].
+///
+/// A builtin's name stays a poor choice for another reason: inside a query
+/// the core may call its own builtin by that name and skip the handler, so
+/// `(select {u: (upper s) from: t})` runs the core's `upper`.
 ///
 /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
+/// [#89]: https://github.com/RayforceDB/rayforce-rs/issues/89
+/// [RayforceDB/rayforce#2577]: https://github.com/RayforceDB/rayforce/issues/2577
 pub trait UnaryFn {
     /// Handle one call. `rt` is the runtime token, and `arg` the call's one
     /// argument, a new handle the handler may keep. The answer is the call's
@@ -210,22 +229,13 @@ fn guard(name: &str, f: impl FnOnce() -> Value) -> *mut sys::ray_t {
     }
 }
 
-// Known open soundness bug: during a `pmap` dispatch the runtime's own thread
-// runs as the pool's worker 0 and holds the token, so a handler runs there
-// while workers 1..n run beside it. The handler can then change engine state
-// the workers read (globals, the symbol table, the runtime's heap), and its
-// reads of object headers overlap the workers' atomic count writes. The SAFETY
-// comments below rest on the engine calling builtins on the runtime's thread
-// with no dispatch running, which holds outside `pmap`.
+// The SAFETY comments below rest on the engine calling a handler on the
+// runtime's thread with no pool dispatch running. `pmap` would break that,
+// and `bind_name` says why it does not.
 //
-// The workers reach a handler because `pmap_fnobj_ok` (src/ops/query.c) trusts
-// a builtin by its name, and a handler takes the name it is bound under. So
-// each trampoline borrows the token first: on workers 1..n there is none, and
-// the call is refused with an error before it touches an argument. `pmap`
-// frees that error on the worker and makes that element, and every one after
-// it, again on the calling thread, as `map` would. Worker 0 may already have
-// run the handler on some of those, so it can run twice for an element, out of
-// `map`'s order; `VaryFn` and `UnaryFn` warn of that.
+// Each trampoline still borrows the token first, so a call that reaches it on
+// a pool worker anyway, with no token there, is refused with an error before
+// it touches an argument.
 extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> *mut sys::ray_t {
     let name = std::any::type_name::<H>();
     let answer = Runtime::lend(|rt| {
@@ -239,8 +249,8 @@ extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> 
                 unsafe { std::slice::from_raw_parts(args, raw::to_usize(n)) }
             };
             // SAFETY: the engine holds each argument live for the call; on the
-            // runtime's thread, which `lend` checked, where the engine calls
-            // builtins outside `pmap` (the open bug noted on the trampolines).
+            // runtime's thread, which `lend` checked, with no dispatch running
+            // (the note on the trampolines).
             unsafe { Value::lend_slice(raw, |args| H::call(rt, args)) }
         })
     });
@@ -255,9 +265,8 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
                 Value::null()
             } else {
                 // SAFETY: the engine's argument, live for the call; on the
-                // runtime's thread, which `lend` checked, where the engine
-                // calls builtins outside `pmap` (the open bug noted on the
-                // trampolines).
+                // runtime's thread, which `lend` checked, with no dispatch
+                // running (the note on the trampolines).
                 unsafe { Value::from_borrowed(arg) }
             };
             H::call(rt, v)
@@ -267,8 +276,7 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
 }
 
 /// The answer to a handler called off the runtime's thread: an error naming
-/// it, made without touching the call's arguments. What `pmap` does with it is
-/// in the note on the trampolines.
+/// it, made without touching the call's arguments.
 fn off_the_runtime(name: &str) -> *mut sys::ray_t {
     let len = c_int::try_from(name.len()).unwrap_or(c_int::MAX);
     // SAFETY: NUL-terminated literals, and `%.*s` is given an `int` length
@@ -293,7 +301,7 @@ fn off_the_runtime(name: &str) -> *mut sys::ray_t {
 /// against the flat binding, so a name bound only the first way is invisible to
 /// a pushed frame. rayforce-q's own `embed/rayforce_q.c` calls both for the
 /// same reason.
-fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
+fn bind_obj(name: &str, f: *mut sys::ray_t) -> Result<()> {
     let built = || format!("could not build a function object for `{name}`");
     if f.is_null() {
         return Err(Error::msg(ErrorCode::Other, built()));
@@ -304,9 +312,9 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
         // SAFETY: an owned error, which `from_obj` takes over and frees.
         return Err(unsafe { Error::from_obj(f) }.context(&built()));
     }
-    // SAFETY: on the runtime's thread (`bind_name` asserted it); `c` holds
-    // `name`'s bytes, `name.len()` of them, read during the call.
-    let id = unsafe { sys::ray_sym_intern(c.as_ptr(), name.len()) };
+    // SAFETY: on the runtime's thread (`bind_name` asserted it); the core
+    // reads `name.len()` bytes of `name` during the call.
+    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
     if id < 0 {
         // SAFETY: ends the reference `ray_fn_*` handed over, which nothing
         // else holds yet; `f` is not used after.
@@ -338,33 +346,71 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
 /// [`Runtime::bind_vary`]'s implementation. Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
-    let c = bind_name("Runtime::bind_vary", name)?;
-    // SAFETY: on the runtime's thread (`bind_name` asserted it); `c` is
+    let obj_name = bind_name("Runtime::bind_vary", name)?;
+    // SAFETY: on the runtime's thread (`bind_name` asserted it); `obj_name` is
     // NUL-terminated, and the core copies at most 13 bytes of it.
-    let f = unsafe { sys::ray_fn_vary(c.as_ptr(), sys::RAY_FN_NONE, Some(vary_trampoline::<H>)) };
-    bind_obj(name, &c, f)
+    let f = unsafe {
+        sys::ray_fn_vary(
+            obj_name.as_ptr(),
+            sys::RAY_FN_NONE,
+            Some(vary_trampoline::<H>),
+        )
+    };
+    bind_obj(name, f)
 }
 
 /// [`Runtime::bind_unary`]'s implementation, which the IPC guard also calls.
 /// Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
-    let c = bind_name("Runtime::bind_unary", name)?;
-    // SAFETY: on the runtime's thread (`bind_name` asserted it); `c` is
+    let obj_name = bind_name("Runtime::bind_unary", name)?;
+    // SAFETY: on the runtime's thread (`bind_name` asserted it); `obj_name` is
     // NUL-terminated, and the core copies at most 13 bytes of it.
-    let f = unsafe { sys::ray_fn_unary(c.as_ptr(), sys::RAY_FN_NONE, Some(unary_trampoline::<H>)) };
-    bind_obj(name, &c, f)
+    let f = unsafe {
+        sys::ray_fn_unary(
+            obj_name.as_ptr(),
+            sys::RAY_FN_NONE,
+            Some(unary_trampoline::<H>),
+        )
+    };
+    bind_obj(name, f)
 }
 
-/// Validate a binding name, on the runtime's own thread.
+/// Validate a binding name, on the runtime's own thread, and answer the name
+/// the function object itself carries: `name` behind a `.`, unless it starts
+/// with one already.
 ///
 /// `ray_fn_*` allocates out of the engine heap, which is thread-local, so
 /// calling either binder off that thread is a use-after-free rather than an
 /// error the core reports. `api`, the public function, names a refusal.
+///
+/// The `.` is for `pmap`, which decides that a builtin may run on its worker
+/// threads by the name stored in the function object (`pmap_fnobj_ok` in
+/// src/ops/query.c), not by the function: a handler named `upper` would pass
+/// as the core's `upper` and run during a dispatch, where this thread runs
+/// as worker 0 beside workers 1..n. It refuses every name that starts with
+/// `.`, the core's own system and I/O builtins, so it runs a handler as `map`
+/// does, on this thread. The global the caller binds keeps `name`. A workaround
+/// until the core decides by the function itself (RayforceDB/rayforce#2577),
+/// to drop with the core bump (#89).
 fn bind_name(api: &str, name: &str) -> Result<CString> {
     assert_on_runtime_thread(api);
     if name.is_empty() {
         return Err(Error::msg(ErrorCode::Other, "function name is empty"));
     }
-    CString::new(name).map_err(|e| Error::nul("function name contains NUL", e))
+    // Checked on `name` itself, so the `NulError` counts its position there.
+    let nul = |e| Error::nul("function name contains NUL", e);
+    let c = CString::new(name).map_err(nul)?;
+    if name.starts_with('.') {
+        return Ok(c);
+    }
+    // The whole workaround rests on one line of the core: `pmap_fnobj_ok`
+    // (src/ops/query.c:3757 at the pinned core) refuses a dotted name before
+    // it reads its list. When the core bump (#89) brings
+    // RayforceDB/rayforce#2577, drop the `.` and keep the tests in
+    // tests/env.rs named `pmap_calls_a_*_as_map_does`, which fail if a
+    // handler runs in a dispatch again.
+    let mut obj_name = c.into_bytes();
+    obj_name.insert(0, b'.');
+    CString::new(obj_name).map_err(nul)
 }
