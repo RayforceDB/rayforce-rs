@@ -441,7 +441,7 @@ impl Lit {
             // is looked up as the name ''.
             Self::Sym(s) => {
                 let text = Value::try_from(sym_text(s.as_deref()))?;
-                Ok(Value::list(&[Value::name_ref(Operation::Quote.as_str()), text]).into_any())
+                Ok(Value::list(&[Value::name_ref(Operation::Quote.as_str())?, text])?.into_any())
             }
             Self::Str(s) => Value::try_from(str_text(s.as_deref())),
             Self::Syms(xs) => Value::try_from(
@@ -563,7 +563,7 @@ impl fmt::Debug for Expr {
 /// # let t: Value<Table> = rt.eval("(table [account x] (list ['A 'B] [1 2]))")?.try_into()?;
 /// # let (field, wanted) = ("account", "A");
 /// // `field` and `wanted` came from a request.
-/// if t.column_names().iter().any(|n| *n == field) {
+/// if t.column_names()?.iter().any(|n| *n == field) {
 ///     let rows = t.select().filter(col(field).eq(sym(wanted))).execute()?;
 ///     assert_eq!(rows.nrows(), 1);
 /// }
@@ -685,18 +685,18 @@ impl Expr {
     /// the core's error when it cannot build a part.
     pub(crate) fn lower(&self) -> Result<Value> {
         let (head, args) = match &self.0 {
-            Node::Col(name) => return Ok(Value::name_ref(name)),
+            Node::Col(name) => return Value::name_ref(name),
             Node::Lit(lit) => return lit.lower(),
             Node::Op(op, args) => (op.as_str(), args),
             Node::Call(name, args) => (name.as_str(), args),
         };
         // The head is a **Name** the core resolves and applies.
         let mut items = Vec::with_capacity(args.len() + 1);
-        items.push(Value::name_ref(head));
+        items.push(Value::name_ref(head)?);
         for a in args {
             items.push(a.lower()?);
         }
-        Ok(Value::list(&items).into_any())
+        Ok(Value::list(&items)?.into_any())
     }
 
     // ---- comparisons (methods: `==`/`<` can't return Expr in Rust) ----
@@ -1229,10 +1229,8 @@ impl Expr {
     /// # .unwrap();
     /// ```
     ///
-    /// # Panics
-    ///
-    /// When the core cannot allocate the expression's lowered form (out of
-    /// memory).
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot allocate
+    /// the expression's lowered form.
     pub fn execute(&self, _rt: &Runtime) -> Result<Value> {
         eval_value(&self.lower()?)
     }

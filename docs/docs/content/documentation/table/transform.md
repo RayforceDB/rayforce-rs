@@ -55,7 +55,7 @@ Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let bottom = t.tail(2)?;
     let sym: Value<Vector<Sym>> = bottom.column("sym")?.expect("a sym column").try_into()?;
-    assert_eq!(sym.get(0).flatten().unwrap(), "MSFT");
+    assert_eq!(sym.get(0)?.flatten().unwrap(), "MSFT");
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -92,11 +92,11 @@ Runtime::scope(|_rt| {
 
     let first_sym: Value<Vector<Sym>> = first_two.column("sym")?.expect("a sym column").try_into()?;
     let last_sym: Value<Vector<Sym>> = last_two.column("sym")?.expect("a sym column").try_into()?;
-    assert_eq!(first_sym.get(0).flatten().unwrap(), "AAPL");
-    assert_eq!(last_sym.get(0).flatten().unwrap(), "MSFT");
+    assert_eq!(first_sym.get(0)?.flatten().unwrap(), "AAPL");
+    assert_eq!(last_sym.get(0)?.flatten().unwrap(), "MSFT");
 
     let cycled: Value<Vector<Sym>> = t.take(5)?.column("sym")?.expect("a sym column").try_into()?;
-    let cycled: Vec<_> = (0..5).map(|i| cycled.get(i).flatten().unwrap()).collect();
+    let cycled: Vec<_> = cycled.iter().map(Option::unwrap).collect();
     assert_eq!(cycled, ["AAPL", "MSFT", "GOOG", "AAPL", "MSFT"]);
     Ok(())
 })?;

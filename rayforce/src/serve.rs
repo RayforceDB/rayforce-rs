@@ -828,10 +828,10 @@ impl Shared {
 struct Guard;
 
 impl UnaryFn for Guard {
-    fn call(_rt: &Runtime, payload: Value) -> Value {
+    fn call(_rt: &Runtime, payload: Value) -> Result<Value> {
         let installed = lock(&INSTALLED).as_ref().map(|i| Arc::clone(&i.shared));
         let Some(shared) = installed else {
-            return evaluate(&payload);
+            return Ok(evaluate(&payload));
         };
         // SAFETY: reads the core's state of the request being evaluated, on
         // the loop's thread.
@@ -846,7 +846,9 @@ impl UnaryFn for Guard {
         if registered {
             shared.finish(text_of(&payload), &answer);
         }
-        answer
+        // An error is the core's own object, answered as a value, so the
+        // client gets it as the core made it.
+        Ok(answer)
     }
 }
 

@@ -8,8 +8,8 @@ use std::cell::RefCell;
 
 use rayforce::env::UnaryFn;
 use rayforce::{
-    string, sym, Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Type, Value, Vector, F64,
-    I64,
+    string, sym, Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Type, Value, Vector,
+    WithCapacity, F64, I64,
 };
 use rayforce_sys as sys;
 
@@ -64,7 +64,7 @@ fn vector_roundtrips() {
         let syms = Value::<Vector<Sym>>::try_from([sym("a"), sym("bb"), sym("ccc")])?;
         let back: Value<Vector<Sym>> = roundtrip(&syms).try_into().unwrap();
         assert_eq!(back.len(), 3);
-        assert_eq!(back.get(1).flatten().unwrap(), "bb");
+        assert_eq!(back.get(1)?.flatten().unwrap(), "bb");
         Ok(())
     })
     .unwrap();
@@ -93,7 +93,7 @@ fn a_string_element_keeps_bytes_that_are_not_utf8() {
     Runtime::scope(|_rt| {
         let frame = break_utf8_in_ab(Value::<Vector<Str>>::try_from([string("ab")])?.serialize()?);
         let back: Value<Vector<Str>> = Value::deserialize(&frame)?.try_into()?;
-        let element = back.with_text(0, |t| t.map(|t| t.as_bytes().to_vec()));
+        let element = back.with_text(0, |t| t.map(|t| t.as_bytes().to_vec()))?;
         assert_eq!(element, Some(Some(b"a\xff".to_vec())));
         Ok(())
     })
@@ -273,13 +273,13 @@ thread_local! {
 /// Reads the global `v` from inside a running lambda and sizes it.
 struct PeekV;
 impl UnaryFn for PeekV {
-    fn call(rt: &Runtime, _arg: Value) -> Value {
+    fn call(rt: &Runtime, _arg: Value) -> rayforce::Result<Value> {
         let seen = rt.get_global("v").and_then(|v| {
             let v = v.ok_or_else(|| rayforce::Error::other("v is unbound"))?;
             Ok((v.ty(), v.frame_len()))
         });
         PEEKED.with(|p| *p.borrow_mut() = Some(seen));
-        Value::from(true)
+        Ok(Value::from(true))
     }
 }
 

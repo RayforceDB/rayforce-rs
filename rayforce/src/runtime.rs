@@ -476,7 +476,7 @@ impl Runtime {
     /// // A text vector element, returned from the scope.
     /// let t = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
-    ///     Ok(v.with_text(0, |t| t))
+    ///     Ok(v.with_text(0, |t| t)?)
     /// })
     /// .unwrap();
     /// ```
@@ -501,9 +501,9 @@ impl Runtime {
     ///         let leaked_atom: &'static Option<String> =
     ///             Box::leak(Box::new(a.with_text(|t| t.map(|t| t.to_string_lossy().into_owned()))?));
     ///         let s: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
-    ///         let element = s.get(0).flatten();
+    ///         let element = s.get(0)?.flatten();
     ///         let t: Value<Table> = rt.eval("(table [a] (list [1]))")?.try_into()?;
-    ///         let names = Box::leak(Box::new(t)).column_names();
+    ///         let names = Box::leak(Box::new(t)).column_names()?;
     ///         Ok((cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names))
     ///     })?;
     /// assert_eq!((cells.as_slice(), leaked.as_slice()), ([I64::try_from(7)?].as_slice(), cells.as_slice()));
@@ -688,8 +688,9 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// The bound error's code when the global holds an error, and
-    /// [`ErrorCode::Oom`] when the core cannot intern the name.
+    /// [`ErrorCode::Domain`] for an empty name; the bound error's code when
+    /// the global holds an error, and [`ErrorCode::Oom`] when the core
+    /// cannot intern the name.
     pub fn get_global(&self, name: &str) -> Result<Option<Value>> {
         get_global(name)
     }
@@ -715,6 +716,7 @@ impl Runtime {
     ///
     /// - The conversion's error, such as [`ErrorCode::Range`] for a value the
     ///   core would read as null.
+    /// - [`ErrorCode::Domain`] for an empty name.
     /// - [`ErrorCode::Reserved`] for a name that starts with `.`, the system
     ///   namespaces' prefix, except the five `.ipc.on.*` connection hooks.
     /// - [`ErrorCode::Type`] for a dotted name whose prefix is bound to
@@ -746,9 +748,8 @@ impl Runtime {
     ///
     /// struct Count;
     /// impl VaryFn for Count {
-    ///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
+    ///     fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
     ///         Value::try_from(i64::try_from(args.len()).unwrap_or(i64::MAX))
-    ///             .unwrap_or_else(|_| Value::null())
     ///     }
     /// }
     ///
@@ -763,22 +764,23 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// - [`ErrorCode::Other`] for an empty name.
-    /// - [`ErrorCode::Domain`] for a name holding a NUL byte, with the
-    ///   `NulError` wrapped, which [`Error::get_ref`] returns.
+    /// - [`ErrorCode::Domain`] for an empty name, and for a name holding a
+    ///   NUL byte, with the `NulError` wrapped, which [`Error::get_ref`]
+    ///   returns.
+    /// - [`ErrorCode::Reserved`] for a name that starts with `.`, the system
+    ///   namespaces' prefix, except the five `.ipc.on.*` connection hooks,
+    ///   as [`Runtime::set_global`] refuses it.
     /// - [`ErrorCode::Type`] for a dotted name whose prefix is bound to
     ///   something other than a dict, such as `p.q` while `p` is a number.
     /// - [`ErrorCode::Oom`] when the core cannot build the function, intern
     ///   the name or grow the global table.
-    ///
-    /// A name that starts with `.` is not refused, unlike in
-    /// [`Runtime::set_global`].
     ///
     /// Where the core prints the function, it keeps 13 bytes of `.name`, so
     /// two handlers whose names share their first 12 bytes print the same and
     /// their arity errors read the same: prefer short names, or ones that
     /// differ early.
     pub fn bind_vary<H: VaryFn>(&self, name: &str) -> Result<()> {
+        refuse_reserved_name("Runtime::bind_vary", name)?;
         crate::env::bind_vary::<H>(name)
     }
 
@@ -796,8 +798,8 @@ impl Runtime {
     ///
     /// struct Echo;
     /// impl UnaryFn for Echo {
-    ///     fn call(_rt: &Runtime, arg: Value) -> Value {
-    ///         arg
+    ///     fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
+    ///         Ok(arg)
     ///     }
     /// }
     ///
@@ -812,8 +814,9 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// As [`Runtime::bind_vary`]: [`ErrorCode::Other`] for an empty name,
-    /// [`ErrorCode::Domain`] for a name holding a NUL byte,
+    /// As [`Runtime::bind_vary`]: [`ErrorCode::Domain`] for an empty name
+    /// or one holding a NUL byte, [`ErrorCode::Reserved`] for a name under
+    /// `.` other than the five connection hooks,
     /// [`ErrorCode::Type`] for a dotted name whose prefix is no dict, and
     /// [`ErrorCode::Oom`] when the core cannot build the function, intern the
     /// name or grow the global table.
@@ -821,6 +824,7 @@ impl Runtime {
     /// As there, names that share their first 12 bytes print the same: prefer
     /// short names, or ones that differ early.
     pub fn bind_unary<H: UnaryFn>(&self, name: &str) -> Result<()> {
+        refuse_reserved_name("Runtime::bind_unary", name)?;
         crate::env::bind_unary::<H>(name)
     }
 
@@ -1040,10 +1044,50 @@ pub(crate) fn debug_assert_on_runtime_thread(what: &str) {
     }
 }
 
+/// Refuse the empty name, the symbol null, with [`ErrorCode::Domain`]: no
+/// global is bound to it, and every call that binds or reads a global
+/// refuses it alike. `api`, the public function, names the refusal.
+pub(crate) fn refuse_empty_name(api: &str, name: &str) -> Result<()> {
+    if name.is_empty() {
+        return Err(Error::msg(
+            ErrorCode::Domain,
+            format!("{api}: the name is empty"),
+        ));
+    }
+    Ok(())
+}
+
+/// The names under `.` that a user may bind all the same: the five
+/// connection hooks the core carves out of its reserved namespace
+/// (`ray_sym_is_ipc_hook`, src/lang/env.c).
+const IPC_HOOKS: [&str; 5] = [
+    ".ipc.on.open",
+    ".ipc.on.close",
+    ".ipc.on.sync",
+    ".ipc.on.async",
+    ".ipc.on.auth",
+];
+
+/// Refuse, with [`ErrorCode::Reserved`], a name the core's `ray_env_set`
+/// refuses, so binding a handler takes the names [`Runtime::set_global`]
+/// takes: one under `.`, the system namespaces, other than the five
+/// connection hooks. The crate binds its own dotted globals, such as the
+/// serve guard's, past this check.
+pub(crate) fn refuse_reserved_name(api: &str, name: &str) -> Result<()> {
+    if name.starts_with('.') && !IPC_HOOKS.contains(&name) {
+        return Err(Error::msg(
+            ErrorCode::Reserved,
+            format!("{api}({name}): a name under `.` is reserved for the system namespaces"),
+        ));
+    }
+    Ok(())
+}
+
 /// [`Runtime::set_global`], for the crate's own callers. Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn set_global<K: Kind>(name: &str, value: &Value<K>) -> Result<()> {
     assert_on_runtime_thread("set_global");
+    refuse_empty_name("set_global", name)?;
     let id = crate::text::intern(name)?;
     // SAFETY: `value` is live; the core retains it for the binding and the
     // caller keeps its own reference.
@@ -1055,6 +1099,7 @@ pub(crate) fn set_global<K: Kind>(name: &str, value: &Value<K>) -> Result<()> {
 /// [`Runtime`] on this thread.
 pub(crate) fn get_global(name: &str) -> Result<Option<Value>> {
     assert_on_runtime_thread("get_global");
+    refuse_empty_name("get_global", name)?;
     let id = crate::text::intern(name)?;
     // SAFETY: on the runtime's thread, and `id` is a symbol id; answers the
     // binding's own value, borrowed, or NULL.

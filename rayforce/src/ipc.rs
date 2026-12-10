@@ -591,7 +591,7 @@ impl Connection {
     ///
     /// As [`send`](Self::send).
     pub fn execute(&self, query: &str) -> Result<Value> {
-        self.send(Value::string_bytes(query.as_bytes()))
+        self.send(Value::string_bytes(query.as_bytes())?)
     }
 
     /// [`execute`](Self::execute), giving up once `timeout` has passed; see
@@ -619,7 +619,7 @@ impl Connection {
     ///
     /// As [`send_timeout`](Self::send_timeout).
     pub fn execute_timeout(&self, query: &str, timeout: Duration) -> Result<Value> {
-        self.send_timeout(Value::string_bytes(query.as_bytes()), timeout)
+        self.send_timeout(Value::string_bytes(query.as_bytes())?, timeout)
     }
 
     /// Send a pre-built message value, returning the response. Waits until

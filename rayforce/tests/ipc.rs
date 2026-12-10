@@ -892,9 +892,9 @@ static MARKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::n
 /// A bound function a peer's push calls once the pushes before it ran.
 struct Mark;
 impl rayforce::env::VaryFn for Mark {
-    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+    fn call(_rt: &Runtime, _args: &[Value]) -> rayforce::Result<Value> {
         MARKS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        Value::null()
+        Ok(Value::null())
     }
 }
 

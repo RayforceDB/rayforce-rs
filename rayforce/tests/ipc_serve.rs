@@ -346,9 +346,8 @@ fn a_request_whose_client_hangs_up_is_cancelled() {
 }
 
 /// Four 200 ms sleeps on the loop's thread, then 5: 800 ms in all, with a
-/// check for a cancel between any two. Needs `.test.sleep` bound.
-const SLEEPS: &str =
-    "(do (.test.sleep 200) (.test.sleep 200) (.test.sleep 200) (.test.sleep 200) 5)";
+/// check for a cancel between any two. Needs `test_sleep` bound.
+const SLEEPS: &str = "(do (test_sleep 200) (test_sleep 200) (test_sleep 200) (test_sleep 200) 5)";
 
 /// The ends of the [`SLEEPS`] request `client` sends and then leaves, once
 /// the first of them is handed back.
@@ -356,7 +355,7 @@ fn ends_of_a_request_left_by(
     rt: &Runtime,
     client: impl FnOnce(TcpStream) + Send + 'static,
 ) -> rayforce::Result<Vec<Ended>> {
-    rt.bind_unary::<Sleep>(".test.sleep")?;
+    rt.bind_unary::<Sleep>("test_sleep")?;
     let poll = rt.poll()?;
     let ipc = poll
         .ipc()
@@ -408,7 +407,7 @@ fn a_request_whose_client_sends_another_and_hangs_up_is_cancelled() {
 #[test]
 fn an_async_write_lands_after_its_client_hangs_up() {
     Runtime::scope(|rt| {
-        rt.bind_unary::<Sleep>(".test.sleep")?;
+        rt.bind_unary::<Sleep>("test_sleep")?;
         let poll = rt.poll()?;
         let ipc = poll
             .ipc()
@@ -416,7 +415,7 @@ fn an_async_write_lands_after_its_client_hangs_up() {
         let port = ipc.local_addr().port();
         with_client(&poll, move || {
             let mut sock = ipc::connect(port);
-            ipc::send_async(&mut sock, "(do (.test.sleep 200) (set written 1))");
+            ipc::send_async(&mut sock, "(do (test_sleep 200) (set written 1))");
             // Inside the write's 200 ms, so the hang-up comes while it runs.
             thread::sleep(Duration::from_millis(50));
         });
@@ -432,14 +431,13 @@ fn an_async_write_lands_after_its_client_hangs_up() {
 #[test]
 fn an_async_write_past_its_budget_is_cancelled() {
     Runtime::scope(|rt| {
-        rt.bind_unary::<Sleep>(".test.sleep")?;
+        rt.bind_unary::<Sleep>("test_sleep")?;
         let poll = rt.poll()?;
         let ipc = serve_spent(&poll)?;
         let port = ipc.local_addr().port();
         with_client(&poll, move || {
             let mut sock = ipc::connect(port);
-            let write =
-                "(do (.test.sleep 100) (.test.sleep 100) (.test.sleep 100) (set written 1))";
+            let write = "(do (test_sleep 100) (test_sleep 100) (test_sleep 100) (set written 1))";
             ipc::send_async(&mut sock, write);
             // Past the write's 300 ms, so no hang-up comes while it runs.
             thread::sleep(Duration::from_millis(500));
@@ -461,10 +459,10 @@ fn an_async_write_past_its_budget_is_cancelled() {
 #[test]
 fn a_hook_called_outside_a_request_runs_unbudgeted() {
     Runtime::scope(|rt| {
-        rt.bind_unary::<Sleep>(".test.sleep")?;
+        rt.bind_unary::<Sleep>("test_sleep")?;
         let poll = rt.poll()?;
         let ipc = serve_spent(&poll)?;
-        let value = rt.eval("(.ipc.on.sync \"(do (.test.sleep 100) (.test.sleep 100) 5)\")")?;
+        let value = rt.eval("(.ipc.on.sync \"(do (test_sleep 100) (test_sleep 100) 5)\")")?;
         assert_eq!(i64::try_from(&value)?, 5);
         assert!(ipc.drain().is_empty(), "no request ended");
         Ok(())
@@ -472,12 +470,12 @@ fn a_hook_called_outside_a_request_runs_unbudgeted() {
     .unwrap();
 }
 
-/// `(.test.socket h)`: the socket number of the connection behind IPC handle
+/// `(test_socket h)`: the socket number of the connection behind IPC handle
 /// `h`.
 struct SocketOf;
 
 impl UnaryFn for SocketOf {
-    fn call(_rt: &Runtime, handle: Value) -> Value {
+    fn call(_rt: &Runtime, handle: Value) -> rayforce::Result<Value> {
         // SAFETY: called by the engine on the runtime's thread, with the
         // runtime live; answers the poll it borrows.
         let poll = unsafe { rayforce_sys::ray_runtime_get_poll() };
@@ -489,7 +487,7 @@ impl UnaryFn for SocketOf {
         // SAFETY: the poll's selector for a connection that stays open while
         // the request runs, so not freed under this read.
         let fd = unsafe { (*selector).fd };
-        Value::try_from(fd).unwrap()
+        Value::try_from(fd)
     }
 }
 
@@ -497,17 +495,17 @@ impl UnaryFn for SocketOf {
 /// it holds none of the numbers the request frees.
 static SPARE: Mutex<Option<TcpStream>> = Mutex::new(None);
 
-/// [`SPARE`], on the number `.test.take` put it on.
+/// [`SPARE`], on the number `test_take` put it on.
 static TAKEN: Mutex<Option<OwnedFd>> = Mutex::new(None);
 
-/// `(.test.take fd)`: put [`SPARE`] on number `fd`, which must be free, as if
+/// `(test_take fd)`: put [`SPARE`] on number `fd`, which must be free, as if
 /// it were the next socket the process opened. The kernel hands out the
 /// lowest free number, so a socket opened then takes `fd` only when nothing
 /// lower is free; `dup2` makes it certain.
 struct TakeNumber;
 
 impl UnaryFn for TakeNumber {
-    fn call(_rt: &Runtime, fd: Value) -> Value {
+    fn call(_rt: &Runtime, fd: Value) -> rayforce::Result<Value> {
         let fd = RawFd::try_from(i64::try_from(&fd).unwrap()).unwrap();
         let spare = SPARE.lock().unwrap().as_ref().unwrap().as_raw_fd();
         // SAFETY: F_GETFD only reads the descriptor's flags.
@@ -517,7 +515,7 @@ impl UnaryFn for TakeNumber {
         assert_eq!(unsafe { libc::dup2(spare, fd) }, fd);
         // SAFETY: dup2 opened `fd` for this call, and nothing else owns it.
         *TAKEN.lock().unwrap() = Some(unsafe { OwnedFd::from_raw_fd(fd) });
-        Value::null()
+        Ok(Value::null())
     }
 }
 
@@ -533,9 +531,9 @@ fn a_request_that_closes_its_own_connection_ends_when_it_is_done() {
     /// woken by one byte on the socket that took the request's number.
     const DEADLINE: Duration = Duration::from_secs(3);
     Runtime::scope(|rt| {
-        rt.bind_unary::<Sleep>(".test.sleep")?;
-        rt.bind_unary::<SocketOf>(".test.socket")?;
-        rt.bind_unary::<TakeNumber>(".test.take")?;
+        rt.bind_unary::<Sleep>("test_sleep")?;
+        rt.bind_unary::<SocketOf>("test_socket")?;
+        rt.bind_unary::<TakeNumber>("test_take")?;
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         *SPARE.lock().unwrap() = Some(TcpStream::connect(listener.local_addr().unwrap()).unwrap());
         let (mut peer, _) = listener.accept().unwrap();
@@ -557,8 +555,8 @@ fn a_request_that_closes_its_own_connection_ends_when_it_is_done() {
             let mut sock = ipc::connect(port);
             ipc::send(
                 &mut sock,
-                "(do (set fd (.test.socket (.ipc.handle))) (.ipc.close (.ipc.handle)) \
-                 (.test.take fd) (.test.sleep 100) 1)",
+                "(do (set fd (test_socket (.ipc.handle))) (.ipc.close (.ipc.handle)) \
+                 (test_take fd) (test_sleep 100) 1)",
             );
             sock.set_read_timeout(Some(DEADLINE * 2)).unwrap();
             let _ = sock.read_to_end(&mut Vec::new());

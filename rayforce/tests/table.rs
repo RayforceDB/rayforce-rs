@@ -32,7 +32,7 @@ fn construct_and_shape() {
         assert_eq!(t.ncols(), 3);
         assert_eq!(t.nrows(), 3);
         assert_eq!(t.shape(), (3, 3));
-        assert_eq!(t.column_names(), vec!["sym", "price", "size"]);
+        assert_eq!(t.column_names()?, vec!["sym", "price", "size"]);
         Ok(())
     })
     .unwrap();
@@ -44,6 +44,45 @@ fn rejects_non_vector_columns() {
         let err = Value::table(&["bad"], &[Value::try_from(42)?]).unwrap_err();
         assert!(err.to_string().contains("column 0"));
         assert!(err.to_string().contains("not a vector or list"));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An empty column name or one used twice is refused: the core keeps them,
+/// a read finds the first of a name and `update` writes every one, and the
+/// empty name has no literal to read it by (RayforceDB/rayforce#2607).
+#[test]
+fn table_refuses_an_empty_or_repeated_column_name() {
+    Runtime::scope(|_rt| {
+        let col = || Value::try_from([1i64]).unwrap();
+        for names in [["a", "a"], ["", "b"]] {
+            let err = Value::table(&names, &[col(), col()]).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{names:?}: {err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A count mismatch is `domain`, the code the core's own `table` gives
+/// `(table [a b] (list [1 2] [3]))`.
+#[test]
+fn mismatched_names_or_columns_are_domain() {
+    Runtime::scope(|rt| {
+        let core = rt.eval("(table [a b] (list [1 2] [3]))").unwrap_err();
+        assert_eq!(core.code(), ErrorCode::Domain, "{core}");
+        let a = Value::try_from([1i64, 2])?;
+        let short = Value::try_from([1i64])?;
+        let counts = Value::table(&["a", "b"], std::slice::from_ref(&a)).unwrap_err();
+        assert_eq!(counts.code(), ErrorCode::Domain, "{counts}");
+        assert_eq!(counts.to_string(), "domain: table: 2 names but 1 columns");
+        let rows = Value::table(&["a", "b"], &[a, short]).unwrap_err();
+        assert_eq!(rows.code(), ErrorCode::Domain, "{rows}");
+        assert_eq!(
+            rows.to_string(),
+            "domain: table: column 1 has 1 rows, expected 2"
+        );
         Ok(())
     })
     .unwrap();
@@ -67,7 +106,7 @@ fn column_access() {
         );
 
         let syms = col::<Sym>(&t, "sym");
-        assert_eq!(syms.get(0).flatten().unwrap(), "AAPL");
+        assert_eq!(syms.get(0)?.flatten().unwrap(), "AAPL");
 
         assert!(t.column_at(9).is_err());
         Ok(())
@@ -326,8 +365,8 @@ fn splayed_sym_values_roundtrip() {
 
         assert_eq!(loaded.shape(), (2, 2));
         let k = col::<Sym>(&loaded, "k");
-        assert_eq!(k.get(0).flatten().unwrap(), "abcdef123456");
-        assert_eq!(k.get(1).flatten().unwrap(), "xyz");
+        assert_eq!(k.get(0)?.flatten().unwrap(), "abcdef123456");
+        assert_eq!(k.get(1)?.flatten().unwrap(), "xyz");
         assert_eq!(
             col::<I64>(&loaded, "v")
                 .iter()

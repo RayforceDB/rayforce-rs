@@ -22,7 +22,8 @@ else, which the compiler will not point out.
 - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` →
   `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`.
 - `VaryFn::call(args: Args)` → `VaryFn::call(rt: &Runtime, args: &[Value])`,
-  and `UnaryFn::call(arg)` → `UnaryFn::call(rt: &Runtime, arg: Value)`.
+  and `UnaryFn::call(arg)` → `UnaryFn::call(rt: &Runtime, arg: Value)`,
+  each answering `Result<Value>`: wrap the old body in `Ok(…)`.
   `env::Args` is gone: match on the slice.
 - `Poll::install()` → `rt.poll()`.
 - `on_runtime_thread()` → gone, with nothing in its place.
@@ -36,6 +37,9 @@ else, which the compiler will not point out.
   `.upper: takes 1 argument, got 2`. The global keeps the name you bound;
   the core keeps 13 bytes of the shown name, so a longer one shows a byte
   shorter. `pmap` calls the handler as `map` does, on the scope's thread.
+- Still compiles: `bind_vary` and `bind_unary` refuse a name under `.`
+  with `reserve`, as `set_global` does, and the empty name with `domain`;
+  bind a plain name.
 
 #### Values
 
@@ -78,7 +82,8 @@ else, which the compiler will not point out.
 - `Value::list(&items)` → `Value::<List>::try_from(&items[..])?`, and
   `list_push(v)` → `push(v)`.
 - `Value::empty_vec(code, n)` → `Value::<Vector<I64>>::with_capacity(n)`,
-  and `Value::empty_list(n)` → `Value::<List>::with_capacity(n)`.
+  and `Value::empty_list(n)` → `Value::<List>::with_capacity(n)`, with
+  `use rayforce::WithCapacity;`.
 - `Value::typed_null(code)` → `Value::typed_null(Elem::I64)?`, and
   `none.to_value()` → `Value::null()` or `Value::typed_null(elem)?`.
 - `v.as_slice::<i64>()?`, `bool_slice()`, `date_days_slice()`,
@@ -92,6 +97,8 @@ else, which the compiler will not point out.
   `v.get(i).and_then(I64::get).is_none()`.
 - `slice(offset, len)` → `slice(offset..offset + len)`; a range past the
   end is a `range` error.
+- `set_null(i, true)` → `set_null(i)`; `set_null(i, false)`, which did
+  nothing, → `set(i, value)`, which clears the null.
 - `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(k)` →
   `keys()`, `values()`, `len()` and `get(k)` on `Value<Dict>`.
   `Value::dict(keys, values)` returns a `Result`: add `?`.
@@ -137,13 +144,16 @@ else, which the compiler will not point out.
   where the old reads put U+FFFD in their place; `v.with_text(|t| ..)`
   lends the bytes as `Option<&Text>`, whose `.as_bytes()` gives them as
   they are and `.to_string_lossy()` replaces them.
-- `get(i)` on a symbol or string vector → an `Option<Option<TextBuf>>`,
-  `Some(None)` for the empty value, and `iter()` yields `Option<TextBuf>`:
-  call `.into_string()` for a `String`, or `.to_string_lossy()` for the old
-  replacement. `with_text(i, |t| ..)` lends the element's bytes.
+- `get(i)` on a symbol or string vector → a
+  `Result<Option<Option<TextBuf>>>`: add `?`; `Some(None)` is the empty
+  value, and `iter()` yields `Option<TextBuf>`: call `.into_string()` for a
+  `String`, or `.to_string_lossy()` for the old replacement.
+  `with_text(i, |t| ..)` lends the element's bytes and answers a
+  `Result<Option<R>>`: add `?`.
 - `column_names()`, a `Vec<String>` decoded with U+FFFD → a
-  `Vec<TextBuf>` of the exact bytes: `name.into_string()` or
-  `name.to_string_lossy()` for a `String`. It still compares with `&str`.
+  `Result<Vec<TextBuf>>` of the exact bytes: add `?`, then
+  `name.into_string()` or `name.to_string_lossy()` for a `String`. It
+  still compares with `&str`.
 - `Str<S>` → gone: `Str` is the string vector's marker.
 - `sym("")` and `string("")` fail with `range`: write `Sym::NULL` or
   `Str::NULL` for the null.
@@ -158,7 +168,8 @@ else, which the compiler will not point out.
   `Option::<NaiveDate>::try_from(Date::try_from(&v)?)?`; likewise
   `NaiveTime` with `Time`, `DateTime<Utc>` with `Timestamp` and
   `chrono::Duration` with `Timespan`. A timestamp or duration past the
-  core's range is a `range` error, where it saturated.
+  core's range is a `range` error, where it saturated, and so is a
+  `NaiveTime` leap second, which 1.x stored as a time past 24:00.
 - `Value::date_days(d)`, `time_millis(ms)`, `timestamp_nanos(ns)` and
   `timespan_nanos(ns)` → `Value::from(Date::try_from(d)?)`, and `Time`,
   `Timestamp` and `Timespan` the same; each refuses the null's raw value.
@@ -440,7 +451,9 @@ else, which the compiler will not point out.
     `to_vec` are gone (see the newtypes entry below);
   - `Value::empty_vec(elem, n)` to `Value::<Vector<E>>::with_capacity(n)`,
     whose `usize` capacity cannot be negative, and `Value::empty_list(n)`
-    to `Value::<List>::with_capacity(n)`;
+    to `Value::<List>::with_capacity(n)`, both the method of the
+    `WithCapacity` trait, so `let v: Value<Vector<I64>> =
+    Value::with_capacity(n)` infers the kind;
   - `list_push` to `push`, which takes a handle of any kind;
   - `dict_keys`, `dict_values`, `dict_len` and `dict_get` to `keys()`,
     `values()`, `len()` and `get()`. `keys()` and `values()` return a new
@@ -591,13 +604,19 @@ else, which the compiler will not point out.
     reads a symbol or a string atom alike and fails on a null with
     `expected sym or str, found null`; `Option::<String>::try_from(&v)`
     reads the null as `None`.
-  - `get(i)` on a symbol or string vector answers `Option<Option<TextBuf>>`,
-    `None` past the end and `Some(None)` for the empty value, where it boxed
-    an atom; `iter()` and `for t in &v` yield `Option<TextBuf>`, know their
-    length and run from both ends. `with_text(i, f)` lends element `i`.
-  - `column_names()` answers `Vec<TextBuf>`, where it decoded each name
-    lossily into a `String`; a `TextBuf` compares with `&str`, so
-    `assert_eq!(t.column_names(), ["a", "b"])` still holds.
+  - `get(i)` on a symbol or string vector answers
+    `Result<Option<Option<TextBuf>>>`, `None` past the end and `Some(None)`
+    for the empty value, where it boxed an atom; `iter()` and `for t in &v`
+    yield `Option<TextBuf>`, know their length and run from both ends.
+    `with_text(i, f)` lends element `i` and answers `Result<Option<R>>`.
+    Both are `Err` with `ErrorCode::Oom` where the core cannot make a loaded
+    symbol's text, and with `ErrorCode::Corrupt` for a string with bytes and
+    no pool to hold them; the iterator panics there, as an `Iterator` has no
+    `Result` to answer.
+  - `column_names()` answers `Result<Vec<TextBuf>>`, where it decoded each
+    name lossily into a `String`, `Err` with `ErrorCode::Oom` where it
+    panicked; a `TextBuf` compares with `&str`, so
+    `assert_eq!(t.column_names()?, ["a", "b"])` holds.
   - `ipc::RequestEnd::text` is a `TextBuf` of the bytes the client sent,
     where it was a `String` that replaced a byte that is not UTF-8; a log
     writes `end.text.to_string_lossy()`.
@@ -842,8 +861,9 @@ else, which the compiler will not point out.
   The free functions are gone, and so is `on_runtime_thread()`, with
   nothing in its place. A Native handler receives the token and its
   arguments as a slice: `VaryFn::call(rt: &Runtime, args: &[Value])` and
-  `UnaryFn::call(rt: &Runtime, arg: Value)`. `env::Args` is gone; match on
-  the slice, and clone an argument to keep it.
+  `UnaryFn::call(rt: &Runtime, arg: Value)`, each answering
+  `Result<Value>`. `env::Args` is gone; match on the slice, and clone an
+  argument to keep it.
 
   A value constructor such as `Value::try_from(42)` takes no token and
   still panics on a thread with no live runtime, and so do
@@ -1112,6 +1132,85 @@ else, which the compiler will not point out.
   listener or the hooks failed, `.serve.guard`, the native function the
   hooks call, stayed bound; it is removed with the hooks now.
 
+- **Breaking: `Value::table` refuses names and columns of different counts,
+  or columns of different lengths, with `ErrorCode::Domain`**, the code the
+  core's own `table` gives, where it gave `ErrorCode::Other`. Match on
+  `Domain` where you matched `Other`.
+
+- **Breaking: binding a handler takes the names `set_global` takes.**
+  `bind_vary` and `bind_unary` refuse a name under `.`, the system
+  namespaces, with `ErrorCode::Reserved`, as `set_global` does, the five
+  `.ipc.on.*` connection hooks excepted; they bound it. The empty name is
+  refused with `ErrorCode::Domain` by all four of `bind_vary`,
+  `bind_unary`, `set_global` and `get_global`, where the binders refused it
+  with `ErrorCode::Other` and `set_global` bound a global to it.
+
+- **Breaking: running out of memory is an error, not a panic, wherever a
+  function answers a `Result`.** A query's `execute`, `Expr::execute`,
+  `insert_row`, `insert_columns`, `upsert_columns`, `head`, `tail`,
+  `take`, the joins, `Lambda::call`, `execute` on a native or q
+  connection, the file functions and `List::get` panicked when the core
+  could not allocate the form, the path or the atom they build; they
+  answer `ErrorCode::Oom`. `column_names()` answers
+  `Result<Vec<TextBuf>>` for the same reason. What still panics on it is
+  what has no `Result` to answer, as `Vec` does: `From` and `FromIterator`,
+  `Extend`, `with_capacity` and the iterators.
+
+- **Breaking: `insert_columns` refuses columns of different lengths with
+  `ErrorCode::Length`.** The core appended each column as it was, so the
+  table's columns disagreed on its row count, and a later `select` with a
+  filter failed with `length`; its docs said the core padded the short
+  ones. The check goes once the core refuses them
+  (RayforceDB/rayforce#2606).
+
+- **Breaking: `set_null(i)` takes no flag.** `set_null(i, false)` did
+  nothing, the core's documented no-op, as the core cannot know the value
+  a null replaced, so the flag offered a call that could not work. Clear a
+  null by writing the element with `set(i, value)`.
+
+- **`Time::try_from(NaiveTime)` refuses a chrono leap second with
+  `ErrorCode::Range`.** chrono writes one as a nanosecond count of a
+  billion or more, which became a millisecond past the day's last:
+  23:59:60.500 was stored as 24:00:00.500, which no time of day reads
+  back. Its docs said the conversion never fails.
+
+- **Breaking: `Value::table` refuses an empty or repeated column name, and
+  `Value::dict` a repeated key, with `ErrorCode::Domain`.** The core kept
+  them: a read found the first column or key of a name, `update` wrote
+  every column of it and `concat` replaced only the first key, and an empty
+  name has no literal to read it by. Keys are equal by the core's own rule,
+  as `distinct` judges them, so two nulls are a repeat. The checks go once
+  the core refuses them (RayforceDB/rayforce#2607).
+
+- **Breaking: the `Select` and `Update` builders refuse a column name given
+  twice, or one of the query's clause words (`from`, `where`, `by`, `take`,
+  `asc`, `desc`, `nearest`), with `ErrorCode::Domain`.** Two projections of
+  one name gave two columns of that name, and the core skipped a column
+  named for a clause, or read it as that clause.
+
+- **Breaking: a Native handler can fail.** `VaryFn::call` and
+  `UnaryFn::call` answer `Result<Value>`, and an `Err` is raised in the
+  core with its code and message: the Rayfall caller sees it, `try`
+  catches it, and `rt.eval` returns it. A handler had no way to fail but
+  to answer a value the caller could not tell from a reply. A panic in a
+  handler is still caught, and now fails the call with an error naming the
+  handler and the panic's message, where it answered the null with a line
+  on stderr. A panic payload whose own `Drop` panics is caught as it drops,
+  where that second panic aborted the process at the C boundary. Wrap the
+  old body in `Ok(…)`.
+
+- **`collect` and `extend` of a fixed-width vector append 256 elements at a
+  time.** They gather the elements in a chunk on the stack and hand each
+  chunk to the core in one append, where `extend` called the core once per
+  element and `collect` first copied the whole iterator into a `Vec`. On
+  100,000 `I64`s, `extend` takes about a sixth of the time, and `collect`
+  of a million takes no memory from Rust's allocator, where it took 8 MB.
+  A panic in the iterator leaves the vector valid, holding the chunks
+  appended before it; up to 255 elements yielded last are lost, where
+  every one yielded before the panic was kept. The core's raw append
+  leaves its null flag to the caller, so each chunk that holds a null
+  raises it (RayforceDB/rayforce#2594).
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
@@ -1129,9 +1228,10 @@ else, which the compiler will not point out.
   workaround until the core decides by the function
   (RayforceDB/rayforce#2577), and it goes with the core update (#89).
 
-- **`set_global`, `get_global`, `bind_vary` and `bind_unary` fail with
-  `ErrorCode::Oom` when the core cannot intern the name**, where they passed
-  the core's failure, -1, on as a symbol id.
+- **`set_global`, `get_global`, `bind_vary`, `bind_unary`, `Value::table`
+  and the queries fail with `ErrorCode::Oom` when the core cannot intern a
+  name**, where they passed the core's failure, -1, on as a symbol id: a
+  table's column name, and a column or function a query names.
 
 - **Reading a symbol from a loaded column fails with `ErrorCode::Oom` when
   the core cannot map its symbols, where it answered a wrong symbol.** A

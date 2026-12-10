@@ -74,10 +74,10 @@ thread_local! {
 struct OnClose;
 
 impl UnaryFn for OnClose {
-    fn call(_rt: &Runtime, arg: Value) -> Value {
+    fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
         CLOSES.fetch_add(1, Ordering::SeqCst);
         KEPT.with(|k| k.borrow_mut().0.push(arg));
-        Value::null()
+        Ok(Value::null())
     }
 }
 
@@ -582,7 +582,7 @@ fn process_exit_inside_a_scope_exits_without_teardown() {
 struct ExitOnClose;
 
 impl UnaryFn for ExitOnClose {
-    fn call(_rt: &Runtime, _: Value) -> Value {
+    fn call(_rt: &Runtime, _: Value) -> rayforce::Result<Value> {
         // SAFETY: registers a plain `extern "C" fn` that takes nothing.
         unsafe { libc::atexit(report_runtime_at_exit) };
         println!("exiting from a close hook");
@@ -900,7 +900,7 @@ static HOOK_CONNECT: Mutex<Vec<rayforce::Result<()>>> = Mutex::new(Vec::new());
 struct SendOnClose;
 
 impl UnaryFn for SendOnClose {
-    fn call(rt: &Runtime, _: Value) -> Value {
+    fn call(rt: &Runtime, _: Value) -> rayforce::Result<Value> {
         let sent = HOOK_CLIENT.with(|c| {
             let c = c.borrow();
             let client = c.as_ref().expect("the client is kept");
@@ -912,7 +912,7 @@ impl UnaryFn for SendOnClose {
                 .map(drop)
         });
         HOOK_CONNECT.lock().unwrap().extend(connects);
-        Value::null()
+        Ok(Value::null())
     }
 }
 

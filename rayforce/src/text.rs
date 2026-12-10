@@ -83,7 +83,7 @@ pub struct StrText<'a>(Option<&'a [u8]>);
 ///     let one = Value::try_from(sym("AAPL"))?;
 ///     assert_eq!(one.to_string(), "AAPL");
 ///     let many = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL, sym("b")])?;
-///     assert_eq!(many.get(1), Some(None));
+///     assert_eq!(many.get(1)?, Some(None));
 ///     assert_eq!(Value::try_from(sym("")).unwrap_err().code(), ErrorCode::Range);
 ///     Ok(())
 /// })
@@ -243,7 +243,7 @@ impl Value<Vector<Sym>> {
             // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
             unsafe { v.install_mutation(r, "Value::try_from") }?;
             if item.is_none() {
-                v.set_null(idx, true)?;
+                v.set_null(idx)?;
             }
         }
         Ok(v)
@@ -291,7 +291,7 @@ impl Value<Vector<Str>> {
             // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
             unsafe { v.install_mutation(r, "Value::try_from") }?;
             if item.0.is_none() {
-                v.set_null(idx, true)?;
+                v.set_null(idx)?;
             }
         }
         Ok(v)
@@ -527,7 +527,7 @@ impl fmt::Debug for Text {
 /// let (name, raw) = Runtime::scope(|_rt| {
 ///     let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), Sym::NULL])?;
 ///     let strs = Value::<Vector<Str>>::try_from([string(b"a\xff")])?;
-///     Ok((syms.get(0).flatten(), strs.get(0).flatten()))
+///     Ok((syms.get(0)?.flatten(), strs.get(0)?.flatten()))
 /// })?;
 /// let name: TextBuf = name.expect("not the null");
 /// assert_eq!(name, "AAPL");
@@ -769,13 +769,14 @@ impl sealed::TextCell for Str {
 }
 
 impl<E: sealed::TextCell> Value<Vector<E>> {
-    /// Element `idx`, panicking where the core cannot give it.
+    /// Element `idx`, panicking where the core cannot give it: the
+    /// [`TextIter`] reads, which answer no `Result`.
     ///
     /// # Safety
     /// `idx` is below the length.
     #[expect(
         clippy::panic,
-        reason = "a read with no Result: the core failing to make a symbol's text is an allocation failure"
+        reason = "an Iterator's read, with no Result: the core failing to make a symbol's text is an allocation failure"
     )]
     unsafe fn text_or_panic(&self, idx: usize) -> Option<&Text> {
         // SAFETY: `idx` is below the length (this function's contract).
@@ -800,20 +801,18 @@ macro_rules! text_reads {
             ///
             /// Runtime::scope(|_rt| {
             ///     let v = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL])?;
-            ///     assert_eq!(v.get(0).flatten().unwrap(), "a");
-            ///     assert_eq!(v.get(1), Some(None));
-            ///     assert_eq!(v.get(2), None);
+            ///     assert_eq!(v.get(0)?.flatten().unwrap(), "a");
+            ///     assert_eq!(v.get(1)?, Some(None));
+            ///     assert_eq!(v.get(2)?, None);
             ///     Ok(())
             /// })
             /// # .unwrap();
             /// ```
             ///
-            /// # Panics
+            /// # Errors
             ///
-            /// When the core cannot make a loaded symbol's text, an
-            /// allocation failure.
-            #[must_use]
-            pub fn get(&self, idx: usize) -> Option<Option<TextBuf>> {
+            /// What [`with_text`](Self::with_text) answers.
+            pub fn get(&self, idx: usize) -> Result<Option<Option<TextBuf>>> {
                 self.with_text(idx, |t| t.map(TextBuf::from))
             }
 
@@ -827,21 +826,31 @@ macro_rules! text_reads {
             ///
             /// Runtime::scope(|_rt| {
             ///     let v = Value::<Vector<Str>>::try_from([string(b"a\xff"), Str::NULL])?;
-            ///     assert_eq!(v.with_text(0, |t| t.map(|t| t.as_bytes().len())), Some(Some(2)));
-            ///     assert_eq!(v.with_text(1, |t| t.is_none()), Some(true));
-            ///     assert_eq!(v.with_text(2, |_| ()), None);
+            ///     assert_eq!(v.with_text(0, |t| t.map(|t| t.as_bytes().len()))?, Some(Some(2)));
+            ///     assert_eq!(v.with_text(1, |t| t.is_none())?, Some(true));
+            ///     assert_eq!(v.with_text(2, |_| ())?, None);
             ///     Ok(())
             /// })
             /// # .unwrap();
             /// ```
             ///
-            /// # Panics
+            /// # Errors
             ///
-            /// When the core cannot make a loaded symbol's text, an
-            /// allocation failure.
-            pub fn with_text<R>(&self, idx: usize, f: impl FnOnce(Option<&Text>) -> R) -> Option<R> {
-                // SAFETY: `idx` is below the length (checked here).
-                (idx < self.len()).then(|| f(unsafe { self.text_or_panic(idx) }))
+            /// - [`ErrorCode::Oom`] when the core cannot make a loaded
+            ///   symbol's text;
+            /// - [`ErrorCode::Corrupt`] for a string with bytes and no pool in
+            ///   its vector to hold them.
+            pub fn with_text<R>(
+                &self,
+                idx: usize,
+                f: impl FnOnce(Option<&Text>) -> R,
+            ) -> Result<Option<R>> {
+                if idx >= self.len() {
+                    return Ok(None);
+                }
+                // SAFETY: `idx` is below the length (checked above).
+                let text = unsafe { <$t as sealed::TextCell>::text_at(self, idx) }?;
+                Ok(Some(f(text)))
             }
 
             /// The elements, copied, front to back or back to front, each
@@ -886,7 +895,10 @@ text_reads!(Sym, Str);
 ///
 /// # Panics
 ///
-/// When the core cannot make a loaded symbol's text, an allocation failure.
+/// Where [`with_text`](Value::<Vector<Sym>>::with_text) answers an error:
+/// when the core cannot make a loaded symbol's text, an allocation failure,
+/// and for a string with bytes and no pool in its vector to hold them, a
+/// corrupt vector. Read with `get` or `with_text` to have the error instead.
 #[derive(Debug)]
 pub struct TextIter<'a, E: VecElem> {
     vec: &'a Value<Vector<E>>,
@@ -995,5 +1007,43 @@ mod miri {
         let text = Text::new(&[]);
         assert_eq!(text.as_bytes(), []);
         assert_eq!(text.non_null(), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Runtime;
+
+    /// A symbol vector whose one cell holds id -1, which no symbol has: the
+    /// core answers no text for it, as it does when it cannot make a loaded
+    /// symbol's text.
+    fn a_symbol_with_no_text() -> Result<Value<Vector<Sym>>> {
+        // SAFETY: on the runtime's thread (the callers run in a scope);
+        // answers an owned symbol vector of 8-byte cells, or an owned error.
+        let p = unsafe { sys::ray_sym_vec_new(raw::flag(sys::RAY_SYM_W64), 1) };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let v = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the vector the core made, of this kind.
+        let mut v: Value<Vector<Sym>> = unsafe { v.into_kind() };
+        let id: i64 = -1;
+        // SAFETY: `v` is live and its reference is the one a growing write
+        // takes; `id` is an `i64`, the width of a W64 cell, copied in.
+        let r = unsafe { sys::ray_vec_append(v.as_ptr(), (&raw const id).cast::<c_void>()) };
+        // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
+        unsafe { v.install_mutation(r, "test") }?;
+        Ok(v)
+    }
+
+    #[test]
+    fn a_read_the_core_cannot_answer_is_an_error_not_a_panic() {
+        Runtime::scope(|_rt| {
+            let v = a_symbol_with_no_text()?;
+            assert_eq!(v.get(0).unwrap_err().code(), ErrorCode::Oom);
+            assert_eq!(v.with_text(0, |_| ()).unwrap_err().code(), ErrorCode::Oom);
+            assert_eq!(v.get(1)?, None, "past the end is no error");
+            Ok(())
+        })
+        .unwrap();
     }
 }

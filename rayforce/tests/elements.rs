@@ -3,7 +3,7 @@
 
 use rayforce::{
     sym, Date, Dict, Elem, ErrorCode, Guid, List, Runtime, Time, Timespan, Timestamp, Value,
-    Vector, B8, F32, F64, I16, I32, I64, U8,
+    Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
 };
 use std::collections::HashSet;
 
@@ -20,7 +20,7 @@ macro_rules! nullable_row {
             Runtime::scope(|rt| {
                 let one = $e::try_from($one)?;
                 let mut v = Value::<Vector<$e>>::from([one, one, one]);
-                v.set_null(1, true)?;
+                v.set_null(1)?;
                 v.with_slice(|cells| assert_eq!(cells[1].get(), None));
                 assert_eq!(v.get(1).unwrap().get(), None);
                 assert_eq!(
@@ -517,6 +517,24 @@ fn chrono_time_truncates_below_a_millisecond() {
             Value::from(t).to_string(),
             rt.eval("13:30:45.999")?.to_string()
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// chrono writes a leap second as a nanosecond count of 1e9 or more, which
+/// would read as a millisecond past the day's last: 23:59:60.500 became
+/// the core's 24:00:00.500, which no time of day reads back. It is refused,
+/// as jiff, which has no leap second, cannot make one.
+#[cfg(feature = "chrono")]
+#[test]
+fn chrono_time_refuses_a_leap_second() {
+    Runtime::scope(|_rt| {
+        let leap = chrono::NaiveTime::from_hms_milli_opt(23, 59, 59, 1_500).unwrap();
+        let err = Time::try_from(leap).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        let last = chrono::NaiveTime::from_hms_milli_opt(23, 59, 59, 999).unwrap();
+        assert_eq!(Time::try_from(last)?.get(), Some(86_399_999));
         Ok(())
     })
     .unwrap();

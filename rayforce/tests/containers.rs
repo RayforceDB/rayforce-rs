@@ -2,7 +2,7 @@
 
 use rayforce::{
     string, sym, Date, Dict, ErrorCode, Guid, List, Runtime, Str, Sym, TextBuf, Timestamp, Value,
-    Vector, B8, F32, F64, I16, I32, I64, U8,
+    Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
 };
 
 #[test]
@@ -216,15 +216,14 @@ fn vector_nulls() {
         // Marking an element null through set_null.
         let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         assert_eq!(v.get(1).unwrap().get(), Some(2));
-        v.set_null(1, true).unwrap();
+        v.set_null(1).unwrap();
         assert_eq!(
             v.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), None, Some(3)]
         );
 
-        // Clearing is a no-op in the core; overwriting the element un-nulls it.
-        v.set_null(1, false).unwrap();
-        assert_eq!(v.get(1).unwrap().get(), None);
+        // Overwriting the element clears the null: the core cannot know the
+        // value it replaced, so there is no clearing call.
         v.set(1, I64::try_from(2)?).unwrap();
         assert_eq!(v.get(1).unwrap().get(), Some(2));
 
@@ -247,7 +246,7 @@ fn symbol_and_string_vectors() {
     Runtime::scope(|_rt| {
         let syms = Value::<Vector<Sym>>::try_from([sym("aaa"), sym("bbb"), sym("ccc")])?;
         assert_eq!(syms.len(), 3);
-        assert_eq!(syms.get(1).flatten().unwrap(), "bbb");
+        assert_eq!(syms.get(1)?.flatten().unwrap(), "bbb");
 
         let strs = Value::<Vector<Str>>::try_from([
             string("hello"),
@@ -255,8 +254,8 @@ fn symbol_and_string_vectors() {
             Str::NULL,
         ])?;
         assert_eq!(strs.len(), 3);
-        assert_eq!(strs.get(0).flatten().unwrap(), "hello");
-        assert_eq!(strs.get(1).flatten().unwrap(), "a longer value here");
+        assert_eq!(strs.get(0)?.flatten().unwrap(), "hello");
+        assert_eq!(strs.get(1)?.flatten().unwrap(), "a longer value here");
 
         // The empty symbol / empty string is the type's in-band null (core
         // 2.6.0): it reads as `None`.
@@ -267,7 +266,7 @@ fn symbol_and_string_vectors() {
                 .collect::<Vec<_>>(),
             [Some(Ok("a".to_owned())), None]
         );
-        assert_eq!(strs.get(2), Some(None));
+        assert_eq!(strs.get(2)?, Some(None));
         Ok(())
     })
     .unwrap();
@@ -335,6 +334,32 @@ fn dict_with_a_count_mismatch_is_a_domain_error() {
     .unwrap();
 }
 
+/// A key used twice is refused: the core keeps both, a read finds the first
+/// and `concat` replaces only it (RayforceDB/rayforce#2607). Equal by the
+/// core's own rule, so two nulls and two equal items of a list count.
+#[test]
+fn dict_refuses_a_duplicate_key() {
+    Runtime::scope(|rt| {
+        for (keys, n) in [
+            (Value::try_from([sym("a"), sym("b"), sym("a")])?, 3),
+            (Value::try_from([1i64, 2, 1])?, 3),
+            (
+                Value::<Vector<F64>>::from([F64::NULL, F64::NULL]).into_any(),
+                2,
+            ),
+            (Value::try_from([string("x"), string("x")])?, 2),
+            (rt.eval("(list 'a 1 'a)")?, 3),
+        ] {
+            let err = Value::dict(keys, vec![1i64; n]).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        }
+        let d = Value::dict(rt.eval("(list 'a 1 \"a\")")?, [1i64, 2, 3])?;
+        assert_eq!(d.len(), 3);
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn dict_construction_and_lookup() {
     Runtime::scope(|_rt| {
@@ -343,7 +368,7 @@ fn dict_construction_and_lookup() {
         let d = Value::dict(keys, vals).unwrap();
         assert_eq!(d.len(), 3);
         let keys: Value<Vector<Sym>> = d.keys().try_into()?;
-        assert_eq!(keys.get(0).flatten().unwrap(), "a");
+        assert_eq!(keys.get(0)?.flatten().unwrap(), "a");
         let values: Value<Vector<I64>> = d.values().try_into()?;
         assert_eq!(
             values.iter().map(I64::get).collect::<Vec<_>>(),
@@ -386,8 +411,8 @@ fn sym_get_is_lossless() {
     Runtime::scope(|_rt| {
         // get() boxes a symbol directly from its id (no string round-trip).
         let syms = Value::<Vector<Sym>>::try_from([sym("alpha"), sym("beta")])?;
-        assert_eq!(syms.get(0).flatten().unwrap(), "alpha");
-        assert_eq!(syms.get(1).flatten().unwrap(), "beta");
+        assert_eq!(syms.get(0)?.flatten().unwrap(), "alpha");
+        assert_eq!(syms.get(1)?.flatten().unwrap(), "beta");
         Ok(())
     })
     .unwrap();
@@ -480,7 +505,7 @@ fn guid_vector_mutation() {
             [Some(G2), Some(G2)]
         );
         assert!(v.set(2, guid(G1)).is_err(), "out of range");
-        v.set_null(1, true).unwrap();
+        v.set_null(1).unwrap();
         assert_eq!(v.get(1).unwrap(), Guid::NULL);
         Ok(())
     })
@@ -520,11 +545,11 @@ fn guid_vector_matches_engine() {
 fn set_null_reports_the_cores_code() {
     Runtime::scope(|_rt| {
         let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
-        let err = v.set_null(3, true).unwrap_err();
+        let err = v.set_null(3).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert_eq!(err.code().as_str(), "range");
         let mut b = Value::<Vector<B8>>::from([true]);
-        let err = b.set_null(0, true).unwrap_err();
+        let err = b.set_null(0).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");
         Ok(())
     })
@@ -536,7 +561,7 @@ fn set_null_on_a_clone_leaves_the_original() {
     Runtime::scope(|_rt| {
         let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let mut b = a.clone();
-        b.set_null(0, true)?;
+        b.set_null(0)?;
         assert_eq!(b.get(0).unwrap().get(), None);
         assert_eq!(
             a.get(0).unwrap().get(),
@@ -557,7 +582,7 @@ fn a_refused_set_null_on_a_clone_copies_nothing() {
     Runtime::scope(|_rt| {
         let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let mut b = a.clone();
-        let err = b.set_null(3, true).unwrap_err();
+        let err = b.set_null(3).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
         Ok(())
@@ -571,7 +596,7 @@ fn set_null_past_the_end_of_a_shared_slice_answers_type() {
         let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?;
         let s = v.slice(1..3)?;
         let mut t = s.clone();
-        let err = t.set_null(5, true).unwrap_err();
+        let err = t.set_null(5).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");
         assert_eq!(s.ref_count(), 2, "the refused call detached the clone");
         Ok(())
@@ -587,7 +612,7 @@ fn set_null_on_a_global_leaves_the_environment() {
             .get_global("set_null_cow_gx")?
             .expect("bound")
             .try_into()?;
-        g.set_null(1, true)?;
+        g.set_null(1)?;
         assert_eq!(g.get(1).unwrap().get(), None);
         let bound: Value<Vector<I64>> = rt.eval("set_null_cow_gx")?.try_into()?;
         assert_eq!(
@@ -641,6 +666,188 @@ fn push_and_dict_take_any_accepted_argument() {
         assert_eq!(d.len(), 2);
         let err = Value::dict(vec![1, 2], vec![0, i64::MIN]).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `with_capacity` is one trait's method on both kinds, so the annotation
+/// picks the kind, as it picks `Vec`'s element type: two inherent methods of
+/// that name were ambiguous to a bare `Value::with_capacity` (E0034).
+#[test]
+fn with_capacity_infers_its_kind_from_the_annotation() {
+    Runtime::scope(|_rt| {
+        let mut v: Value<Vector<I64>> = Value::with_capacity(8);
+        v.push(I64::try_from(1)?)?;
+        let mut l: Value<List> = Value::with_capacity(2);
+        l.push(1)?;
+        assert_eq!(
+            (v.to_string(), l.to_string()),
+            ("[1]".to_owned(), "(1)".to_owned())
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `0..n` as `I64`s, with `nulls` (indices) written as the null.
+fn i64s(n: usize, nulls: &[usize]) -> Vec<I64> {
+    (0i64..)
+        .take(n)
+        .enumerate()
+        .map(|(i, x)| {
+            if nulls.contains(&i) {
+                I64::NULL
+            } else {
+                I64::try_from(x).unwrap_or(I64::NULL)
+            }
+        })
+        .collect()
+}
+
+/// `collect` and `extend` append the elements a stack chunk of 256 at a
+/// time: across the chunk boundaries every element lands once, in order.
+#[test]
+fn collect_and_extend_keep_every_element_across_chunk_boundaries() {
+    Runtime::scope(|_rt| {
+        for n in [0, 1, 255, 256, 257, 3 * 256 + 7] {
+            let want = i64s(n, &[]);
+            let got: Value<Vector<I64>> = want.iter().copied().collect();
+            assert_eq!(got.iter().collect::<Vec<_>>(), want, "collect of {n}");
+            let mut ext = Value::<Vector<I64>>::try_from([-1i64])?;
+            ext.extend(want.iter().copied());
+            assert_eq!(ext.len(), n + 1, "extend of {n}");
+            assert_eq!(
+                ext.iter().skip(1).collect::<Vec<_>>(),
+                want,
+                "extend of {n}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The core's raw append leaves its null flag to the caller
+/// (RayforceDB/rayforce#2594), so a null in any chunk, not only the first,
+/// must still read as null to Rayfall.
+#[test]
+fn a_null_in_a_later_chunk_reads_null_in_rayfall() {
+    Runtime::scope(|rt| {
+        let v: Value<Vector<I64>> = i64s(600, &[300]).into_iter().collect();
+        rt.set_global("collected", &v)?;
+        let mut w = Value::<Vector<I64>>::try_from([0i64])?;
+        w.extend(i64s(600, &[520]));
+        rt.set_global("extended", &w)?;
+        assert!(bool::try_from(&rt.eval("(nil? (at collected 300))")?)?);
+        assert!(bool::try_from(&rt.eval("(nil? (at extended 521))")?)?);
+        let nulls = |name: &str| rt.eval(&format!("(count (where (nil? {name})))"));
+        assert_eq!(i64::try_from(&nulls("collected")?)?, 1);
+        assert_eq!(i64::try_from(&nulls("extended")?)?, 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Yields `n` elements whatever its size hint says.
+struct Lying {
+    next: i64,
+    n: i64,
+    hint: (usize, Option<usize>),
+}
+
+impl Iterator for Lying {
+    type Item = I64;
+    fn next(&mut self) -> Option<I64> {
+        (self.next < self.n).then(|| {
+            self.next += 1;
+            I64::try_from(self.next - 1).unwrap_or(I64::NULL)
+        })
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.hint
+    }
+}
+
+#[test]
+fn collect_takes_what_the_iterator_yields_whatever_its_size_hint_says() {
+    Runtime::scope(|_rt| {
+        for hint in [(0, Some(0)), (10_000, None), (3, Some(3))] {
+            let v: Value<Vector<I64>> = Lying {
+                next: 0,
+                n: 700,
+                hint,
+            }
+            .collect();
+            assert_eq!(v.len(), 700, "{hint:?}");
+            assert_eq!(v.get(699).and_then(I64::get), Some(699), "{hint:?}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An iterator may evaluate Rayfall for each element: the engine allocates
+/// meanwhile, while no chunk of the vector is held.
+#[test]
+fn an_iterator_that_evaluates_rayfall_per_element_collects() {
+    Runtime::scope(|rt| {
+        let mut w = Value::<Vector<I64>>::try_from([0i64])?;
+        let next = |i: i64| -> I64 {
+            let v = rt.eval(&format!("(* {i} 2)")).unwrap();
+            I64::try_from(i64::try_from(&v).unwrap()).unwrap()
+        };
+        let v: Value<Vector<I64>> = (0..600).map(next).collect();
+        w.extend((0..600).map(next));
+        assert_eq!(v.get(599).and_then(I64::get), Some(1198));
+        assert_eq!(w.get(600).and_then(I64::get), Some(1198));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An iterator that panics leaves the vector valid, holding a prefix of what
+/// it yielded, as `Vec::extend` leaves one; the elements of the chunk being
+/// gathered are lost.
+#[test]
+fn an_iterator_that_panics_leaves_a_valid_prefix() {
+    Runtime::scope(|rt| {
+        let mut v = Value::<Vector<I64>>::with_capacity(0);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            v.extend((0..1000).map(|i| {
+                assert!(i != 600, "the iterator fails at 600");
+                I64::try_from(i).unwrap()
+            }));
+        }));
+        assert!(caught.is_err());
+        let n = v.len();
+        assert!(n <= 600, "{n} elements");
+        let want: Vec<I64> = (0..i64::try_from(n).unwrap())
+            .map(|i| I64::try_from(i).unwrap())
+            .collect();
+        assert_eq!(v.iter().collect::<Vec<_>>(), want);
+        v.push(I64::try_from(7)?)?;
+        rt.set_global("prefix", &v)?;
+        assert_eq!(
+            i64::try_from(&rt.eval("(count prefix)")?)?,
+            i64::try_from(n + 1).unwrap()
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The byte types have no null, so no chunk of theirs raises a null flag,
+/// which the core refuses for them.
+#[test]
+fn byte_vectors_collect_and_extend() {
+    Runtime::scope(|_rt| {
+        let bytes: Value<Vector<U8>> = (0..=255u8).cycle().take(600).map(U8::from).collect();
+        assert_eq!(bytes.get(599).and_then(U8::get), Some(87));
+        let mut flags = Value::<Vector<B8>>::from([true]);
+        flags.extend((0..600).map(|i| B8::from(i % 2 == 0)));
+        assert_eq!(flags.len(), 601);
+        assert_eq!(flags.get(600).and_then(B8::get), Some(false));
         Ok(())
     })
     .unwrap();

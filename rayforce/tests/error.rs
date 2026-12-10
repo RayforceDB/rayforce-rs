@@ -25,8 +25,8 @@ impl std::error::Error for Mine {
 
 struct Echo;
 impl env::UnaryFn for Echo {
-    fn call(_rt: &Runtime, arg: Value) -> Value {
-        arg
+    fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
+        Ok(arg)
     }
 }
 

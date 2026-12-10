@@ -163,7 +163,7 @@ assert_eq!(i64::try_from(&rt.eval("(sum xs)")?)?, 4); // the engine skips the nu
 ```
 
 `set` and `push` write a null through the core's set-null call, so the core
-counts it as null; `set_null(idx, true)` does the same:
+counts it as null; `set_null(idx)` does the same:
 
 ```rust
 # use rayforce::{Runtime, Value, Vector, I64};
@@ -171,34 +171,36 @@ counts it as null; `set_null(idx, true)` does the same:
 let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 v.set(0, I64::NULL)?;
 v.push(I64::NULL)?;
-v.set_null(1, true)?;
+v.set_null(1)?;
 assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [None, None, Some(3), None]);
 # Ok(())
 # }).unwrap();
 ```
 
 An empty symbol or string element is the null of its type. A text vector has
-no slice, as its elements vary in width: `get(i)` answers `Option<Option<TextBuf>>`,
-`None` past the end and `Some(None)` for the null, and iteration yields
-`Option<TextBuf>`, each a copy of the exact bytes; `with_text(i, f)` lends
-element `i` to `f` as `&Text`. `Str::NULL` and `Sym::NULL` write the null, where `string("")` is
+no slice, as its elements vary in width: `get(i)` answers
+`Result<Option<Option<TextBuf>>>`, `None` past the end and `Some(None)` for
+the null, and iteration yields `Option<TextBuf>`, each a copy of the exact
+bytes; `with_text(i, f)` lends element `i` to `f` as `&Text`. A read is an
+error where the core cannot make a loaded symbol's text (`Oom`) or a string
+vector is corrupt (`Corrupt`); the iterator panics there instead. `Str::NULL` and `Sym::NULL` write the null, where `string("")` is
 refused:
 
 ```rust
 # use rayforce::{string, Runtime, Str, Value, Vector};
 # Runtime::scope(|rt| {
 let strs = Value::<Vector<Str>>::try_from([string("hello"), Str::NULL])?;
-assert_eq!(strs.get(0).flatten().unwrap(), "hello");
-assert_eq!(strs.get(1), Some(None));
-assert_eq!(strs.get(2), None);
+assert_eq!(strs.get(0)?.flatten().unwrap(), "hello");
+assert_eq!(strs.get(1)?, Some(None));
+assert_eq!(strs.get(2)?, None);
 assert!(Value::<Vector<Str>>::try_from([string("")]).is_err());
 # Ok(())
 # }).unwrap();
 ```
 
 !!! note "Clearing a null"
-    `set_null(idx, false)` is a no-op — the engine cannot know the value the
-    null replaced — so overwrite the element with `set` to un-null it.
+    There is no clearing call: the engine cannot know the value the null
+    replaced. Overwrite the element with `set` to clear it.
 
 ## Constructed vectors match the engine
 

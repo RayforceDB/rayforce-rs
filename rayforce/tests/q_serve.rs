@@ -103,7 +103,7 @@ fn an_async_push_reaches_a_rayfall_function() {
         let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
         let got: Value<Dict> = got.try_into()?;
         let keys: Value<Vector<rayforce::Sym>> = got.keys().try_into()?;
-        assert_eq!(keys.get(0).flatten().unwrap(), "trade");
+        assert_eq!(keys.get(0)?.flatten().unwrap(), "trade");
         let values: Value<List> = got.values().try_into()?;
         let column: Value<Vector<I64>> = values.get(0)?.try_into()?;
         assert_eq!(

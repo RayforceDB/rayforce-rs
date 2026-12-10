@@ -695,7 +695,7 @@ impl Value {
     /// # Safety
     /// Every non-null pointer must be a valid core pointer its owner holds live
     /// until `f` returns, and the call made on the runtime's thread.
-    pub(crate) unsafe fn lend_slice(raw: &[Raw], f: impl FnOnce(&[Self]) -> Self) -> Self {
+    pub(crate) unsafe fn lend_slice<R>(raw: &[Raw], f: impl FnOnce(&[Self]) -> R) -> R {
         if raw.iter().all(|p| !p.is_null()) {
             // SAFETY: `Value` is `repr(transparent)` over `Raw`, its one
             // non-zero-sized field, so a slice of one is laid out as a slice
@@ -745,6 +745,12 @@ impl Value {
             ptr: raw::null_obj(),
             _kind: PhantomData,
         }
+    }
+
+    /// True for a vector or a list: what a table's column and a dict's keys
+    /// and values may be.
+    pub(crate) fn is_vec_or_list(&self) -> bool {
+        self.is_vec() || self.ty() == crate::types::Type::List
     }
 
     /// True for homogeneous vectors (bool…str, and timespan).
@@ -803,6 +809,37 @@ impl Value {
         // what `owned_materialized` takes.
         unsafe { error::owned_materialized(de) }
     }
+}
+
+/// An empty value with room for `capacity` items, as `Vec::with_capacity`:
+/// implemented by `Value<List>` and every `Value<Vector<E>>`.
+///
+/// One trait rather than a method on each, so the kind is inferred, as a
+/// `Vec`'s element type is: an annotation or the first use picks it.
+///
+/// ```
+/// use rayforce::{List, Runtime, Value, Vector, WithCapacity, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let mut prices: Value<Vector<I64>> = Value::with_capacity(2);
+///     prices.push(I64::try_from(101)?)?;
+///     let row = Value::<List>::with_capacity(4);
+///     assert_eq!((prices.len(), row.len()), (1, 0));
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+pub trait WithCapacity: Sized {
+    /// An empty value with room for `capacity` items. A capacity of 0
+    /// allocates the empty value alone.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+    /// and when the core cannot allocate the room, as `Vec::with_capacity`
+    /// panics.
+    #[must_use]
+    fn with_capacity(capacity: usize) -> Self;
 }
 
 /// A new handle to the same object: one reference-count increment, no copy.

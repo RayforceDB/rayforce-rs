@@ -199,9 +199,9 @@ impl Drop for Kept {
 struct Keep;
 
 impl UnaryFn for Keep {
-    fn call(_rt: &Runtime, arg: Value) -> Value {
+    fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
         KEPT.with(|k| k.borrow_mut().0.push(arg));
-        Value::null()
+        Ok(Value::null())
     }
 }
 
@@ -211,12 +211,12 @@ static SENT_WRONG: AtomicUsize = AtomicUsize::new(0);
 struct SendKept;
 
 impl UnaryFn for SendKept {
-    fn call(rt: &Runtime, _: Value) -> Value {
+    fn call(rt: &Runtime, _: Value) -> rayforce::Result<Value> {
         // With the loop open the hook runs for a client the closure dropped,
         // and a send is allowed: it would wait out its timeout on the silent
         // peer. The refusal is teardown's, so the hook sends only then.
         if rt.poll().is_ok() {
-            return Value::null();
+            return Ok(Value::null());
         }
         let _ = CLIENTS.try_with(|clients| {
             for client in clients.borrow().iter() {
@@ -228,7 +228,7 @@ impl UnaryFn for SendKept {
                 }
             }
         });
-        Value::null()
+        Ok(Value::null())
     }
 }
 

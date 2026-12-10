@@ -28,7 +28,7 @@ Runtime::scope(|_rt| {
 | `nrows()` | `usize` | number of rows |
 | `shape()` | `(usize, usize)` | `(rows, cols)` |
 | `len()` | `usize` | number of rows, as `nrows()` |
-| `column_names()` | `Vec<TextBuf>` | column names, in order, copied as they are; each compares with `&str` |
+| `column_names()` | `Result<Vec<TextBuf>>` | column names, in order, copied as they are; each compares with `&str`; `oom` when the core cannot make a name's text |
 
 The API reference for each method is on docs.rs, under
 [`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html)'s
@@ -41,7 +41,7 @@ Runtime::scope(|_rt| {
     assert_eq!(t.ncols(), 3);
     assert_eq!(t.nrows(), 3);
     assert_eq!(t.shape(), (3, 3));
-    assert_eq!(t.column_names(), vec!["sym", "price", "size"]);
+    assert_eq!(t.column_names()?, vec!["sym", "price", "size"]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -107,15 +107,16 @@ Runtime::scope(|_rt| {
 
 On a narrowed fixed-width column, `get(i)` returns the element at row `i`, or
 `None` past the last row. On a symbol or string column, `get(i)` returns
-`Option<Option<TextBuf>>`, a copy: `None` past the last row, `Some(None)` for the
-null, the empty value.
+`Result<Option<Option<TextBuf>>>`, a copy: `None` past the last row,
+`Some(None)` for the null, the empty value, and an `Err` where the core cannot
+make the text.
 
 ```rust
 # use rayforce::{sym, Runtime, Sym, Table, Value, Vector, F64};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let sym: Value<Vector<Sym>> = t.column("sym")?.expect("a sym column").try_into()?;
-    let sym0 = sym.get(0).flatten().unwrap();
+    let sym0 = sym.get(0)?.flatten().unwrap();
     assert_eq!(sym0, "AAPL");
 
     let price: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;

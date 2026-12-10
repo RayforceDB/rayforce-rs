@@ -33,8 +33,7 @@ impl Value<Table> {
     /// list, all of one length.
     ///
     /// Each column is retained by the table; the caller's `Value`s remain valid.
-    /// Names are not checked: an empty name, or one used twice, builds a
-    /// table with that name. No column builds an empty table.
+    /// No column builds an empty table.
     ///
     /// ```
     /// use rayforce::{sym, Runtime, Value, Vector, Sym};
@@ -57,9 +56,11 @@ impl Value<Table> {
     /// # Errors
     ///
     /// [`ErrorCode::Type`] for a column that is neither a vector nor a list;
-    /// [`ErrorCode::Other`] when the counts of names and columns differ, or
-    /// a column's length differs from the first's; the core's error, such
-    /// as [`ErrorCode::Oom`], when it cannot build the table.
+    /// [`ErrorCode::Domain`] for an empty name or one used twice, when the
+    /// counts of names and columns differ, or
+    /// a column's length differs from the first's, as the core's own
+    /// `table` answers; the core's error, such as [`ErrorCode::Oom`], when
+    /// it cannot build the table.
     ///
     /// # Panics
     ///
@@ -68,12 +69,27 @@ impl Value<Table> {
         assert_on_runtime_thread("Value::table");
         if names.len() != columns.len() {
             return Err(Error::msg(
-                ErrorCode::Other,
+                ErrorCode::Domain,
                 format!("table: {} names but {} columns", names.len(), columns.len()),
             ));
         }
+        // The core keeps an empty or repeated name: a read finds the first
+        // column of a name, `update` writes every one, and the empty name
+        // has no literal to read it by (RayforceDB/rayforce#2607). Drop this
+        // check at the core bump that refuses them (#89).
+        let mut seen = std::collections::HashSet::with_capacity(names.len());
+        for name in names.iter().map(AsRef::as_ref) {
+            let refused = if name.is_empty() {
+                "a column name is empty".to_owned()
+            } else if !seen.insert(name) {
+                format!("the column name {name:?} is used twice")
+            } else {
+                continue;
+            };
+            return Err(Error::msg(ErrorCode::Domain, format!("table: {refused}")));
+        }
         for (i, c) in columns.iter().enumerate() {
-            if !c.is_vec() && c.ty() != Type::List {
+            if !c.is_vec_or_list() {
                 return Err(Error::msg(
                     ErrorCode::Type,
                     format!(
@@ -88,7 +104,7 @@ impl Value<Table> {
             let nrows = first.count();
             if let Some((i, c)) = columns.iter().enumerate().find(|(_, c)| c.count() != nrows) {
                 return Err(Error::msg(
-                    ErrorCode::Other,
+                    ErrorCode::Domain,
                     format!("table: column {i} has {} rows, expected {nrows}", c.count()),
                 ));
             }
@@ -100,9 +116,15 @@ impl Value<Table> {
         // `check` takes.
         let mut tbl = unsafe { check(tbl) }?;
         for (name, col) in names.iter().zip(columns.iter()) {
-            let s = name.as_ref();
-            // SAFETY: the core reads the `s.len()` bytes at `s` during the call.
-            let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
+            let id = match crate::text::intern(name.as_ref()) {
+                Ok(id) => id,
+                Err(e) => {
+                    // SAFETY: `tbl` is the owned, unfinished table, used no
+                    // more.
+                    unsafe { sys::ray_release(tbl) };
+                    return Err(e.context("table"));
+                }
+            };
             // SAFETY: `tbl` is owned here and the call consumes it on every
             // path; `col` is live, and the table retains its own reference.
             let res = unsafe { sys::ray_table_add_col(tbl, id, col.as_ptr()) };
@@ -222,22 +244,17 @@ impl Value<Table> {
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
-    ///     assert_eq!(t.column_names(), ["a", "b"]);
+    ///     assert_eq!(t.column_names()?, ["a", "b"]);
     ///     Ok(())
     /// })
     /// # .unwrap();
     /// ```
     ///
-    /// # Panics
+    /// # Errors
     ///
-    /// When the core cannot make the text of a name it loaded, an allocation
-    /// failure.
-    #[expect(
-        clippy::panic,
-        reason = "a read with no Result: the core failing to make a symbol's text is an allocation failure"
-    )]
-    #[must_use]
-    pub fn column_names(&self) -> Vec<TextBuf> {
+    /// [`ErrorCode::Oom`] when the core cannot make the text of a name it
+    /// loaded.
+    pub fn column_names(&self) -> Result<Vec<TextBuf>> {
         (0..self.ncols())
             .map(|i| {
                 // SAFETY: `self` is live, and the core borrows it; an index
@@ -246,7 +263,7 @@ impl Value<Table> {
                 // SAFETY: on the runtime's thread, where `self` lives; the
                 // text is copied before this closure returns, so the borrow
                 // ends before the runtime.
-                unsafe { Text::of_sym(id) }.map_or_else(|e| panic!("rayforce: {e}"), TextBuf::from)
+                unsafe { Text::of_sym(id) }.map(TextBuf::from)
             })
             .collect()
     }
@@ -368,11 +385,9 @@ impl Value<Table> {
     ///
     /// [`ErrorCode::Io`] when the file cannot be read;
     /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
-    /// a file it cannot parse as `column_types`.
-    ///
-    /// # Panics
-    ///
-    /// When the core cannot allocate the string that carries the path.
+    /// a file it cannot parse as `column_types`;
+    /// [`ErrorCode::Oom`] when the core cannot allocate the string that
+    /// carries the path.
     pub fn read_csv(_rt: &Runtime, column_types: &[Elem], path: impl AsRef<Path>) -> Result<Self> {
         assert_on_runtime_thread("Value::read_csv");
         // The core's reader knows each vector type by the name it prints.
@@ -413,11 +428,9 @@ impl Value<Table> {
     /// # Errors
     ///
     /// [`ErrorCode::Io`] when the file cannot be written, its directory
-    /// missing included; [`ErrorCode::Domain`] for a path holding a NUL.
-    ///
-    /// # Panics
-    ///
-    /// When the core cannot allocate the string that carries the path.
+    /// missing included; [`ErrorCode::Domain`] for a path holding a NUL;
+    /// [`ErrorCode::Oom`] when the core cannot allocate the string that
+    /// carries the path.
     pub fn write_csv(&self, path: impl AsRef<Path>) -> Result<()> {
         let path_v = path_atom(path.as_ref())?;
         let mut args = [self.as_ptr(), path_v.as_ptr()];
@@ -475,17 +488,14 @@ impl Value<Table> {
     /// [`ErrorCode::Io`] when a file cannot be written;
     /// [`ErrorCode::Range`], before anything is written, for an empty path
     /// or one past the lengths above; [`ErrorCode::Domain`] for a path
-    /// holding a NUL; the core's error for a path it refuses.
-    ///
-    /// # Panics
-    ///
-    /// When the core cannot allocate the string that carries the path, or
-    /// the text of a column name.
+    /// holding a NUL; [`ErrorCode::Oom`] when the core cannot allocate the
+    /// string that carries a path or make the text of a column name; the
+    /// core's error for a path it refuses.
     pub fn save_splayed<P: AsRef<Path>>(&self, dir: P, sym_path: Option<P>) -> Result<()> {
         // What the save writes after `dir`: `/.write.lock`, and each column
         // as `/<name>.tmp` before it is renamed (src/store/splay.c, col.c).
         let longest = self
-            .column_names()
+            .column_names()?
             .iter()
             .map(|name| name.as_bytes().len())
             .max()
@@ -538,11 +548,9 @@ impl Value<Table> {
     /// [`ErrorCode::Range`], before anything is read, for an empty path or
     /// one past 1023 bytes; [`ErrorCode::Domain`] for a path holding a NUL;
     /// the core's error for a path it refuses and for files that are not a
-    /// splayed table.
-    ///
-    /// # Panics
-    ///
-    /// When the core cannot allocate the string that carries the path.
+    /// splayed table;
+    /// [`ErrorCode::Oom`] when the core cannot allocate the string that
+    /// carries the path.
     pub fn load_splayed<P: AsRef<Path>>(
         _rt: &Runtime,
         dir: P,
@@ -591,11 +599,9 @@ impl Value<Table> {
     /// [`ErrorCode::Io`] when `root` cannot be read;
     /// [`ErrorCode::Range`] for an empty `name`, the symbol null;
     /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
-    /// partitions it cannot load.
-    ///
-    /// # Panics
-    ///
-    /// When the core cannot allocate the string that carries the path.
+    /// partitions it cannot load;
+    /// [`ErrorCode::Oom`] when the core cannot allocate the string that
+    /// carries the path.
     pub fn load_parted(_rt: &Runtime, root: impl AsRef<Path>, name: &str) -> Result<Self> {
         assert_on_runtime_thread("Value::load_parted");
         let root_v = path_atom(root.as_ref())?;
@@ -685,5 +691,38 @@ fn path_atom(path: &Path) -> Result<Value> {
         let shown = path.as_os_str().as_bytes().escape_ascii();
         Error::nul(format!("path {shown} contains NUL"), e)
     })?;
-    Ok(Value::string_bytes(c.as_bytes()))
+    Value::string_bytes(c.as_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // A name with no text is what `ray_sym_str` answers when the core cannot
+    // make a lazily loaded symbol's text, out of memory. `ray_table_add_col`
+    // takes any id, so -1, which has no text either, stands in for it.
+    #[test]
+    fn a_name_with_no_text_is_oom_not_a_panic() {
+        Runtime::scope(|_rt| {
+            let col: Value = Value::try_from([1i64, 2])?;
+            // SAFETY: on the runtime's thread; answers an owned empty table.
+            let tbl = unsafe { sys::ray_table_new(1) };
+            // SAFETY: the owned answer, not yet used: what `check` takes.
+            let tbl = unsafe { check(tbl) }?;
+            // SAFETY: `tbl` is owned and the call consumes it; `col` is live
+            // and the table retains it.
+            let tbl = unsafe { sys::ray_table_add_col(tbl, -1, col.as_ptr()) };
+            // SAFETY: the owned answer, not yet used: what `check` takes.
+            let tbl = unsafe { check(tbl) }?;
+            // SAFETY: an owned table, whose reference the `Value` takes.
+            let t = unsafe { Value::<Table>::from_owned(tbl) };
+            let err = t.column_names().unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Oom, "{err}");
+            let dir = std::env::temp_dir().join(format!("rayforce-oom-{}", std::process::id()));
+            let err = t.save_splayed(&dir, None).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Oom, "{err}");
+            Ok(())
+        })
+        .unwrap();
+    }
 }

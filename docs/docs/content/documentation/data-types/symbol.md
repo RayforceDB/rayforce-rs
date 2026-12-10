@@ -72,13 +72,14 @@ entry and storing the ids contiguously.
 # Runtime::scope(|rt| {
 let syms = Value::<Vector<Sym>>::try_from([sym("aaa"), sym("bbb"), sym("ccc")])?;
 assert_eq!(syms.len(), 3);
-assert_eq!(syms.get(1).flatten().unwrap(), "bbb");
-assert_eq!(syms.get(3), None); // past the end
+assert_eq!(syms.get(1)?.flatten().unwrap(), "bbb");
+assert_eq!(syms.get(3)?, None); // past the end
 # Ok(())
 # }).unwrap();
 ```
 
-`get(i)` is `None` past the end only, and `Some(None)` for the null. It copies
+`get(i)` is `Ok(None)` past the end only, and `Ok(Some(None))` for the null,
+and an `Err` only where the core cannot make the symbol's text. It copies
 the symbol's exact bytes out as a `TextBuf`, the owned `Text`, which compares
 with `&str` and gives a `String` through `into_string()`; `with_text(i, f)`
 lends the text to `f` with no copy. Iterating yields `Option<TextBuf>`:

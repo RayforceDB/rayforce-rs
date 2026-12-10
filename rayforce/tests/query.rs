@@ -41,7 +41,7 @@ fn select_columns() {
         let r = t.select().cols(["sym", "price"]).execute().unwrap();
         assert_eq!(r.ncols(), 2);
         assert_eq!(r.nrows(), 5);
-        assert_eq!(r.column_names(), vec!["sym", "price"]);
+        assert_eq!(r.column_names()?, vec!["sym", "price"]);
         Ok(())
     })
     .unwrap();
@@ -98,7 +98,7 @@ fn select_aggregate_by() {
             .execute()
             .unwrap();
         assert_eq!(r.nrows(), 3);
-        assert!(r.column_names().iter().any(|n| *n == "total"));
+        assert!(r.column_names()?.iter().any(|n| *n == "total"));
         Ok(())
     })
     .unwrap();
@@ -176,9 +176,89 @@ fn update_adds_column() {
             .set("notional", col("price") * col("size"))
             .execute()
             .unwrap();
-        assert!(r.column_names().iter().any(|n| *n == "notional"));
+        assert!(r.column_names()?.iter().any(|n| *n == "notional"));
         let n0 = column::<F64>(&r, "notional").get(0).unwrap().get().unwrap();
         assert_eq!(n0, 1000.0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A builder refuses a column name used twice, which the core's query dict
+/// would carry twice (RayforceDB/rayforce#2607), and a name the core reads
+/// as a clause of the query, whose column it would drop or misread.
+#[test]
+fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        let refused = [
+            (
+                "\"x\" is used twice",
+                t.select()
+                    .agg("x", col("size"))
+                    .agg("x", col("price"))
+                    .execute(),
+            ),
+            (
+                "\"sym\" is used twice",
+                t.select().col("sym").col("sym").execute(),
+            ),
+            (
+                "\"s\" is used twice",
+                t.select()
+                    .col("size")
+                    .by_expr("s", col("sym"))
+                    .by_expr("s", col("price"))
+                    .execute(),
+            ),
+            (
+                "\"take\" is a clause",
+                t.select().agg("take", col("size")).execute(),
+            ),
+            (
+                "\"from\" is a clause",
+                t.select().agg("from", col("size")).execute(),
+            ),
+            (
+                "\"by\" is a clause",
+                t.select().col("sym").by("by").execute(),
+            ),
+            (
+                "\"y\" is used twice",
+                t.update()
+                    .set("y", col("size"))
+                    .set("y", col("price"))
+                    .execute(),
+            ),
+            (
+                "\"nearest\" is a clause",
+                t.update().set("nearest", col("size")).execute(),
+            ),
+        ];
+        for (what, r) in refused {
+            let err = r.unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{what}: {err}");
+            assert!(err.to_string().contains(what), "{what}: {err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Columns of different lengths are refused before the core sees them: its
+/// `insert` appends each as it is, leaving a table whose columns disagree on
+/// the row count (RayforceDB/rayforce#2606).
+#[test]
+fn insert_columns_refuses_columns_of_different_lengths() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        for (a, b) in [("[10 11]", "[20]"), ("[10]", "[20 21 22]")] {
+            let err = t.insert_columns(&[rt.eval(a)?, rt.eval(b)?]).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Length, "{a} {b}: {err}");
+        }
+        assert_eq!(t.shape(), (1, 2));
+        let t = t.insert_columns(&[rt.eval("[10 11]")?, rt.eval("[20 21]")?])?;
+        assert_eq!(t.shape(), (3, 2));
         Ok(())
     })
     .unwrap();
@@ -196,7 +276,7 @@ fn insert_row() {
             ])
             .unwrap();
         assert_eq!(r.nrows(), 6);
-        assert_eq!(column::<Sym>(&r, "sym").get(5).flatten().unwrap(), "TSLA");
+        assert_eq!(column::<Sym>(&r, "sym").get(5)?.flatten().unwrap(), "TSLA");
         Ok(())
     })
     .unwrap();
@@ -213,7 +293,7 @@ fn join_tables() {
             Value::table(&["sym", "sector"], &[syms.into_any(), sector.into_any()]).unwrap();
 
         let joined = t.inner_join(&ref_tbl, &["sym"]).unwrap();
-        assert!(joined.column_names().iter().any(|n| *n == "sector"));
+        assert!(joined.column_names()?.iter().any(|n| *n == "sector"));
         assert_eq!(joined.nrows(), 5);
         Ok(())
     })

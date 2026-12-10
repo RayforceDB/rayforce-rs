@@ -556,7 +556,7 @@ impl Connection {
     /// - [`ErrorCode::Domain`]: a reply that arrived whole but does not
     ///   decode, as above.
     pub fn execute(&self, query: &str) -> Result<Value> {
-        self.send(Value::string_bytes(query.as_bytes()))
+        self.send(Value::string_bytes(query.as_bytes())?)
     }
 
     /// Send `msg` as a sync q frame and return the peer's answer decoded, as
@@ -1075,9 +1075,9 @@ impl Listener {
 /// # use rayforce::{env, q::{self, Connection}, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
-///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
+///     fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
 ///         println!("batch: {} arg(s)", args.len());
-///         Value::null()
+///         Ok(Value::null())
 ///     }
 /// }
 ///
@@ -1233,7 +1233,7 @@ impl Subscription {
     /// closed.
     pub fn execute(&self, expr: &str) -> Result<Value> {
         self.send_as(
-            &Value::string_bytes(expr.as_bytes()),
+            &Value::string_bytes(expr.as_bytes())?,
             "Subscription::execute",
         )
     }
@@ -1574,7 +1574,7 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 ///     let msg = q::encode(&wide, q::MsgType::Response)?;
 ///
 ///     let t: Value<Table> = q::decode_response_cols(rt, &msg, &["px", "seq"])?.try_into()?;
-///     assert_eq!(t.column_names(), ["px", "seq"]);
+///     assert_eq!(t.column_names()?, ["px", "seq"]);
 ///
 ///     let err = q::decode_response_cols(rt, &msg, &["nope"]).unwrap_err();
 ///     assert!(err.to_string().contains("`nope`"), "{err}");
@@ -1677,8 +1677,8 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
 ///
 ///     let v = q::decode_response(rt, &msg)?;
 ///     let keyed = v.downcast_ref::<q::KeyedTable>().expect("a keyed table");
-///     assert_eq!(keyed.keys().column_names(), ["k"]);
-///     assert_eq!(keyed.values().column_names(), ["a"]);
+///     assert_eq!(keyed.keys().column_names()?, ["k"]);
+///     assert_eq!(keyed.values().column_names()?, ["a"]);
 ///     Ok(())
 /// })?;
 /// # Ok::<(), rayforce::Error>(())
@@ -1773,7 +1773,7 @@ fn projected_str_columns(v: Value) -> Result<Value> {
     }
     if let Some(keyed) = v.downcast_ref::<KeyedTable>() {
         if let Some(val) = str_columns(keyed.values().as_any())? {
-            return Ok(keyed_pair(keyed.keys().into_any(), val));
+            return keyed_pair(keyed.keys().into_any(), val);
         }
     }
     Ok(v)
@@ -1781,14 +1781,14 @@ fn projected_str_columns(v: Value) -> Result<Value> {
 
 /// A keyed table of `key` and `val`, as the q bridge builds one
 /// (`q_make_dict`): a two-item list carrying its attribute.
-fn keyed_pair(key: Value, val: Value) -> Value {
-    let pair = Value::list(&[key, val]).into_any();
+fn keyed_pair(key: Value, val: Value) -> Result<Value> {
+    let pair = Value::list(&[key, val])?.into_any();
     // SAFETY: `pair` is a live list on the runtime's thread.
     let attrs = unsafe { crate::raw::attrs(pair.as_ptr()) };
     // SAFETY: `pair` is a live list just made, whose only reference this
     // holds, so no other handle sees its attribute byte change.
     unsafe { crate::raw::set_attrs(pair.as_ptr(), attrs | ATTR_KEYED) };
-    pair
+    Ok(pair)
 }
 
 /// The table `tbl` with each column [`str_vector`] converts replaced by its

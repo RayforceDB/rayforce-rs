@@ -13,10 +13,11 @@
               re-enables what lib.rs allows; the release removes both"
 )]
 
-use crate::error::{owned, Error, Result};
+use crate::error::{owned, Error, ErrorCode, Result};
 use crate::kinds::Dict;
+use crate::ops::Operation;
 use crate::raw;
-use crate::runtime::assert_on_runtime_thread;
+use crate::runtime::{assert_on_runtime_thread, eval_value};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
@@ -24,7 +25,8 @@ use std::iter::FusedIterator;
 impl Value<Dict> {
     /// Build a dict from a keys vector or list and a values vector or list,
     /// each anything that converts into a value, by [the argument
-    /// rule](Value#the-argument-rule). Keys are not checked for duplicates.
+    /// rule](Value#the-argument-rule). A key used twice is refused, equal by
+    /// the core's own rule, as `distinct` judges it.
     ///
     /// Consumes both arguments (the core takes ownership of each); a borrowed
     /// handle is cloned first, one reference-count increment.
@@ -46,9 +48,9 @@ impl Value<Dict> {
     /// # Errors
     /// The conversion's error, such as [`ErrorCode::Range`](crate::ErrorCode::Range)
     /// for a value the core would read as null;
-    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when the two sides
-    /// differ in length, or either is not a vector or a list; the core's `oom`
-    /// when it cannot allocate the dict.
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when a key is used
+    /// twice, when the two sides differ in length, or either is not a vector
+    /// or a list; the core's `oom` when it cannot allocate the dict.
     ///
     /// # Panics
     ///
@@ -60,6 +62,17 @@ impl Value<Dict> {
         assert_on_runtime_thread("Value::dict");
         let keys: Value = keys.try_into().map_err(Into::into)?;
         let values: Value = values.try_into().map_err(Into::into)?;
+        if keys.has_duplicates()? {
+            return Err(Error::msg(ErrorCode::Domain, "dict: a key is used twice"));
+        }
+        Self::dict_of_distinct_keys(keys, values)
+    }
+
+    /// [`Value::dict`] without its duplicate-key check, which evaluates the
+    /// core's `distinct`: for a caller whose keys are distinct already, as
+    /// the query builders check their column names.
+    pub(crate) fn dict_of_distinct_keys(keys: Value, values: Value) -> Result<Self> {
+        assert_on_runtime_thread("Value::dict");
         // SAFETY: on the runtime's thread (asserted above); `into_raw` hands
         // over each argument's owned reference, which `ray_dict_new` consumes,
         // and it answers an owned dict or an owned error.
@@ -80,7 +93,7 @@ impl Value<Dict> {
     /// Runtime::scope(|rt| {
     ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
     ///     let keys: Value<Vector<Sym>> = d.keys().try_into()?;
-    ///     assert_eq!(keys.get(1).flatten().unwrap(), "b");
+    ///     assert_eq!(keys.get(1)?.flatten().unwrap(), "b");
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -145,7 +158,7 @@ impl Value<Dict> {
     /// True if the dict has no entries.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::{Runtime, Value, Vector, I64, WithCapacity};
     ///
     /// Runtime::scope(|_rt| {
     ///     let none = Value::<Vector<I64>>::with_capacity(0);
@@ -230,6 +243,30 @@ impl Value<Dict> {
         }
         // SAFETY: an owned, non-error value, whose reference the `Value` takes.
         Ok(Some(unsafe { Value::from_owned(r) }))
+    }
+}
+
+impl Value {
+    /// Whether this vector or list holds an item twice, equal by the core's
+    /// own rule: fewer items come out of its `distinct`. `false` for any
+    /// other value, which `ray_dict_new` refuses as keys itself.
+    ///
+    /// The core keeps a repeated key, a read finds the first and `concat`
+    /// replaces only it (RayforceDB/rayforce#2607); drop this check at the
+    /// core bump that refuses them (#89).
+    fn has_duplicates(&self) -> Result<bool> {
+        if !self.is_vec_or_list() {
+            return Ok(false);
+        }
+        // `(distinct (quote keys))`, through the evaluator, the public route
+        // to the core's builtin, called by name as the query builders call
+        // `select` and `take`. The quote keeps a list of keys a value, where
+        // the evaluator would call it.
+        let quote = Self::name_ref(Operation::Quote.as_str())?;
+        let quoted = Value::list(&[quote, self.clone()])?;
+        let distinct = Self::name_ref(Operation::Distinct.as_str())?;
+        let form = Value::list(&[distinct, quoted.into_any()])?;
+        Ok(eval_value(&form)?.count() < self.count())
     }
 }
 

@@ -29,12 +29,13 @@ use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::text::{Str, Sym};
 use crate::types::Elem;
-use crate::value::Value;
+use crate::value::{Value, WithCapacity};
 use core::ffi::c_void;
 use core::ops::{Bound, Range, RangeBounds};
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
+use std::mem::MaybeUninit;
 
 pub(crate) mod sealed {
     use crate::raw::Raw;
@@ -191,29 +192,28 @@ unsafe fn cell<T: Copy>(base: *const u8, idx: usize) -> T {
     unsafe { p.read() }
 }
 
-impl<E: VecElem> Value<Vector<E>> {
-    /// An empty vector of `E`s with room for `capacity` of them.
-    ///
-    /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
-    ///
-    /// Runtime::scope(|_rt| {
-    ///     let mut v = Value::<Vector<I64>>::with_capacity(2);
-    ///     assert!(v.is_empty());
-    ///     v.push(I64::try_from(1)?)?;
-    ///     assert_eq!(v.to_string(), "[1]");
-    ///     Ok(())
-    /// })
-    /// # .unwrap();
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-    /// and when the core cannot allocate the room, as `Vec::with_capacity`
-    /// panics.
-    #[must_use]
-    pub fn with_capacity(capacity: usize) -> Self {
+/// An empty vector of `E`s with room for `capacity` of them.
+///
+/// ```
+/// use rayforce::{Runtime, Value, Vector, WithCapacity, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let mut v: Value<Vector<I64>> = Value::with_capacity(2);
+///     assert!(v.is_empty());
+///     v.push(I64::try_from(1)?)?;
+///     assert_eq!(v.to_string(), "[1]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+/// and when the core cannot allocate the room, as `Vec::with_capacity`
+/// panics.
+impl<E: VecElem> WithCapacity for Value<Vector<E>> {
+    fn with_capacity(capacity: usize) -> Self {
         assert_on_runtime_thread("Value::with_capacity");
         // SAFETY: on the runtime's thread (asserted above); the core takes
         // any vector type and a capacity it checks, and answers an owned
@@ -223,7 +223,9 @@ impl<E: VecElem> Value<Vector<E>> {
         // vector of `E`s.
         unsafe { owned_kind_or_panic(p, "allocate vector") }
     }
+}
 
+impl<E: VecElem> Value<Vector<E>> {
     /// An empty vector of `E`s, as `with_capacity(0)`, but `Err` with
     /// [`ErrorCode::Oom`] where that panics: for a conversion, which answers a
     /// `Result`.
@@ -259,7 +261,7 @@ impl<E: VecElem> Value<Vector<E>> {
     /// True if the vector has no elements. A vector of nulls is not empty.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::{Runtime, Value, Vector, I64, WithCapacity};
     ///
     /// Runtime::scope(|_rt| {
     ///     assert!(Value::<Vector<I64>>::with_capacity(4).is_empty());
@@ -277,9 +279,8 @@ impl<E: VecElem> Value<Vector<E>> {
     /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
     /// and raises the core's null flag, as `set(idx, I64::NULL)` does.
     ///
-    /// `is_null = false` does nothing: the core cannot know the value the
-    /// element held, so the sentinel stays and the element remains null until
-    /// the caller overwrites it with `set`.
+    /// There is no clearing call: the core cannot know the value a null
+    /// replaced. Overwrite the element with [`set`](Self::set) to clear it.
     ///
     /// A vector this value shares (a clone, a global from `get_global`) is
     /// copied first, so the write reaches this value alone. A call refused for
@@ -292,11 +293,11 @@ impl<E: VecElem> Value<Vector<E>> {
     /// Runtime::scope(|_rt| {
     ///     let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     ///     let before = v.clone();
-    ///     v.set_null(1, true)?;
+    ///     v.set_null(1)?;
     ///     assert_eq!(v.to_string(), "[1 0Nl 3]");
     ///     assert_eq!(before.to_string(), "[1 2 3]");
-    ///     v.set_null(1, false)?;
-    ///     assert_eq!(v.get(1), Some(I64::NULL));
+    ///     v.set(1, I64::try_from(2)?)?;
+    ///     assert_eq!(v.to_string(), "[1 2 3]");
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -308,7 +309,7 @@ impl<E: VecElem> Value<Vector<E>> {
     /// null, and for a view from [`slice`](Self::slice);
     /// [`ErrorCode::Range`] for an index past the end; the core's error,
     /// such as [`ErrorCode::Oom`], when it cannot copy a shared vector.
-    pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
+    pub fn set_null(&mut self, idx: usize) -> Result<()> {
         let op = || format!("set_null({idx})");
         // The core's refusals up to its range check, in its order, so these
         // calls copy nothing; bool/u8 stay the core's.
@@ -331,7 +332,7 @@ impl<E: VecElem> Value<Vector<E>> {
         // SAFETY: after `ray_cow`, `self` holds the vector's only reference,
         // which the in-place setter asks for; it is a vector, not a slice,
         // and `idx` is in range (all checked above).
-        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), is_null) };
+        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), true) };
         Error::check_code(e, op)
     }
 
@@ -617,7 +618,7 @@ impl<E: FixedElem> Value<Vector<E>> {
         if sealed::Fixed::is_null(elem) {
             // The write left the null's bits in a vector of its own, never a
             // slice; the set-null call raises the flag the core reads them by.
-            self.set_null(idx, true)?;
+            self.set_null(idx)?;
         }
         Ok(())
     }
@@ -627,7 +628,7 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// handle shares is copied first.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, F64};
+    /// use rayforce::{Runtime, Value, Vector, F64, WithCapacity};
     ///
     /// Runtime::scope(|_rt| {
     ///     let mut v = Value::<Vector<F64>>::with_capacity(2);
@@ -653,7 +654,7 @@ impl<E: FixedElem> Value<Vector<E>> {
         if sealed::Fixed::is_null(elem) {
             // The append left the null's bits; the set-null call raises the
             // flag the core reads them by.
-            self.set_null(self.len() - 1, true)?;
+            self.set_null(self.len() - 1)?;
         }
         Ok(())
     }
@@ -731,7 +732,101 @@ impl<E: FixedElem> DoubleEndedIterator for VectorIter<'_, E> {
 impl<E: FixedElem> ExactSizeIterator for VectorIter<'_, E> {}
 impl<E: FixedElem> FusedIterator for VectorIter<'_, E> {}
 
-/// A vector of the elements, nulls included: `iter.collect()`.
+/// The cells of one append: up to [`CHUNK`] elements gathered on the stack,
+/// so `collect` and `extend` hand the core a run at a time and Rust's
+/// allocator holds no copy of the vector.
+struct Chunk<E> {
+    cells: [MaybeUninit<E>; CHUNK],
+    /// Cells `0..len` are written.
+    len: usize,
+}
+
+/// The cells in a [`Chunk`]: 4 KiB of `Guid`s at the widest, and one FFI
+/// call per 256 elements.
+const CHUNK: usize = 256;
+
+impl<E: Copy> Chunk<E> {
+    fn new() -> Self {
+        Self {
+            cells: [MaybeUninit::uninit(); CHUNK],
+            len: 0,
+        }
+    }
+
+    /// Refill from `iter`, from the first cell: `false` once `iter`
+    /// answered `None`. A panic in `iter` leaves the cells written so far,
+    /// which hold no destructor to run (`E: Copy`).
+    fn refill(&mut self, iter: &mut impl Iterator<Item = E>) -> bool {
+        self.len = 0;
+        while self.len < CHUNK {
+            let Some(e) = iter.next() else {
+                return false;
+            };
+            self.cells[self.len].write(e);
+            self.len += 1;
+        }
+        true
+    }
+
+    /// The cells written since the last refill.
+    fn as_slice(&self) -> &[E] {
+        // SAFETY: `refill` wrote cells `0..len` since it last reset `len`,
+        // `len <= CHUNK`, and `MaybeUninit<E>` is laid out as `E`.
+        unsafe { std::slice::from_raw_parts(self.cells.as_ptr().cast::<E>(), self.len) }
+    }
+}
+
+impl<E: FixedElem> Value<Vector<E>> {
+    /// Append every element of `iter`, a [`Chunk`] at a time: one raw
+    /// append per chunk. On an error the elements of the chunks before stay
+    /// appended, and the vector stays valid.
+    fn append_iter(&mut self, iter: impl IntoIterator<Item = E>) -> Result<()> {
+        let mut iter = iter.into_iter();
+        let mut chunk = Chunk::new();
+        loop {
+            let more = chunk.refill(&mut iter);
+            self.append_cells(chunk.as_slice())?;
+            if !more {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Append `cells` in one growing write, and raise the core's null flag
+    /// if one of them is a null.
+    fn append_cells(&mut self, cells: &[E]) -> Result<()> {
+        if cells.is_empty() {
+            return Ok(());
+        }
+        let start = self.len();
+        // SAFETY: `self` is a live vector of `E` cells whose reference is the
+        // one a growing write takes; the core copies `cells.len()` cells of
+        // `E`'s width (`#[repr(transparent)]` over the core's cell) out of
+        // `cells`, which it does not keep.
+        let r = unsafe {
+            sys::ray_vec_append_raw(
+                self.as_ptr(),
+                cells.as_ptr().cast::<c_void>(),
+                raw::to_i64(cells.len()),
+            )
+        };
+        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+        unsafe { self.install_mutation(r, "extend") }?;
+        // The raw append copies the null's bits and leaves the vector's null
+        // flag to its caller (RayforceDB/rayforce#2594). The flag is the
+        // vector's, so one set-null call raises it for the chunk. Drop this
+        // once the core scans what it appends (#89).
+        if let Some(i) = cells.iter().position(|&e| sealed::Fixed::is_null(e)) {
+            self.set_null(start + i)?;
+        }
+        Ok(())
+    }
+}
+
+/// A vector of the elements, nulls included: `iter.collect()`. One
+/// allocation for the lower bound of the iterator's size hint, then the
+/// elements gathered on the stack a chunk at a time and appended, as
+/// `extend` does.
 ///
 /// ```
 /// use rayforce::{Runtime, Value, Vector, I64};
@@ -750,14 +845,19 @@ impl<E: FixedElem> FusedIterator for VectorIter<'_, E> {}
 /// # Panics
 ///
 /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-/// and when the core cannot allocate the vector.
+/// and when the core cannot allocate the vector, as `Vec`'s `collect`
+/// panics. A panic in the iterator leaves nothing to drop.
 impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
     fn from_iter<I: IntoIterator<Item = E>>(iter: I) -> Self {
-        Self::from_elems(&iter.into_iter().collect::<Vec<E>>())
+        let iter = iter.into_iter();
+        let mut v = Self::with_capacity(iter.size_hint().0);
+        v.extend(iter);
+        v
     }
 }
 
-/// Appends each element, nulls included, one at a time.
+/// Appends each element, nulls included: gathered on the stack, 256 at a
+/// time, and each run appended in one write.
 ///
 /// ```
 /// use rayforce::{Runtime, Value, Vector, I64};
@@ -774,16 +874,18 @@ impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
 /// # Panics
 ///
 /// When the core cannot grow the vector, as `Vec`'s `extend` panics.
+///
+/// A panic in the iterator leaves the vector valid, holding the elements of
+/// the runs appended before it: up to 255 elements the iterator yielded
+/// last are lost, where `Vec`'s `extend` keeps every one.
 impl<E: FixedElem> Extend<E> for Value<Vector<E>> {
     #[expect(
         clippy::panic,
-        reason = "Extend has no Result; a push that fails on an element it accepts is an allocation failure"
+        reason = "Extend has no Result; an append that fails on elements it accepts is an allocation failure"
     )]
     fn extend<I: IntoIterator<Item = E>>(&mut self, iter: I) {
-        for e in iter {
-            if let Err(err) = self.push(e) {
-                panic!("rayforce: extend: {err}");
-            }
+        if let Err(err) = self.append_iter(iter) {
+            panic!("rayforce: extend: {err}");
         }
     }
 }
@@ -817,34 +919,34 @@ impl Value {
         // Each fixed-width arm reads cell `idx` of a payload whose cells are
         // the element type its tag names (`ray_type_sizes`), `idx` below the
         // length, and boxes it as an atom of that type, a null as the typed
-        // null.
-        let v = match t {
+        // null, `Err` when the core cannot allocate the atom.
+        match t {
             // SAFETY: a bool vector's cells are one byte each.
-            sys::RAY_BOOL => Self::from(unsafe { cell::<B8>(base, idx) }),
+            sys::RAY_BOOL => Self::try_atom(unsafe { cell::<B8>(base, idx) }),
             // SAFETY: a u8 vector's cells are one byte each.
-            sys::RAY_U8 => Self::from(unsafe { cell::<U8>(base, idx) }),
+            sys::RAY_U8 => Self::try_atom(unsafe { cell::<U8>(base, idx) }),
             // SAFETY: an i16 vector's cells are i16.
-            sys::RAY_I16 => Self::from(unsafe { cell::<I16>(base, idx) }),
+            sys::RAY_I16 => Self::try_atom(unsafe { cell::<I16>(base, idx) }),
             // SAFETY: an i32 vector's cells are i32.
-            sys::RAY_I32 => Self::from(unsafe { cell::<I32>(base, idx) }),
+            sys::RAY_I32 => Self::try_atom(unsafe { cell::<I32>(base, idx) }),
             // SAFETY: an i64 vector's cells are i64.
-            sys::RAY_I64 => Self::from(unsafe { cell::<I64>(base, idx) }),
+            sys::RAY_I64 => Self::try_atom(unsafe { cell::<I64>(base, idx) }),
             // SAFETY: an f32 vector's cells are f32.
-            sys::RAY_F32 => Self::from(unsafe { cell::<F32>(base, idx) }),
+            sys::RAY_F32 => Self::try_atom(unsafe { cell::<F32>(base, idx) }),
             // SAFETY: an f64 vector's cells are f64.
-            sys::RAY_F64 => Self::from(unsafe { cell::<F64>(base, idx) }),
+            sys::RAY_F64 => Self::try_atom(unsafe { cell::<F64>(base, idx) }),
             // SAFETY: a date vector's cells are i32 days.
-            sys::RAY_DATE => Self::from(unsafe { cell::<Date>(base, idx) }),
+            sys::RAY_DATE => Self::try_atom(unsafe { cell::<Date>(base, idx) }),
             // SAFETY: a time vector's cells are i32 milliseconds.
-            sys::RAY_TIME => Self::from(unsafe { cell::<Time>(base, idx) }),
+            sys::RAY_TIME => Self::try_atom(unsafe { cell::<Time>(base, idx) }),
             // SAFETY: a timestamp vector's cells are i64 nanoseconds.
-            sys::RAY_TIMESTAMP => Self::from(unsafe { cell::<Timestamp>(base, idx) }),
+            sys::RAY_TIMESTAMP => Self::try_atom(unsafe { cell::<Timestamp>(base, idx) }),
             // SAFETY: a timespan vector's cells are i64 nanoseconds.
-            sys::RAY_TIMESPAN => Self::from(unsafe { cell::<Timespan>(base, idx) }),
+            sys::RAY_TIMESPAN => Self::try_atom(unsafe { cell::<Timespan>(base, idx) }),
             // SAFETY: a GUID vector's cells are 16 bytes.
-            sys::RAY_GUID => Self::from(unsafe { cell::<Guid>(base, idx) }),
+            sys::RAY_GUID => Self::try_atom(unsafe { cell::<Guid>(base, idx) }),
             // SAFETY: `self` is a symbol vector and `idx` is below its length.
-            sys::RAY_SYM => unsafe { self.sym_at(idx) }?,
+            sys::RAY_SYM => unsafe { self.sym_at(idx) },
             sys::RAY_STR => {
                 let mut len: usize = 0;
                 // SAFETY: `self` is a live string vector, which the core
@@ -861,14 +963,11 @@ impl Value {
                     Self::string_bytes(unsafe { std::slice::from_raw_parts(p, len) })
                 }
             }
-            other => {
-                return Err(Error::msg(
-                    ErrorCode::Type,
-                    format!("get: unsupported vector element type {other}"),
-                ))
-            }
-        };
-        Ok(v)
+            other => Err(Error::msg(
+                ErrorCode::Type,
+                format!("get: unsupported vector element type {other}"),
+            )),
+        }
     }
 
     /// Box symbol element `idx`.
@@ -998,7 +1097,7 @@ mod tests {
             assert_eq!(err.code(), ErrorCode::Range, "{err}");
             assert_eq!(err.to_string(), "range: str_vector");
             assert_eq!(out.len(), 1, "the failed append changed the value");
-            assert_eq!(out.get(0).flatten().unwrap(), "kept");
+            assert_eq!(out.get(0)?.flatten().unwrap(), "kept");
             Ok(())
         })
         .unwrap();
@@ -1176,5 +1275,53 @@ mod miri {
     #[test]
     fn as_slice_of_an_empty_vector_is_empty() {
         reads_back::<i64, I64, 0>(sys::RAY_I64, [], []);
+    }
+
+    /// Drain `src` through one [`Chunk`], refill by refill, as `extend`
+    /// does, and check every element comes out once, in order.
+    fn drain<E: Copy + PartialEq + Debug>(src: &[E]) {
+        let mut it = src.iter().copied();
+        let mut chunk = Chunk::new();
+        let mut got = Vec::new();
+        loop {
+            let more = chunk.refill(&mut it);
+            got.extend_from_slice(chunk.as_slice());
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(got, src);
+    }
+
+    #[test]
+    fn a_chunk_reads_back_only_what_was_written() {
+        for n in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 3 * CHUNK + 7] {
+            drain(
+                &(0..n)
+                    .map(|i| i64::try_from(i).unwrap_or(0))
+                    .collect::<Vec<_>>(),
+            );
+            drain(
+                &(0..n)
+                    .map(|i| [u8::try_from(i % 256).unwrap_or(0); 16])
+                    .collect::<Vec<_>>(),
+            );
+            drain(
+                &(0..n)
+                    .map(|i| u8::try_from(i % 256).unwrap_or(0))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+
+    #[test]
+    fn a_panic_mid_refill_leaves_the_cells_written() {
+        let mut chunk = Chunk::<i64>::new();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut it = (0..10i64).inspect(|&i| assert!(i != 5, "the iterator fails at 5"));
+            chunk.refill(&mut it)
+        }));
+        assert!(caught.is_err());
+        assert_eq!(chunk.as_slice(), [0, 1, 2, 3, 4]);
     }
 }

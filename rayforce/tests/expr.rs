@@ -365,7 +365,7 @@ fn a_string_vector_literal_is_data_not_a_call() {
             .execute(rt)?
             .try_into()?;
         assert_eq!(v.len(), 2);
-        assert_eq!(v.get(0).flatten().unwrap(), "count");
+        assert_eq!(v.get(0)?.flatten().unwrap(), "count");
         Ok(())
     })
     .unwrap();
