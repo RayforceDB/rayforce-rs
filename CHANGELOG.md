@@ -535,10 +535,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `Type`. Its text names what was expected and what was found, and a
     failed check allocates nothing, so trying one kind after another is
     cheap;
-  - an index or count out of bounds (`get`, `set`, `column_at`, `head` or
-    `tail` of more rows than `i64::MAX`, a chrono date, time or
-    timestamp past chrono's range, a q timeout or keepalive past
-    `i32::MAX` ms, more q column names than an `i32` counts) gives
+  - an index or count out of bounds (`get`, `set`, `column_at`, a chrono
+    date, time or timestamp past chrono's range, a q timeout or keepalive
+    past `i32::MAX` ms, more q column names than an `i32` counts) gives
     `Range`;
   - text holding an interior NUL byte (`eval` source, a bound function's
     name, a host, user, password or q column name) gives `Domain`, with
@@ -651,6 +650,21 @@ All notable changes to `rayforce` are documented here. This project adheres to
   atom type can be asked for (see the `Type` and `Elem` entry), and fails
   only when the core cannot build the atom. No call could succeed before,
   so only the build breaks: add `?` or `.unwrap()` where you call it.
+
+- **Breaking: `head(n)` and `tail(n)` stop at the row count.** They answer
+  at most the table's rows, as `Iterator::take` does: `head(5)` of a 3-row
+  table has 3 rows, and `head(2)` of an empty table has none. They passed
+  `n` to the core's `take`, which cycles, so `head(5)` repeated rows 1 and
+  2, and an empty table answered `n` rows. A count past `i64::MAX` now
+  answers every row, where it was a `Range` error. `take(n)` is unchanged
+  and still cycles; code that relied on `head` or `tail` cycling calls
+  `take` with the count as an `i64`, negated for the last rows.
+
+- **Breaking: `Operation::Timestamp` is removed.** It named `timestamp`,
+  which the core does not define, so every expression using it failed when
+  it ran with `ErrorCode::Name`. The core makes a timestamp with a cast:
+  `Expr::op(Operation::As, [lit(sym("timestamp")), x])`, the Rayfall
+  `(as 'timestamp x)`.
 
 ### Fixed
 

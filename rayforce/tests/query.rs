@@ -239,12 +239,56 @@ fn head_tail_take() {
                 .collect::<Vec<_>>(),
             vec![40, 50]
         );
-        for err in [
-            t.head(usize::MAX).unwrap_err(),
-            t.tail(usize::MAX).unwrap_err(),
-        ] {
-            assert_eq!(err.code(), ErrorCode::Range, "{err}");
-        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The `x` column of `t`, as Rust integers.
+fn xs(t: &Value<Table>) -> Vec<i64> {
+    column::<I64>(t, "x").iter().filter_map(I64::get).collect()
+}
+
+#[test]
+fn head_stops_at_the_row_count() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+        assert_eq!(xs(&t.head(5)?), [1, 2, 3]);
+        assert_eq!(xs(&t.head(usize::MAX)?), [1, 2, 3]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn tail_stops_at_the_row_count() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+        assert_eq!(xs(&t.tail(5)?), [1, 2, 3]);
+        assert_eq!(xs(&t.tail(usize::MAX)?), [1, 2, 3]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn head_and_tail_of_an_empty_table_are_empty() {
+    Runtime::scope(|rt| {
+        let empty: Value<Table> = rt.eval("(table [x] (list (take [1] 0)))")?.try_into()?;
+        assert_eq!(empty.nrows(), 0);
+        assert_eq!(empty.head(2)?.nrows(), 0);
+        assert_eq!(empty.tail(2)?.nrows(), 0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn take_cycles_past_the_row_count() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+        assert_eq!(xs(&t.take(5)?), [1, 2, 3, 1, 2]);
+        assert_eq!(xs(&t.take(-5)?), [2, 3, 1, 2, 3]);
         Ok(())
     })
     .unwrap();
