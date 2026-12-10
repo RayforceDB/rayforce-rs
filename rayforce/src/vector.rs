@@ -443,13 +443,13 @@ impl<E: FixedElem> Value<Vector<E>> {
     }
 
     /// Overwrite element `idx` with `elem`. A null, such as `I64::NULL`, is
-    /// written through the core's set-null call, as [`set_null`](Self::set_null)
-    /// writes it, so the core counts it as null; on a slice the core refuses
-    /// that with [`ErrorCode::Type`].
+    /// then written through the core's set-null call, as
+    /// [`set_null`](Self::set_null) writes it, so the core counts it as null.
+    /// A slice is copied into a vector of its own first, whatever `elem` is.
     ///
     /// # Errors
     /// [`ErrorCode::Range`] past the end, and the core's error when it cannot
-    /// copy a shared vector.
+    /// copy a shared vector or a slice.
     pub fn set(&mut self, idx: usize, elem: E) -> Result<()> {
         // Bounds-check here, so the error names the index and the length.
         let n = self.len();
@@ -458,9 +458,6 @@ impl<E: FixedElem> Value<Vector<E>> {
                 ErrorCode::Range,
                 format!("set: index {idx} out of range for length {n}"),
             ));
-        }
-        if sealed::Fixed::is_null(elem) {
-            return self.set_null(idx, true);
         }
         // SAFETY: `self` is a live vector of `E` cells whose reference is the
         // one a growing write takes; the core copies one cell of `E`'s width
@@ -473,7 +470,13 @@ impl<E: FixedElem> Value<Vector<E>> {
             )
         };
         // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "set") }
+        unsafe { self.install_mutation(r, "set") }?;
+        if sealed::Fixed::is_null(elem) {
+            // The write left the null's bits in a vector of its own, never a
+            // slice; the set-null call raises the flag the core reads them by.
+            self.set_null(idx, true)?;
+        }
+        Ok(())
     }
 
     /// Append `elem`. A null, such as `I64::NULL`, is written through the

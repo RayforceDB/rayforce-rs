@@ -9,14 +9,15 @@ use std::collections::HashSet;
 
 /// For each nullable element type: a vector with a null set through the
 /// core reads `None` at that index through `as_slice`, indexing and
-/// iteration alike; its atom null reads as `NULL`, as `None` through the
-/// `Option` convenience where it has one, and the native door refuses the
-/// reserved value.
+/// iteration alike; a vector built from a `Vec`, slice or array holding
+/// `NULL`, and a slice with `NULL` set into it, hold a null the core counts;
+/// its atom null reads as `NULL`, as `None` through the `Option` convenience
+/// where it has one, and the native door refuses the reserved value.
 macro_rules! nullable_row {
-    ($($test:ident: $e:ident, $native:ty, $one:expr, $reserved:expr, $msg:literal;)+) => {$(
+    ($($test:ident: $e:ident, $one:expr, $reserved:expr, $msg:literal;)+) => {$(
         #[test]
         fn $test() {
-            Runtime::scope(|_rt| {
+            Runtime::scope(|rt| {
                 let one = $e::try_from($one)?;
                 let mut v = Value::<Vector<$e>>::from([one, one, one]);
                 v.set_null(1, true)?;
@@ -27,6 +28,24 @@ macro_rules! nullable_row {
                     [one.get(), None, one.get()]
                 );
                 assert_eq!(v[1], $e::NULL);
+
+                let nulls_the_core_counts = |v: &Value<Vector<$e>>| -> rayforce::Result<i64> {
+                    rt.set_global("row", v)?;
+                    i64::try_from(&rt.eval("(count (where (nil? row)))")?)
+                };
+                let elems = vec![one, $e::NULL, one];
+                for built in [
+                    Value::<Vector<$e>>::from(elems.clone()),
+                    Value::<Vector<$e>>::from(&elems[..]),
+                    Value::<Vector<$e>>::from([one, $e::NULL, one]),
+                ] {
+                    assert_eq!(built[1].get(), None);
+                    assert_eq!(nulls_the_core_counts(&built)?, 1);
+                }
+                let mut sliced = Value::<Vector<$e>>::from([one, one, one]).slice(1..)?;
+                sliced.set(0, $e::NULL)?;
+                assert_eq!(sliced[0].get(), None);
+                assert_eq!(nulls_the_core_counts(&sliced)?, 1);
 
                 let null = Value::typed_null(Elem::$e)?;
                 assert_eq!($e::try_from(&null)?, $e::NULL);
@@ -43,25 +62,25 @@ macro_rules! nullable_row {
     )+};
 }
 nullable_row!(
-    i16_row: I16, i16, 7i16, i16::MIN,
+    i16_row: I16, 7i16, i16::MIN,
         "range: i16::MIN is the core's I16 null; write I16::NULL to store a null";
-    i32_row: I32, i32, 7i32, i32::MIN,
+    i32_row: I32, 7i32, i32::MIN,
         "range: i32::MIN is the core's I32 null; write I32::NULL to store a null";
-    i64_row: I64, i64, 7i64, i64::MIN,
+    i64_row: I64, 7i64, i64::MIN,
         "range: i64::MIN is the core's I64 null; write I64::NULL to store a null";
-    date_row: Date, i32, 9000i32, i32::MIN,
+    date_row: Date, 9000i32, i32::MIN,
         "range: i32::MIN is the core's Date null; write Date::NULL to store a null";
-    time_row: Time, i32, 3_600_000i32, i32::MIN,
+    time_row: Time, 3_600_000i32, i32::MIN,
         "range: i32::MIN is the core's Time null; write Time::NULL to store a null";
-    timestamp_row: Timestamp, i64, 1_000i64, i64::MIN,
+    timestamp_row: Timestamp, 1_000i64, i64::MIN,
         "range: i64::MIN is the core's Timestamp null; write Timestamp::NULL to store a null";
-    timespan_row: Timespan, i64, -1_500i64, i64::MIN,
+    timespan_row: Timespan, -1_500i64, i64::MIN,
         "range: i64::MIN is the core's Timespan null; write Timespan::NULL to store a null";
-    f32_row: F32, f32, 1.5f32, f32::NAN,
+    f32_row: F32, 1.5f32, f32::NAN,
         "range: NaN is the core's F32 null; write F32::NULL to store a null";
-    f64_row: F64, f64, 1.5f64, f64::NAN,
+    f64_row: F64, 1.5f64, f64::NAN,
         "range: NaN is the core's F64 null; write F64::NULL to store a null";
-    guid_row: Guid, [u8; 16], [7u8; 16], [0u8; 16],
+    guid_row: Guid, [7u8; 16], [0u8; 16],
         "range: an all-zero GUID is the core's Guid null; write Guid::NULL to store a null";
 );
 
