@@ -485,6 +485,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   silently on its way through. The element atom now holds the stored bytes
   exactly.
 
+- **A request `serve_ipc` serves is evaluated from the bytes its client
+  sent.** The hook decoded the source text lossily before handing it to the
+  core, so a string literal holding bytes that are not UTF-8 was evaluated
+  with U+FFFD in their place: `(count "a\xffb")` answered 5, not 3.
+
 - **Cloning a `Value` can no longer wrap the core's reference count (#25).**
   The count is 32 bits, and nothing checked it before a retain, so about four
   billion clones of one value, or reads of one element, from safe code took

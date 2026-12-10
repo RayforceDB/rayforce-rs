@@ -144,6 +144,24 @@ fn a_request_is_answered_and_handed_back_whole() {
     .unwrap();
 }
 
+// The source is the client's bytes: a string literal holding 0xff counts
+// three bytes, where decoding it lossily made it five (U+FFFD is three).
+#[test]
+fn a_request_is_evaluated_from_its_bytes() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
+        let port = ipc.port();
+        let reply = with_client(&poll, move || ipc::ask_bytes(port, b"(count \"a\xffb\")"));
+        assert_eq!(reply, Reply::Long(3));
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn an_error_is_answered_and_handed_back_as_failed() {
     Runtime::scope(|rt| {

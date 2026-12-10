@@ -532,8 +532,9 @@ fn is_source(payload: &Value) -> bool {
 /// expression. An error comes back as the core's own object, for the client.
 fn evaluate(payload: &Value) -> Value {
     let raw = if is_source(payload) {
-        let text = text_of(payload);
-        let text = text.split('\0').next().unwrap_or_default();
+        // The bytes as the client sent them, UTF-8 or not.
+        let text = <&Text>::try_from(payload).map_or(&[][..], Text::as_bytes);
+        let text = text.split(|&b| b == 0).next().unwrap_or_default();
         let source = CString::new(text).unwrap_or_default();
         // SAFETY: a NUL-terminated string, on the runtime's thread.
         unsafe { sys::ray_eval_str(source.as_ptr()) }
