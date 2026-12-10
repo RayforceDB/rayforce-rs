@@ -59,6 +59,16 @@ use crate::value::Value;
 /// the call: match on their count and shape with a slice pattern, and clone
 /// one to keep it. Return [`Value::null`] when there is nothing to reply with,
 /// which is the normal case for an async push.
+///
+/// # Reached from `pmap`
+///
+/// The core's parallel map calls a handler bound under one of its pure
+/// builtins' names (`upper`, `reverse`) for each element. The handler runs
+/// only on the runtime's thread, but it may run more than once for an element,
+/// and in another order than `map` would call it. That is an open bug in how
+/// the bindings meet `pmap`; until it is fixed, a handler `pmap` can reach
+/// must tolerate running again: one that appends, as an `upd` does, would
+/// append twice.
 pub trait VaryFn {
     fn call(rt: &Runtime, args: &[Value]) -> Value;
 }
@@ -68,6 +78,16 @@ pub trait VaryFn {
 /// For handlers whose arity is not in doubt — a dict-form publisher's `eod`, for
 /// instance, which it sends **synchronously**, so leaving it unbound leaves the
 /// peer blocked waiting on a reply.
+///
+/// # Reached from `pmap`
+///
+/// The core's parallel map calls a handler bound under one of its pure
+/// builtins' names (`upper`, `reverse`) for each element. The handler runs
+/// only on the runtime's thread, but it may run more than once for an element,
+/// and in another order than `map` would call it. That is an open bug in how
+/// the bindings meet `pmap`; until it is fixed, a handler `pmap` can reach
+/// must tolerate running again: one that appends, as an `upd` does, would
+/// append twice.
 pub trait UnaryFn {
     fn call(rt: &Runtime, arg: Value) -> Value;
 }
@@ -99,7 +119,9 @@ fn guard(name: &str, f: impl FnOnce() -> Value) -> *mut sys::ray_t {
 // each trampoline borrows the token first: on workers 1..n there is none, and
 // the call is refused with an error before it touches an argument. `pmap`
 // frees that error on the worker and makes that element, and every one after
-// it, again on the calling thread, as `map` would.
+// it, again on the calling thread, as `map` would. Worker 0 may already have
+// run the handler on some of those, so it can run twice for an element, out of
+// `map`'s order; `VaryFn` and `UnaryFn` warn of that.
 extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> *mut sys::ray_t {
     let name = std::any::type_name::<H>();
     let answer = Runtime::lend(|rt| {

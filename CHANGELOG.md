@@ -43,8 +43,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the slice, and clone an argument to keep it. The core's parallel map can
   call a handler bound under a pure builtin's name (`upper`, `reverse`) on
   its pool workers; there the handler is not run, the call answers an
-  error naming it, and the map makes that element again on the scope's
-  thread.
+  error naming it, and the map makes that element and every one after it
+  again on the scope's thread. Such a handler may therefore run more than
+  once for an element, and in another order than `map` would call it, so
+  until that is fixed it must tolerate running again: one that appends
+  would append twice.
 
   A value constructor such as `Value::i64` takes no token and still panics
   on a thread with no live runtime, and so do `Value::format`,
