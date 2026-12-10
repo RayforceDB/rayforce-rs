@@ -143,12 +143,15 @@ impl Phase {
 ///
 /// # The runtime token
 ///
-/// Every engine call that holds no handle takes a `&Runtime`, as a method here
-/// or as an `rt` argument: evaluating, reading or setting a global, binding a
-/// handler ([`crate::env`]), fetching the event loop, decoding a q response
-/// ([`crate::q::decode_response`]) and loading a table from files
+/// The engine's entry points that hold no handle take a `&Runtime`, as a
+/// method here or as an `rt` argument: evaluating, reading or setting a global,
+/// binding a handler ([`crate::env`]), fetching the event loop, decoding a q
+/// response ([`crate::q::decode_response`]) and loading a table from files
 /// ([`crate::Table::read_csv`]). A `&Runtime` cannot reach another thread, so
-/// such a call from a thread spawned inside the scope does not compile:
+/// such a call from a thread spawned inside the scope does not compile. A few
+/// still take none, [`crate::Fn::new`], [`crate::Fn::from_global`],
+/// [`crate::Expr::execute`] and the connects among them, and follow the panic
+/// rule below instead.
 ///
 /// ```compile_fail
 /// rayforce::Runtime::scope(|rt| {
@@ -179,8 +182,9 @@ impl Phase {
 /// functions that reach the engine with no token and no handle; each says so
 /// in a `# Panics` section that links here. A function that takes the token,
 /// or a handle made on the runtime's thread, never panics this way.
-/// [`Value::null`] needs no runtime, so `Value::format`, `Value::serialize`
-/// and `Value::frame_len`, which allocate, keep the check too.
+/// `Value::format`, `Value::serialize` and `Value::frame_len` are the
+/// exception: a `Value` does not prove the thread, since [`Value::null`] is
+/// made without a runtime, so these, which allocate, keep the check.
 ///
 /// # Safety
 ///
@@ -629,8 +633,10 @@ pub(crate) fn assert_on_runtime_thread(what: &str) {
 }
 
 /// [`assert_on_runtime_thread`], in debug builds only: for a method whose
-/// receiver was made on the runtime's thread and cannot leave it, so release
-/// builds check once, where the receiver was made.
+/// receiver, a handle on the event loop, was made on the runtime's thread and
+/// cannot leave it, so release builds check once, where the receiver was made.
+/// The token's entry points keep the release check, a second line behind the
+/// token.
 #[inline]
 pub(crate) fn debug_assert_on_runtime_thread(what: &str) {
     if cfg!(debug_assertions) {

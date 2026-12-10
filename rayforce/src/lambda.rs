@@ -104,7 +104,7 @@ impl Fn {
     /// Compile a lambda from Rayfall source, e.g. `"(fn [x] (* x x))"`.
     ///
     /// Errors if the source is not a `(fn …)` expression or does not evaluate
-    /// to a lambda. Requires a live [`crate::Runtime`].
+    /// to a lambda.
     ///
     /// # Panics
     ///
@@ -124,8 +124,7 @@ impl Fn {
     /// Look up a lambda already bound in the global env by `name` — e.g. one
     /// defined in a file loaded via `(load "…")`.
     ///
-    /// Errors if the name is unbound or does not resolve to a lambda. Requires
-    /// a live [`crate::Runtime`].
+    /// Errors if the name is unbound or does not resolve to a lambda.
     ///
     /// # Panics
     ///

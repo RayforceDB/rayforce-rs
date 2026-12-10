@@ -47,9 +47,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   thread.
 
   A value constructor such as `Value::i64` takes no token and still panics
-  on a thread with no live runtime. That rule is stated once, on
-  `Runtime`, and every function that can panic by it links there from a
-  `# Panics` section.
+  on a thread with no live runtime, and so do `Value::format`,
+  `Value::serialize` and `Value::frame_len`, since `Value::null()` is made
+  with no runtime (#79). That rule is stated once, on `Runtime`, and every
+  function that can panic by it links there from a `# Panics` section.
 
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
   `std::io::Error`.** Its fields are private: read the code with

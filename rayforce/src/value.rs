@@ -284,7 +284,9 @@ impl Value {
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn format(&self) -> String {
         // It allocates, and off the runtime's thread the core would map a
-        // heap for this thread that nothing destroys.
+        // heap for this thread that nothing destroys (#79). Checked in release
+        // builds too: `Value::null()` is made with no runtime, so `self` does
+        // not prove the thread.
         assert_on_runtime_thread("Value::format");
         // SAFETY: `self` is live, on the runtime's thread (asserted above).
         // `ray_fmt` borrows it and answers an owned string atom or error.
@@ -332,6 +334,8 @@ impl Value {
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn frame_len(&self) -> Result<usize> {
+        // As in `format` (#79): `self` may be the null singleton, made with no
+        // runtime.
         assert_on_runtime_thread("Value::frame_len");
         // SAFETY: a live object, on the runtime's thread.
         if unsafe { raw::is_lazy(self.as_ptr()) } {
@@ -406,6 +410,8 @@ impl Value {
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn serialize(&self) -> Result<Vec<u8>> {
+        // As in `format` (#79): `self` may be the null singleton, made with no
+        // runtime.
         assert_on_runtime_thread("Value::serialize");
         // SAFETY: a live object, on the runtime's thread (asserted above); `ray_ser`
         // borrows it and answers an owned U8 vector or an owned error.

@@ -143,8 +143,7 @@ impl std::fmt::Debug for TcpClient {
 }
 
 impl TcpClient {
-    /// Connect to `host:port`, optionally authenticating. Requires a live
-    /// [`crate::Runtime`].
+    /// Connect to `host:port`, optionally authenticating.
     ///
     /// A failure names its cause, and its [`ErrorCode`](crate::ErrorCode)
     /// sorts it:
