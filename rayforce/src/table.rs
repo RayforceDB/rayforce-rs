@@ -244,7 +244,8 @@ impl Value<Table> {
                 // past the columns answers -1, not a read.
                 let id = unsafe { sys::ray_table_col_name(self.as_ptr(), raw::to_i64(i)) };
                 // SAFETY: on the runtime's thread, where `self` lives; the
-                // borrow is `self`'s, which ends before the runtime.
+                // text is copied before this closure returns, so the borrow
+                // ends before the runtime.
                 unsafe { Text::of_sym(id) }
                     .unwrap_or_else(|e| panic!("rayforce: {e}"))
                     .to_string_lossy()

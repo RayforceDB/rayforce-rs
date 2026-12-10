@@ -516,8 +516,10 @@ impl Value {
                 // SAFETY: a `Value` is live on the runtime's thread, and a
                 // symbol atom stores its id in the i64 arm.
                 let id = unsafe { raw::as_i64(self.as_ptr()) };
-                // SAFETY: on the runtime's thread; the borrow is `self`'s,
-                // which ends before the runtime.
+                // SAFETY: on the runtime's thread. A leaked `self` makes the
+                // borrow `'static`, yet it ends before the runtime: this
+                // read is crate-private, and each caller copies the text or
+                // lends it to a closure before returning.
                 unsafe { Text::of_sym(id) }?
             }
             // SAFETY: a live string atom, which `self` holds for the borrow;
@@ -626,8 +628,10 @@ impl sealed::TextCell for Sym {
         // SAFETY: `v` is a symbol vector and `idx` is below its length (this
         // function's contract).
         let id = unsafe { v.as_any().sym_id_at(idx) }?;
-        // SAFETY: on the runtime's thread (`v` is a `Value`); the borrow is
-        // `v`'s, which ends before the runtime.
+        // SAFETY: on the runtime's thread (`v` is a `Value`). A leaked `v`
+        // makes the borrow `'static`, yet it ends before the runtime: the
+        // trait is sealed and crate-private, and each read through it
+        // copies the text or lends it to a closure before returning.
         Ok(unsafe { Text::of_sym(id) }?.non_null())
     }
 }
