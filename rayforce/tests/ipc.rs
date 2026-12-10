@@ -456,7 +456,7 @@ fn a_socket_error_carries_the_os_error() {
         let e = ipc::Connection::connect(rt, "nohost.invalid", 1, &ConnectOptions::default())
             .expect_err("no host, no connection");
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
-        let os = std::error::Error::source(&e).and_then(|s| s.downcast_ref::<std::io::Error>());
+        let os = e.get_ref().and_then(|s| s.downcast_ref::<std::io::Error>());
         assert_eq!(
             os.and_then(std::io::Error::raw_os_error),
             Some(libc::EHOSTUNREACH),

@@ -567,9 +567,10 @@ fn decode_response_cols_refuses_bad_names() {
         );
         let err = q::decode_response_cols(rt, &full, &["s\0q"]).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
-        let nul =
-            std::error::Error::source(&err).and_then(|s| s.downcast_ref::<std::ffi::NulError>());
-        assert!(nul.is_some(), "the NulError is the source: {err:?}");
+        let nul = err
+            .get_ref()
+            .and_then(|s| s.downcast_ref::<std::ffi::NulError>());
+        assert!(nul.is_some(), "the NulError is wrapped: {err:?}");
         Ok(())
     })
     .unwrap();

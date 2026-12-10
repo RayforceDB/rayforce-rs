@@ -76,7 +76,7 @@ it, so a `match` on `err.code()` tells them apart without reading the text:
 | --- | --- | --- |
 | `Io` | `connection refused` | Nothing is listening on the port |
 | `Io` | `timed out` | No answer within the timeout, 5 s unless the options set one — including from a server that is up but busy inside a long evaluation |
-| `Io` | an OS error, e.g. `No route to host (os error 113)` | Anything else the socket layer reported, which is the error's `source()`; a host that fails to resolve arrives here |
+| `Io` | an OS error, e.g. `No route to host (os error 113)` | Anything else the socket layer reported, which `err.get_ref()` returns; a host that fails to resolve arrives here |
 | `Io` | `handshake cut short` | The server closed the connection before the handshake finished, or answered something this client does not know |
 | `Io` | `transport not available on this link`, `transport upgrade failed` | The transport policy names one the link cannot take, or moving off TCP failed midway |
 | `Access` | `server requires authentication` | The server requires credentials and the options carry none |
