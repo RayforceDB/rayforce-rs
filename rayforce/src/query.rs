@@ -22,6 +22,7 @@ use crate::kinds::{Dict, Kind, List, Table, Vector};
 use crate::ops::Operation;
 use crate::runtime::eval_value;
 use crate::text::Sym;
+use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -668,14 +669,32 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Domain`] when `columns` holds another count than the
-    /// table has columns, and [`ErrorCode::Type`] when a column's type is
-    /// not the table's. Columns of different lengths are not refused: the
-    /// core pads the short ones.
+    /// [`ErrorCode::Length`] when the columns differ in length, before the
+    /// core sees them; [`ErrorCode::Domain`] when `columns` holds another
+    /// count than the table has columns, and [`ErrorCode::Type`] when a
+    /// column's type is not the table's.
     ///
     /// [`ErrorCode::Oom`] when the core cannot allocate the query it builds.
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_columns(&self, columns: &[Value]) -> Result<Self> {
+        // The core's `insert` appends each column as it is, so columns of
+        // different lengths leave a table whose columns disagree on its row
+        // count (RayforceDB/rayforce#2606). Drop this check at the core
+        // bump that refuses them (#89).
+        let mut lens = columns
+            .iter()
+            .filter(|c| c.is_vec() || c.ty() == Type::List)
+            .map(Value::count);
+        if let Some(first) = lens.next() {
+            if let Some(other) = lens.find(|&n| n != first) {
+                return Err(Error::msg(
+                    ErrorCode::Length,
+                    format!(
+                        "insert_columns: a column has {other} rows where the first has {first}"
+                    ),
+                ));
+            }
+        }
         let data = Value::list(columns)?;
         self.insert_data(&data)
     }

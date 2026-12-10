@@ -184,6 +184,25 @@ fn update_adds_column() {
     .unwrap();
 }
 
+/// Columns of different lengths are refused before the core sees them: its
+/// `insert` appends each as it is, leaving a table whose columns disagree on
+/// the row count (RayforceDB/rayforce#2606).
+#[test]
+fn insert_columns_refuses_columns_of_different_lengths() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        for (a, b) in [("[10 11]", "[20]"), ("[10]", "[20 21 22]")] {
+            let err = t.insert_columns(&[rt.eval(a)?, rt.eval(b)?]).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Length, "{a} {b}: {err}");
+        }
+        assert_eq!(t.shape(), (1, 2));
+        let t = t.insert_columns(&[rt.eval("[10 11]")?, rt.eval("[20 21]")?])?;
+        assert_eq!(t.shape(), (3, 2));
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn insert_row() {
     Runtime::scope(|_rt| {

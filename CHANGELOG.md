@@ -1140,6 +1140,13 @@ else, which the compiler will not point out.
   what has no `Result` to answer, as `Vec` does: `From` and `FromIterator`,
   `Extend`, `with_capacity` and the iterators.
 
+- **Breaking: `insert_columns` refuses columns of different lengths with
+  `ErrorCode::Length`.** The core appended each column as it was, so the
+  table's columns disagreed on its row count, and a later `select` with a
+  filter failed with `length`; its docs said the core padded the short
+  ones. The check goes once the core refuses them
+  (RayforceDB/rayforce#2606).
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
