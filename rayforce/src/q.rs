@@ -1028,8 +1028,8 @@ impl Value<KeyedTable> {
 /// holds none, so this is a no-op once rayforce-q converts the projected
 /// columns itself.
 fn projected_str_columns(v: Value) -> Result<Value> {
-    if v.type_code() == crate::raw::type_id(sys::RAY_TABLE) {
-        return Ok(str_columns(&v)?.unwrap_or(v));
+    if let Some(t) = v.downcast_ref::<Table>() {
+        return Ok(str_columns(t.as_any())?.unwrap_or(v));
     }
     if let Some(keyed) = v.downcast_ref::<KeyedTable>() {
         if let Some(val) = str_columns(keyed.values().as_any())? {
@@ -1042,13 +1042,13 @@ fn projected_str_columns(v: Value) -> Result<Value> {
 /// A keyed table of `key` and `val`, as the q bridge builds one
 /// (`q_make_dict`): a two-item list carrying its attribute.
 fn keyed_pair(key: Value, val: Value) -> Value {
-    let pair = Value::list(&[key, val]);
+    let pair = Value::list(&[key, val]).into_any();
     // SAFETY: `pair` is a live list on the runtime's thread.
     let attrs = unsafe { crate::raw::attrs(pair.as_ptr()) };
     // SAFETY: `pair` is a live list just made, whose only reference this
     // holds, so no other handle sees its attribute byte change.
     unsafe { crate::raw::set_attrs(pair.as_ptr(), attrs | ATTR_KEYED) };
-    pair.into_any()
+    pair
 }
 
 /// The table `tbl` with each column [`str_vector`] converts replaced by its
