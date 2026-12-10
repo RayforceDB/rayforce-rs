@@ -217,7 +217,17 @@ pub enum Operation {
     List,
     /// `type`, the name of a value's type.
     Type,
-    /// `as`, a value cast to another type.
+    /// `as`, a value cast to another type: `(as 'timestamp x)` makes a
+    /// timestamp.
+    ///
+    /// ```
+    /// # use rayforce::{lit, sym, Expr, Operation, Runtime};
+    /// # Runtime::scope(|rt| {
+    /// let ts = Expr::op(Operation::As, [lit(sym("timestamp")), lit(0i64)]);
+    /// assert_eq!(ts.execute(rt)?.to_string(), "2000.01.01D00:00:00.000000000");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     As,
     /// `guid`, `n` random v4 GUIDs.
     Guid,
@@ -228,10 +238,6 @@ pub enum Operation {
     Date,
     /// `time`, the wall-clock time, or a timestamp's time of day.
     Time,
-    /// `timestamp`, a name the core does not define: an expression
-    /// using it fails with [`ErrorCode::Name`](crate::ErrorCode::Name) when it
-    /// runs.
-    Timestamp,
     // Serialization / eval
     /// `ser`, a value serialized to bytes.
     Ser,
@@ -388,7 +394,6 @@ impl Operation {
             NilQ => "nil?",
             Date => "date",
             Time => "time",
-            Timestamp => "timestamp",
             Ser => "ser",
             De => "de",
             Parse => "parse",

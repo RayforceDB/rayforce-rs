@@ -661,6 +661,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and still cycles; code that relied on `head` or `tail` cycling calls
   `take(n as i64)` or `take(-(n as i64))`.
 
+- **Breaking: `Operation::Timestamp` is removed.** It named `timestamp`,
+  which the core does not define, so every expression using it failed when
+  it ran with `ErrorCode::Name`. The core makes a timestamp with a cast:
+  `Expr::op(Operation::As, [lit(sym("timestamp")), x])`, the Rayfall
+  `(as 'timestamp x)`.
+
 ### Fixed
 
 - **`set_global`, `get_global`, `bind_vary` and `bind_unary` fail with
