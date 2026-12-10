@@ -279,7 +279,10 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `ipc::Connection::connect(rt, &format!("{host}:{port}"), &ipc::ConnectOptions::default())`,
   the address one `HOST:PORT` string, an IPv6 one in brackets,
   and with a user and password
-  `&ipc::ConnectOptions::default().credentials(user, password)`.
+  `&ipc::ConnectOptions::default().credentials(user, password)`. It is a
+  string, not the address `serve` takes, because the core resolves a host
+  name itself and tries each address it resolves to in turn; on q,
+  rayforce-q does.
 - `QConnection::connect(host, port)`, `connect_with(host, port, user,
   password, ms)`, `connect_opts` and `q::ConnectOpts` →
   `q::Connection::connect(rt, &format!("{host}:{port}"), &opts)`, with
@@ -759,9 +762,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `TcpClient::connect(host, port, user, password)`, `QConnection::connect`,
   `connect_with` and `connect_opts`. `addr` is `HOST:PORT` in one string, an
   IPv6 address in brackets (`[::1]:5000`), and the core or rayforce-q
-  resolves a host name as before; one without a host or a port from 1 to
-  65535 is refused with `ErrorCode::Domain`. The two options types have the
-  same methods where the wires share a setting:
+  resolves a host name as before, trying each address in turn, which is
+  why `addr` is a string and not `ToSocketAddrs`, as a server's is: a
+  resolved address would leave the core one to try. One without a host or
+  a port from 1 to 65535 is refused with `ErrorCode::Domain`. The two
+  options types have the same methods where the wires share a setting:
   `.credentials(user, password)`, `.connect_timeout(Duration)` and
   `.request_timeout(Duration)`; `q::ConnectOptions` adds
   `.keepalive(Keepalive)`. The default is no credentials, the protocol's
