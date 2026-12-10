@@ -146,15 +146,15 @@ impl Phase {
 ///
 /// The engine's entry points that hold no handle take a `&Runtime`, as a
 /// method here or as an `rt` argument: evaluating, reading or setting a global,
-/// binding a handler ([`crate::env`]), fetching the event loop, decoding a q
-/// response ([`crate::q::decode_response`]), loading a table from files
+/// binding a handler ([`crate::env`]), fetching the event loop, opening a
+/// connection ([`crate::ipc::Connection::connect`],
+/// [`crate::q::Connection::connect`]), decoding a q response
+/// ([`crate::q::decode_response`]), loading a table from files
 /// ([`Value::read_csv`]) and running an expression ([`crate::Expr::execute`]).
 /// A `&Runtime` cannot reach another thread, so
 /// such a call from a thread spawned inside the scope does not compile. A few
 /// still take none and follow the panic rule below instead:
-/// [`crate::Fn::new`], [`crate::Fn::from_global`],
-/// [`crate::ipc::Connection::connect`] and [`crate::q::Connection::connect`] with its
-/// siblings.
+/// [`crate::Fn::new`] and [`crate::Fn::from_global`].
 ///
 /// ```compile_fail
 /// rayforce::Runtime::scope(|rt| {

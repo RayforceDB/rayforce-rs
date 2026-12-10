@@ -325,6 +325,35 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `ipc::Server` that `start` returns is a warning: it removes the guard,
   and the port goes on serving unguarded.
 
+- **Breaking: each protocol has one `connect`, taking the runtime token and
+  `ConnectOptions`.** `ipc::Connection::connect(rt, host, port, &opts)` and
+  `q::Connection::connect(rt, host, port, &opts)` replace
+  `TcpClient::connect(host, port, user, password)`, `QConnection::connect`,
+  `connect_with` and `connect_opts`. `ConnectOptions::default()` is no
+  credentials, the protocol's default timeout and `Keepalive::Auto`;
+  `.credentials(user, password)`, `.timeout(Duration)` and
+  `.keepalive(Keepalive)` set the rest, and a dropped result is a warning.
+  Its fields are private, and `{:?}` shows the user and `<redacted>` for the
+  password. `q::ConnectOpts` is gone. Move each call:
+
+  - `TcpClient::connect(host, port, "", "")` is
+    `ipc::Connection::connect(rt, host, port, &ConnectOptions::default())`,
+    and with a user and password
+    `&ConnectOptions::default().credentials(user, password)`;
+  - `QConnection::connect_with(host, port, user, password, ms)` and
+    `connect_opts` set the same through the builder.
+
+  Without credentials none are offered, so a native IPC server that requires
+  them answers `access: ... server requires authentication`, where empty
+  strings made it a rejected password. A native IPC connection takes a
+  timeout now, where the core's 5 s was fixed; it bounds the connect, and on
+  q the connect and every request. A zero timeout is refused with `range` on
+  both protocols, where q refused it with `error` and native IPC could not
+  take one, and so is a zero keepalive budget; a value under 1 ms rounds up
+  and one past `i32::MAX` ms is refused with `range`. A keepalive other than
+  `Auto` on native IPC is refused with `error`: the core's public API has no
+  keepalive for its own client.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.

@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
 use rayforce::ipc::{By, Ended, RequestEnd};
-use rayforce::{Clock, ErrorCode, Poll, Runtime, Text, Value};
+use rayforce::{Clock, ConnectOptions, ErrorCode, Poll, Runtime, Text, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{
@@ -214,9 +214,11 @@ static ASKED: AtomicI64 = AtomicI64::new(-1);
 struct Ask;
 
 impl UnaryFn for Ask {
-    fn call(_rt: &Runtime, port: Value) -> Value {
+    fn call(rt: &Runtime, port: Value) -> Value {
         let port = u16::try_from(i64::try_from(&port).unwrap()).unwrap();
-        let client = rayforce::ipc::Connection::connect("127.0.0.1", port, "", "").unwrap();
+        let client =
+            rayforce::ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
+                .unwrap();
         let answer = client.execute("1").unwrap();
         ASKED.store(i64::try_from(&answer).unwrap(), Ordering::SeqCst);
         answer

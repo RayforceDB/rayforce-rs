@@ -12,9 +12,9 @@
 //! their queries, take their pushes — see [`Poll::serve_q`].
 //!
 //! ```no_run
-//! use rayforce::{Runtime, q::Connection};
-//! Runtime::scope(|_rt| {
-//!     let conn = Connection::connect("localhost", 5010).unwrap();
+//! use rayforce::{q, ConnectOptions, Runtime};
+//! Runtime::scope(|rt| {
+//!     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default()).unwrap();
 //!     let fills = conn.execute("select from fixmsgs where i > 0").unwrap();
 //!     Ok(())
 //! })
@@ -31,6 +31,7 @@ use std::time::Duration;
 
 use rayforce_sys as sys;
 
+use crate::connect::{millis, ConnectOptions};
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::kinds::{Kind, List, Table};
 use crate::poll::Poll;
@@ -65,63 +66,15 @@ pub enum Keepalive {
     Budget(Duration),
 }
 
-/// What [`Connection::connect_opts`] takes beyond the address. The default is
-/// no credentials, no timeout and [`Keepalive::Auto`]:
-///
-/// ```no_run
-/// use std::time::Duration;
-/// use rayforce::{q::{ConnectOpts, Keepalive, Connection}, Runtime};
-/// Runtime::scope(|_rt| {
-///     let opts = ConnectOpts {
-///         keepalive: Keepalive::Budget(Duration::from_secs(25)),
-///         ..ConnectOpts::default()
-///     };
-///     let conn = Connection::connect_opts("localhost", 5010, &opts)?;
-///     Ok(())
-/// })
-/// # .unwrap();
-/// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ConnectOpts<'a> {
-    /// Empty `user` and `password` degrade to the no-auth handshake.
-    pub user: &'a str,
-    pub password: &'a str,
-    /// Bounds the connect, each request on the plain client, and each
-    /// [`Subscription::send`] once attached. `None` blocks.
-    pub timeout: Option<Duration>,
-    pub keepalive: Keepalive,
-}
-
-/// `keepalive` as the `keepalive_ms` `q_connect_opts` takes.
-fn keepalive_ms(keepalive: Keepalive) -> Result<c_int> {
-    match keepalive {
-        Keepalive::Auto => Ok(sys::Q_KEEPALIVE_AUTO),
-        Keepalive::Off => Ok(sys::Q_KEEPALIVE_OFF),
-        Keepalive::Budget(budget) => positive_ms("keepalive budget", budget),
+impl Keepalive {
+    /// The `keepalive_ms` `q_connect_opts` takes.
+    fn c_ms(self) -> Result<c_int> {
+        match self {
+            Self::Auto => Ok(sys::Q_KEEPALIVE_AUTO),
+            Self::Off => Ok(sys::Q_KEEPALIVE_OFF),
+            Self::Budget(budget) => millis("keepalive budget", budget),
+        }
     }
-}
-
-/// `duration` in the whole milliseconds the C side takes, rounded up. Zero is
-/// refused, because the C side reads 0 as something else: no timeout at all, or
-/// the default keepalive. Truncated, a sub-millisecond value would become that
-/// 0, hence the rounding.
-fn positive_ms(what: &str, duration: Duration) -> Result<c_int> {
-    if duration.is_zero() {
-        return Err(Error::msg(
-            ErrorCode::Other,
-            format!("Q: a {what} must be greater than zero"),
-        ));
-    }
-    let ms = duration.as_nanos().div_ceil(1_000_000);
-    c_int::try_from(ms).map_err(|_| {
-        Error::msg(
-            ErrorCode::Range,
-            format!(
-                "Q: a {what} of {duration:?} is past the {} ms the C side takes",
-                c_int::MAX
-            ),
-        )
-    })
 }
 
 /// An open connection to a Q server. Closed on drop.
@@ -164,79 +117,43 @@ impl std::fmt::Debug for Connection {
 }
 
 impl Connection {
-    /// Open a TCP connection and perform the Q login handshake (no auth).
+    /// Connect to the q peer at `host:port` and log in, with what `opts`
+    /// sets: credentials, a timeout and the [`Keepalive`]. See
+    /// [`ConnectOptions`] for what each means here; on q the timeout bounds
+    /// every request on the connection too.
+    ///
+    /// The options are checked before anything connects. A failed connect
+    /// gives [`ErrorCode::Io`] when the socket failed or the connect timed
+    /// out, and [`ErrorCode::Access`] when the handshake failed: rayforce-q
+    /// has one code for a rejected login and a peer that hung up during the
+    /// handshake. A zero timeout or keepalive budget, or either past
+    /// `i32::MAX` milliseconds, gives [`ErrorCode::Range`].
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn connect(host: &str, port: u16) -> Result<Self> {
-        Self::connect_with(host, port, "", "", 0)
-    }
-
-    /// Open a TCP connection with optional credentials and a connect/op timeout
-    /// (`timeout_ms <= 0` blocks). Empty `user`/`password` degrade to the
-    /// no-auth handshake. Keepalive is [`Keepalive::Auto`]; see
-    /// [`Connection::connect_opts`] to choose it.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn connect_with(
-        host: &str,
-        port: u16,
-        user: &str,
-        password: &str,
-        timeout_ms: i32,
-    ) -> Result<Self> {
-        let timeout = u64::try_from(timeout_ms)
-            .ok()
-            .filter(|&ms| ms > 0)
-            .map(Duration::from_millis);
-        Self::connect_opts(
-            host,
-            port,
-            &ConnectOpts {
-                user,
-                password,
-                timeout,
-                keepalive: Keepalive::Auto,
-            },
-        )
-    }
-
-    /// Open a TCP connection with everything [`ConnectOpts`] holds: credentials,
-    /// a connect/op timeout and the [`Keepalive`].
-    ///
-    /// A zero `timeout` or keepalive budget is refused, and so is either past
-    /// `i32::MAX` milliseconds, the most the C side takes. Both are checked
-    /// before anything connects.
-    ///
-    /// A failed connect gives [`ErrorCode::Io`] when the socket failed or
-    /// the connect timed out, and [`ErrorCode::Access`] when the handshake
-    /// failed: rayforce-q has one code for a rejected login and a peer that
-    /// hung up during the handshake.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn connect_opts(host: &str, port: u16, opts: &ConnectOpts<'_>) -> Result<Self> {
+    pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
         assert_on_runtime_thread("q::Connection::connect");
-        let timeout_ms = opts
-            .timeout
-            .map_or(Ok(0), |timeout| positive_ms("timeout", timeout))?;
-        let keepalive_ms = keepalive_ms(opts.keepalive)?;
+        // 0 is no timeout to q; `timeout_ms` refuses a zero timeout.
+        let timeout_ms = opts.timeout_ms()?.unwrap_or(0);
+        let keepalive_ms = opts.keepalive_setting().c_ms()?;
         let host_c = CString::new(host).map_err(|e| Error::nul("Q host contains NUL", e))?;
-        let user_c = CString::new(opts.user).map_err(|e| Error::nul("Q user contains NUL", e))?;
-        let pass_c =
-            CString::new(opts.password).map_err(|e| Error::nul("Q password contains NUL", e))?;
-        // SAFETY: the three strings are NUL-terminated and outlive the call,
-        // which only reads them; the fd it answers is ours to close.
+        let credentials = opts.c_credentials()?;
+        // Null without credentials, which q.c reads as an empty name.
+        let (user, password) = credentials
+            .as_ref()
+            .map_or((std::ptr::null(), std::ptr::null()), |(user, password)| {
+                (user.as_ptr(), password.as_ptr())
+            });
+        // SAFETY: `host_c` is NUL-terminated and `user` and `password` null or
+        // NUL-terminated, all outliving the call, which only reads them; the
+        // fd it answers is ours to close.
         let fd = unsafe {
             sys::q_connect_opts(
                 host_c.as_ptr(),
                 i32::from(port),
-                user_c.as_ptr(),
-                pass_c.as_ptr(),
+                user,
+                password,
                 timeout_ms,
                 keepalive_ms,
             )
@@ -560,7 +477,7 @@ impl Listener<'_> {
 /// lands in your code.
 ///
 /// ```no_run
-/// # use rayforce::{env, q::Connection, Poll, Runtime, Value};
+/// # use rayforce::{env, q::Connection, ConnectOptions, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
 ///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
@@ -573,7 +490,7 @@ impl Listener<'_> {
 ///     let poll = rt.poll()?;
 ///     rt.bind_vary::<OnUpd>("upd")?;
 ///
-///     let sub = Connection::connect("localhost", 5010)?.attach(&poll)?;
+///     let sub = Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?.attach(&poll)?;
 ///     sub.execute(".u.sub[`trade;`]")?;
 ///     while sub.is_alive() {
 ///         poll.run_for(200)?;   // on_upd fires from in here

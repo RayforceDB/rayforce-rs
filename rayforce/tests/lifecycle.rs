@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use rayforce::env::UnaryFn;
 use rayforce::q::Subscription;
-use rayforce::{col, q, string, ErrorCode, Fn, Poll, Runtime, Value, Vector, I64};
+use rayforce::{col, q, string, ConnectOptions, ErrorCode, Fn, Poll, Runtime, Value, Vector, I64};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
@@ -87,7 +87,7 @@ const HOOK_ARG_SUM: i64 = 499_500;
 /// A client of `port` whose connection runs a close hook when it goes away.
 fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<rayforce::ipc::Connection> {
     set_close_hook::<OnClose>(rt, "onclose", "(til 1000)")?;
-    rayforce::ipc::Connection::connect("127.0.0.1", port, "", "")
+    rayforce::ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
 }
 
 thread_local! {
@@ -267,7 +267,6 @@ fn refused_by<T>(result: &rayforce::Result<T>, api: &str) -> bool {
 struct LateLoop {
     poll: Poll,
     client: Option<rayforce::ipc::Connection>,
-    peer: u16,
 }
 
 impl Drop for LateLoop {
@@ -298,16 +297,6 @@ impl Drop for LateLoop {
                 ),
             ),
             (
-                "ipc::Connection::connect fails, naming itself",
-                rayforce::ipc::Connection::connect("127.0.0.1", self.peer, "", "")
-                    .is_err_and(|e| e.to_string().starts_with("error: ipc::Connection::connect")),
-            ),
-            (
-                "ipc::Connection::connect checks its arguments first",
-                rayforce::ipc::Connection::connect("127.0.0.1\0", self.peer, "", "")
-                    .is_err_and(|e| e.code() == ErrorCode::Domain && e.to_string().contains("NUL")),
-            ),
-            (
                 "a send on the kept client fails, naming it",
                 refused_by(
                     &client.execute_timeout("1", Duration::from_secs(1)),
@@ -336,12 +325,11 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
                     let late = LateLoop {
                         poll: rt.poll()?,
                         client: Some(rayforce::ipc::Connection::connect(
+                            rt,
                             "127.0.0.1",
                             peer,
-                            "",
-                            "",
+                            &ConnectOptions::default(),
                         )?),
-                        peer,
                     };
                     LATE_LOOP.with(|l| *l.borrow_mut() = Some(late));
                     Ok(())
@@ -351,7 +339,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 9, "the kept handles were dropped: {seen:?}");
+            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
             let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
             assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(
@@ -509,7 +497,9 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
                     // A `Subscription` borrows its poll, so a kept one needs a
                     // poll that lives forever.
                     let poll: &'static Poll = Box::leak(Box::new(rt.poll()?));
-                    let sub = q::Connection::connect("127.0.0.1", peer)?.attach(poll)?;
+                    let sub =
+                        q::Connection::connect(rt, "127.0.0.1", peer, &ConnectOptions::default())?
+                            .attach(poll)?;
                     assert!(sub.is_alive());
                     SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
                     Ok(())
@@ -621,10 +611,10 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
                 // Closed by teardown, so the hook runs while the loop is
                 // being destroyed.
                 std::mem::forget(rayforce::ipc::Connection::connect(
+                    rt,
                     "127.0.0.1",
                     peer,
-                    "",
-                    "",
+                    &ConnectOptions::default(),
                 )?);
                 Ok(())
             });
@@ -897,18 +887,26 @@ thread_local! {
 /// What the send from [`SendOnClose`] returned, once it ran.
 static HOOK_SEND: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 
+/// What the connects from [`SendOnClose`] returned: one to a valid address,
+/// then one to a host holding a NUL.
+static HOOK_CONNECT: Mutex<Vec<rayforce::Result<()>>> = Mutex::new(Vec::new());
+
 /// A close hook that sends on the kept client whose connection is closing,
-/// as a hook saying goodbye to the server might.
+/// as a hook saying goodbye to the server might, then tries to connect again.
 struct SendOnClose;
 
 impl UnaryFn for SendOnClose {
-    fn call(_rt: &Runtime, _: Value) -> Value {
+    fn call(rt: &Runtime, _: Value) -> Value {
         let sent = HOOK_CLIENT.with(|c| {
             let c = c.borrow();
             let client = c.as_ref().expect("the client is kept");
             client.execute_timeout("1", Duration::from_millis(50))
         });
         *HOOK_SEND.lock().unwrap() = Some(sent.map(drop).map_err(|e| e.to_string()));
+        let connects = ["127.0.0.1", "127.0.0.1\0"].map(|host| {
+            rayforce::ipc::Connection::connect(rt, host, 1, &ConnectOptions::default()).map(drop)
+        });
+        HOOK_CONNECT.lock().unwrap().extend(connects);
         Value::null()
     }
 }
@@ -921,7 +919,12 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
             let peer = silent_peer();
             Runtime::scope(|rt| {
                 set_close_hook::<SendOnClose>(rt, "sendonclose", "h")?;
-                let client = rayforce::ipc::Connection::connect("127.0.0.1", peer, "", "")?;
+                let client = rayforce::ipc::Connection::connect(
+                    rt,
+                    "127.0.0.1",
+                    peer,
+                    &ConnectOptions::default(),
+                )?;
                 HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));
                 Ok(())
             })
@@ -933,6 +936,17 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
                 .expect("the close hook ran");
             let refusal = sent.expect_err("the send was refused");
             assert!(refusal.contains("event loop is closed"), "{refusal}");
+            let connects = HOOK_CONNECT.lock().unwrap();
+            assert!(
+                refused_by(&connects[0], "ipc::Connection::connect"),
+                "a connect is refused, naming itself: {connects:?}"
+            );
+            assert!(
+                connects[1]
+                    .as_ref()
+                    .is_err_and(|e| e.code() == ErrorCode::Domain && e.to_string().contains("NUL")),
+                "a connect checks its arguments first: {connects:?}"
+            );
             assert_eq!(
                 Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)).unwrap(),
                 1

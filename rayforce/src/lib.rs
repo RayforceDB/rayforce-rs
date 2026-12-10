@@ -28,6 +28,7 @@
               the public signatures these ask to change, then removes this allowance"
 )]
 
+mod connect;
 mod convert;
 mod dict;
 #[cfg(doctest)]
@@ -54,6 +55,7 @@ mod types;
 mod value;
 mod vector;
 
+pub use connect::ConnectOptions;
 pub use dict::DictIter;
 pub use error::{Error, ErrorCode, Result};
 pub use expr::{col, lit, Expr};

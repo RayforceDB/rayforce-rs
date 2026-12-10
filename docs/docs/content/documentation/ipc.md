@@ -37,18 +37,33 @@ The server now listens for IPC connections on port `5000`.
 
 ## :material-lan-connect: Connecting
 
-Create a client with `ipc::Connection::connect(host, port, user, password)`. Pass empty
-strings for `user` / `password` when the server requires no authentication. The
-call returns `Result<ipc::Connection>`, so a failed connection is an error you handle.
+Open a connection with `ipc::Connection::connect(rt, host, port, &opts)`. The
+`ConnectOptions` say what goes with it beyond the address. The default is no
+credentials and the core's 5 s timeout; chain what you need. The call returns
+`Result<ipc::Connection>`, so a failed connection is an error you handle.
 
 ```rust no_run
-use rayforce::{ipc, Runtime};
-Runtime::scope(|_rt| {
-    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
+use rayforce::{ipc, ConnectOptions, Runtime};
+use std::time::Duration;
+Runtime::scope(|rt| {
+    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+
+    // A server started with a password, and a shorter connect timeout.
+    let opts = ConnectOptions::default()
+        .credentials("me", "secret")
+        .timeout(Duration::from_secs(1));
+    let authed = ipc::Connection::connect(rt, "127.0.0.1", 5001, &opts)?;
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
+
+The timeout bounds the connect and the handshake; a request is bounded per
+call, as [below](#bounding-a-request). `Duration::ZERO` is refused with
+`ErrorCode::Range`, as is a timeout past `i32::MAX` milliseconds, and one
+under a millisecond rounds up to 1 ms. The options' `keepalive` is a q
+setting: the core's public API has none for its own client, so
+`ipc::Connection::connect` refuses anything but `Keepalive::Auto`.
 
 A failure names its cause rather than reporting "failed", and its code sorts
 it, so a `match` on `err.code()` tells them apart without reading the text:
@@ -56,18 +71,23 @@ it, so a `match` on `err.code()` tells them apart without reading the text:
 | Code | Message ends with | What happened |
 | --- | --- | --- |
 | `Io` | `connection refused` | Nothing is listening on the port |
-| `Io` | `timed out` | No answer within the 5s budget — including from a server that is up but busy inside a long evaluation |
+| `Io` | `timed out` | No answer within the timeout, 5 s unless the options set one — including from a server that is up but busy inside a long evaluation |
 | `Io` | an OS error, e.g. `No route to host (os error 113)` | Anything else the socket layer reported, which is the error's `source()`; a host that fails to resolve arrives here |
 | `Io` | `handshake cut short` | The server closed the connection before the handshake finished, or answered something this client does not know |
 | `Io` | `transport not available on this link`, `transport upgrade failed` | The transport policy names one the link cannot take, or moving off TCP failed midway |
+| `Access` | `server requires authentication` | The server requires credentials and the options carry none |
 | `Access` | `authentication failed` | The server rejected the credentials |
 | `Version` | `wire version mismatch` | The peer speaks a serialization version this build would misparse |
 | `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries |
+| `Range` | `a timeout must be greater than zero`, `… is past the 2147483647 ms the core takes` | The timeout is zero, or too long for the core |
 | `Limit` | `out of memory or connections` | The core ran out of memory, or the poll took no more connections |
 
-A q connection answers the same way: `Io` when its socket fails or the connect
-times out, and `Access` when the login fails, which rayforce-q also reports for
-a peer that hangs up during the login.
+A q connection, `q::Connection::connect(rt, host, port, &opts)`, takes the
+same options and answers the same way: `Io` when its socket fails or the
+connect times out, and `Access` when the login fails, which rayforce-q also
+reports for a peer that hangs up during the login. Its timeout bounds the
+connect and every request on the connection, and without one q waits as long
+as it takes. Its keepalive is under [A peer that goes silent](#subscribing-to-a-push-feed).
 
 The connection is **closed on drop** — when the `ipc::Connection` goes out of scope the
 socket is released. You can also close it explicitly with `client.close()`.
@@ -78,9 +98,9 @@ socket is released. You can also close it explicitly with `client.close()`.
 returns the result as a `Value`.
 
 ```rust no_run
-use rayforce::{ipc, Runtime, Value, Vector, I64};
-Runtime::scope(|_rt| {
-    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
+use rayforce::{ipc, ConnectOptions, Runtime, Value, Vector, I64};
+Runtime::scope(|rt| {
+    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
 
     // A scalar result.
     let sum = client.execute("(+ 1 2)")?;
@@ -97,9 +117,9 @@ Runtime::scope(|_rt| {
 Server-side errors come back as a `Result::Err`:
 
 ```rust no_run
-use rayforce::{ipc, Runtime};
-Runtime::scope(|_rt| {
-    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
+use rayforce::{ipc, ConnectOptions, Runtime};
+Runtime::scope(|rt| {
+    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
 
     assert!(client.execute("(undefined_symbol_xyz)").is_err());
     Ok(())
@@ -113,9 +133,9 @@ To send a `Value` (rather than a source string), use `send`. It transmits the
 value to the server, waits for the response, and returns it as a `Value`:
 
 ```rust no_run
-use rayforce::{ipc, Runtime, Value, Vector, I64};
-Runtime::scope(|_rt| {
-    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
+use rayforce::{ipc, ConnectOptions, Runtime, Value, Vector, I64};
+Runtime::scope(|rt| {
+    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
 
     let payload = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     let reply = client.send(&payload)?;
@@ -131,10 +151,10 @@ use `execute_timeout` or `send_timeout` with a `Duration`. The deadline covers
 the whole round trip, sending the request included:
 
 ```rust no_run
-use rayforce::{ipc, ErrorCode, Runtime};
+use rayforce::{ipc, ConnectOptions, ErrorCode, Runtime};
 use std::time::Duration;
-Runtime::scope(|_rt| {
-    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
+Runtime::scope(|rt| {
+    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
 
     match client.execute_timeout("(+ 1 2)", Duration::from_secs(2)) {
         Ok(v) => println!("{}", i64::try_from(&v)?),
@@ -164,9 +184,9 @@ For fire-and-forget messages where you do not need a reply, `send_async` sends a
 value and returns immediately:
 
 ```rust no_run
-use rayforce::{ipc, sym, Runtime, Value};
-Runtime::scope(|_rt| {
-    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
+use rayforce::{ipc, ConnectOptions, sym, Runtime, Value};
+Runtime::scope(|rt| {
+    let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
 
     client.send_async(&Value::try_from(sym("ping"))?)?;   // returns () on success
     Ok(())
@@ -177,12 +197,12 @@ Runtime::scope(|_rt| {
 ## :material-code-tags: A full example
 
 ```rust no_run
-use rayforce::{ipc, Runtime};
+use rayforce::{ipc, ConnectOptions, Runtime};
 
 fn main() -> rayforce::Result<()> {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // Connect to a server started with: rayforce -p 5000
-        let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
+        let client = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
 
         // Run a query remotely.
         let result = client.execute("(+ 1 2)")?;
@@ -207,7 +227,7 @@ message type — a response wakes the call parked on it, and anything else is
 dispatched to the function the publisher named. You bind that name.
 
 ```rust no_run
-use rayforce::{env, q, Poll, Runtime, Value};
+use rayforce::{env, q, ConnectOptions, Poll, Runtime, Value};
 
 // The push handler. A q tickerplant sends `(`upd;`trade;tbl)` — two
 // arguments — while a dict-form publisher sends `(`upd;dict)` — one. Binding
@@ -227,7 +247,8 @@ fn main() -> rayforce::Result<()> {
         let poll = rt.poll()?;
         rt.bind_vary::<OnUpd>("upd")?;
 
-        let sub = q::Connection::connect("127.0.0.1", 5010)?.attach(&poll)?;
+        let sub = q::Connection::connect(rt, "127.0.0.1", 5010, &ConnectOptions::default())?
+            .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
         // A disconnect is not an error and does not interrupt the loop: the
@@ -257,13 +278,10 @@ core's 60 s default. To notice sooner, connect with a budget:
 
 ```rust no_run
 # use std::time::Duration;
-# use rayforce::{q::{self, ConnectOpts, Keepalive}, Runtime};
-# Runtime::scope(|_rt| {
-let opts = ConnectOpts {
-    keepalive: Keepalive::Budget(Duration::from_secs(25)),
-    ..ConnectOpts::default()
-};
-let conn = q::Connection::connect_opts("127.0.0.1", 5010, &opts)?;
+# use rayforce::{q::{self, Keepalive}, ConnectOptions, Runtime};
+# Runtime::scope(|rt| {
+let opts = ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_secs(25)));
+let conn = q::Connection::connect(rt, "127.0.0.1", 5010, &opts)?;
 # Ok(())
 # }).unwrap();
 ```

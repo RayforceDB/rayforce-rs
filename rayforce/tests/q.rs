@@ -12,10 +12,10 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rayforce::q::{ConnectOpts, Keepalive};
+use rayforce::q::Keepalive;
 use rayforce::{
-    q, Elem, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Timespan, Type, Value, Vector, F64,
-    I64,
+    q, ConnectOptions, Elem, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Timespan, Type,
+    Value, Vector, F64, I64,
 };
 use support::wire::{
     answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, sym_vec, RESPONSE,
@@ -83,14 +83,15 @@ fn spawn_mock(response: Vec<u8>) -> u16 {
 
 #[test]
 fn q_pulls_a_table() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let response = msg(&table(
             &["seq", "sym"],
             &[long_vec(&[1, 2, 3]), sym_vec(&["AAPL", "MSFT", "GOOG"])],
         ));
         let port = spawn_mock(response);
 
-        let conn = q::Connection::connect("127.0.0.1", port).unwrap();
+        let conn =
+            q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
         let v = conn.execute("select from fixmsgs where i > 0").unwrap();
 
         let t: Value<Table> = v.try_into().unwrap();
@@ -112,13 +113,14 @@ fn q_pulls_a_table() {
 
 #[test]
 fn q_surfaces_server_error() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // Q error frame: type -128 then a NUL-terminated message.
         let mut body = vec![(-128i8).to_le_bytes()[0]];
         body.extend_from_slice(b"type\0");
         let port = spawn_mock(msg(&body));
 
-        let conn = q::Connection::connect("127.0.0.1", port).unwrap();
+        let conn =
+            q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
         let err = conn.execute("1+`a").unwrap_err();
         // The peer's answer, not a failed exchange.
         assert_ne!(err.code(), ErrorCode::Io, "{err}");
@@ -133,14 +135,15 @@ fn q_surfaces_server_error() {
 /// step with its server.
 #[test]
 fn execute_keeps_the_connection_after_a_reply_it_cannot_decode() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let mut garbled = long_vec(&[1]);
         garbled.push(0);
         let (garbled, good) = (msg(&garbled), msg(&long_vec(&[7])));
         let port = q_peer(move |mut sock| {
             let _ = answer_first(&mut sock, &garbled) && answer_first(&mut sock, &good);
         });
-        let conn = q::Connection::connect("127.0.0.1", port).unwrap();
+        let conn =
+            q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
 
         let err = conn.execute("1").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Other, "{err}");
@@ -156,11 +159,12 @@ fn execute_keeps_the_connection_after_a_reply_it_cannot_decode() {
 /// crashed or was restarted mid-exchange does.
 #[test]
 fn execute_fails_with_io_when_the_q_server_goes_away() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let port = q_peer(|mut sock| {
             drain_one(&mut sock);
         });
-        let conn = q::Connection::connect("127.0.0.1", port).unwrap();
+        let conn =
+            q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
 
         let err = conn.execute("1+1").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
@@ -178,7 +182,7 @@ fn execute_fails_with_io_when_the_q_server_goes_away() {
 /// its own.
 #[test]
 fn execute_fails_with_io_when_its_timeout_runs_out() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let (late, next) = (msg(&long_vec(&[1])), msg(&long_vec(&[2])));
         let port = q_peer(move |mut sock| {
             if drain_one(&mut sock) {
@@ -186,11 +190,8 @@ fn execute_fails_with_io_when_its_timeout_runs_out() {
                 let _ = sock.write_all(&late).is_ok() && answer_first(&mut sock, &next);
             }
         });
-        let opts = ConnectOpts {
-            timeout: Some(Duration::from_millis(200)),
-            ..ConnectOpts::default()
-        };
-        let conn = q::Connection::connect_opts("127.0.0.1", port, &opts).unwrap();
+        let opts = ConnectOptions::default().timeout(Duration::from_millis(200));
+        let conn = q::Connection::connect(rt, "127.0.0.1", port, &opts).unwrap();
 
         let err = conn.execute("1").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
@@ -625,8 +626,8 @@ fn spawn_silent() -> u16 {
 }
 
 #[test]
-fn connect_opts_connects_with_every_keepalive() {
-    Runtime::scope(|_rt| {
+fn connect_connects_with_every_keepalive() {
+    Runtime::scope(|rt| {
         // A sub-millisecond budget is valid: it rounds up, as a timeout does.
         for keepalive in [
             Keepalive::Auto,
@@ -635,11 +636,8 @@ fn connect_opts_connects_with_every_keepalive() {
             Keepalive::Budget(Duration::from_micros(1)),
         ] {
             let port = spawn_mock(msg(&long_vec(&[7])));
-            let opts = ConnectOpts {
-                keepalive,
-                ..ConnectOpts::default()
-            };
-            let conn = q::Connection::connect_opts("127.0.0.1", port, &opts)
+            let opts = ConnectOptions::default().keepalive(keepalive);
+            let conn = q::Connection::connect(rt, "127.0.0.1", port, &opts)
                 .unwrap_or_else(|e| panic!("{keepalive:?}: {e}"));
             let v: Value<Vector<I64>> = conn.execute("7").unwrap().try_into().unwrap();
             assert_eq!(
@@ -657,16 +655,14 @@ fn connect_opts_connects_with_every_keepalive() {
 /// swapped they would still compile. Swapped, this connect would wait out the
 /// 30 s budget as its timeout instead of failing at 200 ms.
 #[test]
-fn connect_opts_times_out_on_the_timeout_not_the_keepalive() {
-    Runtime::scope(|_rt| {
+fn connect_times_out_on_the_timeout_not_the_keepalive() {
+    Runtime::scope(|rt| {
         let port = spawn_silent();
-        let opts = ConnectOpts {
-            timeout: Some(Duration::from_millis(200)),
-            keepalive: Keepalive::Budget(Duration::from_secs(30)),
-            ..ConnectOpts::default()
-        };
+        let opts = ConnectOptions::default()
+            .timeout(Duration::from_millis(200))
+            .keepalive(Keepalive::Budget(Duration::from_secs(30)));
         let started = Instant::now();
-        let err = q::Connection::connect_opts("127.0.0.1", port, &opts)
+        let err = q::Connection::connect(rt, "127.0.0.1", port, &opts)
             .expect_err("a silent peer cannot complete the handshake");
         assert!(
             started.elapsed() < Duration::from_secs(10),
@@ -679,17 +675,14 @@ fn connect_opts_times_out_on_the_timeout_not_the_keepalive() {
 }
 
 #[test]
-fn connect_opts_refuses_a_zero_keepalive_budget() {
-    Runtime::scope(|_rt| {
+fn connect_refuses_a_zero_keepalive_budget() {
+    Runtime::scope(|rt| {
         // `Off` already says off; a zero budget that meant it too would turn
         // keepalive off without anyone asking for that.
-        let opts = ConnectOpts {
-            keepalive: Keepalive::Budget(Duration::ZERO),
-            ..ConnectOpts::default()
-        };
-        let err = q::Connection::connect_opts("127.0.0.1", 1, &opts)
+        let opts = ConnectOptions::default().keepalive(Keepalive::Budget(Duration::ZERO));
+        let err = q::Connection::connect(rt, "127.0.0.1", 1, &opts)
             .expect_err("a zero budget is refused before connecting");
-        assert_eq!(err.code(), ErrorCode::Other, "{err}");
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -700,14 +693,12 @@ fn connect_opts_refuses_a_zero_keepalive_budget() {
 }
 
 #[test]
-fn connect_opts_refuses_a_keepalive_budget_past_the_c_int() {
-    Runtime::scope(|_rt| {
+fn connect_refuses_a_keepalive_budget_past_the_c_int() {
+    Runtime::scope(|rt| {
         let ms = u64::try_from(i32::MAX).unwrap() + 1;
-        let opts = ConnectOpts {
-            keepalive: Keepalive::Budget(Duration::from_millis(ms)),
-            ..ConnectOpts::default()
-        };
-        let err = q::Connection::connect_opts("127.0.0.1", 1, &opts)
+        let opts =
+            ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_millis(ms)));
+        let err = q::Connection::connect(rt, "127.0.0.1", 1, &opts)
             .expect_err("a budget past i32::MAX ms is refused before connecting");
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert!(
@@ -720,21 +711,49 @@ fn connect_opts_refuses_a_keepalive_budget_past_the_c_int() {
 }
 
 #[test]
-fn connect_opts_refuses_a_zero_timeout() {
-    Runtime::scope(|_rt| {
+fn connect_refuses_a_timeout_of_zero_or_past_the_c_int() {
+    Runtime::scope(|rt| {
         // The C side reads 0 as "block forever", the opposite of what a zero
-        // timeout asks for. `None` is how to say no timeout.
-        let opts = ConnectOpts {
-            timeout: Some(Duration::ZERO),
-            ..ConnectOpts::default()
-        };
-        let err = q::Connection::connect_opts("127.0.0.1", 1, &opts)
-            .expect_err("a zero timeout is refused before connecting");
-        assert_eq!(err.code(), ErrorCode::Other, "{err}");
-        assert!(
-            err.to_string().contains("timeout"),
-            "unexpected error: {err}"
-        );
+        // timeout asks for; leaving the timeout unset is how to say none.
+        let past = Duration::from_millis(u64::try_from(i32::MAX).unwrap() + 1);
+        for timeout in [Duration::ZERO, past] {
+            let opts = ConnectOptions::default().timeout(timeout);
+            let err = q::Connection::connect(rt, "127.0.0.1", 1, &opts)
+                .expect_err("refused before connecting");
+            assert_eq!(err.code(), ErrorCode::Range, "{timeout:?}: {err}");
+            assert!(
+                err.to_string().contains("timeout"),
+                "unexpected error: {err}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A handshake that leaves the login to the peer's `then`.
+fn no_handshake(_: &mut std::net::TcpStream) -> bool {
+    true
+}
+
+#[test]
+fn credentials_reach_the_q_peer() {
+    Runtime::scope(|rt| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let port = support::one_client_peer(no_handshake, move |mut sock| {
+            // "user:password", the capability byte, NUL.
+            let mut login = Vec::new();
+            let mut byte = [0u8; 1];
+            while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {
+                login.push(byte[0]);
+            }
+            let _ = sock.write_all(&[3]);
+            let _ = tx.send(login);
+            support::linger(sock);
+        });
+        let opts = ConnectOptions::default().credentials("me", "secret");
+        q::Connection::connect(rt, "127.0.0.1", port, &opts)?;
+        assert_eq!(rx.recv().unwrap(), b"me:secret\x03");
         Ok(())
     })
     .unwrap();
@@ -742,14 +761,15 @@ fn connect_opts_refuses_a_zero_timeout() {
 
 #[test]
 fn a_refused_q_connect_is_io() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // A port bound and let go: nothing listens there.
         let port = TcpListener::bind("127.0.0.1:0")
             .unwrap()
             .local_addr()
             .unwrap()
             .port();
-        let err = q::Connection::connect("127.0.0.1", port).expect_err("nothing listens");
+        let err = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
+            .expect_err("nothing listens");
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
         Ok(())
     })
@@ -766,14 +786,10 @@ fn hang_up_on_login(sock: &mut std::net::TcpStream) -> bool {
 
 #[test]
 fn a_q_peer_that_goes_away_during_the_login_is_access() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let port = support::peer(hang_up_on_login, drop);
-        let opts = ConnectOpts {
-            user: "me",
-            password: "wrong",
-            ..ConnectOpts::default()
-        };
-        let err = q::Connection::connect_opts("127.0.0.1", port, &opts).expect_err("rejected");
+        let opts = ConnectOptions::default().credentials("me", "wrong");
+        let err = q::Connection::connect(rt, "127.0.0.1", port, &opts).expect_err("rejected");
         assert_eq!(err.code(), ErrorCode::Access, "{err}");
         Ok(())
     })

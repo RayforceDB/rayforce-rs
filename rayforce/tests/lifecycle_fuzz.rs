@@ -35,7 +35,7 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::UnaryFn;
-use rayforce::{ipc, Runtime, Value, Vector, I64};
+use rayforce::{ipc, ConnectOptions, Runtime, Value, Vector, I64};
 use support::ipc::silent_peer;
 use support::{panic_message, run_child, set_close_hook};
 
@@ -143,6 +143,11 @@ fn op() -> impl Strategy<Value = Op> {
 fn peer() -> u16 {
     static PEER: OnceLock<u16> = OnceLock::new();
     *PEER.get_or_init(silent_peer)
+}
+
+/// A client of [`peer`].
+fn connect(rt: &Runtime) -> rayforce::Result<ipc::Connection> {
+    ipc::Connection::connect(rt, "127.0.0.1", peer(), &ConnectOptions::default())
 }
 
 /// A value this test built.
@@ -341,14 +346,10 @@ impl Scope {
                 Step::CloseHookSends => {
                     set_close_hook::<SendKept>(rt, "sendkept", "h")?;
                 }
-                Step::Connect => {
-                    clients.push(ipc::Connection::connect("127.0.0.1", peer(), "", "")?);
-                }
-                Step::ConnectAndForget => {
-                    std::mem::forget(ipc::Connection::connect("127.0.0.1", peer(), "", "")?);
-                }
+                Step::Connect => clients.push(connect(rt)?),
+                Step::ConnectAndForget => std::mem::forget(connect(rt)?),
                 Step::ConnectAndCache => {
-                    let client = ipc::Connection::connect("127.0.0.1", peer(), "", "")?;
+                    let client = connect(rt)?;
                     CLIENTS.with(|c| c.borrow_mut().push(client));
                 }
                 Step::Panic => panic::panic_any(DELIBERATE),
