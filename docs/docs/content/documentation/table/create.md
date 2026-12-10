@@ -10,13 +10,13 @@ column, each widened to a plain `Value` with `into_any()`, and returns a
 `Value<Table>`. The columns are matched to names by position.
 
 ```rust
-use rayforce::{Runtime, Table, Value, Vector, I64};
+use rayforce::{sym, Runtime, Sym, Table, Value, Vector, I64};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),  // symbol column
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),  // symbol column
             Value::try_from([101.5f64, 202.0, 303.25])?,     // f64 column
             Value::try_from([10i64, 20, 30])?,               // i64 column
         ],
@@ -35,17 +35,18 @@ Columns are ordinary vectors. The two you'll reach for most are:
 - `Value::<Vector<I64>>::try_from([T])?` for numeric columns, where `T` is one of
   `u8 / i16 / i32 / i64 / f32 / f64`; it returns a `Value<Vector<..>>` of the
   matching element type.
-- `Value::sym_vec(&[S])` for interned symbol columns (e.g. tickers, tags).
+- `Value::<Vector<Sym>>::try_from([sym("a"), ..])?` for interned symbol
+  columns (e.g. tickers, tags).
 
 The vectors differ in their Rust types, so they go into `Value::table`'s slice
 as plain values: `into_any()` widens each one.
 
 ```rust
-# use rayforce::{Value, Vector, F64, I64};
+# use rayforce::{sym, Sym, Value, Vector, F64, I64};
 # rayforce::Runtime::scope(|_rt| {
 let ints   = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 let floats = Value::<Vector<F64>>::try_from([1.5f64, 2.5, 3.5])?;
-let syms   = Value::sym_vec(&["a", "b", "c"]);
+let syms   = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 # Ok(())
 # }).unwrap();
 ```
@@ -54,7 +55,7 @@ let syms   = Value::sym_vec(&["a", "b", "c"]);
     Integer literals default to `i32` in Rust. For an `i64` column, write
     `Value::<Vector<I64>>::try_from([1i64, 2, 3])?` — otherwise you get an `I32` column. See
     [Integers](../data-types/integers.md) for the full type list, and
-    [Strings](../data-types/string.md) for `Value::str_vec` if you need real
+    [Strings](../data-types/string.md) for `string(..)` if you need real
     string columns rather than symbols.
 
 ## Validation

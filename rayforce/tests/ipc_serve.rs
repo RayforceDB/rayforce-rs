@@ -20,7 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
-use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, Value};
+use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, Text, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{
@@ -139,6 +139,24 @@ fn a_request_is_answered_and_handed_back_whole() {
         assert_eq!(ends[0].text, text);
         assert_eq!(ends[0].ended, Ended::Answered);
         assert!(ipc.drain().is_empty(), "an end is handed back once");
+        Ok(())
+    })
+    .unwrap();
+}
+
+// The source is the client's bytes: a string literal holding 0xff counts
+// three bytes, where decoding it lossily made it five (U+FFFD is three).
+#[test]
+fn a_request_is_evaluated_from_its_bytes() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let ipc = poll
+            .serve_ipc(free_port(IPC_SERVE_PORTS))
+            .budget(BUDGET)
+            .start()?;
+        let port = ipc.port();
+        let reply = with_client(&poll, move || ipc::ask_bytes(port, b"(count \"a\xffb\")"));
+        assert_eq!(reply, Reply::Long(3));
         Ok(())
     })
     .unwrap();
@@ -971,7 +989,10 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
         assert_eq!(dispatched, Reply::Long(42), "the hook answered");
         assert_eq!(source, Reply::Error("access".into()), "string refused");
         assert_eq!(i64::try_from(&rt.eval("(count seen)")?)?, 2);
-        assert_eq!(rt.eval("(last (at seen 'head))")?.as_sym()?, "eod");
+        assert_eq!(
+            <&Text>::try_from(&rt.eval("(last (at seen 'head))")?)?,
+            "eod"
+        );
         Ok(())
     })
     .unwrap();

@@ -26,7 +26,7 @@ Runtime::scope(|rt| {
 Values fall into a few shapes:
 
 - **Atoms** — a single scalar: `Value::try_from(42)?`, `Value::try_from(3.5)?`,
-  `Value::sym("AAPL")`. Their type is `Type::Atom(elem)`.
+  `Value::try_from(sym("AAPL"))?`. Their type is `Type::Atom(elem)`.
 - **Vectors** — a homogeneous, contiguous buffer of one element type:
   `Value::<Vector<I64>>::try_from([1i64, 2, 3])?`. Their type is `Type::Vector(elem)`, with the
   same element type `elem` as the matching atom.
@@ -71,8 +71,8 @@ with `From`. `i64`, `f64` and `bool` also convert directly.
 | [Timestamp](temporal.md) | `Value::from(Timestamp::try_from(ns)?)` | `Value::<Vector<Timestamp>>::from(xs)` | `Timestamp::try_from(&v)` / `as_slice` |
 | [Timespan](temporal.md) | `Value::from(Timespan::try_from(ns)?)` | `Value::<Vector<Timespan>>::from(xs)` | `Timespan::try_from(&v)` / `as_slice` |
 | [GUID](guid.md) | `Value::from(Guid::try_from(bytes)?)` | `Value::<Vector<Guid>>::from(xs)` | `Guid::try_from(&v)` / `as_slice` |
-| [Symbol](symbol.md) | `Value::sym(&str)` | `Value::sym_vec(&[..])` | `as_sym` |
-| [String](string.md) | `Value::string(&str)` | `Value::str_vec(&[..])` | `as_string` |
+| [Symbol](symbol.md) | `Value::try_from(sym("x"))?` | `Value::<Vector<Sym>>::try_from([sym("x")])?` | `<&Text>::try_from(&v)` / `get` |
+| [String](string.md) | `Value::try_from(string("x"))?` | `Value::<Vector<Str>>::try_from([string("x")])?` | `<&Text>::try_from(&v)` / `get` |
 | [List](list.md) | `Value::<List>::try_from([..])?` | — | `get` |
 | [Dict](dict.md) | `Value::dict(keys, values)` | — | `get` |
 | [Table](../table/overview.md) | `Value::table(..)` | — | `column(..)` |

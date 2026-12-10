@@ -4,7 +4,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{Elem, ErrorCode, Runtime, Sym, Table, Type, Value, VecElem, Vector, F64, I64};
+use rayforce::{sym, Elem, ErrorCode, Runtime, Sym, Table, Type, Value, VecElem, Vector, F64, I64};
 use std::error::Error as _;
 use std::ffi::NulError;
 use std::os::unix::ffi::OsStrExt;
@@ -12,7 +12,7 @@ use std::path::Path;
 
 fn sample_table() -> Value<Table> {
     // 3 rows: sym, price (f64), size (i64)
-    let sym = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any();
+    let sym: Value = Value::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")]).unwrap();
     let price = Value::try_from([101.5f64, 202.0, 303.25]).unwrap();
     let size = Value::try_from([10i64, 20, 30]).unwrap();
     Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
@@ -67,8 +67,8 @@ fn column_access() {
             [Some(10), Some(20), Some(30)]
         );
 
-        let sym0 = col::<Sym>(&t, "sym").get(0).unwrap().as_sym().unwrap();
-        assert_eq!(sym0, "AAPL");
+        let syms = col::<Sym>(&t, "sym");
+        assert_eq!(syms.get(0).flatten().unwrap(), "AAPL");
 
         assert!(t.column_at(9).is_err());
         Ok(())
@@ -309,7 +309,7 @@ fn splayed_sym_values_roundtrip() {
         let t = Value::table(
             &["k", "v"],
             &[
-                Value::sym_vec(&["abcdef123456", "xyz"]).into_any(),
+                Value::<Vector<Sym>>::try_from([sym("abcdef123456"), sym("xyz")])?.into_any(),
                 Value::try_from([1i64, 2])?,
             ],
         )
@@ -327,8 +327,8 @@ fn splayed_sym_values_roundtrip() {
 
         assert_eq!(loaded.shape(), (2, 2));
         let k = col::<Sym>(&loaded, "k");
-        assert_eq!(k.get(0).unwrap().as_sym().unwrap(), "abcdef123456");
-        assert_eq!(k.get(1).unwrap().as_sym().unwrap(), "xyz");
+        assert_eq!(k.get(0).flatten().unwrap(), "abcdef123456");
+        assert_eq!(k.get(1).flatten().unwrap(), "xyz");
         assert_eq!(
             col::<I64>(&loaded, "v")
                 .iter()

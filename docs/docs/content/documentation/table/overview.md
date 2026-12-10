@@ -6,13 +6,13 @@ per column). Every column carries its own [data type](../data-types/overview.md)
 and every column must have the same number of rows.
 
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
             Value::try_from([101.5f64, 202.0, 303.25])?,
             Value::try_from([10i64, 20, 30])?,
         ],

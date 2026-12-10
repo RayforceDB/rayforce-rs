@@ -281,7 +281,7 @@ impl QConnection {
     /// for a body that does not decompress or has bytes left over. The
     /// connection stays open.
     pub fn execute(&self, query: &str) -> Result<Value> {
-        let req = encode(&Value::string(query))?;
+        let req = encode(&Value::string_bytes(query.as_bytes()))?;
         self.exchange(&req)
     }
 
@@ -664,7 +664,10 @@ impl Subscription<'_> {
     /// Fails as [`send`](Self::send) does, naming this function when the event
     /// loop is closed.
     pub fn execute(&self, expr: &str) -> Result<Value> {
-        self.send_as(&Value::string(expr), "Subscription::execute")
+        self.send_as(
+            &Value::string_bytes(expr.as_bytes()),
+            "Subscription::execute",
+        )
     }
 
     /// [`send`](Self::send), a closed loop's refusal naming `api`, the public

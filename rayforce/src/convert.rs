@@ -4,12 +4,13 @@
 //!
 //! Into a value: every element newtype ([`I64`], [`Date`], ...) with `From`,
 //! its null included; `i64` and `f64` with `TryFrom`, refusing the bits the
-//! core reads as its null; `bool` and [`Str`] (a string atom) with `From`; a
-//! `Vec`, array or slice of newtypes or of `bool` with `From`, and of `i64`
-//! or `f64` with `TryFrom`. No bare `&str` or `String` converts:
-//! [`Value::sym`] and [`Value::string`] say which text type is meant. Out of
-//! a value: `TryFrom<&Value>` into each newtype, null included, and into the
-//! native numbers and their `Option`s, which never show a reserved value.
+//! core reads as its null; `bool` with `From`; a `Vec`, array or slice of
+//! newtypes or of `bool` with `From`, and of `i64` or `f64` with `TryFrom`.
+//! No bare `&str` or `String` converts: [`sym`](crate::sym) and
+//! [`string`](crate::string) say which text type is meant, and their
+//! conversions live with them. Out of a value: `TryFrom<&Value>` into each
+//! newtype, null included, and into the native numbers and their `Option`s,
+//! which never show a reserved value.
 
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::kinds::Vector;
@@ -21,14 +22,6 @@ use crate::vector::{
     Date, FixedElem, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8,
 };
 use rayforce_sys as sys;
-
-/// Wrapper that converts a string into a **string atom** (`-RAY_STR`) with
-/// `From`, where no bare `&str` converts.
-///
-/// `Str` alone, `Str<String>`, is also the element marker of a string
-/// vector: `Value<Vector<Str>>`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Str<S: AsRef<str> = String>(pub S);
 
 // ---- std conversions ----
 
@@ -197,6 +190,7 @@ macro_rules! bulk {
         }
     )+};
 }
+pub(crate) use bulk;
 bulk!(TryFrom i64 => I64, checked_vec);
 bulk!(TryFrom f64 => F64, checked_vec);
 bulk!(From bool => B8, bool_vec);
@@ -268,46 +262,6 @@ macro_rules! native_reads {
     )+};
 }
 native_reads!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F32, f64 => F64);
-
-impl Value {
-    /// Whether this is the null singleton or a null atom of one of
-    /// `elems`: what an `Option` read answers `None` for.
-    fn is_null_of(&self, elems: &[Elem]) -> bool {
-        match self.ty() {
-            Type::Null => true,
-            Type::Atom(e) => elems.contains(&e) && self.is_null(),
-            _ => false,
-        }
-    }
-}
-
-/// A symbol or a string atom, read as text: either reads.
-impl TryFrom<&Value> for String {
-    type Error = Error;
-    fn try_from(v: &Value) -> Result<Self> {
-        v.as_sym().or_else(|_| v.as_string())
-    }
-}
-
-/// A symbol or a string atom read as text, `None` for the null singleton or
-/// the empty symbol or string, the core's text null.
-impl TryFrom<&Value> for Option<String> {
-    type Error = Error;
-    fn try_from(v: &Value) -> Result<Self> {
-        if v.is_null_of(&[Elem::Sym, Elem::Str]) {
-            Ok(None)
-        } else {
-            String::try_from(v).map(Some)
-        }
-    }
-}
-
-/// A string atom.
-impl<S: AsRef<str>> From<Str<S>> for Value {
-    fn from(s: Str<S>) -> Self {
-        Self::string(s.0.as_ref())
-    }
-}
 
 // ---- chrono integration ----
 

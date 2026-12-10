@@ -34,10 +34,10 @@ A query is built in three steps:
    `Result<Value<Table>>` (for builders) or a `Result<Value>` (for a standalone `Expr`).
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
-#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
@@ -62,10 +62,10 @@ The whole guide reuses one small trades table — five rows of `sym`, `price`,
 `size`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 fn trades() -> Value<Table> {
-    let sym   = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+    let sym   = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
     let size  = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
@@ -149,10 +149,10 @@ named methods instead.
 Group the trades by `sym` and compute five statistics per group in one pass:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
-#     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
+#     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()

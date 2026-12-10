@@ -47,19 +47,20 @@ pub(crate) fn connect(port: u16) -> TcpStream {
 }
 
 pub(crate) fn send(sock: &mut TcpStream, text: &str) {
-    send_payload(sock, &text_atom(text));
+    send_payload(sock, &text_atom(text.as_bytes()));
 }
 
 /// Send `text` as an ASYNC frame, a request the server answers nothing to.
 pub(crate) fn send_async(sock: &mut TcpStream, text: &str) {
-    sock.write_all(&frame(ASYNC, &text_atom(text))).unwrap();
+    sock.write_all(&frame(ASYNC, &text_atom(text.as_bytes())))
+        .unwrap();
 }
 
 /// `text` serialized as a string atom, the body of a request in source text.
-fn text_atom(text: &str) -> Vec<u8> {
+fn text_atom(text: &[u8]) -> Vec<u8> {
     let mut atom = vec![STR.to_le_bytes()[0], 0];
     atom.extend_from_slice(&i64::try_from(text.len()).unwrap().to_le_bytes());
-    atom.extend_from_slice(text.as_bytes());
+    atom.extend_from_slice(text);
     atom
 }
 
@@ -111,8 +112,13 @@ pub(crate) fn reply(sock: &mut TcpStream) -> Reply {
 
 /// Connect, send one request and wait for its answer.
 pub(crate) fn ask(port: u16, text: &str) -> Reply {
+    ask_bytes(port, text.as_bytes())
+}
+
+/// [`ask`] with source text that need not be UTF-8.
+pub(crate) fn ask_bytes(port: u16, text: &[u8]) -> Reply {
     let mut sock = connect(port);
-    send(&mut sock, text);
+    send_payload(&mut sock, &text_atom(text));
     reply(&mut sock)
 }
 
@@ -205,7 +211,7 @@ pub(crate) fn pushing_peer(pushed: &'static str) -> u16 {
         answer(
             sock,
             |sock| {
-                let _ = sock.write_all(&frame(ASYNC, &text_atom(pushed)));
+                let _ = sock.write_all(&frame(ASYNC, &text_atom(pushed.as_bytes())));
             },
             wait_for_urgent,
         );

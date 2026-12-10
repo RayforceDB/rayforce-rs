@@ -5,7 +5,7 @@
     reason = "an example stops at its first failure, and unwrap is how it says so"
 )]
 
-use rayforce::{col, sum, Fn, Runtime, Value, Vector, I64};
+use rayforce::{col, sum, sym, Fn, Runtime, Sym, Value, Vector, I64};
 
 fn main() {
     // Нужен живой рантайм (один на процесс).
@@ -39,7 +39,7 @@ fn main() {
         let table = Value::table(
             &["id", "value"],
             &[
-                Value::sym_vec(&["a", "b", "c"]).into_any(),
+                Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?.into_any(),
                 Value::try_from([2i64, 3, 4])?,
             ],
         )

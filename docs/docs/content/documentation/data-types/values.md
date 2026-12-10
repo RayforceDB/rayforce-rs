@@ -77,24 +77,29 @@ Reads go the other way. `I64::try_from(&value)` reads an i64 atom as the core's
 value, null included, and fails only on an atom of another type. The native
 reads, for `bool`, `u8`, `i16`, `i32`, `i64`, `f32` and `f64`, never answer a
 reserved value as a number: `i64::try_from` fails on a null with "expected i64,
-found null", and `Option::<i64>::try_from` reads it as `None`. `String` reads a
-symbol or a string atom.
+found null", and `Option::<i64>::try_from` reads it as `None`. `&Text` reads a
+symbol or a string atom, borrowing its bytes.
 
 A function that takes a value, such as `set_global`, takes any of these as it
 is: `rt.set_global("x", 42)?` stores an i64 atom, and
 `rt.set_global("xs", [1, 2, 3])?` an i64 vector.
 
-## Text: `Value::sym` vs `Value::string`
+## Text: `sym` vs `string`
 
 No bare `&str` converts into a value, so you say which text type you mean:
-`Value::sym` interns a **symbol**, and `Value::string`, or the `Str` wrapper
-through `From`, builds a **string atom** (a character vector).
+`sym("x")` is a **symbol**, interned, and `string("x")` a **string**, its
+bytes stored as they are. A read gives `&Text`, borrowed from the engine,
+whichever of the two it was.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{string, sym, Elem, Runtime, Text, Type, Value};
 # Runtime::scope(|rt| {
-assert_eq!(Value::sym("sym").as_sym()?, "sym"); // SYMBOL
-assert_eq!(Value::from(Str("str")).as_string()?, "str"); // STRING
+let s = Value::try_from(sym("sym"))?;
+let t = Value::try_from(string("str"))?;
+assert_eq!(s.ty(), Type::Atom(Elem::Sym));
+assert_eq!(t.ty(), Type::Atom(Elem::Str));
+assert_eq!(<&Text>::try_from(&s)?, "sym");
+assert_eq!(<&Text>::try_from(&t)?, "str");
 # Ok(())
 # }).unwrap();
 ```
@@ -121,7 +126,7 @@ which refuses the reserved value. `NULL` names the null.
 | f32, f64 | `F32`, `F64` | NaN | yes | yes |
 | guid | `Guid` | 16 zero bytes | yes | yes |
 | bool, u8 | `B8`, `U8` | a separate typed-null bit, atoms only | yes | no |
-| symbol, string | — | the empty value | yes | yes |
+| symbol, string | markers `Sym`, `Str` | the empty value | yes | yes |
 
 ```rust
 # use rayforce::{Runtime, Value, I64};

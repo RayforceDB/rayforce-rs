@@ -19,7 +19,7 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::q::{ConnectOpts, QConnection};
-use rayforce::{env, Dict, ErrorCode, Poll, Runtime, Value};
+use rayforce::{env, Dict, ErrorCode, Poll, Runtime, Text, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
     answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,
@@ -466,7 +466,10 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
                 .is_ok_and(|n| i64::try_from(&n).is_ok_and(|n| n == 2))),
             "the hook should have inserted the push"
         );
-        assert_eq!(rt.eval("(at (at seen 'head) 1)")?.as_sym()?, "upd");
+        assert_eq!(
+            <&Text>::try_from(&rt.eval("(at (at seen 'head) 1)")?)?,
+            "upd"
+        );
         assert_eq!(i64::try_from(&rt.eval("(at (at seen 'n) 1)")?)?, 2);
         Ok(())
     })
@@ -495,7 +498,10 @@ fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
             (RESPONSE, long_atom(42)),
             "the hook's value"
         );
-        assert_eq!(rt.eval("(at (at seen 'head) 1)")?.as_sym()?, "eod");
+        assert_eq!(
+            <&Text>::try_from(&rt.eval("(at (at seen 'head) 1)")?)?,
+            "eod"
+        );
         Ok(())
     })
     .unwrap();

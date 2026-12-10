@@ -49,14 +49,18 @@ copied element by element.
 ## Quick Start
 
 ```rust
-use rayforce::{col, Runtime, Value};
+use rayforce::{col, sym, Runtime, Sym, Value, Vector};
 
 // One live runtime per process; the scope brackets its whole life.
 Runtime::scope(|_rt| {
     let quotes = Value::table(
         &["symbol", "bid", "ask"],
         &[
-            Value::sym_vec(&["AAPL", "AAPL", "AAPL", "GOOG", "GOOG", "GOOG"]).into_any(),
+            Value::<Vector<Sym>>::try_from([
+                sym("AAPL"), sym("AAPL"), sym("AAPL"),
+                sym("GOOG"), sym("GOOG"), sym("GOOG"),
+            ])?
+            .into_any(),
             Value::try_from([100.0f64, 101.0, 102.0, 200.0, 201.0, 202.0])?,
             Value::try_from([110.0f64, 111.0, 112.0, 210.0, 211.0, 212.0])?,
         ],

@@ -12,7 +12,7 @@
 //! `Runtime::scope` itself. What is left to check here is that the scope really
 //! does tear down, on every path out.
 
-use rayforce::{List, Runtime, TcpClient, Value, Vector, I64};
+use rayforce::{sym, List, Runtime, TcpClient, Text, Value, Vector, I64};
 
 #[test]
 fn values_built_in_a_scope_are_dropped_with_it() {
@@ -100,10 +100,10 @@ fn a_refused_connection_leaves_the_scope_usable() {
 fn construction_off_the_runtime_thread_is_refused() {
     Runtime::scope(|_rt| {
         // Control: on the runtime's thread the symbol interns and reads back.
-        assert_eq!(Value::sym("hello").as_sym()?, "hello");
+        assert_eq!(<&Text>::try_from(&Value::try_from(sym("hello"))?)?, "hello");
         // Off-thread this used to succeed, quietly allocating in a per-thread
         // heap that no `ray_runtime_destroy` will ever unmap.
-        let off = std::thread::spawn(|| Value::sym("hello").as_sym()).join();
+        let off = std::thread::spawn(|| Value::try_from(sym("hello")).map(drop)).join();
         assert!(
             off.is_err(),
             "constructing off the runtime's thread must be refused"

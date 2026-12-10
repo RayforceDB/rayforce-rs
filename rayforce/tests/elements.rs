@@ -2,8 +2,8 @@
 //! public API, one test per row of the null table where the rows differ.
 
 use rayforce::{
-    Date, Dict, Elem, ErrorCode, Guid, List, Runtime, Time, Timespan, Timestamp, Value, Vector, B8,
-    F32, F64, I16, I32, I64, U8,
+    sym, Date, Dict, Elem, ErrorCode, Guid, List, Runtime, Time, Timespan, Timestamp, Value,
+    Vector, B8, F32, F64, I16, I32, I64, U8,
 };
 use std::collections::HashSet;
 
@@ -266,7 +266,7 @@ fn a_list_iterates_its_values() {
 fn a_dict_iterates_its_pairs_whether_its_keys_are_a_vector_or_a_list() {
     Runtime::scope(|rt| {
         let typed: Value<Dict> = rt.eval("(dict [a b] [1 2])")?.try_into()?;
-        let keys = Value::<List>::try_from([Value::try_from(1)?, Value::sym("b")])?;
+        let keys = Value::<List>::try_from([Value::try_from(1)?, Value::try_from(sym("b"))?])?;
         let listed = Value::dict(keys, [3, 4])?;
         let pairs: Vec<(String, i64)> = (&typed)
             .into_iter()

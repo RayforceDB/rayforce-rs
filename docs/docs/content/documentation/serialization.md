@@ -54,15 +54,15 @@ Runtime::scope(|_rt| {
 Every atom type round-trips:
 
 ```rust
-use rayforce::{Runtime, Value};
+use rayforce::{string, sym, Runtime, Text, Value};
 Runtime::scope(|_rt| {
     fn roundtrip(v: &Value) -> rayforce::Result<Value> {
         Value::deserialize(&v.serialize()?)
     }
 
     assert_eq!(f64::try_from(&roundtrip(&Value::try_from(123.456)?)?)?, 123.456);
-    assert_eq!(roundtrip(&Value::sym("hello"))?.as_sym()?, "hello");
-    assert_eq!(roundtrip(&Value::string("a string"))?.as_string()?, "a string");
+    assert_eq!(<&Text>::try_from(&roundtrip(&Value::try_from(sym("hello"))?)?)?, "hello");
+    assert_eq!(<&Text>::try_from(&roundtrip(&Value::try_from(string("a string"))?)?)?, "a string");
     assert!(bool::try_from(&roundtrip(&Value::from(true))?)?);
     Ok(())
 })?;
@@ -74,16 +74,16 @@ Runtime::scope(|_rt| {
 Vectors round-trip element-for-element; numeric vectors read back zero-copy:
 
 ```rust
-use rayforce::{Runtime, Sym, Value, Vector, I64};
+use rayforce::{sym, Runtime, Sym, Value, Vector, I64};
 Runtime::scope(|_rt| {
     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
     let back: Value<Vector<I64>> = Value::deserialize(&v.serialize()?)?.try_into()?;
     assert_eq!(back.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3), Some(4), Some(5)]);
 
-    let syms = Value::sym_vec(&["a", "bb", "ccc"]);
+    let syms = Value::<Vector<Sym>>::try_from([sym("a"), sym("bb"), sym("ccc")])?;
     let back: Value<Vector<Sym>> = Value::deserialize(&syms.serialize()?)?.try_into()?;
     assert_eq!(back.len(), 3);
-    assert_eq!(back.get(1)?.as_sym()?, "bb");
+    assert_eq!(back.get(1).flatten().unwrap(), "bb");
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -95,12 +95,12 @@ Tables (and lists and dicts) round-trip just the same. `deserialize` returns a
 value of unknown kind; narrow it back to a table on the other side:
 
 ```rust
-use rayforce::{Runtime, Table, Value, Vector, F64};
+use rayforce::{sym, Runtime, Sym, Table, Value, Vector, F64};
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "px"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT"]).into_any(),
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?.into_any(),
             Value::try_from([100.0f64, 200.0])?,
         ],
     )?;

@@ -2,8 +2,8 @@
 //! value of unknown kind to a typed handle, and widening it back.
 
 use rayforce::{
-    Any, Date, Dict, Elem, ErrorCode, Guid, Lambda, List, Runtime, Str, Sym, Table, Time, Timespan,
-    Timestamp, Type, Value, Vector, B8, F32, F64, I16, I32, I64, U8,
+    sym, Any, Date, Dict, Elem, ErrorCode, Guid, Lambda, List, Runtime, Str, Sym, Table, Text,
+    Time, Timespan, Timestamp, Type, Value, Vector, B8, F32, F64, I16, I32, I64, U8,
 };
 
 /// Every element type, with the core's spelling of its atom and its vector.
@@ -52,7 +52,9 @@ fn empty_vec(elem: Elem) -> Option<Value> {
 /// What the core's `type` builtin reports for `v`.
 fn core_type(rt: &Runtime, v: &Value) -> rayforce::Result<String> {
     rt.set_global("tyv", v)?;
-    rt.eval("(type tyv)")?.as_sym()
+    Ok(<&Text>::try_from(&rt.eval("(type tyv)")?)?
+        .as_str()?
+        .to_owned())
 }
 
 #[test]
@@ -382,12 +384,12 @@ fn a_dict_lookup_miss_is_none() {
     Runtime::scope(|rt| {
         let d: Value<Dict> = rt.eval("(dict [a b] (list 1 2))")?.try_into()?;
         assert_eq!(
-            d.get(&Value::sym("a"))?
+            d.get(&Value::try_from(sym("a"))?)?
                 .map(|v| i64::try_from(&v))
                 .transpose()?,
             Some(1)
         );
-        assert!(d.get(&Value::sym("zz_missing"))?.is_none());
+        assert!(d.get(&Value::try_from(sym("zz_missing"))?)?.is_none());
         Ok(())
     })
     .unwrap();

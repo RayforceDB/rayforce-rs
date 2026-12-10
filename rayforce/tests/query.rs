@@ -5,11 +5,18 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{col, sum, ErrorCode, Runtime, Sym, Table, Value, VecElem, Vector, F64, I64};
+use rayforce::{col, sum, sym, ErrorCode, Runtime, Sym, Table, Value, VecElem, Vector, F64, I64};
 
 fn trades() -> Value<Table> {
     // 5 rows
-    let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]).into_any();
+    let sym: Value = Value::try_from([
+        sym("AAPL"),
+        sym("MSFT"),
+        sym("AAPL"),
+        sym("GOOG"),
+        sym("MSFT"),
+    ])
+    .unwrap();
     let price = Value::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
     let size = Value::try_from([10i64, 20, 30, 40, 50]).unwrap();
     Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
@@ -87,7 +94,7 @@ fn select_aggregate_by() {
             .execute()
             .unwrap();
         assert_eq!(r.nrows(), 3);
-        assert!(r.column_names().contains(&"total".to_string()));
+        assert!(r.column_names().iter().any(|n| *n == "total"));
         Ok(())
     })
     .unwrap();
@@ -151,7 +158,7 @@ fn update_adds_column() {
             .set("notional", col("price") * col("size"))
             .execute()
             .unwrap();
-        assert!(r.column_names().contains(&"notional".to_string()));
+        assert!(r.column_names().iter().any(|n| *n == "notional"));
         let n0 = column::<F64>(&r, "notional")[0].get().unwrap();
         assert_eq!(n0, 1000.0);
         Ok(())
@@ -165,16 +172,13 @@ fn insert_row() {
         let t = trades();
         let r = t
             .insert_row(&[
-                Value::sym("TSLA"),
+                Value::try_from(sym("TSLA"))?,
                 Value::try_from(250.0)?,
                 Value::try_from(60)?,
             ])
             .unwrap();
         assert_eq!(r.nrows(), 6);
-        assert_eq!(
-            column::<Sym>(&r, "sym").get(5).unwrap().as_sym().unwrap(),
-            "TSLA"
-        );
+        assert_eq!(column::<Sym>(&r, "sym").get(5).flatten().unwrap(), "TSLA");
         Ok(())
     })
     .unwrap();
@@ -185,12 +189,13 @@ fn join_tables() {
     Runtime::scope(|_rt| {
         let t = trades();
         // reference table: sym -> sector
-        let sym = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any();
-        let sector = Value::sym_vec(&["Tech", "Tech", "Search"]).into_any();
-        let ref_tbl = Value::table(&["sym", "sector"], &[sym, sector]).unwrap();
+        let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?;
+        let sector = Value::<Vector<Sym>>::try_from([sym("Tech"), sym("Tech"), sym("Search")])?;
+        let ref_tbl =
+            Value::table(&["sym", "sector"], &[syms.into_any(), sector.into_any()]).unwrap();
 
         let joined = t.inner_join(&ref_tbl, &["sym"]).unwrap();
-        assert!(joined.column_names().contains(&"sector".to_string()));
+        assert!(joined.column_names().iter().any(|n| *n == "sector"));
         assert_eq!(joined.nrows(), 5);
         Ok(())
     })

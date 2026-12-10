@@ -6,7 +6,7 @@ or high-cardinality text.
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{Runtime, Str, Value};
+use rayforce::{Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -18,56 +18,76 @@ Runtime::scope(|rt| {
 
 ## Atoms
 
-```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
-# Runtime::scope(|rt| {
-let s = Value::string("a longer string value");
-assert_eq!(s.as_string()?, "a longer string value");
+`string("x")` is text to write as a string, and `Value::try_from` builds the
+atom. A read borrows the bytes as a `&Text`:
 
-// short and empty strings round-trip too
-assert_eq!(Value::string("hi").as_string()?, "hi");
-assert_eq!(Value::string("").as_string()?, "");
+```rust
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, string, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value, Vector};
+# Runtime::scope(|rt| {
+let s = Value::try_from(string("a longer string value"))?;
+assert_eq!(<&Text>::try_from(&s)?, "a longer string value");
+
+// short strings round-trip too
+assert_eq!(<&Text>::try_from(&Value::try_from(string("hi"))?)?.as_str()?, "hi");
 # Ok(())
 # }).unwrap();
 ```
 
-The empty string is the string null:
+## Bytes
+
+The core's strings are bytes, UTF-8 or not, and a string from a file, a peer
+or a frame may be anything. `string` takes raw bytes as well as `&str`, and
+`Text` leaves the decoding to you: `as_str()` refuses bytes that are not
+UTF-8, `as_bytes()` gives them as they are, and `to_string_lossy()` replaces
+them.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, string, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
-assert!(Value::string("").is_null());
+let s = Value::try_from(string(&[b'a', 0xff][..]))?;
+let text = <&Text>::try_from(&s)?;
+assert_eq!(text.as_bytes(), b"a\xff");
+assert!(text.as_str().is_err());
+assert_eq!(text.to_string_lossy(), "a\u{fffd}");
+// written back unchanged
+let again = Value::try_from(string(text.as_bytes()))?;
+assert_eq!(<&Text>::try_from(&again)?.as_bytes(), b"a\xff");
 # Ok(())
 # }).unwrap();
 ```
 
-## The `Str` wrapper
+## The empty string is the null
 
-No bare `&str` converts into a value. The `Str` wrapper converts into a
-*string* atom with `From`, so it can go where a function takes any value.
+The core reads the empty string as its string null. A read gives `None` for
+it, writing `string("")` fails, and `Str::NULL` writes the null:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, string, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
-assert_eq!(Value::from(Str("str")).as_string()?, "str");
+assert!(Value::try_from(string("")).is_err());
+let null = Value::try_from(Str::NULL)?;
+assert!(null.is_null());
+assert_eq!(Option::<&Text>::try_from(&null)?, None);
 # Ok(())
 # }).unwrap();
 ```
 
-So `Value::string("x")` and `Value::from(Str("x"))` produce the same string
-atom, while `Value::sym("x")` produces a symbol.
+No bare `&str` converts into a value: `string("x")` writes a string, while
+[`sym("x")`](symbol.md) writes a symbol.
 
 ## Vectors
 
-`Value::str_vec` builds a vector of strings of any length.
+An array or `Vec` of `string(..)` builds a `Value<Vector<Str>>` of strings of
+any length.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, string, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
-let strs = Value::str_vec(&["hello", "a longer value here", ""]);
+let strs = Value::<Vector<Str>>::try_from([string("hello"), string("a longer value here"), Str::NULL])?;
 assert_eq!(strs.len(), 3);
-assert_eq!(strs.get(0)?.as_string()?, "hello");
-assert_eq!(strs.get(1)?.as_string()?, "a longer value here");
+assert_eq!(strs.get(0).flatten().unwrap(), "hello");
+assert_eq!(strs.get(1).flatten().unwrap(), "a longer value here");
+assert_eq!(strs.get(2), Some(None)); // the null
 # Ok(())
 # }).unwrap();
 ```

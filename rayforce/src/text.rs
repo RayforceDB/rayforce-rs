@@ -1,0 +1,567 @@
+//! Text: the element markers [`Sym`] and [`Str`], the writers [`sym`] and
+//! [`string`], and [`Text`], the engine's text as a read borrows it.
+//!
+//! The core keeps a **Symbol** as an id into its intern table and a
+//! **String** as bytes, UTF-8 or not, and reads the empty value of either as
+//! its null. Text is always explicit: `sym("A")` writes a symbol and
+//! `string("A")` a string, and no bare `&str` converts into a value. Writing
+//! empty text fails, as it would be stored as a null; [`Sym::NULL`] and
+//! [`Str::NULL`] write the null.
+//!
+//! A read borrows the engine's bytes and leaves the decoding to the caller:
+//! [`Text::as_str`] refuses bytes that are not UTF-8, [`Text::as_bytes`]
+//! gives them as they are, and [`Text::to_string_lossy`] replaces them.
+
+use crate::error::{owned, Error, ErrorCode, Result};
+use crate::kinds::Vector;
+use crate::raw::{self, Raw};
+use crate::runtime::assert_on_runtime_thread;
+use crate::types::{Elem, Type};
+use crate::value::Value;
+use crate::vector::sealed::Sealed;
+use crate::vector::VecElem;
+use core::ffi::c_void;
+use rayforce_sys as sys;
+use std::borrow::Cow;
+use std::fmt::{self, Write as _};
+use std::iter::FusedIterator;
+
+/// The element marker of a symbol vector: `Value<Vector<Sym>>`. Zero-sized,
+/// with a private field, so it appears in type position alone.
+#[derive(Debug)]
+pub struct Sym(());
+
+/// The element marker of a string vector: `Value<Vector<Str>>`. Zero-sized,
+/// with a private field, so it appears in type position alone.
+#[derive(Debug)]
+pub struct Str(());
+
+impl Sym {
+    /// The symbol null, the empty symbol: written into an atom or a vector,
+    /// it stores a null the core counts, where `sym("")` is refused.
+    pub const NULL: SymText<'static> = SymText(None);
+}
+
+impl Str {
+    /// The string null, the empty string: written into an atom or a vector,
+    /// it stores a null the core counts, where `string("")` is refused.
+    pub const NULL: StrText<'static> = StrText(None);
+}
+
+/// Text to write as a **Symbol**, made by [`sym`], or [`Sym::NULL`].
+#[derive(Debug, Clone, Copy)]
+pub struct SymText<'a>(Option<&'a str>);
+
+/// Text to write as a **String**, made by [`string`], or [`Str::NULL`].
+#[derive(Debug, Clone, Copy)]
+pub struct StrText<'a>(Option<&'a [u8]>);
+
+/// `s` as a **Symbol**: `Value::try_from(sym("AAPL"))?` builds a symbol
+/// atom, and an array or `Vec` of them a `Value<Vector<Sym>>`. Writing it
+/// fails when `s` is empty, the core's null; [`Sym::NULL`] writes that.
+pub fn sym(s: &str) -> SymText<'_> {
+    SymText(Some(s))
+}
+
+/// `bytes` as a **String**, UTF-8 or not, as the core's strings are bytes:
+/// `string("AAPL")`, or `string(text.as_bytes())` to write back what a read
+/// gave. `Value::try_from(string("AAPL"))?` builds a string atom, and an
+/// array or `Vec` of them a `Value<Vector<Str>>`. Writing it fails when
+/// `bytes` is empty, the core's null; [`Str::NULL`] writes that.
+pub fn string<B: AsRef<[u8]> + ?Sized>(bytes: &B) -> StrText<'_> {
+    StrText(Some(bytes.as_ref()))
+}
+
+/// The refusal of empty text, which the core would store as its null.
+fn refuse_empty<E: Sealed>(what: &str, at: Option<usize>) -> Error {
+    let ty = E::MARKER;
+    let at = at.map(|i| format!(" at index {i}")).unwrap_or_default();
+    Error::msg(
+        ErrorCode::Range,
+        format!("an empty {what}{at} is the core's {ty} null; write {ty}::NULL to store a null"),
+    )
+}
+
+/// The id of symbol `s` in the runtime's table, interning it; `Err` with
+/// [`ErrorCode::Oom`] when the core cannot intern it.
+fn intern(s: &str) -> Result<i64> {
+    // SAFETY: on the runtime's thread (each caller asserts it); the core
+    // reads the `s.len()` bytes at `s` during the call and copies them.
+    let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
+    if id < 0 {
+        return Err(Error::msg(
+            ErrorCode::Oom,
+            "the core could not intern a symbol",
+        ));
+    }
+    Ok(id)
+}
+
+/// A symbol atom, the null for [`Sym::NULL`].
+///
+/// # Errors
+/// [`ErrorCode::Range`] for `sym("")`, and the core's error when it cannot
+/// build the atom, such as [`ErrorCode::Oom`].
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+impl TryFrom<SymText<'_>> for Value {
+    type Error = Error;
+    fn try_from(s: SymText<'_>) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        match s.0 {
+            None => Self::typed_null(Elem::Sym),
+            Some("") => Err(refuse_empty::<Sym>("symbol", None)),
+            Some(s) => {
+                let id = intern(s)?;
+                // SAFETY: takes a plain id, and answers an owned atom or an
+                // owned error.
+                let p = unsafe { sys::ray_sym(id) };
+                // SAFETY: `ray_sym`'s answer, not yet used, on this thread:
+                // what `owned` takes.
+                unsafe { owned(p) }
+            }
+        }
+    }
+}
+
+/// A string atom holding the bytes exactly, the null for [`Str::NULL`].
+///
+/// # Errors
+/// [`ErrorCode::Range`] for `string("")`, and the core's error when it cannot
+/// build the atom, such as [`ErrorCode::Oom`].
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+impl TryFrom<StrText<'_>> for Value {
+    type Error = Error;
+    fn try_from(s: StrText<'_>) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        match s.0 {
+            None => Self::typed_null(Elem::Str),
+            Some([]) => Err(refuse_empty::<Str>("string", None)),
+            Some(bytes) => {
+                // SAFETY: on the runtime's thread (asserted above); the core
+                // copies the `bytes.len()` bytes at `bytes`, and answers an
+                // owned atom or an owned error.
+                let p = unsafe { sys::ray_str(bytes.as_ptr().cast(), bytes.len()) };
+                // SAFETY: `ray_str`'s answer, not yet used, on this thread:
+                // what `owned` takes.
+                unsafe { owned(p) }
+            }
+        }
+    }
+}
+
+impl StrText<'_> {
+    /// The string atom, empty text as the empty string with no refusal:
+    /// for an expression's literal, which has no `Result`.
+    pub(crate) fn atom_allowing_empty(self) -> Value {
+        Value::string_bytes(self.0.unwrap_or_default())
+    }
+}
+
+impl Value<Vector<Sym>> {
+    /// A symbol vector of `items`, `None` as the null. `Err` with the core's
+    /// error when it cannot intern a symbol or grow the vector.
+    fn try_from_items<'a>(items: impl ExactSizeIterator<Item = Option<&'a str>>) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        // SAFETY: on the runtime's thread (asserted above); answers an owned
+        // symbol vector of 8-byte cells, or an owned error.
+        let p = unsafe {
+            sys::ray_sym_vec_new(raw::flag(sys::RAY_SYM_W64), raw::capacity_i64(items.len()))
+        };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let v = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the vector the core made, of this kind.
+        let mut v: Self = unsafe { v.into_kind() };
+        for (idx, item) in items.enumerate() {
+            let id = item.map_or(Ok(0), intern)?;
+            // SAFETY: `v` is live and its reference is the one a growing write
+            // takes; `id` is an `i64`, the width of a W64 cell, copied in.
+            let r = unsafe { sys::ray_vec_append(v.as_ptr(), (&raw const id).cast::<c_void>()) };
+            // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
+            unsafe { v.install_mutation(r, "Value::try_from") }?;
+            if item.is_none() {
+                v.set_null(idx, true)?;
+            }
+        }
+        Ok(v)
+    }
+
+    /// A symbol vector of `names` as they are, an empty one included: the
+    /// column and key names the crate writes for the core.
+    pub(crate) fn names<S: AsRef<str>>(names: &[S]) -> Result<Self> {
+        Self::try_from_items(names.iter().map(|n| Some(n.as_ref())))
+    }
+
+    /// A symbol vector of `items`, refusing empty text.
+    fn try_from_syms(items: &[SymText<'_>]) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        if let Some(i) = items.iter().position(|s| s.0 == Some("")) {
+            return Err(refuse_empty::<Sym>("symbol", Some(i)));
+        }
+        Self::try_from_items(items.iter().map(|s| s.0))
+    }
+}
+
+impl Value<Vector<Str>> {
+    /// A string vector of `items`, refusing empty text. `Err` with the core's
+    /// error when it cannot grow the vector, such as `range` once its
+    /// strings pass 4 GiB.
+    fn try_from_strs(items: &[StrText<'_>]) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        if let Some(i) = items.iter().position(|s| s.0 == Some(&[])) {
+            return Err(refuse_empty::<Str>("string", Some(i)));
+        }
+        // SAFETY: on the runtime's thread (asserted above); answers an owned,
+        // empty string vector or an owned error.
+        let p =
+            unsafe { sys::ray_vec_new(raw::type_id(sys::RAY_STR), raw::capacity_i64(items.len())) };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let v = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the vector the core made, of this kind.
+        let mut v: Self = unsafe { v.into_kind() };
+        for (idx, item) in items.iter().enumerate() {
+            let bytes = item.0.unwrap_or_default();
+            // SAFETY: `v` is a live string vector whose reference is the one a
+            // growing write takes; the core copies the `bytes.len()` bytes.
+            let r =
+                unsafe { sys::ray_str_vec_append(v.as_ptr(), bytes.as_ptr().cast(), bytes.len()) };
+            // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
+            unsafe { v.install_mutation(r, "Value::try_from") }?;
+            if item.0.is_none() {
+                v.set_null(idx, true)?;
+            }
+        }
+        Ok(v)
+    }
+}
+
+crate::convert::bulk!(@forms TryFrom SymText<'a> => Sym, Value::<Vector<Sym>>::try_from_syms;
+    ['a] &[SymText<'a>], |x| x;
+    ['a] Vec<SymText<'a>>, |x| &x;
+    ['a] &Vec<SymText<'a>>, |x| x;
+    ['a, const N: usize] [SymText<'a>; N], |x| &x;
+    ['a, const N: usize] &[SymText<'a>; N], |x| x;
+);
+crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::try_from_strs;
+    ['a] &[StrText<'a>], |x| x;
+    ['a] Vec<StrText<'a>>, |x| &x;
+    ['a] &Vec<StrText<'a>>, |x| x;
+    ['a, const N: usize] [StrText<'a>; N], |x| &x;
+    ['a, const N: usize] &[StrText<'a>; N], |x| x;
+);
+
+/// The engine's text, borrowed: a **Symbol**'s or a **String**'s bytes, as
+/// `Path` is a view over `OsStr`. A read gives `&Text` and never copies.
+///
+/// The bytes are UTF-8 when the text came from Rust, and may be anything
+/// when it came from a file, a peer or a frame, so the decoding is the
+/// caller's choice: [`as_str`](Self::as_str) refuses bytes that are not
+/// UTF-8, [`as_bytes`](Self::as_bytes) gives them as they are, and
+/// [`to_string_lossy`](Self::to_string_lossy) replaces them.
+///
+/// A read answers `Option<&Text>`, `None` for the empty value, the core's
+/// null for text, so a `Text` that a read gives is never empty.
+///
+/// The bytes stay put while the runtime lives: a symbol's text lives in the
+/// runtime's symbol table, which never moves or frees it before the runtime
+/// ends, and a string's in its atom or vector, which every write through
+/// another handle copies first.
+#[derive(PartialEq, Eq)]
+#[repr(transparent)]
+pub struct Text([u8]);
+
+impl Text {
+    /// `bytes` as text.
+    fn new(bytes: &[u8]) -> &Self {
+        // SAFETY: `Text` is `#[repr(transparent)]` over `[u8]`, so the same
+        // pointer and length are a valid `Text` for the same lifetime.
+        unsafe { &*(std::ptr::from_ref(bytes) as *const Self) }
+    }
+
+    /// The bytes as a `&str`.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Domain`] when they are not UTF-8, the `Utf8Error` as its
+    /// source.
+    pub fn as_str(&self) -> Result<&str> {
+        std::str::from_utf8(&self.0)
+            .map_err(|e| Error::caused(ErrorCode::Domain, "text is not UTF-8", e))
+    }
+
+    /// The bytes as the engine stores them.
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
+    /// The bytes as a `str`, each sequence that is not UTF-8 replaced with
+    /// U+FFFD, as `OsStr::to_string_lossy` does: borrowed when they are
+    /// UTF-8.
+    pub fn to_string_lossy(&self) -> Cow<'_, str> {
+        String::from_utf8_lossy(&self.0)
+    }
+
+    /// The text, or `None` for the empty value, the core's null.
+    fn non_null(&self) -> Option<&Self> {
+        (!self.0.is_empty()).then_some(self)
+    }
+
+    /// The text of symbol `id`, from the runtime's symbol table.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Oom`] when the core cannot make the text of a symbol it
+    /// loaded lazily, the one way a live id answers none.
+    ///
+    /// # Safety
+    /// On the runtime's thread, and `'a` ends before the runtime does.
+    pub(crate) unsafe fn of_sym<'a>(id: i64) -> Result<&'a Self> {
+        // SAFETY: on the runtime's thread (this function's contract); takes
+        // any id, and answers the table's own string atom or NULL.
+        let s = unsafe { sys::ray_sym_str(id) };
+        if s.is_null() {
+            return Err(Error::msg(
+                ErrorCode::Oom,
+                format!("the text of symbol {id} could not be made"),
+            ));
+        }
+        // SAFETY: `s` is the table's string atom, which it never moves or
+        // frees before the runtime ends, so it outlives `'a`.
+        Ok(unsafe { Self::of_str_atom(s) })
+    }
+
+    /// The text of string atom `s`.
+    ///
+    /// # Safety
+    /// `s` is a live string atom, on the runtime's thread, that lives and is
+    /// not written for `'a`.
+    unsafe fn of_str_atom<'a>(s: Raw) -> &'a Self {
+        // SAFETY: `s` is a live string atom (this function's contract); the
+        // pointer is borrowed from it.
+        let p = unsafe { sys::ray_str_ptr(s) }.cast::<u8>();
+        // SAFETY: as above; the length is read from it.
+        let n = unsafe { sys::ray_str_len(s) };
+        if p.is_null() || n == 0 {
+            return Self::new(&[]);
+        }
+        // SAFETY: `p` points at the `n` bytes of `s`, which live and stay
+        // unwritten for `'a` (this function's contract).
+        Self::new(unsafe { std::slice::from_raw_parts(p, n) })
+    }
+}
+
+/// The bytes compared with `other`'s: `text == "AAPL"`.
+impl PartialEq<str> for Text {
+    fn eq(&self, other: &str) -> bool {
+        &self.0 == other.as_bytes()
+    }
+}
+
+/// The text quoted, each byte that is not UTF-8 escaped as `\xNN`.
+impl fmt::Debug for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_char('"')?;
+        for chunk in self.0.utf8_chunks() {
+            for c in chunk.valid().chars() {
+                write!(f, "{}", c.escape_debug())?;
+            }
+            for b in chunk.invalid() {
+                write!(f, "\\x{b:02X}")?;
+            }
+        }
+        f.write_char('"')
+    }
+}
+
+/// A symbol or a string atom read as text, `None` for the untyped null and
+/// the empty symbol or string, the core's text null. `ty()` tells which of
+/// the two it was.
+///
+/// # Errors
+/// A mismatch for any other value, and [`ErrorCode::Oom`] when the core
+/// cannot make a loaded symbol's text.
+impl<'a> TryFrom<&'a Value> for Option<&'a Text> {
+    type Error = Error;
+    fn try_from(v: &'a Value) -> Result<Self> {
+        let text = match v.ty() {
+            Type::Null => return Ok(None),
+            Type::Atom(Elem::Sym) => {
+                // SAFETY: a `Value` is live on the runtime's thread, and a
+                // symbol atom stores its id in the i64 arm.
+                let id = unsafe { raw::as_i64(v.as_ptr()) };
+                // SAFETY: on the runtime's thread; `'a` borrows `v`, which
+                // ends before the runtime.
+                unsafe { Text::of_sym(id) }?
+            }
+            // SAFETY: a live string atom, which `v` holds for `'a`; nothing
+            // writes an atom.
+            Type::Atom(Elem::Str) => unsafe { Text::of_str_atom(v.as_ptr()) },
+            other => return Err(Error::mismatch("sym or str", other)),
+        };
+        Ok(text.non_null())
+    }
+}
+
+/// A symbol or a string atom read as text. Fails on a null with "expected
+/// sym or str, found null", where `Option<&Text>` reads `None`.
+impl<'a> TryFrom<&'a Value> for &'a Text {
+    type Error = Error;
+    fn try_from(v: &'a Value) -> Result<Self> {
+        Option::<&Text>::try_from(v)?.ok_or_else(|| Error::mismatch("sym or str", Type::Null))
+    }
+}
+
+pub(crate) mod sealed {
+    use super::Text;
+    use crate::kinds::Vector;
+    use crate::value::Value;
+    use crate::Result;
+
+    /// A text element: how a vector of them reads element `idx`.
+    pub trait TextCell: crate::vector::VecElem + Sized {
+        /// Element `idx`, `None` for the empty value.
+        ///
+        /// # Errors
+        /// The core's failure to give a symbol's text.
+        ///
+        /// # Safety
+        /// `idx` is below `v`'s length.
+        unsafe fn text_at(v: &Value<Vector<Self>>, idx: usize) -> Result<Option<&Text>>;
+    }
+}
+
+impl sealed::TextCell for Sym {
+    unsafe fn text_at(v: &Value<Vector<Self>>, idx: usize) -> Result<Option<&Text>> {
+        // SAFETY: `v` is a symbol vector and `idx` is below its length (this
+        // function's contract).
+        let id = unsafe { v.as_any().sym_id_at(idx) }?;
+        // SAFETY: on the runtime's thread (`v` is a `Value`); the borrow is
+        // `v`'s, which ends before the runtime.
+        Ok(unsafe { Text::of_sym(id) }?.non_null())
+    }
+}
+
+impl sealed::TextCell for Str {
+    unsafe fn text_at(v: &Value<Vector<Self>>, idx: usize) -> Result<Option<&Text>> {
+        let mut len: usize = 0;
+        // SAFETY: `v` is a live string vector, which the core borrows, and
+        // `idx` is below its length; `len` is a live place for it to write.
+        let p = unsafe { sys::ray_str_vec_get(v.as_ptr(), raw::to_i64(idx), &raw mut len) };
+        if len == 0 {
+            return Ok(None);
+        }
+        // A string of `len` bytes that resolves to nothing is pooled in a
+        // vector with no pool (`ray_str_vec_get`, src/vec/vec.c): corrupt,
+        // not the empty value.
+        if p.is_null() {
+            Error::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
+                format!("string {idx} has {len} bytes and no pool to hold them")
+            })?;
+        }
+        // SAFETY: `p` points at the `len` bytes of string `idx`, valid until
+        // `v` is written or released; the borrow is `v`'s, and every write
+        // takes `&mut` or copies a shared vector first.
+        Ok(Some(Text::new(unsafe {
+            std::slice::from_raw_parts(p.cast::<u8>(), len)
+        })))
+    }
+}
+
+impl<E: sealed::TextCell> Value<Vector<E>> {
+    /// Element `idx`, panicking where the core cannot give it.
+    ///
+    /// # Safety
+    /// `idx` is below the length.
+    #[expect(
+        clippy::panic,
+        reason = "a read with no Result: the core failing to make a symbol's text is an allocation failure"
+    )]
+    unsafe fn text_or_panic(&self, idx: usize) -> Option<&Text> {
+        // SAFETY: `idx` is below the length (this function's contract).
+        match unsafe { E::text_at(self, idx) } {
+            Ok(t) => t,
+            Err(e) => panic!("rayforce: {e}"),
+        }
+    }
+}
+
+/// The reads of a text vector: no slice, as its elements vary in width.
+macro_rules! text_reads {
+    ($($t:ty),+) => {$(
+        impl Value<Vector<$t>> {
+            /// Element `idx`: `None` past the end only, and `Some(None)` for
+            /// the empty value, the core's null.
+            ///
+            /// # Panics
+            ///
+            /// When the core cannot make a loaded symbol's text, an
+            /// allocation failure.
+            pub fn get(&self, idx: usize) -> Option<Option<&Text>> {
+                // SAFETY: `idx` is below the length (checked here).
+                (idx < self.len()).then(|| unsafe { self.text_or_panic(idx) })
+            }
+
+            /// The elements, front to back or back to front, each
+            /// `None` for the empty value.
+            pub fn iter(&self) -> TextIter<'_, $t> {
+                TextIter { vec: self, front: 0, back: self.len() }
+            }
+        }
+
+        impl<'a> IntoIterator for &'a Value<Vector<$t>> {
+            type Item = Option<&'a Text>;
+            type IntoIter = TextIter<'a, $t>;
+            fn into_iter(self) -> TextIter<'a, $t> {
+                self.iter()
+            }
+        }
+    )+};
+}
+text_reads!(Sym, Str);
+
+/// The elements of a `Value<Vector<Sym>>` or `Value<Vector<Str>>`, each
+/// `None` for the empty value: `for name in &names`.
+///
+/// # Panics
+///
+/// When the core cannot make a loaded symbol's text, an allocation failure.
+#[derive(Debug)]
+pub struct TextIter<'a, E: VecElem> {
+    vec: &'a Value<Vector<E>>,
+    front: usize,
+    back: usize,
+}
+
+impl<'a, E: sealed::TextCell> Iterator for TextIter<'a, E> {
+    type Item = Option<&'a Text>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.front == self.back {
+            return None;
+        }
+        // SAFETY: `front` is below `back`, at most the length.
+        let t = unsafe { self.vec.text_or_panic(self.front) };
+        self.front += 1;
+        Some(t)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = self.back - self.front;
+        (n, Some(n))
+    }
+}
+
+impl<E: sealed::TextCell> DoubleEndedIterator for TextIter<'_, E> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        if self.front == self.back {
+            return None;
+        }
+        self.back -= 1;
+        // SAFETY: `back` was above `front`, and at most the length.
+        Some(unsafe { self.vec.text_or_panic(self.back) })
+    }
+}
+
+impl<E: sealed::TextCell> ExactSizeIterator for TextIter<'_, E> {}
+impl<E: sealed::TextCell> FusedIterator for TextIter<'_, E> {}

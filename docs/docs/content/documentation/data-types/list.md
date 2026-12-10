@@ -19,10 +19,10 @@ Runtime::scope(|rt| {
 ## Construction
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # use rayforce::List;
 # Runtime::scope(|rt| {
-let items = [Value::try_from(42)?, Value::sym("x"), Value::try_from(3.5)?];
+let items = [Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?];
 let l = Value::<List>::try_from(&items[..])?; // a Value<List>
 
 assert_eq!(l.len(), 3);
@@ -34,10 +34,10 @@ assert_eq!(l.len(), 3);
 is built:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # use rayforce::List;
 # Runtime::scope(|rt| {
-let items = [Value::try_from(42)?, Value::sym("x")];
+let items = [Value::try_from(42)?, Value::try_from(sym("x"))?];
 let l = Value::<List>::try_from(&items[..])?;
 assert_eq!(i64::try_from(&items[0])?, 42); // still usable
 # Ok(())
@@ -50,12 +50,12 @@ Use `get` to pull element `i` back out as a `Value`, then read it with the
 appropriate typed reader:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value};
 # use rayforce::List;
 # Runtime::scope(|rt| {
-let l = Value::<List>::try_from([Value::try_from(42)?, Value::sym("x"), Value::try_from(3.5)?])?;
+let l = Value::<List>::try_from([Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?])?;
 assert_eq!(i64::try_from(&l.get(0)?)?, 42);
-assert_eq!(l.get(1)?.as_sym()?, "x");
+assert_eq!(<&Text>::try_from(&l.get(1)?)?, "x");
 assert_eq!(f64::try_from(&l.get(2)?)?, 3.5);
 # Ok(())
 # }).unwrap();
@@ -67,13 +67,13 @@ Start from `Value::<List>::with_capacity(capacity)` and append with `push`,
 which takes any value or a reference to one:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, List, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, List, Operation, Runtime, Str, Table, Text, Value};
 # Runtime::scope(|rt| {
 let mut l = Value::<List>::with_capacity(2);
 l.push(&Value::try_from(1)?)?;
-l.push(&Value::sym("two"))?;
+l.push(&Value::try_from(sym("two"))?)?;
 assert_eq!(l.len(), 2);
-assert_eq!(l.get(1)?.as_sym()?, "two");
+assert_eq!(<&Text>::try_from(&l.get(1)?)?, "two");
 # Ok(())
 # }).unwrap();
 ```

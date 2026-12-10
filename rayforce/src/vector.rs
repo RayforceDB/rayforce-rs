@@ -15,9 +15,9 @@ use crate::error::{check, owned, owned_kind_or_panic, Error, ErrorCode, Result};
 use crate::kinds::{Kind, Vector};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
+use crate::text::{Str, Sym};
 use crate::types::Elem;
 use crate::value::Value;
-use crate::Str;
 use core::ffi::c_void;
 use core::ops::{Bound, Index, Range, RangeBounds};
 use rayforce_sys as sys;
@@ -82,7 +82,8 @@ pub trait VecElem: sealed::Sealed {}
 ///
 /// ```compile_fail
 /// # rayforce::Runtime::scope(|_rt| {
-/// let s = rayforce::Value::sym_vec(&["a"]);
+/// # use rayforce::{sym, Sym, Value, Vector};
+/// let s = Value::<Vector<Sym>>::try_from([sym("a")])?;
 /// let cells = s.as_slice();
 /// # Ok(())
 /// # }).unwrap();
@@ -101,14 +102,9 @@ pub trait VecElem: sealed::Sealed {}
     label = "no conversion from `{Self}`",
     note = "`i64`, `f64` and `bool`, and a `Vec`, slice or array of them, convert directly",
     note = "any other width goes through the core's type: `I32::try_from(x)?`, `U8::from(x)`",
-    note = "text is written `Value::sym(\"A\")` or `Value::string(\"A\")`"
+    note = "text is written `sym(\"A\")` or `string(\"A\")`"
 )]
 pub trait FixedElem: VecElem + sealed::Fixed {}
-
-/// The element marker of a symbol vector: `Value<Vector<Sym>>`. Zero-sized,
-/// with a private field, so it appears in type position alone.
-#[derive(Debug)]
-pub struct Sym(());
 
 /// The sealed traits of a fixed-width element, with the constructor `$atom`
 /// and the reader `$read` of its atom.
@@ -179,59 +175,6 @@ unsafe fn cell<T: Copy>(base: *const u8, idx: usize) -> T {
     // SAFETY: an initialised, aligned cell of a live payload, and the callers'
     // `T` (the element newtypes) takes any bit pattern.
     unsafe { p.read() }
-}
-
-impl Value {
-    /// Build a symbol vector, interning each string.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn sym_vec<S: AsRef<str>>(items: &[S]) -> Value<Vector<Sym>> {
-        assert_on_runtime_thread("Value::sym_vec");
-        // SAFETY: on the runtime's thread (asserted above); answers an owned
-        // symbol vector of 8-byte cells, or an owned error.
-        let p =
-            unsafe { sys::ray_sym_vec_new(raw::flag(sys::RAY_SYM_W64), raw::to_i64(items.len())) };
-        // SAFETY: the constructor's owned answer, just made on this thread, a
-        // vector of `Sym`s.
-        let mut v: Value<Vector<Sym>> = unsafe { owned_kind_or_panic(p, "build symbol vector") };
-        for it in items {
-            let s = it.as_ref();
-            // SAFETY: the core reads the `s.len()` bytes at `s` during the call.
-            let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
-            // SAFETY: `v` is live and its reference is the one a growing write
-            // takes; `id` is an `i64`, the width of a W64 cell, copied in.
-            let r = unsafe { sys::ray_vec_append(v.as_ptr(), (&raw const id).cast::<c_void>()) };
-            // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
-            unsafe { v.grow_or_panic(r, "Value::sym_vec") };
-        }
-        v
-    }
-
-    /// Build a string vector (`RAY_STR`).
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn str_vec<S: AsRef<str>>(items: &[S]) -> Value<Vector<Str>> {
-        assert_on_runtime_thread("Value::str_vec");
-        // SAFETY: on the runtime's thread (asserted above); answers an owned,
-        // empty string vector or an owned error.
-        let p = unsafe { sys::ray_vec_new(raw::type_id(sys::RAY_STR), raw::to_i64(items.len())) };
-        // SAFETY: the constructor's owned answer, just made on this thread, a
-        // vector of `Str`s.
-        let mut v: Value<Vector<Str>> = unsafe { owned_kind_or_panic(p, "build string vector") };
-        for it in items {
-            let s = it.as_ref();
-            // SAFETY: `v` is a live string vector whose reference is the one a
-            // growing write takes; the core copies the `s.len()` bytes at `s`.
-            let r = unsafe { sys::ray_str_vec_append(v.as_ptr(), s.as_ptr().cast(), s.len()) };
-            // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
-            unsafe { v.grow_or_panic(r, "Value::str_vec") };
-        }
-        v
-    }
 }
 
 impl<E: VecElem> Value<Vector<E>> {
@@ -548,27 +491,6 @@ impl<E: FixedElem> Extend<E> for Value<Vector<E>> {
     }
 }
 
-/// Boxed reads of a text vector's elements, until text has a read type of
-/// its own.
-macro_rules! text_reads {
-    ($($t:ty),+) => {$(
-        impl Value<Vector<$t>> {
-            /// Box element `idx` as a [`Value`]. Bounds-checked. An empty
-            /// element, the core's null for text, comes back as the empty
-            /// atom, for which [`Value::is_null`] is true.
-            pub fn get(&self, idx: usize) -> Result<Value> {
-                self.as_any().element(idx)
-            }
-
-            /// Iterate over the boxed elements.
-            pub fn iter(&self) -> impl Iterator<Item = Result<Value>> + '_ {
-                VecIter::new(self.as_any(), self.len())
-            }
-        }
-    )+};
-}
-text_reads!(Sym, Str);
-
 impl Value {
     /// Box element `idx` of a vector or a list as a [`Value`]. Bounds-checked.
     pub(crate) fn element(&self, idx: usize) -> Result<Self> {
@@ -634,7 +556,7 @@ impl Value {
                     unsafe { sys::ray_str_vec_get(self.as_ptr(), raw::to_i64(idx), &raw mut len) }
                         .cast::<u8>();
                 if p.is_null() {
-                    Self::string("")
+                    Self::string_bytes(b"")
                 } else {
                     // SAFETY: `p` points at the `len` bytes of string `idx`,
                     // valid until `self` is written or released, and the copy
@@ -657,6 +579,20 @@ impl Value {
     /// # Safety
     /// `self` is a `RAY_SYM` vector and `idx` is below its length.
     unsafe fn sym_at(&self, idx: usize) -> Result<Self> {
+        // SAFETY: this function's contract is `sym_id_at`'s.
+        let id = unsafe { self.sym_id_at(idx) }?;
+        // SAFETY: takes an id and answers an owned atom or owned error.
+        let atom = unsafe { sys::ray_sym(id) };
+        // SAFETY: `ray_sym`'s answer, owned and not yet used, on this thread
+        // (`self` is a `Value`): what `owned` takes.
+        unsafe { owned(atom) }
+    }
+
+    /// The runtime intern id of symbol element `idx`.
+    ///
+    /// # Safety
+    /// `self` is a `RAY_SYM` vector and `idx` is below its length.
+    pub(crate) unsafe fn sym_id_at(&self, idx: usize) -> Result<i64> {
         // A cell is a *position* in the vector's symbol domain, not a
         // runtime intern id. For the runtime domain positions pass
         // through; for FILE domains (loaded splayed columns) the LUT
@@ -668,43 +604,37 @@ impl Value {
         let dom = unsafe { raw::sym_domain(self.as_ptr()) };
         // SAFETY: takes no argument; answers the runtime's immortal domain.
         let runtime = unsafe { sys::ray_sym_runtime_domain() };
-        let id = if dom == runtime {
-            pos
-        } else {
-            // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
-            let lut = unsafe { sys::ray_sym_domain_runtime_lut(dom) };
-            // For a FILE domain NULL is a failed build: out of memory, or a
-            // vocabulary entry it could not read or intern (domain.h, and
-            // `ray_sym_domain_runtime_lut` in src/table/domain.c). The core
-            // answers `oom` for it (`dict_sym_keys_to_runtime`, src/table/dict.c).
-            if lut.is_null() {
-                Error::check_code(sys::ray_err_t_RAY_ERR_OOM, || {
-                    "the symbol domain's id table could not be built".to_owned()
-                })?;
-            }
-            // The LUT holds one id per position in the domain. The
-            // loader refuses a column with a position outside it;
-            // should one get through, it is corrupt, as the core
-            // says for the same check, not a read past the LUT.
-            // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
-            if pos < 0 || pos >= unsafe { sys::ray_sym_domain_count(dom) } {
-                Error::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
-                    format!("symbol position {pos} is outside its domain")
-                })?;
-            }
-            // SAFETY: the LUT holds `ray_sym_domain_count(dom)` ids
-            // (`src/table/domain.h`), and `pos` is in `0..count` (checked
-            // above). Nothing appends to the domain between the two calls,
-            // so the count is the LUT's.
-            let slot = unsafe { lut.add(raw::to_usize(pos)) };
-            // SAFETY: an initialised id, held by the domain while `self` lives.
-            unsafe { *slot }
-        };
-        // SAFETY: takes an id and answers an owned atom or owned error.
-        let atom = unsafe { sys::ray_sym(id) };
-        // SAFETY: `ray_sym`'s answer, owned and not yet used, on this thread
-        // (`self` is a `Value`): what `owned` takes.
-        unsafe { owned(atom) }
+        if dom == runtime {
+            return Ok(pos);
+        }
+        // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
+        let lut = unsafe { sys::ray_sym_domain_runtime_lut(dom) };
+        // For a FILE domain NULL is a failed build: out of memory, or a
+        // vocabulary entry it could not read or intern (domain.h, and
+        // `ray_sym_domain_runtime_lut` in src/table/domain.c). The core
+        // answers `oom` for it (`dict_sym_keys_to_runtime`, src/table/dict.c).
+        if lut.is_null() {
+            Error::check_code(sys::ray_err_t_RAY_ERR_OOM, || {
+                "the symbol domain's id table could not be built".to_owned()
+            })?;
+        }
+        // The LUT holds one id per position in the domain. The
+        // loader refuses a column with a position outside it;
+        // should one get through, it is corrupt, as the core
+        // says for the same check, not a read past the LUT.
+        // SAFETY: `dom` is the vector's domain, held by it while `self` lives.
+        if pos < 0 || pos >= unsafe { sys::ray_sym_domain_count(dom) } {
+            Error::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
+                format!("symbol position {pos} is outside its domain")
+            })?;
+        }
+        // SAFETY: the LUT holds `ray_sym_domain_count(dom)` ids
+        // (`src/table/domain.h`), and `pos` is in `0..count` (checked
+        // above). Nothing appends to the domain between the two calls,
+        // so the count is the LUT's.
+        let slot = unsafe { lut.add(raw::to_usize(pos)) };
+        // SAFETY: an initialised id, held by the domain while `self` lives.
+        Ok(unsafe { *slot })
     }
 }
 
@@ -746,49 +676,6 @@ impl<K: Kind> Value<K> {
         // SAFETY: `result` is what `try_install` asks for (this function's contract).
         unsafe { self.try_install(result) }.map_err(|e| e.context(op))
     }
-
-    /// [`Value::try_install`] for a builder, which panics on an error.
-    /// `self` still holds what it had built, so the unwind releases it.
-    ///
-    /// # Safety
-    /// As for [`Value::try_install`].
-    #[expect(
-        clippy::panic,
-        reason = "a builder has no Result to return; a failed growing write is an allocation failure and panics"
-    )]
-    pub(crate) unsafe fn grow_or_panic(&mut self, result: Raw, op: &str) {
-        // SAFETY: `result` is what `try_install` asks for (this function's contract).
-        if let Err(e) = unsafe { self.try_install(result) } {
-            panic!("rayforce: {op}: {e}");
-        }
-    }
-}
-
-/// Iterator over a vector's or a list's boxed elements.
-#[derive(Debug)]
-pub(crate) struct VecIter<'a> {
-    value: &'a Value,
-    idx: usize,
-    len: usize,
-}
-
-impl<'a> VecIter<'a> {
-    /// The `len` elements of the vector or list `value`.
-    pub(crate) fn new(value: &'a Value, len: usize) -> Self {
-        VecIter { value, idx: 0, len }
-    }
-}
-
-impl Iterator for VecIter<'_> {
-    type Item = Result<Value>;
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.idx >= self.len {
-            return None;
-        }
-        let r = self.value.element(self.idx);
-        self.idx += 1;
-        Some(r)
-    }
 }
 
 #[cfg(test)]
@@ -805,7 +692,7 @@ mod tests {
     #[test]
     fn a_failed_install_keeps_the_core_error_and_the_value() {
         Runtime::scope(|_rt| {
-            let mut out = Value::str_vec(&["kept"]);
+            let mut out = Value::<Vector<Str>>::try_from([crate::string("kept")])?;
             // SAFETY: a NUL-terminated code and no format; answers an owned error.
             let r = unsafe { sys::ray_error(c"range".as_ptr(), std::ptr::null()) };
             // SAFETY: an owned error is one of the answers a growing write
@@ -814,7 +701,10 @@ mod tests {
             assert_eq!(err.code(), ErrorCode::Range, "{err}");
             assert_eq!(err.to_string(), "range: str_vector");
             assert_eq!(out.len(), 1, "the failed append changed the value");
-            assert_eq!(out.get(0)?.as_string()?, "kept");
+            assert_eq!(
+                out.get(0).flatten().map(crate::Text::as_bytes),
+                Some(&b"kept"[..])
+            );
             Ok(())
         })
         .unwrap();

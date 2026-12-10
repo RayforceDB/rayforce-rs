@@ -14,13 +14,13 @@ enumerated symbol columns are written against. Both paths are path-like (a
 needs no annotation.
 
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
             Value::try_from([101.5f64, 202.0, 303.25])?,
             Value::try_from([10i64, 20, 30])?,
         ],
@@ -59,9 +59,9 @@ Runtime::scope(|_rt| {
 same `sym_path` you saved with (or `None` for numeric-only tables).
 
 ```rust
-# use rayforce::{Runtime, Table, Value, Vector, I64};
+# use rayforce::{sym, Runtime, Sym, Table, Value, Vector, I64};
 Runtime::scope(|rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     # t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
     let loaded = Value::load_splayed(rt, "/tmp/db/trades", Some("/tmp/db/sym"))?;
 
