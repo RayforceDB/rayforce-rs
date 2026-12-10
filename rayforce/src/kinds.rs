@@ -6,6 +6,18 @@
 //! narrows a [`Value`] of unknown kind to a typed one, checking the engine's
 //! type once; [`Value::downcast_ref`] does the same for a borrow, answering
 //! `None` on a miss; `From` and [`Value::as_any`] widen back.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::types::Type;
@@ -60,7 +72,7 @@ pub trait Typed: Kind {}
 /// # }).unwrap();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure:
-/// ```no_run
+/// ```
 /// # use rayforce::{Value, Vector, I64};
 /// # rayforce::Runtime::scope(|rt| {
 /// let v: Value<Vector<I64>> = rt.eval("[1 2 3]")?.try_into()?;
@@ -94,7 +106,7 @@ pub struct Any(());
 /// # }).unwrap();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure:
-/// ```no_run
+/// ```
 /// # use rayforce::{Table, Value};
 /// # rayforce::Runtime::scope(|rt| {
 /// let t: Value<Table> = rt.eval("(table [a] (list [1 2]))")?.try_into()?;
@@ -223,7 +235,7 @@ impl Value {
     /// ladder over a value whose kind is unknown, as `std::any::Any`'s
     /// `downcast_ref` is. The untyped null is of no kind.
     ///
-    /// ```no_run
+    /// ```
     /// use rayforce::{Dict, List, Runtime};
     ///
     /// Runtime::scope(|rt| {
@@ -250,7 +262,7 @@ impl Value {
     /// # }).unwrap();
     /// ```
     /// Control — `compile_fail` passes on *any* build failure:
-    /// ```no_run
+    /// ```
     /// # use rayforce::{Dict, List, Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let d: Value<Dict> = rt.eval("(dict [a] (list 1))")?.try_into()?;
@@ -258,6 +270,7 @@ impl Value {
     /// # Ok(())
     /// # }).unwrap();
     /// ```
+    #[must_use]
     pub fn downcast_ref<K: Typed>(&self) -> Option<&Value<K>> {
         // SAFETY: `K::holds` checked the object is of kind `K`.
         K::holds(self).then(|| unsafe { self.cast_ref() })
@@ -293,7 +306,21 @@ impl Value {
 impl<K: Typed> Value<K> {
     /// Widen to a value of unknown kind, for a function that takes any value.
     /// `Value::from(typed)` does the same where the compiler can infer `K`,
-    /// which it cannot in expression position.
+    /// which it cannot in expression position. The handle is passed on, with
+    /// no reference-count change.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let xs = Value::<Vector<I64>>::try_from([1i64, 2])?;
+    ///     let row: Vec<Value> = vec![xs.into_any(), Value::try_from(3)?];
+    ///     assert_eq!(row[0].to_string(), "[1 2]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn into_any(self) -> Value {
         // SAFETY: every object is of kind `Any`.
         unsafe { self.into_kind() }
@@ -324,12 +351,24 @@ impl<K: Kind> From<&Value<K>> for Value {
 /// into it once the minimum moves.
 macro_rules! narrowing {
     ($($kind:ty),+ $(,)?) => {$(
+        /// The handle, narrowed after one check of the engine's type.
+        ///
+        /// # Errors
+        ///
+        /// [`ErrorCode::Type`] when the value is of another kind, naming
+        /// what was expected and what was found: `expected TABLE, found DICT`.
         impl TryFrom<Value> for Value<$kind> {
             type Error = Error;
             fn try_from(v: Value) -> Result<Self> {
                 v.narrow()
             }
         }
+        /// The borrow, narrowed after one check of the engine's type.
+        ///
+        /// # Errors
+        ///
+        /// [`ErrorCode::Type`] when the value is of another kind, naming
+        /// what was expected and what was found.
         impl<'a> TryFrom<&'a Value> for &'a Value<$kind> {
             type Error = Error;
             fn try_from(v: &'a Value) -> Result<Self> {
@@ -346,7 +385,26 @@ narrowing!(Table, Dict, List, Lambda, crate::q::KeyedTable);
 /// and refuses it. Unlike every other narrowing, which keeps the handle, this
 /// one answers a different object: `Value::ptr_eq` with the list is false,
 /// and a write to the vector does not reach another holder of the list.
-/// Failing to allocate it answers `Err` with [`ErrorCode::Oom`](crate::ErrorCode::Oom).
+///
+/// ```
+/// use rayforce::{Runtime, Value, Vector, I64};
+///
+/// Runtime::scope(|rt| {
+///     let xs: Value<Vector<I64>> = rt.eval("[1 2 3]")?.try_into()?;
+///     assert_eq!(xs.len(), 3);
+///     let none: Value<Vector<I64>> = rt.eval("(list)")?.try_into()?;
+///     assert!(none.is_empty());
+///     assert!(Value::<Vector<I64>>::try_from(rt.eval("1.5")?).is_err());
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # Errors
+///
+/// [`ErrorCode::Type`] when the value is not a vector of `E`s nor an empty
+/// list, naming what was expected and what was found: `expected I64, found
+/// f64`. [`ErrorCode::Oom`] when the empty vector cannot be allocated.
 impl<E: VecElem> TryFrom<Value> for Value<Vector<E>> {
     type Error = Error;
     fn try_from(v: Value) -> Result<Self> {
@@ -357,6 +415,12 @@ impl<E: VecElem> TryFrom<Value> for Value<Vector<E>> {
     }
 }
 
+/// The borrow, narrowed after one check of the engine's type. An empty list
+/// is refused, as no vector of `E`s exists to lend.
+///
+/// # Errors
+///
+/// [`ErrorCode::Type`] when the value is not a vector of `E`s.
 impl<'a, E: VecElem> TryFrom<&'a Value> for &'a Value<Vector<E>> {
     type Error = Error;
     fn try_from(v: &'a Value) -> Result<Self> {

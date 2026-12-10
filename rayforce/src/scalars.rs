@@ -4,6 +4,18 @@
 //! tag and decode the payload. Temporal encodings match the engine: `date` =
 //! days since 2000-01-01, `time` = milliseconds since midnight, `timestamp` =
 //! nanoseconds since 2000-01-01 UTC.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{owned, owned_or_panic, Result};
 use crate::raw;
@@ -98,12 +110,17 @@ impl Value {
     /// # }).unwrap();
     /// ```
     /// Control — `compile_fail` passes on *any* build failure:
-    /// ```no_run
-    /// # rayforce::Runtime::scope(|_rt| {
-    /// let null = rayforce::Value::typed_null(rayforce::Elem::I64)?;
-    /// assert!(null.is_null());
-    /// # Ok(())
-    /// # }).unwrap();
+    /// ```
+    /// use rayforce::{Elem, Runtime, Value};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let null = Value::typed_null(Elem::I64)?;
+    ///     assert!(null.is_null());
+    ///     assert_eq!(null.to_string(), "0Nl");
+    ///     assert_eq!(Value::typed_null(Elem::B8)?.to_string(), "0Nb");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
     /// ```
     ///
     /// # Errors
