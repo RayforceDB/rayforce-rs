@@ -10,6 +10,10 @@ built at start-up, kept in a config struct or a test, and moved into
 `Runtime::scope`. The binding turns it into the engine's form only when the
 query runs.
 
+The API reference for every method is on docs.rs:
+[`rayforce::expr`](https://docs.rs/rayforce/latest/rayforce/expr/index.html) and
+[`Expr`](https://docs.rs/rayforce/latest/rayforce/expr/struct.Expr.html).
+
 /// note | Assume a live runtime
 ```rust
 use rayforce::expr::{avg, count, max, min, sum};
@@ -213,13 +217,6 @@ let r = col("p").within([150i64, 250]).execute(rt)?;
 # Ok(())
 # }).unwrap();
 ```
-
-!!! note "`within` in expressions, not in `select().filter`"
-    `.within` evaluates fine as a standalone expression mask. The WHERE
-    compiler used by [`select().filter(..)`](where.md) does **not** lower
-    `within` yet — filter on rows with `.is_in`, `.like`, or the comparison
-    methods, and reach for `within` when computing masks in expressions or
-    [conditional aggregations](select.md#conditional-aggregation).
 
 ## Aggregation methods (and free functions)
 

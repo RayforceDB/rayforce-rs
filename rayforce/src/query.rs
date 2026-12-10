@@ -3,6 +3,18 @@
 //! `select` compiles to a dict AST `{projections…, from, where, by}` wrapped in
 //! `(select dict)` and evaluated; `update`/`insert`/`upsert` call the core
 //! query builtins directly. Mirrors `rayforce-py/types/table.py`.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
+)]
 
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::expr::{col, Expr, Node};
@@ -68,7 +80,19 @@ fn lower_query_expr(e: &Expr) -> Result<Value> {
     dag_rewrite(e).lower()
 }
 
-/// The direction of [`Select::order_by`], the core's `asc` and `desc`.
+/// The direction of [`Select::order_by`].
+///
+/// ```
+/// use rayforce::{Order, Runtime, Table, Value};
+///
+/// Runtime::scope(|rt| {
+///     let t: Value<Table> = rt.eval("(table [x] (list [2 3 1]))")?.try_into()?;
+///     let up = t.select().order_by(["x"], Order::Asc).execute()?;
+///     assert_eq!(up.column("x")?.expect("x").to_string(), "[1 2 3]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Order {
     /// Smallest first, the core's `xasc`.
@@ -77,7 +101,34 @@ pub enum Order {
     Desc,
 }
 
-/// A `select` query builder: it runs nothing until [`execute`](Self::execute).
+/// A `select` query over a table, from [`Value::<Table>::select`]: it runs
+/// nothing until [`execute`](Self::execute).
+///
+/// Each method adds to the query and hands the builder back. The result's
+/// columns are the projections in the order they were added, after the
+/// group keys of [`by`](Self::by) when there are any. With no projection the
+/// query keeps every column, as SQL's `SELECT *` does.
+///
+/// ```
+/// use rayforce::{col, sym, Order, Runtime, Table, Value};
+///
+/// Runtime::scope(|rt| {
+///     let t: Value<Table> =
+///         rt.eval("(table [sym price] (list ['A 'B 'A] [10 20 30]))")?.try_into()?;
+///     let r = t
+///         .select()
+///         .agg("total", col("price").sum())
+///         .by("sym")
+///         .order_by(["total"], Order::Desc)
+///         .execute()?;
+///     assert_eq!(r.column("sym")?.expect("sym").to_string(), "[A B]");
+///     assert_eq!(r.column("total")?.expect("total").to_string(), "[40 20]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// A builder dropped without `execute` is flagged:
 ///
 /// ```compile_fail
 /// #![deny(unused_must_use)]
@@ -118,14 +169,39 @@ impl Select {
         }
     }
 
-    /// Project a column through unchanged.
+    /// Project the column `name` through unchanged.
+    ///
+    /// The name resolves as [`col`](crate::col) resolves it: a name the
+    /// table lacks is read as a **Global** or a builtin, and fails at
+    /// [`execute`](Self::execute) when nothing has it.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
+    /// let r = t.select().col("b").execute()?;
+    /// assert_eq!(r.column_names(), ["b"]);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn col(mut self, name: impl Into<String>) -> Self {
         let n = name.into();
         self.proj.push((n.clone(), col(n)));
         self
     }
 
-    /// Project several columns through unchanged.
+    /// Project each of `names` through unchanged, as [`col`](Self::col)
+    /// does one.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [a b c] (list [1] [2] [3]))")?.try_into()?;
+    /// let r = t.select().cols(["c", "a"]).execute()?;
+    /// assert_eq!(r.column_names(), ["c", "a"]);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn cols<I, S>(mut self, names: I) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -138,33 +214,113 @@ impl Select {
         self
     }
 
-    /// Add a named computed / aggregation column.
+    /// Add the column `name`, computed by `expr`.
+    ///
+    /// An element-wise `expr` gives a value per row. An aggregate, such as
+    /// [`Expr::sum`], gives one value: per group under [`by`](Self::by), and
+    /// otherwise one row when every projection is an aggregate, or the value
+    /// repeated on each row when one is not. Nothing checks that `name` is
+    /// new: two projections of one name give two columns of that name.
+    ///
+    /// ```
+    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [p q] (list [1 2 3] [10 20 30]))")?.try_into()?;
+    /// let per_row = t.select().agg("pq", col("p") * col("q")).execute()?;
+    /// assert_eq!(per_row.column("pq")?.expect("pq").to_string(), "[10 40 90]");
+    /// let summary = t.select().agg("n", col("p").count()).agg("s", col("q").sum()).execute()?;
+    /// assert_eq!(summary.nrows(), 1);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn agg(mut self, name: impl Into<String>, expr: impl Into<Expr>) -> Self {
         self.proj.push((name.into(), expr.into()));
         self
     }
 
-    /// Add a `where` predicate (multiple predicates are AND-combined).
+    /// Keep the rows where `predicate`, a boolean per row, is true.
+    ///
+    /// Several calls are combined with `and`. The filter applies before
+    /// grouping and aggregation.
+    ///
+    /// ```
+    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3 4]))")?.try_into()?;
+    /// let r = t.select().filter(col("x").gt(1)).filter(col("x").lt(4)).execute()?;
+    /// assert_eq!(r.column("x")?.expect("x").to_string(), "[2 3]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
         self.wheres.push(predicate.into());
         self
     }
 
-    /// Group by a column.
+    /// Group by the column `name`, one result row per distinct value.
+    ///
+    /// The group keys come first in the result. Several calls group by every
+    /// key together. The order of the groups is the core's and changes with
+    /// the table's size, so a query that needs one adds
+    /// [`order_by`](Self::order_by). A column the table lacks fails at
+    /// [`execute`](Self::execute) with
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain).
+    ///
+    /// ```
+    /// # use rayforce::{col, Order, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [k x] (list ['b 'a 'b] [1 2 3]))")?.try_into()?;
+    /// let r = t.select().agg("s", col("x").sum()).by("k").order_by(["k"], Order::Asc).execute()?;
+    /// assert_eq!(r.column_names(), ["k", "s"]);
+    /// assert_eq!(r.column("s")?.expect("s").to_string(), "[2 4]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn by(mut self, name: impl Into<String>) -> Self {
         let n = name.into();
         self.by.push((n.clone(), col(n)));
         self
     }
 
-    /// Group by a named computed expression.
+    /// Group by the value of `expr`, kept as the key column `name`.
+    ///
+    /// ```
+    /// # use rayforce::{col, Order, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// let r = t
+    ///     .select()
+    ///     .agg("s", col("x").sum())
+    ///     .by_expr("odd", col("x") % 2)
+    ///     .order_by(["odd"], Order::Asc)
+    ///     .execute()?;
+    /// assert_eq!(r.column("odd")?.expect("odd").to_string(), "[0 1]");
+    /// assert_eq!(r.column("s")?.expect("s").to_string(), "[2 4]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn by_expr(mut self, name: impl Into<String>, expr: impl Into<Expr>) -> Self {
         self.by.push((name.into(), expr.into()));
         self
     }
 
-    /// Order the result by columns, in `order`:
-    /// `order_by(["price"], Order::Desc)`.
+    /// Sort the result by the columns `cols`, the first the main key, in
+    /// `order`.
+    ///
+    /// The columns are the result's, so an [`agg`](Self::agg) name works. A
+    /// later call replaces an earlier one. A column the result lacks fails at
+    /// [`execute`](Self::execute) with
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain).
+    ///
+    /// ```
+    /// # use rayforce::{Order, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [2 3 1]))")?.try_into()?;
+    /// let r = t.select().order_by(["x"], Order::Desc).execute()?;
+    /// assert_eq!(r.column("x")?.expect("x").to_string(), "[3 2 1]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn order_by<I, S>(mut self, cols: I, order: Order) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -219,7 +375,39 @@ impl Select {
             .all(|(_, e)| matches!(e, Expr(Node::Op(op, _)) if is_aggregation(*op)))
     }
 
-    /// Compile, evaluate, and return the resulting table.
+    /// Run the query and return the result, a new table; the source table is
+    /// unchanged.
+    ///
+    /// It borrows the builder, so the same query can run again, on the
+    /// table as it was when [`select`](Value::<Table>::select) was called.
+    ///
+    /// # Errors
+    ///
+    /// - [`ErrorCode::Schema`](crate::ErrorCode::Schema) for a name in a
+    ///   projection or a filter that neither the table nor the environment
+    ///   has;
+    /// - [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a
+    ///   [`by`](Self::by) column the table lacks, or an
+    ///   [`order_by`](Self::order_by) column the result lacks;
+    /// - [`ErrorCode::Range`](crate::ErrorCode::Range) for a native
+    ///   **Literal** the core would read as a **Null**, as
+    ///   [`Expr::execute`] refuses it;
+    /// - the core's error when an expression refuses its operands, as
+    ///   [`Expr::execute`] lists.
+    ///
+    /// ```
+    /// # use rayforce::{col, ErrorCode, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2]))")?.try_into()?;
+    /// let err = t.select().col("nope").execute().unwrap_err();
+    /// assert_eq!(err.code(), ErrorCode::Schema);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     pub fn execute(&self) -> Result<Value<Table>> {
         let dict = self.compile_dict()?;
         let select_ast = Value::list(&[Value::name_ref("select"), dict.into_any()]);
@@ -249,8 +437,22 @@ impl Select {
     }
 }
 
-/// An `update` query builder: it runs nothing until
-/// [`execute`](Self::execute).
+/// An `update` query over a table, from [`Value::<Table>::update`]: it runs
+/// nothing until [`execute`](Self::execute), which returns a new table and
+/// leaves the source unchanged.
+///
+/// ```
+/// use rayforce::{col, sym, Runtime, Table, Value};
+///
+/// Runtime::scope(|rt| {
+///     let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b] [1 2]))")?.try_into()?;
+///     let r = t.update().set("x", col("x") * 10).filter(col("k").eq(sym("b"))).execute()?;
+///     assert_eq!(r.column("x")?.expect("x").to_string(), "[1 20]");
+///     assert_eq!(t.column("x")?.expect("x").to_string(), "[1 2]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 #[derive(Debug)]
 #[must_use = "a query does nothing until `execute` runs it"]
 pub struct Update {
@@ -268,13 +470,40 @@ impl Update {
         }
     }
 
-    /// Set / add a column to the given expression.
+    /// Set the column `name` to `expr`, adding it when the table has none.
+    ///
+    /// `expr` is computed per row, or broadcast when it is an atom or an
+    /// aggregate. Under a [`filter`](Self::filter), only the matching rows
+    /// change.
+    ///
+    /// ```
+    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// let r = t.update().set("y", col("x") * 10).execute()?;
+    /// assert_eq!(r.column_names(), ["x", "y"]);
+    /// assert_eq!(r.column("y")?.expect("y").to_string(), "[10 20 30]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn set(mut self, name: impl Into<String>, expr: impl Into<Expr>) -> Self {
         self.sets.push((name.into(), expr.into()));
         self
     }
 
-    /// Restrict the update to matching rows.
+    /// Restrict the update to the rows where `predicate` is true; several
+    /// calls are combined with `and`. The rows that do not match keep their
+    /// values and stay in the result.
+    ///
+    /// ```
+    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// let r = t.update().set("x", 0).filter(col("x").gt(1)).execute()?;
+    /// assert_eq!(r.column("x")?.expect("x").to_string(), "[1 0 0]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
         self.wheres.push(predicate.into());
         self
@@ -300,7 +529,30 @@ impl Update {
         Value::dict(Value::<Vector<Sym>>::names(&keys)?, Value::list(&vals))
     }
 
-    /// Apply the update and return the new table.
+    /// Run the update and return the new table; the source table is
+    /// unchanged, and the builder can run again.
+    ///
+    /// # Errors
+    ///
+    /// For a name neither the table nor the environment has,
+    /// [`ErrorCode::Schema`](crate::ErrorCode::Schema) in a
+    /// [`set`](Self::set) and [`ErrorCode::Name`](crate::ErrorCode::Name) in
+    /// a [`filter`](Self::filter); and the errors [`Select::execute`] lists
+    /// for its expressions.
+    ///
+    /// ```
+    /// # use rayforce::{col, ErrorCode, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2]))")?.try_into()?;
+    /// let err = t.update().set("y", col("nope")).execute().unwrap_err();
+    /// assert_eq!(err.code(), ErrorCode::Schema);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     pub fn execute(&self) -> Result<Value<Table>> {
         let dict = self.compile_dict()?;
         let mut args = [dict.as_ptr()];
@@ -315,12 +567,37 @@ impl Update {
 }
 
 impl Value<Table> {
-    /// Begin a `select` over this table.
+    /// A [`Select`] over this table, which runs when its
+    /// [`execute`](Select::execute) is called.
+    ///
+    /// The builder holds its own handle to the table, so it outlives `self`.
+    ///
+    /// ```
+    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// let big = t.select().filter(col("x").gt(1)).execute()?;
+    /// assert_eq!(big.nrows(), 2);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn select(&self) -> Select {
         Select::new(self.clone().into_any())
     }
 
-    /// Begin an `update` over this table.
+    /// An [`Update`] over this table, which runs when its
+    /// [`execute`](Update::execute) is called and leaves this table
+    /// unchanged.
+    ///
+    /// ```
+    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// let r = t.update().set("x", col("x") + 1).execute()?;
+    /// assert_eq!(r.column("x")?.expect("x").to_string(), "[2 3 4]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     pub fn update(&self) -> Update {
         Update::new(self.clone().into_any())
     }
@@ -351,13 +628,61 @@ impl Value<Table> {
     ///
     /// Rust does not fire the warning through `?`: `t.insert_row(&row)?;`
     /// compiles silently.
+    ///
+    /// `values` holds one atom per column, in column order.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when `values` holds
+    /// another count than the table has columns, and
+    /// [`ErrorCode::Type`](crate::ErrorCode::Type) when a value's type is
+    /// not its column's.
+    ///
+    /// ```
+    /// # use rayforce::{ErrorCode, Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+    /// let err = t.insert_row(&[Value::try_from(3)?]).unwrap_err();
+    /// assert_eq!(err.code(), ErrorCode::Domain);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_row(&self, values: &[Value]) -> Result<Self> {
         let data = Value::list(values);
         self.insert_data(&data)
     }
 
-    /// Append rows column-wise (each `Value` is a column vector).
+    /// Append rows given column-wise, returning the new table; `self` is
+    /// unchanged.
+    ///
+    /// `columns` holds one vector per column, in column order, all of the
+    /// same length: the rows to append.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [k x] (list ['a] [1]))")?.try_into()?;
+    /// let t = t.insert_columns(&[rt.eval("['b 'c]")?, rt.eval("[2 3]")?])?;
+    /// assert_eq!(t.column("x")?.expect("x").to_string(), "[1 2 3]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Domain`] when `columns` holds another count than the
+    /// table has columns, and [`ErrorCode::Type`] when a column's type is
+    /// not the table's. Columns of different lengths are not refused: the
+    /// core pads the short ones.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_columns(&self, columns: &[Value]) -> Result<Self> {
         let data = Value::list(columns);
@@ -375,12 +700,33 @@ impl Value<Table> {
         unsafe { owned_materialized(r) }?.try_into()
     }
 
-    /// Upsert rows column-wise, treating the first `key_columns` columns as the
-    /// match key.
+    /// Insert or update rows given column-wise, returning the new table;
+    /// `self` is unchanged.
+    ///
+    /// The first `key_columns` columns are the match key: a row whose key
+    /// the table holds replaces that row, and any other row is appended.
+    /// `columns` is laid out as for [`insert_columns`](Self::insert_columns).
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b] [1 2]))")?.try_into()?;
+    /// let t = t.upsert_columns(1, &[rt.eval("['a 'z]")?, rt.eval("[10 26]")?])?;
+    /// assert_eq!(t.column("k")?.expect("k").to_string(), "[a b z]");
+    /// assert_eq!(t.column("x")?.expect("x").to_string(), "[10 2 26]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     ///
     /// # Errors
-    /// [`ErrorCode::Range`] when `key_columns` exceeds `i64::MAX`, the core's
-    /// count, and the core's error when it refuses the upsert.
+    ///
+    /// [`ErrorCode::Domain`] when `key_columns` is 0 or more than the table's
+    /// column count, [`ErrorCode::Range`] when it exceeds `i64::MAX`, the
+    /// core's count, and the core's error when it refuses the rows.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn upsert_columns(&self, key_columns: usize, columns: &[Value]) -> Result<Self> {
         let keys = Value::i64(count_i64(key_columns, "upsert_columns")?);
@@ -395,7 +741,22 @@ impl Value<Table> {
         unsafe { owned_materialized(r) }?.try_into()
     }
 
-    /// First `n` rows.
+    /// The first `n` rows, as a new table.
+    ///
+    /// Past the row count the core's `take` cycles: the rows repeat from the
+    /// first, so `head(5)` of a 3-row table has 5 rows, and an empty table
+    /// still answers `n`. Compare `n` with [`nrows`](Self::nrows) first to
+    /// cap it.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// assert_eq!(t.head(2)?.column("x")?.expect("x").to_string(), "[1 2]");
+    /// assert_eq!(t.head(5)?.column("x")?.expect("x").to_string(), "[1 2 3 1 2]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     ///
     /// A count is a `usize`, so a negative one does not compile:
     ///
@@ -407,25 +768,49 @@ impl Value<Table> {
     /// # }).unwrap();
     /// ```
     /// Control:
-    /// ```no_run
+    /// ```
     /// # rayforce::Runtime::scope(|rt| {
     /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
-    /// t.head(1)?;
+    /// let _ = t.head(1)?;
     /// # Ok(())
     /// # }).unwrap();
     /// ```
     ///
     /// # Errors
-    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count.
+    ///
+    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count,
+    /// and [`ErrorCode::Oom`] when the core cannot allocate `n` rows.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn head(&self, n: usize) -> Result<Self> {
         take_rows(self, count_i64(n, "head")?)?.try_into()
     }
 
-    /// Last `n` rows.
+    /// The last `n` rows, as a new table.
+    ///
+    /// Past the row count it cycles, as [`head`](Self::head) does, ending
+    /// with the last row.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// assert_eq!(t.tail(2)?.column("x")?.expect("x").to_string(), "[2 3]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     ///
     /// # Errors
-    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count.
+    ///
+    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count,
+    /// and [`ErrorCode::Oom`] when the core cannot allocate `n` rows.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn tail(&self, n: usize) -> Result<Self> {
         take_rows(self, -count_i64(n, "tail")?)?.try_into()
@@ -433,7 +818,7 @@ impl Value<Table> {
 
     /// `n` rows, by the core's `take`: a positive `n` takes the first `n`
     /// rows, as [`head`](Self::head) does, and a negative `n` the last `|n|`,
-    /// as [`tail`](Self::tail) does.
+    /// as [`tail`](Self::tail) does, cycling past the row count as they do.
     ///
     /// ```
     /// # use rayforce::{Runtime, Table, Value, Vector, I64};
@@ -446,24 +831,102 @@ impl Value<Table> {
     /// })
     /// # .unwrap();
     /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Oom`] when the core cannot allocate `|n|` rows.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn take(&self, n: i64) -> Result<Self> {
         take_rows(self, n)?.try_into()
     }
 
-    /// Inner join with `other` on the given key columns.
+    /// The rows of `self` and `other` whose key columns `on` match, each
+    /// with the columns of both; rows without a match on the other side are
+    /// dropped.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b 'c] [1 2 3]))")?.try_into()?;
+    /// let u: Value<Table> = rt.eval("(table [k y] (list ['a 'b 'z] [10 20 99]))")?.try_into()?;
+    /// let j = t.inner_join(&u, &["k"])?;
+    /// assert_eq!(j.column_names(), ["k", "x", "y"]);
+    /// assert_eq!(j.column("y")?.expect("y").to_string(), "[10 20]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Domain`] when a key column is missing from either table,
+    /// and the core's error when it refuses the join.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn inner_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::InnerJoin, other, on)
     }
 
-    /// Left join with `other` on the given key columns.
+    /// Every row of `self`, with the columns of the `other` row whose key
+    /// columns `on` match, and nulls where none does.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let t: Value<Table> = rt.eval("(table [k x] (list ['a 'c] [1 3]))")?.try_into()?;
+    /// let u: Value<Table> = rt.eval("(table [k y] (list ['a 'b] [10 20]))")?.try_into()?;
+    /// let j = t.left_join(&u, &["k"])?;
+    /// assert_eq!(j.column("y")?.expect("y").to_string(), "[10 0Nl]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Domain`] when a key column is missing from either table,
+    /// and the core's error when it refuses the join.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn left_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::LeftJoin, other, on)
     }
 
-    /// As-of join with `other` on the given key columns.
+    /// Every row of `self`, with the columns of the latest `other` row at or
+    /// before it in time.
+    ///
+    /// The last of `on` is the time column; the others must match exactly.
+    /// A row with no such `other` row gets nulls.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value};
+    /// # Runtime::scope(|rt| {
+    /// let quotes: Value<Table> =
+    ///     rt.eval("(table [k ts px] (list ['a 'a 'b] [1 3 2] [100 300 200]))")?.try_into()?;
+    /// let trades: Value<Table> = rt.eval("(table [k ts] (list ['a 'a 'b] [2 3 1]))")?.try_into()?;
+    /// let j = trades.asof_join(&quotes, &["k", "ts"])?;
+    /// assert_eq!(j.column("px")?.expect("px").to_string(), "[100 300 0Nl]");
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The core's error when a key column is missing or cannot be matched:
+    /// [`ErrorCode::Schema`] for a missing time column, and
+    /// [`ErrorCode::Nyi`] for a missing other key.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn asof_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::AsofJoin, other, on)

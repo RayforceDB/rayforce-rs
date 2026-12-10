@@ -64,7 +64,8 @@ println!("{r}");
 
 !!! warning "Order and type must match the schema"
     The slice has one entry per column, in declaration order, and each atom's
-    type must match its column. A mismatch is an `Error`.
+    type must match its column. Another count is an `ErrorCode::Domain`
+    error, and a type that does not match an `ErrorCode::Type` error.
 
 ## `insert_columns` — a batch of rows
 
