@@ -28,8 +28,9 @@ Runtime::scope(|_rt| {
 in column order, with matching types (`SYM`, `F64`, `I64` here):
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -79,8 +80,9 @@ println!("{r}");
 new rows):
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};

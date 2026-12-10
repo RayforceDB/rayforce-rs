@@ -6,8 +6,7 @@ once per group.
 
 /// note | Assume a live runtime and the trades table
 ```rust
-use rayforce::expr::{avg, max, sum};
-use rayforce::expr::col;
+use rayforce::expr::{avg, col, max, sum};
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, Vector, F64, I64};
 use rayforce::{Runtime, Value};
@@ -31,8 +30,9 @@ Runtime::scope(|_rt| {
 first column of the result:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -72,8 +72,9 @@ println!("{r}");
 Stack `.agg` calls to compute several statistics in a single pass:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -116,8 +117,9 @@ naming the new key column. Here we bucket trades by whether they are expensive
 (`price > 150`) and sum the notional in each bucket:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};

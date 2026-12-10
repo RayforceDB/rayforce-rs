@@ -27,8 +27,9 @@ Runtime::scope(|_rt| {
 ## Descending sort
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -70,8 +71,9 @@ println!("{r}");
 `Order::Asc` sorts smallest first:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -93,8 +95,9 @@ let r = t.select().col("price").order_by(["price"], Order::Asc).execute()?;
 Provide more than one column to sort by the first, breaking ties with the next:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -121,8 +124,9 @@ let r = t
 projection. It applies to the final result:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};

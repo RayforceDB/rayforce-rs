@@ -2,8 +2,7 @@
 
 mod query;
 
-use rayforce::expr::{self, sum};
-use rayforce::expr::{col, lit, Expr, Operation};
+use rayforce::expr::{self, col, lit, sum, Expr, Operation};
 use rayforce::text::{string, sym, TextBuf};
 use rayforce::types::{Date, Elem, Guid, Str, Sym, Type, Vector, B8, F64, I32, I64};
 use rayforce::{ErrorCode, Runtime, Value};

@@ -26,8 +26,9 @@ Runtime::scope(|_rt| {
 ## A single filter
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -68,8 +69,9 @@ Each `.filter` call narrows the result further — they combine with logical
 **and**. The following keeps rows where `price > 150` **and** `sym == MSFT`:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -118,8 +120,9 @@ The API reference for each method is on docs.rs:
 [`Expr`](https://docs.rs/rayforce/2/rayforce/expr/struct.Expr.html).
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -146,8 +149,9 @@ let cheap = t.select().filter(col("price").le(150.0)).execute()?;
 Keep rows whose value appears in a set:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -186,8 +190,9 @@ println!("{r}");
 Glob-match symbol or string columns. `*` matches any run of characters:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -212,8 +217,9 @@ let r = t.select().filter(col("sym").like(string("M*"))).execute()?;
 `col("price").ge(150.0).and(col("price").le(250.0))`.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -242,8 +248,9 @@ Combine predicates inside one `.filter` with `.and` / `.or` (or the `&` / `|`
 operators). These two are equivalent:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -268,8 +275,9 @@ let b = t.select().filter(col("price").gt(150.0) & col("sym").eq(sym("MSFT")));
 Use `.or` / `|` for disjunctions:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};

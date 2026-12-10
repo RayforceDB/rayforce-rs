@@ -33,8 +33,9 @@ columns together form a composite key, and so on.
 Start from a small keyed table:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -57,8 +58,9 @@ Upsert two rows keyed on the first column. Key `a` already exists (so its `v` is
 updated to `9`); key `c` is new (so it is appended). Key `b` is untouched:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};

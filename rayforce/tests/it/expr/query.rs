@@ -5,8 +5,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::expr::sum;
-use rayforce::expr::{col, Expr, Operation, Order};
+use rayforce::expr::{col, sum, Expr, Operation, Order};
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, VecElem, Vector, F64, I64};
 use rayforce::{ErrorCode, Runtime, Value};

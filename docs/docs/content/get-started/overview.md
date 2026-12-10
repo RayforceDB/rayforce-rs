@@ -7,8 +7,7 @@ with idiomatic Rust and run them inside the RayforceDB runtime with little-to-no
 practical overhead.
 
 ```rust
-use rayforce::expr::sum;
-use rayforce::expr::col;
+use rayforce::expr::{col, sum};
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, Vector, I64};
 use rayforce::{Runtime, Value};

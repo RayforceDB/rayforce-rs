@@ -19,12 +19,12 @@ Runtime::scope(|rt| {
 ## Construction
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
-# use rayforce::types::{Guid, Str, Table};
+# use rayforce::types::{Guid, List, Str, Table};
 # use rayforce::{Runtime, Value};
-# use rayforce::types::List;
 # Runtime::scope(|rt| {
 let items = [Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?];
 let l = Value::<List>::try_from(&items[..])?; // a Value<List>
@@ -38,12 +38,12 @@ assert_eq!(l.len(), 3);
 is built:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::sym;
-# use rayforce::types::{Guid, Str, Table};
+# use rayforce::types::{Guid, List, Str, Table};
 # use rayforce::{Runtime, Value};
-# use rayforce::types::List;
 # Runtime::scope(|rt| {
 let items = [Value::try_from(42)?, Value::try_from(sym("x"))?];
 let l = Value::<List>::try_from(&items[..])?;
@@ -58,12 +58,12 @@ Use `get` to pull element `i` back out as a `Value`, then read it with the
 appropriate typed reader:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::{sym, Text};
-# use rayforce::types::{Guid, Str, Table};
+# use rayforce::types::{Guid, List, Str, Table};
 # use rayforce::{Runtime, Value};
-# use rayforce::types::List;
 # Runtime::scope(|rt| {
 let l = Value::<List>::try_from([Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?])?;
 assert_eq!(i64::try_from(&l.get(0)?)?, 42);
@@ -80,8 +80,9 @@ Start from `Value::<List>::with_capacity(capacity)`, a method of the
 takes any value or a reference to one:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::text::{sym, Text};
 # use rayforce::types::{Guid, List, Str, Table, WithCapacity};
 # use rayforce::{Runtime, Value};

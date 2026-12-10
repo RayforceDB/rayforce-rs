@@ -6,8 +6,7 @@ columns, filters, grouping, and ordering, then call `.execute()` to get a
 
 /// note | Assume a live runtime and the trades table
 ```rust
-use rayforce::expr::{avg, count, max, min, sum};
-use rayforce::expr::{col, Order};
+use rayforce::expr::{avg, col, count, max, min, sum, Order};
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, Vector, F64, I64};
 use rayforce::{Runtime, Value};
@@ -45,8 +44,9 @@ The API reference for each method is on docs.rs:
 Project existing columns with `.col` (one) or `.cols` (several):
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -85,8 +85,9 @@ A `select()` with no `.col`/`.cols`/`.agg` projects **every** column — the SQL
 `SELECT *`. It is handy as the base for a pure `.filter`:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -111,8 +112,9 @@ the expression is element-wise (not an aggregation), you get a derived column
 with the same number of rows:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -140,8 +142,9 @@ inside `.agg`. Without `.by`, an **all-aggregation** select collapses to a
 single summary row:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -174,8 +177,9 @@ Add [`.by`](group-by.md) to compute one row per group, and stack several
 `.agg` calls to compute many statistics in one pass:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -221,8 +225,9 @@ efficient masked sum automatically. Here, per symbol, we sum only the **buy**
 side alongside the unconditional total:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -268,8 +273,9 @@ println!("{r}");
 `.order_by` sorts the output. Both compose with everything above:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};

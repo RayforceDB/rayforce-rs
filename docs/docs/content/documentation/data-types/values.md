@@ -23,11 +23,11 @@ Runtime::scope(|rt| {
 ## Inspecting a value
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
-# use rayforce::types::{Guid, Str, Table};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::types::{Elem, Guid, Str, Table, Type};
 # use rayforce::{Runtime, Value};
-# use rayforce::types::{Elem, Type};
 # Runtime::scope(|rt| {
 let v = Value::try_from(42)?;
 assert_eq!(v.ty(), Type::Atom(Elem::I64));
@@ -46,8 +46,9 @@ Values are built and read through the std traits: `From` and `TryFrom`, and
 their `Into` and `TryInto` twins.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::types::{Guid, Str, Table};
 # use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
@@ -66,8 +67,9 @@ each as its null, `i64::MIN` and NaN. A number meant as data is refused with a
 `range` error rather than stored as a missing value:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::types::{Guid, Str, Table, I32, I64, U8};
 # use rayforce::{Runtime, Value};
 # use rayforce::ErrorCode;
@@ -196,8 +198,9 @@ Values you build in Rust are bit-for-bit the same as ones the engine produces, s
 they format identically:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
 # use rayforce::types::{Guid, Str, Table};
 # use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {

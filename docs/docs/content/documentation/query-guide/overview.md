@@ -13,8 +13,7 @@ Every example in this guide assumes a single live [`Runtime`](../../get-started/
 and the trades table built below.
 
 ```rust
-use rayforce::expr::{avg, count, max, min, sum};
-use rayforce::expr::{col, lit};
+use rayforce::expr::{avg, col, count, lit, max, min, sum};
 use rayforce::types::Table;
 use rayforce::{Runtime, Value};
 // every snippet below runs inside:
@@ -42,8 +41,9 @@ A query is built in three steps:
    `Result<Value>` (for a standalone `Expr`).
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -76,8 +76,9 @@ The whole guide reuses one small trades table — five rows of `sym`, `price`,
 `size`:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
@@ -168,8 +169,9 @@ named methods instead.
 Group the trades by `sym` and compute five statistics per group in one pass:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::expr::{col, lit, Expr, Operation, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
 # use rayforce::text::{string, sym};
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};

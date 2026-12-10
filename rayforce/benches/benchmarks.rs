@@ -14,8 +14,7 @@
 )]
 
 use criterion::{Criterion, Throughput};
-use rayforce::expr::col;
-use rayforce::expr::sum;
+use rayforce::expr::{col, sum};
 use rayforce::text::sym;
 use rayforce::types::{Sym, Vector, WithCapacity, I64};
 use rayforce::{Runtime, Value};
