@@ -101,7 +101,8 @@ impl Value<List> {
     ///
     /// # Panics
     ///
-    /// Past the end; the crate's iterator never asks for one.
+    /// Past the end; [`get`](Self::get) and the iterator check the bound
+    /// first.
     fn item(&self, idx: usize) -> Value {
         assert!(idx < self.len(), "list item {idx} past the end");
         // SAFETY: `self` is a live list, which the core borrows; `idx` is

@@ -761,11 +761,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `q::Connection::connect(rt, addr, &q::ConnectOptions)` replace
   `TcpClient::connect(host, port, user, password)`, `QConnection::connect`,
   `connect_with` and `connect_opts`. `addr` is `HOST:PORT` in one string, an
-  IPv6 address in brackets (`[::1]:5000`), and the core or rayforce-q
-  resolves a host name as before, trying each address in turn, which is
-  why `addr` is a string and not `ToSocketAddrs`, as a server's is: a
-  resolved address would leave the core one to try. One without a host or
-  a port from 1 to 65535 is refused with `ErrorCode::Domain`. The two
+  IPv6 address in brackets (`[::1]:5000`). The core or rayforce-q
+  resolves a host name as before and tries each address in turn, which is
+  why `addr` is a string where a server takes `ToSocketAddrs`: resolving
+  it here would hand the core one address to try. An `addr` without a host
+  or a port from 1 to 65535 is refused with `ErrorCode::Domain`. The two
   options types have the same methods where the wires share a setting:
   `.credentials(user, password)`, `.connect_timeout(Duration)` and
   `.request_timeout(Duration)`; `q::ConnectOptions` adds
@@ -849,10 +849,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   from evaluation and is typed with `try_into`, as every kind is; a value of
   another kind is refused with `ErrorCode::Type`, naming it. Move each use:
 
-  - `Fn::new(src)` is `rt.eval(src)?.try_into()?`, `Fn::from_global(name)`
-    is `rt.get_global(name)?` then `try_into`, and `Fn::from_value(v)` is
-    `v.try_into()?`. The check that source is a `(fn ...)` form is gone with
-    `new`.
+  - `Fn::new(src)` is `rt.eval(src)?.try_into()?`, `Fn::from_value(v)` is
+    `v.try_into()?`, and `Fn::from_global(name)` is
+    `rt.get_global(name)?.ok_or_else(|| Error::new(ErrorCode::Name, name))?.try_into()?`,
+    as `get_global` answers `Ok(None)` for an unbound name. The check that
+    source is a `(fn ...)` form is gone with `new`.
   - `call` and `apply` take a tuple of up to 8, an array, a `Vec` or a slice,
     `()` for none: `add.call(&[Value::i64(10), Value::i64(32)])` is
     `add.call((10i64, 32i64))`, and `add.apply((col("a"), 1i64))` mixes a

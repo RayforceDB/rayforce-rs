@@ -23,7 +23,7 @@
 //! | `get` on | answers | past the end | the other layers |
 //! |---|---|---|---|
 //! | `Value<Vector<E>>`, `E` fixed-width | `Option<E>` | `None` | none: a null element is `Some(I64::NULL)` and the like, which `I64::get` reads as `None` |
-//! | `Value<Vector<Sym>>`, `Value<Vector<Str>>` | `Result<Option<Option<TextBuf>>>` | `Ok(None)` | `Err` when the core cannot make a symbol's text ([`Oom`](crate::ErrorCode::Oom)) or a string's bytes have no pool ([`Corrupt`](crate::ErrorCode::Corrupt)); `Some(None)` for the empty value, the core's null |
+//! | `Value<Vector<Sym>>`, `Value<Vector<Str>>` | `Result<Option<Option<TextBuf>>>` | `Ok(None)` | `Err` when the core cannot make a symbol's text ([`Oom`](crate::ErrorCode::Oom)) or a string's bytes have no pool ([`Corrupt`](crate::ErrorCode::Corrupt)); `Ok(Some(None))` for the empty value, the core's null |
 //! | `Value<List>` | `Option<Value>` | `None` | none: the list hands out its own item |
 //! | `Value<Dict>`, by key | `Result<Option<Value>>` | `Ok(None)` for a missing key | `Err` when the core cannot make the value, such as [`Oom`](crate::ErrorCode::Oom) |
 
