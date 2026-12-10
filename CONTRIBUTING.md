@@ -7,11 +7,11 @@ goes through [SECURITY.md](SECURITY.md), not a public issue.
 
 ## Setup
 
-You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`, and
-[rustup](https://rustup.rs). In this repository rustup picks the compiler that
-`rust-toolchain.toml` names, so you install no Rust by hand; the crates themselves
-build with Rust 1.85 or later. The C core and the rayforce-q client are git submodules
-under `rayforce-sys/vendor/`:
+You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`,
+[rustup](https://rustup.rs), and `python3` for the docs site. In this repository
+rustup picks the compiler that `rust-toolchain.toml` names, so you install no Rust by
+hand; the crates themselves build with Rust 1.85 or later. The C core and the
+rayforce-q client are git submodules under `rayforce-sys/vendor/`:
 
 ```sh
 git clone --recurse-submodules https://github.com/RayforceDB/rayforce-rs
@@ -68,7 +68,10 @@ Four things about the tests are worth knowing:
 `make coverage` prints how much of the crate the tests run, `make semver` compares the
 public API with the newest release (CI reports it on a pull request without blocking),
 `make docs` serves the documentation site locally, and `make docs-build` builds it with
-`--strict`, as CI does on every pull request.
+`--strict`, as CI does on every pull request. Both run mkdocs from `docs/.venv`, a
+virtualenv they make from `docs/requirements.txt` on the first run and again when that
+file changes. It uses the Python that `docs/.python-version` names, or `python3` with a
+notice when that one is not on PATH.
 
 ### The docs site's examples
 

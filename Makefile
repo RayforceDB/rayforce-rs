@@ -148,11 +148,13 @@ ci: check test msrv miri vendored-pin packaged-crate deny ## Everything CI requi
 	$(MAKE) test ARGS=--no-default-features
 	$(MAKE) test ARGS="--no-default-features --features chrono"
 
-docs: ## Serve the docs site locally (pip install -r docs/requirements.txt)
-	mkdocs serve -f docs/mkdocs.yml
+# mkdocs runs from docs/.venv, which scripts/docs-venv.sh makes from
+# docs/requirements.txt and keeps until that file or the Python changes.
+docs: ## Serve the docs site locally
+	bin="$$(./scripts/docs-venv.sh)" && "$$bin/mkdocs" serve -f docs/mkdocs.yml
 
 docs-build: ## Build the docs site, failing on any warning, as CI does
-	mkdocs build --strict -f docs/mkdocs.yml
+	bin="$$(./scripts/docs-venv.sh)" && "$$bin/mkdocs" build --strict -f docs/mkdocs.yml
 
 bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
