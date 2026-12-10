@@ -585,30 +585,68 @@ fn a_read_only_subscription_refuses_pushed_source_without_a_server() {
     .unwrap();
 }
 
-/// A q connection's read-only setting takes hold at `attach`, where its
-/// pushes start to run, so it is checked there against the runtime's: a
-/// read-only server that started between the connect and the attach
-/// refuses an attach that asked not to be read-only, with `nyi`.
+/// A subscription keeps the read-only setting it was attached with:
+/// rayforce-q copies the runtime's flag at `attach` and reads it there
+/// alone, so flipping the flag after the attach changes nothing for it, and
+/// a rayforce-q that read it later would fail this.
 #[test]
-fn a_q_connections_read_only_setting_is_checked_at_attach() {
+fn a_subscription_keeps_the_read_only_setting_it_was_attached_with() {
     Runtime::scope(|rt| {
+        UPD_CALLS.store(0, Ordering::SeqCst);
+        let source = char_vec("(set leaked 1)");
+        let call = list(&[sym_atom("upd"), long_vec(&[1])]);
+        let port = spawn_publisher(&long_vec(&[]), vec![source, call], None);
+
         let poll = rt.poll()?;
-        let port = spawn_publisher(&long_vec(&[]), vec![], None);
-        let conn = q::Connection::connect(
+        rt.bind_vary::<OnUpd>("upd")?;
+        let sub = q::Connection::connect(
             rt,
             &format!("127.0.0.1:{port}"),
-            &q::ConnectOptions::default().read_only(false),
-        )?;
+            &q::ConnectOptions::default().read_only(true),
+        )?
+        .attach(&poll)?;
+        // The flag the attach found is back, and the pushes come after.
+        // SAFETY: on the runtime's thread; reads which poll it attached.
+        let live = unsafe { rayforce_sys::ray_runtime_get_poll() };
+        // SAFETY: the poll `rt.poll()` installed, live for the scope.
+        let flag = unsafe { rayforce_sys::ray_poll_auth_restricted(live.cast()) };
+        assert!(!flag, "the attach put the runtime's flag back");
+        sub.execute(".u.sub[`trade;`]")?;
+        assert!(
+            pump_until_holds(&poll, || UPD_CALLS.load(Ordering::SeqCst) >= 1),
+            "the pushed call should reach its handler"
+        );
+        assert!(rt.eval("leaked").is_err(), "the pushed source ran");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A writable subscription after a read-only server runs what its peer
+/// pushes: the setting is the connection's own, not the runtime's.
+#[test]
+fn a_writable_subscription_after_a_read_only_server_runs_pushed_source() {
+    Runtime::scope(|rt| {
+        UPD_CALLS.store(0, Ordering::SeqCst);
+        let source = char_vec("(set written 1)");
+        let call = list(&[sym_atom("upd"), long_vec(&[1])]);
+        let port = spawn_publisher(&long_vec(&[]), vec![source, call], None);
+
+        let poll = rt.poll()?;
+        rt.bind_vary::<OnUpd>("upd")?;
         let _server = serve_read_only(&poll)?;
-        let err = conn.attach(&poll).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
-        let err = q::Connection::connect(
+        let sub = q::Connection::connect(
             rt,
             &format!("127.0.0.1:{port}"),
             &q::ConnectOptions::default().read_only(false),
-        )
-        .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        )?
+        .attach(&poll)?;
+        sub.execute(".u.sub[`trade;`]")?;
+        assert!(
+            pump_until_holds(&poll, || UPD_CALLS.load(Ordering::SeqCst) >= 1),
+            "the pushed call should reach its handler"
+        );
+        assert_eq!(i64::try_from(&rt.eval("written")?)?, 1);
         Ok(())
     })
     .unwrap();

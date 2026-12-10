@@ -337,13 +337,10 @@ impl ConnectOptions {
     /// [`ServeOptions::read_only`](crate::ipc::ServeOptions::read_only) has
     /// the q column.
     ///
-    /// The runtime keeps one read-only setting for every server and
-    /// connection, as
+    /// It is this connection's own, as
     /// [`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)
-    /// says, so one that asks for another than the runtime settled is
-    /// refused with [`ErrorCode::Nyi`]: at `connect`, before anything opens,
-    /// and at `attach` again, where a server started in between may have
-    /// settled it.
+    /// says: `attach` sets the runtime's flag for that moment, where
+    /// rayforce-q copies it, and puts back the one it found.
     ///
     /// ```
     /// use rayforce::q::ConnectOptions;
@@ -458,7 +455,6 @@ impl Connection {
         let keepalive_ms = opts.keepalive.c_ms()?;
         let HostPort { host, port } = HostPort::parse("q::Connection::connect", addr)?;
         let read_only = opts.client.read_only();
-        Poll::check_read_only("q::Connection::connect", read_only)?;
         let credentials = opts.client.c_credentials()?;
         // Null without credentials, which q.c reads as an empty name.
         let (user, password) = credentials

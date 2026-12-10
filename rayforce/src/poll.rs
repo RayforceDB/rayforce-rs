@@ -49,39 +49,43 @@ use crate::connect::{c_password, millis, Redacted};
 use crate::error::{Error, ErrorCode, Result};
 
 thread_local! {
-    /// What this thread's poll has settled of the one password and
-    /// read-only flag the core keeps per poll. A poll is the runtime's, and
-    /// the runtime's thread's; a new poll starts with nothing settled.
-    static SETTLED: Cell<Settled> = const { Cell::new(Settled::NOTHING) };
+    /// The read-only flag the first server of this thread's poll set, with
+    /// its password; `None` while no server has. A poll is the runtime's,
+    /// and the runtime's thread's; a new poll starts unserved.
+    static SERVED: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
-/// What a poll's servers and connections have settled of its password and
-/// read-only flag, which the core keeps one of each per poll, for every
-/// server and connection on it (RayforceDB/rayforce#2601).
-#[derive(Clone, Copy)]
-struct Settled {
-    /// A server set the password, the core holding the one it asked for.
-    served: bool,
-    /// The read-only flag a server or a connection asked for, which the
-    /// core holds; `None` while neither has.
-    read_only: Option<bool>,
+/// The poll's read-only flag, set for one connection and put back when
+/// dropped.
+struct RestoreReadOnly {
+    ptr: *mut sys::ray_poll_t,
+    before: bool,
 }
 
-impl Settled {
-    const NOTHING: Self = Self {
-        served: false,
-        read_only: None,
-    };
-
-    /// Does `read_only` differ from the flag settled?
-    fn read_only_differs(self, read_only: bool) -> bool {
-        self.read_only.is_some_and(|settled| settled != read_only)
+impl RestoreReadOnly {
+    /// Set `ptr`'s flag to `read_only`, keeping the one found. `ptr` is the
+    /// runtime's live poll, on its thread, and stays live while this is.
+    fn set(ptr: *mut sys::ray_poll_t, read_only: bool) -> Self {
+        // SAFETY: `ptr` is the runtime's live poll, which the call reads.
+        let before = unsafe { sys::ray_poll_auth_restricted(ptr) };
+        // SAFETY: as above; the call sets the flag the next connection
+        // copies, leaving the password as it is.
+        unsafe { sys::ray_poll_set_restricted(ptr, read_only) };
+        Self { ptr, before }
     }
 }
 
-/// `Ok` unless the password or the read-only flag asked for differs from
-/// the one the runtime's poll has settled: then the [`ErrorCode::Nyi`]
-/// refusal naming `api` and what differs.
+impl Drop for RestoreReadOnly {
+    fn drop(&mut self) {
+        // SAFETY: `ptr` is still the live poll (`set`'s requirement), and
+        // this puts back the flag it found.
+        unsafe { sys::ray_poll_set_restricted(self.ptr, self.before) };
+    }
+}
+
+/// `Ok` unless the password or the read-only flag a server asks for differs
+/// from the one the runtime's first server set: then the
+/// [`ErrorCode::Nyi`] refusal naming `api` and what differs.
 fn refuse_another(api: &str, password_differs: bool, read_only_differs: bool) -> Result<()> {
     let differs = match (password_differs, read_only_differs) {
         (false, false) => return Ok(()),
@@ -92,8 +96,8 @@ fn refuse_another(api: &str, password_differs: bool, read_only_differs: bool) ->
     Err(Error::msg(
         ErrorCode::Nyi,
         format!(
-            "{api}: this runtime already has another {differs}, and the core keeps one per \
-             runtime for every server and connection (RayforceDB/rayforce#2601)"
+            "{api}: this runtime already serves with another {differs}, and the core keeps \
+             one per runtime for every server (RayforceDB/rayforce#2601)"
         ),
     ))
 }
@@ -285,7 +289,7 @@ impl Poll {
         // without taking it; the binding's teardown detaches and destroys it
         // (`Runtime::close_loop`), so the runtime owns it from here on.
         unsafe { sys::ray_runtime_set_poll(ptr.cast()) };
-        SETTLED.with(|settled| settled.set(Settled::NOTHING));
+        SERVED.with(|served| served.set(None));
         Ok(Self {
             ptr,
             _not_send: PhantomData,
@@ -391,9 +395,8 @@ impl Poll {
     /// Run `listen`, which starts a server, under `access`, naming `api` in
     /// a refusal. The password is checked first. The poll's first server
     /// sets the poll's password and read-only flag once it listens; a later
-    /// server, or one after a connection settled the read-only flag, is
-    /// refused with [`ErrorCode::Nyi`] unless it asks for what the poll
-    /// has, as the core keeps one of each per poll
+    /// one, on either wire, is refused with [`ErrorCode::Nyi`] unless it
+    /// asks for what the poll has, as the core keeps one of each per poll
     /// (RayforceDB/rayforce#2601). Nothing is set when `listen` fails.
     pub(crate) fn serve_with<T>(
         &self,
@@ -403,35 +406,32 @@ impl Poll {
     ) -> Result<T> {
         let password = access.c_password(api)?;
         let ptr = self.live_ptr(api)?;
-        let settled = SETTLED.with(Cell::get);
+        let served = SERVED.with(Cell::get);
         let password_differs =
-            settled.served && !self.holds_password(ptr, password.as_ref().map(|p| p.as_c_str()));
-        let read_only_differs = settled.read_only_differs(access.read_only);
+            served.is_some() && !self.holds_password(ptr, password.as_ref().map(|p| p.as_c_str()));
+        let read_only_differs = served.is_some_and(|read_only| read_only != access.read_only);
         refuse_another(api, password_differs, read_only_differs)?;
-        let served = listen()?;
-        if !settled.served {
+        let listening = listen()?;
+        if served.is_none() {
             let password = password.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
             // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on
             // this thread, the one the header asks for); `password` is null
             // or NUL-terminated, and outlives the call, which copies it.
             unsafe { sys::ray_poll_auth_set(ptr, password, access.read_only) };
-            SETTLED.with(|s| {
-                s.set(Settled {
-                    served: true,
-                    read_only: Some(access.read_only),
-                });
-            });
+            SERVED.with(|s| s.set(Some(access.read_only)));
         }
-        Ok(served)
+        Ok(listening)
     }
 
-    /// Run `connect`, which makes a connection that copies the poll's
-    /// read-only flag, with the flag `read_only` asks for, naming `api` in
-    /// a refusal. `None` takes the poll's flag as it is. The first server
-    /// or connection to ask settles it; a later one asking for the other is
-    /// refused with [`ErrorCode::Nyi`] before `connect` runs
-    /// (RayforceDB/rayforce#2601). When `connect` fails, the flag is put
-    /// back and nothing is settled.
+    /// Run `connect`, which makes one connection that copies the poll's
+    /// read-only flag as it is made, with the flag set to `read_only` for
+    /// that call alone, naming `api` in a refusal. `None` leaves the flag
+    /// as it is. The flag found is put back however `connect` ends, a panic
+    /// included, so the poll's servers and later connections keep theirs.
+    ///
+    /// `connect` must not run the event loop, where a server's listener
+    /// would accept with the flag changed: the core's connect serves only
+    /// the new connection's own frames, and rayforce-q's attach none.
     pub(crate) fn connect_with<T>(
         &self,
         api: &str,
@@ -442,46 +442,8 @@ impl Poll {
             return connect();
         };
         let ptr = self.live_ptr(api)?;
-        Self::check_read_only(api, Some(read_only))?;
-        if SETTLED.with(Cell::get).read_only.is_some() {
-            return connect();
-        }
-        // SAFETY: `ptr` is the runtime's live poll, which the call reads.
-        let before = unsafe { sys::ray_poll_auth_restricted(ptr) };
-        // SAFETY: as above; the call sets the flag the next connection
-        // copies, leaving the password as it is.
-        unsafe { sys::ray_poll_set_restricted(ptr, read_only) };
-        let made = connect();
-        if made.is_ok() {
-            SETTLED.with(|s| {
-                s.set(Settled {
-                    read_only: Some(read_only),
-                    ..s.get()
-                });
-            });
-        } else {
-            // SAFETY: as above, putting back the flag found.
-            unsafe { sys::ray_poll_set_restricted(ptr, before) };
-        }
-        made
-    }
-
-    /// `Ok` unless `read_only` asks for another read-only flag than the
-    /// runtime's poll has settled: then the [`ErrorCode::Nyi`] refusal
-    /// naming `api`. Without a poll nothing is settled. Requires the
-    /// runtime's thread.
-    pub(crate) fn check_read_only(api: &str, read_only: Option<bool>) -> Result<()> {
-        // SAFETY: on the runtime's thread (the caller's requirement); the
-        // call reads which poll the runtime has attached.
-        if unsafe { sys::ray_runtime_get_poll() }.is_null() {
-            return Ok(());
-        }
-        let settled = SETTLED.with(Cell::get);
-        refuse_another(
-            api,
-            false,
-            read_only.is_some_and(|r| settled.read_only_differs(r)),
-        )
+        let _restore = RestoreReadOnly::set(ptr, read_only);
+        connect()
     }
 
     /// Does the poll at `ptr`, the runtime's live one, hold `password`, or

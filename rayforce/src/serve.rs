@@ -351,11 +351,10 @@ impl ServeOptions {
     ///
     /// The core keeps the flag once per runtime, as it does the
     /// [`password`](Self::password), and every connection of the runtime
-    /// copies it when it is made, so the first server's setting, or the
-    /// first connection's that asked
-    /// ([`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)),
-    /// holds for all. Inbound, that is a connection either wire's server
-    /// accepts.
+    /// copies it when it is made, so the first server's setting holds for
+    /// all but a connection that asks for its own
+    /// ([`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)).
+    /// Inbound, that is a connection either wire's server accepts.
     /// Outbound, it is an [`ipc::Connection`](crate::ipc::Connection) or
     /// `.ipc.open`, and a q connection from
     /// [`q::Connection::attach`](crate::q::Connection::attach) or
