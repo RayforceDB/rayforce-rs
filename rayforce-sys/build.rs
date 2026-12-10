@@ -98,11 +98,6 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_set_splayed_fn",
     "ray_get_splayed_fn",
     "ray_get_parted_fn",
-    // src/lang/internal.h — the distinct items of a vector or list, by the
-    // core's own equality (a lazy chain for a vector): the safe crate's
-    // duplicate-key check on a dict, until the core refuses duplicates
-    // itself (RayforceDB/rayforce#2607), when it goes with the pin bump.
-    "ray_distinct_fn",
     // src/ops/ops.h — materialize a lazy DAG result
     "ray_lazy_materialize",
     // src/ops/ops.h — cancel the IPC request being evaluated, as its client's

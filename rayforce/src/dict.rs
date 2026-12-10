@@ -13,10 +13,11 @@
               re-enables what lib.rs allows; the release removes both"
 )]
 
-use crate::error::{owned, owned_materialized, Error, ErrorCode, Result};
+use crate::error::{owned, Error, ErrorCode, Result};
 use crate::kinds::Dict;
+use crate::ops::Operation;
 use crate::raw;
-use crate::runtime::assert_on_runtime_thread;
+use crate::runtime::{assert_on_runtime_thread, eval_value};
 use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -250,15 +251,15 @@ impl Value {
         if !self.is_vec() && self.ty() != Type::List {
             return Ok(false);
         }
-        // SAFETY: `self` is a live vector or list on the runtime's thread (a
-        // `Value`'s invariant); the builtin borrows its argument, as the
-        // evaluator calls it, and answers an owned value, lazy for a vector,
-        // or an owned error.
-        let d = unsafe { sys::ray_distinct_fn(self.as_ptr()) };
-        // SAFETY: the builtin's owned answer, not yet used, on this thread:
-        // what `owned_materialized` takes.
-        let distinct = unsafe { owned_materialized(d) }?;
-        Ok(distinct.count() < self.count())
+        // `(distinct (quote keys))`, through the evaluator, the public route
+        // to the core's builtin, called by name as the query builders call
+        // `select` and `take`. The quote keeps a list of keys a value, where
+        // the evaluator would call it.
+        let quote = Self::name_ref(Operation::Quote.as_str())?;
+        let quoted = Value::list(&[quote, self.clone()])?;
+        let distinct = Self::name_ref(Operation::Distinct.as_str())?;
+        let form = Value::list(&[distinct, quoted.into_any()])?;
+        Ok(eval_value(&form)?.count() < self.count())
     }
 }
 
