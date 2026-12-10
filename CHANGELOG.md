@@ -1183,6 +1183,18 @@ else, which the compiler will not point out.
   handler and the panic's message, where it answered the null with a line
   on stderr. Wrap the old body in `Ok(…)`.
 
+- **`collect` and `extend` of a fixed-width vector append 256 elements at a
+  time.** They gather the elements in a chunk on the stack and hand each
+  chunk to the core in one append, where `extend` called the core once per
+  element and `collect` first copied the whole iterator into a `Vec`. On
+  100,000 `I64`s, `extend` takes about a sixth of the time, and `collect`
+  of a million takes no memory from Rust's allocator, where it took 8 MB.
+  A panic in the iterator leaves the vector valid, holding the chunks
+  appended before it; up to 255 elements yielded last are lost, where
+  every one yielded before the panic was kept. The core's raw append
+  leaves its null flag to the caller, so each chunk that holds a null
+  raises it (RayforceDB/rayforce#2594).
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**

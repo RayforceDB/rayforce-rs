@@ -35,6 +35,7 @@ use core::ops::{Bound, Range, RangeBounds};
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
+use std::mem::MaybeUninit;
 
 pub(crate) mod sealed {
     use crate::raw::Raw;
@@ -731,7 +732,101 @@ impl<E: FixedElem> DoubleEndedIterator for VectorIter<'_, E> {
 impl<E: FixedElem> ExactSizeIterator for VectorIter<'_, E> {}
 impl<E: FixedElem> FusedIterator for VectorIter<'_, E> {}
 
-/// A vector of the elements, nulls included: `iter.collect()`.
+/// The cells of one append: up to [`CHUNK`] elements gathered on the stack,
+/// so `collect` and `extend` hand the core a run at a time and Rust's
+/// allocator holds no copy of the vector.
+struct Chunk<E> {
+    cells: [MaybeUninit<E>; CHUNK],
+    /// Cells `0..len` are written.
+    len: usize,
+}
+
+/// The cells in a [`Chunk`]: 4 KiB of `Guid`s at the widest, and one FFI
+/// call per 256 elements.
+const CHUNK: usize = 256;
+
+impl<E: Copy> Chunk<E> {
+    fn new() -> Self {
+        Self {
+            cells: [MaybeUninit::uninit(); CHUNK],
+            len: 0,
+        }
+    }
+
+    /// Refill from `iter`, from the first cell: `false` once `iter`
+    /// answered `None`. A panic in `iter` leaves the cells written so far,
+    /// which hold no destructor to run (`E: Copy`).
+    fn refill(&mut self, iter: &mut impl Iterator<Item = E>) -> bool {
+        self.len = 0;
+        while self.len < CHUNK {
+            let Some(e) = iter.next() else {
+                return false;
+            };
+            self.cells[self.len].write(e);
+            self.len += 1;
+        }
+        true
+    }
+
+    /// The cells written since the last refill.
+    fn as_slice(&self) -> &[E] {
+        // SAFETY: `refill` wrote cells `0..len` since it last reset `len`,
+        // `len <= CHUNK`, and `MaybeUninit<E>` is laid out as `E`.
+        unsafe { std::slice::from_raw_parts(self.cells.as_ptr().cast::<E>(), self.len) }
+    }
+}
+
+impl<E: FixedElem> Value<Vector<E>> {
+    /// Append every element of `iter`, a [`Chunk`] at a time: one raw
+    /// append per chunk. On an error the elements of the chunks before stay
+    /// appended, and the vector stays valid.
+    fn append_iter(&mut self, iter: impl IntoIterator<Item = E>) -> Result<()> {
+        let mut iter = iter.into_iter();
+        let mut chunk = Chunk::new();
+        loop {
+            let more = chunk.refill(&mut iter);
+            self.append_cells(chunk.as_slice())?;
+            if !more {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Append `cells` in one growing write, and raise the core's null flag
+    /// if one of them is a null.
+    fn append_cells(&mut self, cells: &[E]) -> Result<()> {
+        if cells.is_empty() {
+            return Ok(());
+        }
+        let start = self.len();
+        // SAFETY: `self` is a live vector of `E` cells whose reference is the
+        // one a growing write takes; the core copies `cells.len()` cells of
+        // `E`'s width (`#[repr(transparent)]` over the core's cell) out of
+        // `cells`, which it does not keep.
+        let r = unsafe {
+            sys::ray_vec_append_raw(
+                self.as_ptr(),
+                cells.as_ptr().cast::<c_void>(),
+                raw::to_i64(cells.len()),
+            )
+        };
+        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+        unsafe { self.install_mutation(r, "extend") }?;
+        // The raw append copies the null's bits and leaves the vector's null
+        // flag to its caller (RayforceDB/rayforce#2594). The flag is the
+        // vector's, so one set-null call raises it for the chunk. Drop this
+        // once the core scans what it appends (#89).
+        if let Some(i) = cells.iter().position(|&e| sealed::Fixed::is_null(e)) {
+            self.set_null(start + i)?;
+        }
+        Ok(())
+    }
+}
+
+/// A vector of the elements, nulls included: `iter.collect()`. One
+/// allocation for the lower bound of the iterator's size hint, then the
+/// elements gathered on the stack a chunk at a time and appended, as
+/// `extend` does.
 ///
 /// ```
 /// use rayforce::{Runtime, Value, Vector, I64};
@@ -750,14 +845,19 @@ impl<E: FixedElem> FusedIterator for VectorIter<'_, E> {}
 /// # Panics
 ///
 /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-/// and when the core cannot allocate the vector.
+/// and when the core cannot allocate the vector, as `Vec`'s `collect`
+/// panics. A panic in the iterator leaves nothing to drop.
 impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
     fn from_iter<I: IntoIterator<Item = E>>(iter: I) -> Self {
-        Self::from_elems(&iter.into_iter().collect::<Vec<E>>())
+        let iter = iter.into_iter();
+        let mut v = Self::with_capacity(iter.size_hint().0);
+        v.extend(iter);
+        v
     }
 }
 
-/// Appends each element, nulls included, one at a time.
+/// Appends each element, nulls included: gathered on the stack, 256 at a
+/// time, and each run appended in one write.
 ///
 /// ```
 /// use rayforce::{Runtime, Value, Vector, I64};
@@ -774,16 +874,18 @@ impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
 /// # Panics
 ///
 /// When the core cannot grow the vector, as `Vec`'s `extend` panics.
+///
+/// A panic in the iterator leaves the vector valid, holding the elements of
+/// the runs appended before it: up to 255 elements the iterator yielded
+/// last are lost, where `Vec`'s `extend` keeps every one.
 impl<E: FixedElem> Extend<E> for Value<Vector<E>> {
     #[expect(
         clippy::panic,
-        reason = "Extend has no Result; a push that fails on an element it accepts is an allocation failure"
+        reason = "Extend has no Result; an append that fails on elements it accepts is an allocation failure"
     )]
     fn extend<I: IntoIterator<Item = E>>(&mut self, iter: I) {
-        for e in iter {
-            if let Err(err) = self.push(e) {
-                panic!("rayforce: extend: {err}");
-            }
+        if let Err(err) = self.append_iter(iter) {
+            panic!("rayforce: extend: {err}");
         }
     }
 }
@@ -1173,5 +1275,53 @@ mod miri {
     #[test]
     fn as_slice_of_an_empty_vector_is_empty() {
         reads_back::<i64, I64, 0>(sys::RAY_I64, [], []);
+    }
+
+    /// Drain `src` through one [`Chunk`], refill by refill, as `extend`
+    /// does, and check every element comes out once, in order.
+    fn drain<E: Copy + PartialEq + Debug>(src: &[E]) {
+        let mut it = src.iter().copied();
+        let mut chunk = Chunk::new();
+        let mut got = Vec::new();
+        loop {
+            let more = chunk.refill(&mut it);
+            got.extend_from_slice(chunk.as_slice());
+            if !more {
+                break;
+            }
+        }
+        assert_eq!(got, src);
+    }
+
+    #[test]
+    fn a_chunk_reads_back_only_what_was_written() {
+        for n in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 3 * CHUNK + 7] {
+            drain(
+                &(0..n)
+                    .map(|i| i64::try_from(i).unwrap_or(0))
+                    .collect::<Vec<_>>(),
+            );
+            drain(
+                &(0..n)
+                    .map(|i| [u8::try_from(i % 256).unwrap_or(0); 16])
+                    .collect::<Vec<_>>(),
+            );
+            drain(
+                &(0..n)
+                    .map(|i| u8::try_from(i % 256).unwrap_or(0))
+                    .collect::<Vec<_>>(),
+            );
+        }
+    }
+
+    #[test]
+    fn a_panic_mid_refill_leaves_the_cells_written() {
+        let mut chunk = Chunk::<i64>::new();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut it = (0..10i64).inspect(|&i| assert!(i != 5, "the iterator fails at 5"));
+            chunk.refill(&mut it)
+        }));
+        assert!(caught.is_err());
+        assert_eq!(chunk.as_slice(), [0, 1, 2, 3, 4]);
     }
 }

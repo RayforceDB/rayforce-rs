@@ -1,8 +1,9 @@
 //! Criterion benchmarks for the performance-critical paths.
 //!
 //! Run with `cargo bench -p rayforce`. Highlights the design's headline wins:
-//! single-`memcpy` column construction, zero-copy `&[I64]` reads (vs. boxing each
-//! element), engine-side aggregation, group-by, and serialization.
+//! single-`memcpy` column construction, chunked `collect` and `extend` (vs. a
+//! push per element), zero-copy `&[I64]` reads (vs. boxing each element),
+//! engine-side aggregation, group-by, and serialization.
 //!
 //! The core is single-threaded with one live runtime per process; Criterion
 //! runs benchmark routines synchronously on one thread, so a single
@@ -14,7 +15,7 @@
 
 use criterion::{Criterion, Throughput};
 use rayforce::expr::sum;
-use rayforce::{col, sym, Runtime, Sym, Value, Vector, I64};
+use rayforce::{col, sym, Runtime, Sym, Value, Vector, WithCapacity, I64};
 use std::hint::black_box;
 
 const N: usize = 100_000;
@@ -45,6 +46,43 @@ fn bench_vector(c: &mut Criterion) {
     // Zero-copy read: lend the storage as &[I64] and reduce it.
     g.bench_function("read_zero_copy_slice", |b| {
         b.iter(|| black_box(v.with_slice(|s| s.iter().filter_map(|x| x.get()).sum::<i64>())));
+    });
+    g.finish();
+}
+
+fn bench_extend(c: &mut Criterion) {
+    let data = i64_data();
+
+    let mut g = c.benchmark_group("extend");
+    g.throughput(Throughput::Elements(N as u64));
+
+    // From an iterator: one allocation from the size hint, then a stack
+    // chunk of 256 cells per append.
+    g.bench_function("collect", |b| {
+        b.iter(|| {
+            let v: Value<Vector<I64>> = black_box(&data).iter().copied().collect();
+            black_box(v.len());
+        });
+    });
+
+    // Onto an empty vector, which grows as the chunks arrive.
+    g.bench_function("extend", |b| {
+        b.iter(|| {
+            let mut v: Value<Vector<I64>> = Value::with_capacity(0);
+            v.extend(black_box(&data).iter().copied());
+            black_box(v.len());
+        });
+    });
+
+    // The baseline: one push, and one call into the core, per element.
+    g.bench_function("push_each", |b| {
+        b.iter(|| {
+            let mut v: Value<Vector<I64>> = Value::with_capacity(0);
+            for &x in black_box(&data) {
+                v.push(x).unwrap();
+            }
+            black_box(v.len());
+        });
     });
     g.finish();
 }
@@ -130,6 +168,7 @@ fn main() {
     Runtime::scope(|rt| {
         let mut c = Criterion::default().configure_from_args();
         bench_vector(&mut c);
+        bench_extend(&mut c);
         bench_aggregation(&mut c, rt);
         bench_query(&mut c);
         bench_serde(&mut c);

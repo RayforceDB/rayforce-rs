@@ -689,3 +689,166 @@ fn with_capacity_infers_its_kind_from_the_annotation() {
     })
     .unwrap();
 }
+
+/// `0..n` as `I64`s, with `nulls` (indices) written as the null.
+fn i64s(n: usize, nulls: &[usize]) -> Vec<I64> {
+    (0i64..)
+        .take(n)
+        .enumerate()
+        .map(|(i, x)| {
+            if nulls.contains(&i) {
+                I64::NULL
+            } else {
+                I64::try_from(x).unwrap_or(I64::NULL)
+            }
+        })
+        .collect()
+}
+
+/// `collect` and `extend` append the elements a stack chunk of 256 at a
+/// time: across the chunk boundaries every element lands once, in order.
+#[test]
+fn collect_and_extend_keep_every_element_across_chunk_boundaries() {
+    Runtime::scope(|_rt| {
+        for n in [0, 1, 255, 256, 257, 3 * 256 + 7] {
+            let want = i64s(n, &[]);
+            let got: Value<Vector<I64>> = want.iter().copied().collect();
+            assert_eq!(got.iter().collect::<Vec<_>>(), want, "collect of {n}");
+            let mut ext = Value::<Vector<I64>>::try_from([-1i64])?;
+            ext.extend(want.iter().copied());
+            assert_eq!(ext.len(), n + 1, "extend of {n}");
+            assert_eq!(
+                ext.iter().skip(1).collect::<Vec<_>>(),
+                want,
+                "extend of {n}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The core's raw append leaves its null flag to the caller
+/// (RayforceDB/rayforce#2594), so a null in any chunk, not only the first,
+/// must still read as null to Rayfall.
+#[test]
+fn a_null_in_a_later_chunk_reads_null_in_rayfall() {
+    Runtime::scope(|rt| {
+        let v: Value<Vector<I64>> = i64s(600, &[300]).into_iter().collect();
+        rt.set_global("collected", &v)?;
+        let mut w = Value::<Vector<I64>>::try_from([0i64])?;
+        w.extend(i64s(600, &[520]));
+        rt.set_global("extended", &w)?;
+        assert!(bool::try_from(&rt.eval("(nil? (at collected 300))")?)?);
+        assert!(bool::try_from(&rt.eval("(nil? (at extended 521))")?)?);
+        let nulls = |name: &str| rt.eval(&format!("(count (where (nil? {name})))"));
+        assert_eq!(i64::try_from(&nulls("collected")?)?, 1);
+        assert_eq!(i64::try_from(&nulls("extended")?)?, 1);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Yields `n` elements whatever its size hint says.
+struct Lying {
+    next: i64,
+    n: i64,
+    hint: (usize, Option<usize>),
+}
+
+impl Iterator for Lying {
+    type Item = I64;
+    fn next(&mut self) -> Option<I64> {
+        (self.next < self.n).then(|| {
+            self.next += 1;
+            I64::try_from(self.next - 1).unwrap_or(I64::NULL)
+        })
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.hint
+    }
+}
+
+#[test]
+fn collect_takes_what_the_iterator_yields_whatever_its_size_hint_says() {
+    Runtime::scope(|_rt| {
+        for hint in [(0, Some(0)), (10_000, None), (3, Some(3))] {
+            let v: Value<Vector<I64>> = Lying {
+                next: 0,
+                n: 700,
+                hint,
+            }
+            .collect();
+            assert_eq!(v.len(), 700, "{hint:?}");
+            assert_eq!(v.get(699).and_then(I64::get), Some(699), "{hint:?}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An iterator may evaluate Rayfall for each element: the engine allocates
+/// meanwhile, while no chunk of the vector is held.
+#[test]
+fn an_iterator_that_evaluates_rayfall_per_element_collects() {
+    Runtime::scope(|rt| {
+        let mut w = Value::<Vector<I64>>::try_from([0i64])?;
+        let next = |i: i64| -> I64 {
+            let v = rt.eval(&format!("(* {i} 2)")).unwrap();
+            I64::try_from(i64::try_from(&v).unwrap()).unwrap()
+        };
+        let v: Value<Vector<I64>> = (0..600).map(next).collect();
+        w.extend((0..600).map(next));
+        assert_eq!(v.get(599).and_then(I64::get), Some(1198));
+        assert_eq!(w.get(600).and_then(I64::get), Some(1198));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An iterator that panics leaves the vector valid, holding a prefix of what
+/// it yielded, as `Vec::extend` leaves one; the elements of the chunk being
+/// gathered are lost.
+#[test]
+fn an_iterator_that_panics_leaves_a_valid_prefix() {
+    Runtime::scope(|rt| {
+        let mut v = Value::<Vector<I64>>::with_capacity(0);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            v.extend((0..1000).map(|i| {
+                assert!(i != 600, "the iterator fails at 600");
+                I64::try_from(i).unwrap()
+            }));
+        }));
+        assert!(caught.is_err());
+        let n = v.len();
+        assert!(n <= 600, "{n} elements");
+        let want: Vec<I64> = (0..i64::try_from(n).unwrap())
+            .map(|i| I64::try_from(i).unwrap())
+            .collect();
+        assert_eq!(v.iter().collect::<Vec<_>>(), want);
+        v.push(I64::try_from(7)?)?;
+        rt.set_global("prefix", &v)?;
+        assert_eq!(
+            i64::try_from(&rt.eval("(count prefix)")?)?,
+            i64::try_from(n + 1).unwrap()
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The byte types have no null, so no chunk of theirs raises a null flag,
+/// which the core refuses for them.
+#[test]
+fn byte_vectors_collect_and_extend() {
+    Runtime::scope(|_rt| {
+        let bytes: Value<Vector<U8>> = (0..=255u8).cycle().take(600).map(U8::from).collect();
+        assert_eq!(bytes.get(599).and_then(U8::get), Some(87));
+        let mut flags = Value::<Vector<B8>>::from([true]);
+        flags.extend((0..600).map(|i| B8::from(i % 2 == 0)));
+        assert_eq!(flags.len(), 601);
+        assert_eq!(flags.get(600).and_then(B8::get), Some(false));
+        Ok(())
+    })
+    .unwrap();
+}
