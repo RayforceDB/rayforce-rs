@@ -535,10 +535,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `Type`. Its text names what was expected and what was found, and a
     failed check allocates nothing, so trying one kind after another is
     cheap;
-  - an index or count out of bounds (`get`, `set`, `column_at`, `head` or
-    `tail` of more rows than `i64::MAX`, a chrono date, time or
-    timestamp past chrono's range, a q timeout or keepalive past
-    `i32::MAX` ms, more q column names than an `i32` counts) gives
+  - an index or count out of bounds (`get`, `set`, `column_at`, a chrono
+    date, time or timestamp past chrono's range, a q timeout or keepalive
+    past `i32::MAX` ms, more q column names than an `i32` counts) gives
     `Range`;
   - text holding an interior NUL byte (`eval` source, a bound function's
     name, a host, user, password or q column name) gives `Domain`, with
@@ -659,7 +658,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   2, and an empty table answered `n` rows. A count past `i64::MAX` now
   answers every row, where it was a `Range` error. `take(n)` is unchanged
   and still cycles; code that relied on `head` or `tail` cycling calls
-  `take(n as i64)` or `take(-(n as i64))`.
+  `take` with the count as an `i64`, negated for the last rows.
 
 - **Breaking: `Operation::Timestamp` is removed.** It named `timestamp`,
   which the core does not define, so every expression using it failed when
