@@ -292,10 +292,12 @@ impl Lambdas {
     }
 }
 
-/// Is the **Global** `id` bound to the object at `ptr`?
+/// Is the **Global** `id` bound to the object at `ptr`? The global binding
+/// alone: a local of the same name, live while a handle drops inside a
+/// Native handler, is not the binding `apply` made.
 fn bound_to(id: i64, ptr: Raw) -> bool {
     // SAFETY: on the runtime's thread (each caller holds a handle confined to
     // it); answers a borrowed pointer or NULL, compared and not read.
-    let bound = unsafe { sys::ray_env_get(id) };
+    let bound = unsafe { sys::ray_env_get_global(id) };
     bound == ptr
 }

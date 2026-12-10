@@ -5,6 +5,9 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
+use std::cell::RefCell;
+
+use rayforce::env::VaryFn;
 use rayforce::{
     col, sym, ErrorCode, Expr, Lambda, List, Runtime, Sym, Table, Text, Value, Vector, I64,
 };
@@ -362,6 +365,41 @@ fn an_expression_from_another_scope_fails_with_a_name_error() {
         );
         let err = table()?.select().agg("sq", escaped).execute().unwrap_err();
         assert_eq!(err.code(), ErrorCode::Name, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+thread_local! {
+    /// The handle [`DropHeld`] drops while the core is evaluating.
+    static HELD: RefCell<Option<Value<Lambda>>> = const { RefCell::new(None) };
+}
+
+/// Drops [`HELD`], so a handle drops while a local frame is live.
+struct DropHeld;
+impl VaryFn for DropHeld {
+    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+        drop(HELD.with(|h| h.borrow_mut().take()));
+        Value::null()
+    }
+}
+
+#[test]
+fn a_local_of_a_generated_name_never_gets_a_user_global_deleted() {
+    Runtime::scope(|rt| {
+        rt.bind_vary::<DropHeld>("drop_held")?;
+        let f = lambda(rt, "(fn [x] (* x x))")?;
+        let name = called_name(&f.apply([col("a")])?);
+        rt.set_global("keep", &f)?;
+        rt.eval(&format!("(set {name} 7)"))?;
+        HELD.with(|h| *h.borrow_mut() = Some(f));
+        // A local of the generated name holds the lambda when its last
+        // handle drops; the global of that name is the user's 7.
+        rt.eval(&format!("(do (let {name} keep) (del keep) (drop_held 0))"))?;
+        assert_eq!(
+            i64::try_from(&rt.get_global(&name)?.expect("still bound"))?,
+            7
+        );
         Ok(())
     })
     .unwrap();
