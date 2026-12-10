@@ -1,6 +1,7 @@
 //! Convenient, high-performance Rust bindings for RayforceDB v2.
 //!
-//! Binds the core `ray_*` C API directly (via [`rayforce_sys`]). The crate is
+//! Binds the core `ray_*` C API directly (via [`rayforce_sys`], which code that
+//! needs the raw bindings depends on by name; this crate re-exports none). The crate is
 //! single-threaded by construction: the core runs on one thread with a
 //! thread-local VM and allows a single live [`Runtime`] per process.
 //! [`Runtime::scope`] brackets it: the closure gets a `&Runtime` for as long as
@@ -9,7 +10,7 @@
 //! ```no_run
 //! rayforce::Runtime::scope(|rt| {
 //!     let two = rt.eval("(+ 1 1)")?;
-//!     assert_eq!(two.format(), "2");
+//!     assert_eq!(two.to_string(), "2");
 //!     Ok(())
 //! })
 //! # .unwrap();
@@ -46,6 +47,7 @@ mod runtime;
 mod scalars;
 mod serve;
 mod table;
+mod types;
 mod value;
 mod vector;
 
@@ -63,8 +65,6 @@ pub use query::{Select, Update};
 pub use runtime::Runtime;
 pub use serve::{By, Clock, Ended, IpcServer, Monotonic, RequestEnd, ServeIpc};
 pub use table::Table;
+pub use types::{Elem, Type};
 pub use value::Value;
 pub use vector::{VecElem, VecIter};
-
-/// Re-export of the raw FFI crate for advanced / unsafe use.
-pub use rayforce_sys as sys;

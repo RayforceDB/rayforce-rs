@@ -14,39 +14,43 @@
 use crate::error::{check, owned, owned_or_panic, Error, ErrorCode, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::{Elem, Type};
 use crate::value::Value;
 use core::ffi::c_void;
 use rayforce_sys as sys;
 
 mod sealed {
-    pub trait Sealed {}
+    use crate::types::Elem;
+
+    pub trait Sealed {
+        /// The element type of a vector of these cells.
+        const ELEM: Elem;
+    }
 }
 
 /// A fixed-width vector element type, mapping a Rust scalar to a core vector
-/// type tag for zero-copy slicing and bulk construction.
+/// type for zero-copy slicing and bulk construction.
 ///
-/// `[u8; 16]` is the GUID element (`RAY_GUID`): the core stores a GUID vector
-/// as contiguous 16-byte cells, so a slice of byte arrays is its exact layout.
-pub trait VecElem: Copy + sealed::Sealed {
-    /// Canonical (positive) core vector type id.
-    const RAY_TYPE: i8;
-}
+/// `[u8; 16]` is the GUID element ([`Elem::Guid`]): the core stores a GUID
+/// vector as contiguous 16-byte cells, so a slice of byte arrays is its exact
+/// layout.
+pub trait VecElem: Copy + sealed::Sealed {}
 
 macro_rules! vec_elem {
-    ($t:ty, $tag:expr) => {
-        impl sealed::Sealed for $t {}
-        impl VecElem for $t {
-            const RAY_TYPE: i8 = crate::raw::type_id($tag);
+    ($t:ty, $elem:expr) => {
+        impl sealed::Sealed for $t {
+            const ELEM: Elem = $elem;
         }
+        impl VecElem for $t {}
     };
 }
-vec_elem!(u8, sys::RAY_U8);
-vec_elem!(i16, sys::RAY_I16);
-vec_elem!(i32, sys::RAY_I32);
-vec_elem!(i64, sys::RAY_I64);
-vec_elem!(f32, sys::RAY_F32);
-vec_elem!(f64, sys::RAY_F64);
-vec_elem!([u8; 16], sys::RAY_GUID);
+vec_elem!(u8, Elem::U8);
+vec_elem!(i16, Elem::I16);
+vec_elem!(i32, Elem::I32);
+vec_elem!(i64, Elem::I64);
+vec_elem!(f32, Elem::F32);
+vec_elem!(f64, Elem::F64);
+vec_elem!([u8; 16], Elem::Guid);
 
 /// Cell `idx` of a vector payload whose cells are `T`.
 ///
@@ -77,12 +81,12 @@ impl Value {
     pub fn vec<T: VecElem>(data: &[T]) -> Self {
         assert_on_runtime_thread("Value::vec");
         // SAFETY: on the runtime's thread (asserted above). The core copies
-        // `data.len()` cells of `T::RAY_TYPE`'s width out of `data`, and each
+        // `data.len()` cells of `T::ELEM`'s width out of `data`, and each
         // sealed `VecElem` tag's cell width is `size_of::<T>()`
         // (`ray_type_sizes`).
         let p = unsafe {
             sys::ray_vec_from_raw(
-                T::RAY_TYPE,
+                T::ELEM.code(),
                 data.as_ptr().cast::<c_void>(),
                 raw::to_i64(data.len()),
             )
@@ -174,16 +178,16 @@ impl Value {
         v
     }
 
-    /// Allocate an empty vector of the given canonical type with `capacity`.
+    /// Allocate an empty vector of `elem`s with room for `capacity` of them.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn empty_vec(abs_type: i8, capacity: i64) -> Self {
+    pub fn empty_vec(elem: Elem, capacity: i64) -> Self {
         assert_on_runtime_thread("Value::empty_vec");
         // SAFETY: on the runtime's thread (asserted above); the core checks
         // the type and capacity, and answers an owned vector or owned error.
-        let p = unsafe { sys::ray_vec_new(abs_type, capacity) };
+        let p = unsafe { sys::ray_vec_new(elem.code(), capacity) };
         // SAFETY: the constructor's owned answer, just made on this thread.
         unsafe { owned_or_panic(p, "allocate vector") }
     }
@@ -214,7 +218,7 @@ impl Value {
     /// Errors if the vector's element type doesn't match `T`. The slice borrows
     /// `self`, so it cannot outlive the vector.
     pub fn as_slice<T: VecElem>(&self) -> Result<&[T]> {
-        self.raw_slice::<T>(T::RAY_TYPE)
+        self.raw_slice::<T>(T::ELEM.code())
     }
 
     /// Zero-copy view of a GUID vector's storage as 16-byte cells —
@@ -284,7 +288,7 @@ impl Value {
     ///
     /// Because of the gate, a numeric sentinel written later through
     /// [`Value::set`] or [`Value::push`] is not reported here; the boxed atom
-    /// still answers [`Value::is_atom_null`], which is why
+    /// still answers [`Value::is_null`], which is why
     /// `to_vec::<Option<T>>()` maps it to `None` either way. Use `set_null` to
     /// null an element.
     pub fn is_null_at(&self, idx: usize) -> bool {
@@ -302,7 +306,7 @@ impl Value {
     /// temporals, GUID) come back as the untyped null singleton
     /// ([`Value::is_null`]). Symbol and string vectors carry their null
     /// in-band, so an empty element comes back as the empty atom:
-    /// [`Value::is_atom_null`] is true for it and `Option<String>` extraction
+    /// [`Value::is_null`] is true for it and `Option<String>` extraction
     /// yields `None`, while plain `String` extraction still succeeds.
     pub fn get(&self, idx: usize) -> Result<Self> {
         if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
@@ -327,7 +331,7 @@ impl Value {
         }
         let t = u32::from(self.abs_type().unsigned_abs());
         // SYM/STR carry their null in-band (the empty symbol / empty string
-        // *is* the null): box it, so callers get an atom `is_atom_null`
+        // *is* the null): box it, so callers get an atom `is_null`
         // recognises. Every other nullable type has a sentinel that would
         // otherwise box as an ordinary value, so those collapse to the
         // untyped null singleton.
@@ -469,8 +473,8 @@ impl Value {
 
     /// Overwrite element `idx` with a fixed-width value.
     pub fn set<T: VecElem>(&mut self, idx: usize, elem: T) -> Result<()> {
-        if self.abs_type() != T::RAY_TYPE {
-            let name = raw::type_name(T::RAY_TYPE).unwrap_or("vector");
+        if self.abs_type() != T::ELEM.code() {
+            let name = Type::Vector(T::ELEM).name();
             return Err(Error::mismatch(name, self.type_code()));
         }
         // Bounds-check here, so the error names the index and the length.
@@ -497,8 +501,8 @@ impl Value {
 
     /// Append a fixed-width value.
     pub fn push<T: VecElem>(&mut self, elem: T) -> Result<()> {
-        if self.abs_type() != T::RAY_TYPE {
-            let name = raw::type_name(T::RAY_TYPE).unwrap_or("vector");
+        if self.abs_type() != T::ELEM.code() {
+            let name = Type::Vector(T::ELEM).name();
             return Err(Error::mismatch(name, self.type_code()));
         }
         // SAFETY: `self` is live and its reference is the one a growing write

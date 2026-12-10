@@ -5,9 +5,10 @@
 //! days since 2000-01-01, `time` = milliseconds since midnight, `timestamp` =
 //! nanoseconds since 2000-01-01 UTC.
 
-use crate::error::{owned_or_panic, Error, Result};
+use crate::error::{owned, owned_or_panic, Error, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::Elem;
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -250,42 +251,44 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
 
-    /// A typed null atom for the given canonical type id (e.g. [`sys::RAY_I64`]).
+    /// The typed null atom of `elem`: `0Nl` for [`Elem::I64`], and for
+    /// [`Elem::B8`] and [`Elem::U8`] the typed null atom the core allows for
+    /// them, though their vectors hold no null.
+    ///
+    /// The type is an [`Elem`], so no code that names no atom type can be
+    /// passed:
+    ///
+    /// ```compile_fail
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let null = rayforce::Value::typed_null(5)?;
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    /// Control — `compile_fail` passes on *any* build failure:
+    /// ```no_run
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let null = rayforce::Value::typed_null(rayforce::Elem::I64)?;
+    /// assert!(null.is_null());
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     ///
     /// # Errors
-    /// [`ErrorCode::Type`](crate::ErrorCode::Type), the core's code for it,
-    /// when `abs_type` names no atom type, such as a list, a dict, a function
-    /// or a negative code.
+    /// The core's error when it cannot build the atom, such as
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom).
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn typed_null(abs_type: i8) -> Result<Self> {
+    pub fn typed_null(elem: Elem) -> Result<Self> {
         assert_on_runtime_thread("Value::typed_null");
-        // An atom type is a vector type negated. The core refuses only a code
-        // >= 0, and would build an atom with any other negative tag.
-        let refused = if raw::is_vector_type(abs_type) {
-            sys::ray_err_t_RAY_OK
-        } else {
-            sys::ray_err_t_RAY_ERR_TYPE
-        };
-        Error::check_code(refused, || format!("typed_null({abs_type})"))?;
-        // The core takes the atom's own tag, the negated id.
+        // The core takes the atom's own tag, the negated vector code.
         // SAFETY: on the runtime's thread (asserted above); takes a plain tag,
         // and answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_typed_null(-abs_type) };
-        // SAFETY: `ray_typed_null`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        Ok(unsafe { owned_or_panic(p, "construct atom") })
-    }
-
-    // ---- inspection ----
-
-    /// True if this atom is a (typed or untyped) null.
-    pub fn is_atom_null(&self) -> bool {
-        // SAFETY: a `Value` is live on the runtime's thread; `atom_is_null`
-        // reads the payload arm the type code selects.
-        unsafe { raw::atom_is_null(self.as_ptr()) }
+        let p = unsafe { sys::ray_typed_null(-elem.code()) };
+        // SAFETY: `ray_typed_null`'s answer, an owned atom or error, not yet
+        // used, on this thread: what `owned` takes.
+        unsafe { owned(p) }
     }
 
     // ---- readers ----

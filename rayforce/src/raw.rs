@@ -21,6 +21,7 @@
 //! behaviour; a function that reads a type-specific arm names the types it is
 //! meant for. Only [`is_err`], [`is_lazy`] and [`is_counted`] also take a null `v`.
 
+use crate::types::Type;
 use rayforce_sys as sys;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -240,44 +241,32 @@ pub(crate) fn is_vector_type(t: i8) -> bool {
 /// gives it: lower case for an atom, upper case for a vector. `None` for a
 /// code it has no name of its own for.
 ///
-/// A copy rather than a call: an error keeps the name as a `&'static str`,
-/// and the core builds some names (a parted column's) in a thread-local
-/// buffer. A test checks the copy against the core.
+/// [`Type`]'s names, plus the builtins and the index, which `Type` folds into
+/// `Other`, and the core's habit of naming a negated container code as the
+/// container. Not a call: an error keeps the name as a `&'static str`, and the
+/// core builds some names (a parted column's) in a thread-local buffer. A
+/// test checks it against the core.
 pub(crate) fn type_name(t: i8) -> Option<&'static str> {
-    const SCALARS: [(u32, &str, &str); 15] = [
-        (sys::RAY_BOOL, "b8", "B8"),
-        (sys::RAY_U8, "u8", "U8"),
-        (sys::RAY_I16, "i16", "I16"),
-        (sys::RAY_I32, "i32", "I32"),
-        (sys::RAY_I64, "i64", "I64"),
-        (sys::RAY_F32, "f32", "F32"),
-        (sys::RAY_F64, "f64", "F64"),
-        (sys::RAY_DATE, "date", "DATE"),
-        (sys::RAY_TIME, "time", "TIME"),
-        (sys::RAY_TIMESPAN, "timespan", "TIMESPAN"),
-        (sys::RAY_TIMESTAMP, "timestamp", "TIMESTAMP"),
-        (sys::RAY_SYM, "sym", "SYM"),
-        (sys::RAY_STR, "str", "STR"),
-        (sys::RAY_GUID, "guid", "GUID"),
-        (sys::RAY_LIST, "LIST", "LIST"),
-    ];
-    const COMPOUND: [(u32, &str); 7] = [
-        (sys::RAY_TABLE, "TABLE"),
-        (sys::RAY_DICT, "DICT"),
+    const UNMODELED: [(u32, &str); 4] = [
         (sys::RAY_INDEX, "INDEX"),
-        (sys::RAY_LAMBDA, "LAMBDA"),
         (sys::RAY_UNARY, "UNARY"),
         (sys::RAY_BINARY, "BINARY"),
         (sys::RAY_VARY, "VARY"),
     ];
-    let id = u32::from(t.unsigned_abs());
-    if let Some(&(_, atom, vector)) = SCALARS.iter().find(|(s, ..)| *s == id) {
-        return Some(if t < 0 { atom } else { vector });
+    let named = |ty: Type| match ty {
+        Type::Null | Type::Other => None,
+        ty => Some(ty.name()),
+    };
+    if let Some(name) = named(Type::of_code(t)) {
+        return Some(name);
     }
-    COMPOUND
-        .iter()
-        .find(|(c, _)| *c == id)
-        .map(|&(_, name)| name)
+    let abs = t.checked_abs()?;
+    named(Type::of_code(abs)).or_else(|| {
+        UNMODELED
+            .iter()
+            .find(|&&(c, _)| u32::try_from(abs) == Ok(c))
+            .map(|&(_, name)| name)
+    })
 }
 
 /// Vector / list element count (reads the `len` arm of the value union).

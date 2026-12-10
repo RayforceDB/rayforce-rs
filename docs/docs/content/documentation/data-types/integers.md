@@ -55,10 +55,10 @@ The null of each signed integer is its `MIN` value. There is no unsigned null.
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-assert!(Value::i16(i16::MIN).is_atom_null());
-assert!(Value::i32(i32::MIN).is_atom_null());
-assert!(Value::i64(i64::MIN).is_atom_null());
-assert!(!Value::i64(0).is_atom_null());
+assert!(Value::i16(i16::MIN).is_null());
+assert!(Value::i32(i32::MIN).is_null());
+assert!(Value::i64(i64::MIN).is_null());
+assert!(!Value::i64(0).is_null());
 # Ok(())
 # }).unwrap();
 ```

@@ -50,7 +50,7 @@ which round-trips through `Option<f64>`:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-assert!(Value::f64(f64::NAN).is_atom_null());
+assert!(Value::f64(f64::NAN).is_null());
 
 let none: Option<f64> = None;
 assert!(none.to_value().is_null());
@@ -60,7 +60,7 @@ assert!(none.to_value().is_null());
 
 !!! note "Comparisons follow IEEE semantics"
     Because the null *is* `NaN`, it is never equal to itself. Use
-    `is_atom_null()` (atoms) or `is_null_at(idx)` (vectors) to test for nulls
+    `is_null()` (atoms) or `is_null_at(idx)` (vectors) to test for nulls
     rather than an equality check.
 
 ## Vectors

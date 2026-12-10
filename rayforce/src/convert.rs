@@ -175,7 +175,7 @@ impl FromValue for Guid {
 }
 impl<T: FromValue> FromValue for Option<T> {
     fn from_value(v: &Value) -> Result<Self> {
-        if v.is_null() || v.is_atom_null() {
+        if v.is_null() {
             Ok(None)
         } else {
             Ok(Some(T::from_value(v)?))

@@ -7,7 +7,8 @@
 use std::cell::RefCell;
 
 use rayforce::env::UnaryFn;
-use rayforce::{sys, ErrorCode, Runtime, Table, Value};
+use rayforce::{ErrorCode, Runtime, Table, Type, Value};
+use rayforce_sys as sys;
 
 fn roundtrip(v: &Value) -> Value {
     let bytes = v.serialize().unwrap();
@@ -144,7 +145,7 @@ fn table_roundtrip() {
 fn roundtrip_preserves_formatting() {
     Runtime::scope(|_rt| {
         let v = Value::vec(&[7i64, 8, 9]);
-        assert_eq!(v.format(), roundtrip(&v).format());
+        assert_eq!(v.to_string(), roundtrip(&v).to_string());
         Ok(())
     })
     .unwrap();
@@ -240,7 +241,7 @@ fn frame_len_fails_as_serialize_does() {
 /// What [`PeekV`] saw: `get_global("v")`'s result, as `v`'s type before `frame_len` and
 /// `frame_len`'s result. The test body asserts on it; a panic in the handler would be
 /// swallowed and turned into a null reply.
-type Peeked = rayforce::Result<(i64, rayforce::Result<usize>)>;
+type Peeked = rayforce::Result<(Type, rayforce::Result<usize>)>;
 
 thread_local! {
     static PEEKED: RefCell<Option<Peeked>> = const { RefCell::new(None) };
@@ -252,7 +253,7 @@ impl UnaryFn for PeekV {
     fn call(rt: &Runtime, _arg: Value) -> Value {
         let seen = rt.get_global("v").and_then(|v| {
             let v = v.ok_or_else(|| rayforce::Error::other("v is unbound"))?;
-            Ok((i64::from(v.type_code()), v.frame_len()))
+            Ok((v.ty(), v.frame_len()))
         });
         PEEKED.with(|p| *p.borrow_mut() = Some(seen));
         Value::i64(1)
@@ -268,9 +269,10 @@ fn frame_len_refuses_a_lazy_value() {
         rt.eval("((fn [v] (do (eval (quote (peekv 0))) (count v))) (distinct [1 2 1]))")?;
         let seen = PEEKED.with(|p| p.borrow_mut().take()).expect("peekv ran");
         let (before, len) = seen.expect("get_global resolves the lambda's parameter v");
-        let lazy = i64::from(sys::RAY_LAZY);
+        // A lazy value is no type the crate models; the error below names it.
         assert_eq!(
-            before, lazy,
+            before,
+            Type::Other,
             "the core no longer hands this path a lazy value"
         );
         let err = len.expect_err("frame_len refuses a lazy value");

@@ -183,7 +183,7 @@ keeps working and `Option<String>` sees the null:
 let strs = Value::str_vec(&["hello", ""]);
 assert!(strs.is_null_at(1));
 assert_eq!(strs.get(1)?.as_string()?, "");
-assert!(strs.get(1)?.is_atom_null());
+assert!(strs.get(1)?.is_null());
 assert_eq!(
     strs.to_vec::<Option<String>>()?,
     vec![Some("hello".to_string()), None]
@@ -197,7 +197,7 @@ assert_eq!(
     sentinel replaced — so overwrite the element with `set` to un-null it.
     Conversely, a numeric sentinel written through `set` or `push` does not
     raise the hint, so `is_null_at` will not report it; the boxed atom still
-    answers `is_atom_null()` and extracts as `None`. Prefer `set_null` for
+    answers `is_null()` and extracts as `None`. Prefer `set_null` for
     writing nulls, and `is_null_at(idx)` or `Option<T>` extraction for reading
     them, over hand-written sentinel comparisons.
 
@@ -208,7 +208,7 @@ assert_eq!(
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[0i64, 1, 2, 3, 4]);
-assert_eq!(v.format(), rt.eval("(til 5)")?.format()); // "0 1 2 3 4"
+assert_eq!(v.to_string(), rt.eval("(til 5)")?.to_string()); // "0 1 2 3 4"
 # Ok(())
 # }).unwrap();
 ```

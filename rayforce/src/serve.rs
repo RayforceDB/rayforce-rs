@@ -562,7 +562,7 @@ fn text_of(payload: &Value) -> String {
     if is_source(payload) {
         payload.as_string().unwrap_or_default()
     } else {
-        payload.format()
+        payload.to_string()
     }
 }
 

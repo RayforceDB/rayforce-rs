@@ -183,9 +183,10 @@ impl Phase {
 /// functions that reach the engine with no token and no handle; each says so
 /// in a `# Panics` section that links here. A function that takes the token,
 /// or a handle made on the runtime's thread, never panics this way.
-/// `Value::format`, `Value::serialize` and `Value::frame_len` are the
+/// `Value::serialize`, `Value::frame_len` and printing a value are the
 /// exception: a `Value` does not prove the thread, since [`Value::null`] is
-/// made without a runtime, so these, which allocate, keep the check.
+/// made without a runtime, so these, which allocate, keep the check. Printing
+/// the null singleton itself needs no runtime.
 ///
 /// # Safety
 ///
@@ -315,7 +316,7 @@ impl Runtime {
     /// ```
     /// # use rayforce::Runtime;
     /// let mut out = None;
-    /// Runtime::scope(|rt| { out = Some(rt.eval("(+ 1 1)")?.format()); Ok(()) })?;
+    /// Runtime::scope(|rt| { out = Some(rt.eval("(+ 1 1)")?.to_string()); Ok(()) })?;
     /// assert_eq!(out.unwrap(), "2");
     /// # Ok::<(), rayforce::Error>(())
     /// ```

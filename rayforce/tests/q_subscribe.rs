@@ -197,11 +197,7 @@ fn subscription_receives_pushed_frames() {
 
         // The ack comes back as a dict in the same shape as a push.
         let reply = sub.execute(".net.sub[0]").unwrap();
-        assert!(
-            reply.is_dict(),
-            "ack should be a dict, got {}",
-            reply.format()
-        );
+        assert!(reply.is_dict(), "ack should be a dict, got {reply}");
 
         // Pushes may already have been dispatched from inside `execute`, which
         // pumps the connection while it waits rather than swallowing frames.
