@@ -370,6 +370,26 @@ fn an_expression_from_another_scope_fails_with_a_name_error() {
     .unwrap();
 }
 
+#[test]
+fn apply_never_takes_a_name_already_bound() {
+    Runtime::scope(|rt| {
+        let a = lambda(rt, "(fn [x] x)")?;
+        let first = called_name(&a.apply([col("a")])?);
+        let n = u64::from_str_radix(first.trim_start_matches("__rustfn_"), 16).expect("a hex name");
+        let next = format!("__rustfn_{:x}", n + 1);
+        rt.eval(&format!("(set {next} 42)"))?;
+        let b = lambda(rt, "(fn [x] (+ x 1))")?;
+        assert_ne!(called_name(&b.apply([col("a")])?), next);
+        drop(b);
+        assert_eq!(
+            i64::try_from(&rt.get_global(&next)?.expect("still bound"))?,
+            42
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
 thread_local! {
     /// The handle [`DropHeld`] drops while the core is evaluating.
     static HELD: RefCell<Option<Value<Lambda>>> = const { RefCell::new(None) };

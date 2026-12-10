@@ -244,9 +244,7 @@ impl Lambdas {
             }
             map.remove(&ptr);
         }
-        let n = BIND_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let name = format!("__rustfn_{n:x}");
-        let id = crate::text::intern(&name)?;
+        let (name, id) = unbound_name()?;
         // SAFETY: on the runtime's thread (a handle is confined to it); `ptr`
         // is live, held by `f`, and the core retains it for the binding.
         let e = unsafe { sys::ray_env_set(id, ptr) };
@@ -289,6 +287,21 @@ impl Lambdas {
         // SAFETY: on the runtime's thread; a generated **Name** is not
         // reserved, so the delete cannot be refused.
         unsafe { sys::ray_env_set(id, std::ptr::null_mut()) };
+    }
+}
+
+/// The next generated **Name** with no **Global** bound to it, and its
+/// symbol id. The counter is predictable, so Rayfall may have bound the next
+/// one already; that binding is the user's, and `apply` takes another.
+fn unbound_name() -> Result<(String, i64)> {
+    loop {
+        let n = BIND_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("__rustfn_{n:x}");
+        let id = crate::text::intern(&name)?;
+        // Bound to nothing: no global of this name.
+        if bound_to(id, std::ptr::null_mut()) {
+            return Ok((name, id));
+        }
     }
 }
 
