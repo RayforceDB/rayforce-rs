@@ -954,6 +954,24 @@ else, which the compiler will not point out.
   runs each case it showed as a doctest: a call on a number, on a vector
   and with two arguments, and `apply` in a query and inside `sum`.
 
+- **The crate wipes its copies of a connect password.** `ConnectOptions`,
+  its clones and the copy `connect` makes for the C call zero the password
+  before freeing it, where they left it in freed memory. The core's and
+  rayforce-q's own login buffers still keep it (RayforceDB/rayforce#2589,
+  RayforceDB/rayforce-q#79).
+
+- **Breaking: a keepalive budget of 65,536 s or more is refused with
+  `range`.** Linux refuses the idle time it implies and the core ignores
+  that, so the first probe silently waited the system's own, two hours by
+  default (RayforceDB/rayforce#2587).
+
+- **Breaking: `save_splayed` and `load_splayed` refuse a path the core
+  cannot hold with `range`, naming its length and the limit.** An empty
+  path or one of 1024 bytes or more failed as `type: expects a string dir
+  path`, a save's dir with no room for `/<column>.tmp` failed as `the save
+  failed`, and an over-long symbol file path was dropped silently, so a
+  load reported no symbol file (RayforceDB/rayforce#2588).
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**

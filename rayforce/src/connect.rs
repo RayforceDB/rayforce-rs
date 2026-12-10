@@ -17,6 +17,8 @@ use std::fmt;
 use std::os::raw::c_int;
 use std::time::Duration;
 
+use zeroize::{Zeroize, Zeroizing};
+
 use crate::error::{Error, ErrorCode, Result};
 use crate::q::Keepalive;
 
@@ -67,8 +69,8 @@ use crate::q::Keepalive;
 /// ```
 #[derive(Clone, Default)]
 pub struct ConnectOptions {
-    /// The user and the password.
-    credentials: Option<(String, String)>,
+    /// The user and the password, which is wiped when dropped.
+    credentials: Option<(String, Zeroizing<String>)>,
     timeout: Option<Duration>,
     keepalive: Keepalive,
 }
@@ -111,12 +113,15 @@ impl ConnectOptions {
     /// carries then, with [`Range`](ErrorCode::Range), after the socket has
     /// connected. A server that asks for nothing never sees the pair.
     ///
-    /// `{:?}` prints `<redacted>` in place of the password, and that is all
-    /// the protection it gets. Nothing wipes it when dropped: not the options
-    /// or their clones, which hold it as a plain `String`, not the copy
-    /// `connect` makes for the C call, and not the core's or rayforce-q's own
-    /// login buffers. It stays in freed memory, and in a core dump, until
-    /// overwritten.
+    /// `{:?}` prints `<redacted>` in place of the password. The crate's
+    /// copies of it are overwritten with zeros before they are freed: the
+    /// options' own, a clone's, one that a second `credentials` call
+    /// replaces, and the copy `connect` makes for the C call, a refused one
+    /// included. A `String` you pass in is moved in and wiped with them; a
+    /// `&str` is copied, and stays yours. Not wiped are the login buffers of the core and of rayforce-q, which keep
+    /// it in freed memory, and in a core dump, until overwritten
+    /// ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589),
+    /// [RayforceDB/rayforce-q#79](https://github.com/RayforceDB/rayforce-q/issues/79)).
     ///
     /// ```
     /// use rayforce::ConnectOptions;
@@ -127,7 +132,7 @@ impl ConnectOptions {
     /// ```
     #[must_use]
     pub fn credentials(mut self, user: impl Into<String>, password: impl Into<String>) -> Self {
-        self.credentials = Some((user.into(), password.into()));
+        self.credentials = Some((user.into(), Zeroizing::new(password.into())));
         self
     }
 
@@ -171,9 +176,10 @@ impl ConnectOptions {
     /// q only: the core's public API has no keepalive setting for its own IPC
     /// client, so a native IPC `connect` refuses anything but
     /// [`Keepalive::Auto`] rather than ignore it, with
-    /// [`Other`](ErrorCode::Other). On q, `connect` refuses a zero budget,
-    /// or one past `i32::MAX` milliseconds, with [`Range`](ErrorCode::Range),
-    /// as it does a timeout.
+    /// [`Other`](ErrorCode::Other). On q, `connect` refuses a zero budget
+    /// with [`Range`](ErrorCode::Range), as it does a timeout, and one of
+    /// 65,536 s or more, whose idle time Linux refuses, so the first probe
+    /// would wait the system's own; see [`Keepalive::Budget`].
     ///
     /// ```
     /// use std::time::Duration;
@@ -200,17 +206,19 @@ impl ConnectOptions {
     }
 
     /// The user and the password as the C side takes them, `None` when no
-    /// credentials were set.
-    pub(crate) fn c_credentials(&self) -> Result<Option<(CString, CString)>> {
+    /// credentials were set. The password's copy is wiped when dropped.
+    pub(crate) fn c_credentials(&self) -> Result<Option<(CString, Zeroizing<CString>)>> {
         let Some((user, password)) = &self.credentials else {
             return Ok(None);
         };
         let user = CString::new(user.as_str()).map_err(|e| Error::nul("user contains NUL", e))?;
         // The `NulError` is not wrapped, against `Error::nul`'s rule: its
-        // `Debug` holds the whole password.
-        let password = CString::new(password.as_str())
-            .map_err(|_| Error::msg(ErrorCode::Domain, "password contains NUL"))?;
-        Ok(Some((user, password)))
+        // `Debug` holds the whole password, and its buffer is wiped here.
+        let password = CString::new(password.as_str()).map_err(|e| {
+            e.into_vec().zeroize();
+            Error::msg(ErrorCode::Domain, "password contains NUL")
+        })?;
+        Ok(Some((user, Zeroizing::new(password))))
     }
 
     pub(crate) fn keepalive_setting(&self) -> Keepalive {

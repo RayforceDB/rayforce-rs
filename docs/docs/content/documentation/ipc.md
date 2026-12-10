@@ -297,11 +297,14 @@ let conn = q::Connection::connect(rt, "127.0.0.1", 5010, &opts)?;
 ```
 
 The budget is roughly when a silent peer counts as dead. On Linux it can be
-up to one probe interval late, because the kernel acts on a probe tick. Linux
-also bounds it at both ends, and nothing reports either. From about 18.2 hours
-the first probe waits the system's own idle time, two hours by default. A short
-budget still limits every acknowledgement, so one of 500 ms fails a live peer
-that takes longer than that to acknowledge.
+up to one probe interval late, because the kernel acts on a probe tick. It is
+bounded at both ends. `connect` refuses a budget of 65,536 s (about 18.2 hours)
+or more with `ErrorCode::Range`, on every platform: Linux refuses the idle time
+it implies, half the budget, and the core ignores that, so the first probe
+would wait the system's own idle time, two hours by default. Under 6 s the
+probes go 1 s apart, and under 2 s the first one waits 1 s too. A short budget
+still limits every acknowledgement, so one of 500 ms fails a live peer that
+takes longer than that to acknowledge.
 ///
 
 /// note | A handler is a type, not a closure

@@ -53,6 +53,14 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
+The core holds a path in 1024 bytes with its NUL. A load takes a path of up to
+1023 bytes. A save takes less, because it writes files after the path: `dir`
+leaves room for `/.write.lock`, or `/<column>.tmp` for a longer column name,
+and `sym_path` for `.tmp`. An empty path, or one past that, is refused with
+`ErrorCode::Range` before anything is written or read. The core writes the
+symbol file at its real path, so a relative path or a symlink can still make
+it too long, and the core then fails the save with `ErrorCode::Io`.
+
 ## Load splayed — `Value::load_splayed`
 
 `Value::load_splayed(rt, dir, sym_path)` reads a splayed table back. Pass the
