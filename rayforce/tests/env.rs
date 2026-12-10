@@ -81,11 +81,13 @@ fn a_handler_bound_under_a_pure_builtins_name_runs_only_on_the_scope_thread() {
     Runtime::scope(|rt| {
         // `upper` is on the core's list of pure builtins, so its parallel map
         // calls a function by that name on its pool workers. Each refuses
-        // there, and the map makes that element again on this thread.
+        // there, and the map makes those elements again on this thread.
         rt.bind_unary::<Slow>("upper")?;
-        // `.mem.ts` counts the pool workers that ran: more than one means the
-        // map did hand calls to the workers, so the refusal was exercised.
-        rt.eval("(set measured (.mem.ts (pmap upper (til 2000))))")?;
+        rt.eval("(set xs (til 2000))")?;
+        // `.mem.ts` counts the pool workers that ran a task: more than one
+        // means a worker besides this thread took part in the map, so the
+        // refusal was exercised. `xs` is built outside, so only the map counts.
+        rt.eval("(set measured (.mem.ts (pmap upper xs)))")?;
         let workers = rt.eval("(at measured 'workers)")?.as_i64()?;
         assert!(
             workers > 1,

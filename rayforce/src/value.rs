@@ -145,7 +145,7 @@ impl Value {
     /// # Safety
     /// Every non-null pointer must be a valid core pointer its owner holds live
     /// until `f` returns, and the call made on the runtime's thread.
-    pub(crate) unsafe fn lend_slice<T>(raw: &[Raw], f: impl FnOnce(&[Self]) -> T) -> T {
+    pub(crate) unsafe fn lend_slice(raw: &[Raw], f: impl FnOnce(&[Self]) -> Self) -> Self {
         if raw.iter().all(|p| !p.is_null()) {
             // SAFETY: `Value` is `repr(transparent)` over `Raw`, its one
             // non-zero-sized field, so a slice of one is laid out as a slice

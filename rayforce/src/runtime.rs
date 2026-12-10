@@ -149,9 +149,10 @@ impl Phase {
 /// response ([`crate::q::decode_response`]) and loading a table from files
 /// ([`crate::Table::read_csv`]). A `&Runtime` cannot reach another thread, so
 /// such a call from a thread spawned inside the scope does not compile. A few
-/// still take none, [`crate::Fn::new`], [`crate::Fn::from_global`],
-/// [`crate::Expr::execute`] and the connects among them, and follow the panic
-/// rule below instead.
+/// still take none and follow the panic rule below instead:
+/// [`crate::Fn::new`], [`crate::Fn::from_global`], [`crate::Expr::execute`],
+/// [`crate::TcpClient::connect`] and [`crate::QConnection::connect`] with its
+/// siblings.
 ///
 /// ```compile_fail
 /// rayforce::Runtime::scope(|rt| {
@@ -633,10 +634,10 @@ pub(crate) fn assert_on_runtime_thread(what: &str) {
 }
 
 /// [`assert_on_runtime_thread`], in debug builds only: for a method whose
-/// receiver, a handle on the event loop, was made on the runtime's thread and
-/// cannot leave it, so release builds check once, where the receiver was made.
-/// The token's entry points keep the release check, a second line behind the
-/// token.
+/// receiver, a connection or a handle on the event loop, was made on the
+/// runtime's thread and cannot leave it, so release builds check once, where
+/// the receiver was made. The token's entry points keep the release check, a
+/// second line behind the token.
 #[inline]
 pub(crate) fn debug_assert_on_runtime_thread(what: &str) {
     if cfg!(debug_assertions) {

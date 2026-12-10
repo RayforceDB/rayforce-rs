@@ -98,8 +98,8 @@ fn guard(name: &str, f: impl FnOnce() -> Value) -> *mut sys::ray_t {
 // a builtin by its name, and a handler takes the name it is bound under. So
 // each trampoline borrows the token first: on workers 1..n there is none, and
 // the call is refused with an error before it touches an argument. `pmap`
-// frees that error on the worker and makes the element again on the calling
-// thread, as `map` would.
+// frees that error on the worker and makes that element, and every one after
+// it, again on the calling thread, as `map` would.
 extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> *mut sys::ray_t {
     let name = std::any::type_name::<H>();
     let answer = Runtime::lend(|rt| {
@@ -112,8 +112,9 @@ extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> 
                 // duration, which the borrow does not outlive.
                 unsafe { std::slice::from_raw_parts(args, raw::to_usize(n)) }
             };
-            // SAFETY: the engine holds each argument live for the call, and
-            // this is the runtime's thread, which `lend` checked.
+            // SAFETY: the engine holds each argument live for the call; on the
+            // runtime's thread, which `lend` checked, where the engine calls
+            // builtins outside `pmap` (the open bug noted on the trampolines).
             unsafe { Value::lend_slice(raw, |args| H::call(rt, args)) }
         })
     });
@@ -140,8 +141,8 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
 }
 
 /// The answer to a handler called off the runtime's thread: an error naming
-/// it, made without touching the call's arguments. `pmap` frees it and makes
-/// the element again on the calling thread.
+/// it, made without touching the call's arguments. What `pmap` does with it is
+/// in the note on the trampolines.
 fn off_the_runtime(name: &str) -> *mut sys::ray_t {
     let len = c_int::try_from(name.len()).unwrap_or(c_int::MAX);
     // SAFETY: NUL-terminated literals, and `%.*s` is given an `int` length
@@ -199,7 +200,7 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
     Error::check_code(b, op)
 }
 
-/// [`Runtime::bind_vary`]'s body, beside [`bind_unary`]. Requires a live
+/// [`Runtime::bind_vary`]'s implementation. Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
     let c = bind_name("Runtime::bind_vary", name)?;
@@ -209,7 +210,8 @@ pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
     bind_obj(name, &c, f)
 }
 
-/// [`Runtime::bind_unary`], for it and the IPC guard. Requires a live
+/// [`Runtime::bind_unary`]'s implementation, which the IPC guard also calls.
+/// Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
     let c = bind_name("Runtime::bind_unary", name)?;
