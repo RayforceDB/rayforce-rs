@@ -20,7 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
-use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, ToValue, Value};
+use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{
@@ -582,7 +582,7 @@ impl UnaryFn for SocketOf {
         // SAFETY: the poll's selector for a connection that stays open while
         // the request runs, so not freed under this read.
         let fd = unsafe { (*selector).fd };
-        fd.to_value()
+        Value::try_from(fd).unwrap()
     }
 }
 

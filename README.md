@@ -42,7 +42,7 @@ copied element by element.
 - **Zero-Copy & High Performance** — build a column in a single `memcpy`, read it back as a
   borrow; minimal overhead between Rust and the RayforceDB runtime via the C API.
 - **Type-Safe** — a full value model (atoms, vectors, lists, dicts, tables) with
-  `ToValue`/`FromValue` conversions and optional `chrono` temporals.
+  std `From`/`TryFrom` conversions and optional `chrono` temporals.
 - **Lightweight** — the core is less than a 1 MB footprint.
 - **Batteries included** — CSV & splayed I/O, binary serialization, and a TCP/IPC client.
 

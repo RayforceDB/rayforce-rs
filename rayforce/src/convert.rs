@@ -1,35 +1,24 @@
-//! Conversions between native Rust types and [`Value`] — the Rust analogue of
-//! the Python `python_to_ray` / `ray_to_python` helpers.
+//! Conversions between native Rust types and [`Value`], through the std
+//! traits: `From` and `TryFrom`, and their `Into` and `TryInto` twins.
 //!
-//! [`ToValue`] builds a `Value` from a Rust value; [`FromValue`] extracts one.
-//! Bare `&str`/`String` map to **symbols** (matching the Python bindings); wrap
-//! in [`Str`] for a string atom. [`Guid`] carries 16 raw bytes. With the
-//! `chrono` feature, date/time/timestamp types convert directly, and a
-//! timespan converts to and from `chrono::Duration`.
+//! Into a value: `i64` and `f64` with `TryFrom`, refusing the bits the core
+//! reads as its null; `bool`, [`Str`] (a string atom) and [`Guid`] with
+//! `From`; a `Vec`, array or slice of `i64`, `f64` or `bool` into a vector.
+//! No bare `&str` or `String` converts: [`Value::sym`] and [`Value::string`]
+//! say which text type is meant. Out of a value: `TryFrom<&Value>` into each
+//! native atom type, `String`, `Guid` and their `Option`s. With the `chrono`
+//! feature, the date, time, timestamp and timespan types convert both ways.
 
-// `Error` is only constructed by the chrono conversions below.
-use crate::error::Result;
-#[cfg(feature = "chrono")]
-use crate::error::{Error, ErrorCode};
-use crate::kinds::Kind;
+use crate::error::{Error, ErrorCode, Result};
+use crate::kinds::Vector;
+use crate::runtime::assert_on_runtime_thread;
+use crate::types::{Elem, Type};
 use crate::value::Value;
+use crate::vector::sealed::Native;
+use crate::vector::{B8, F64, I64};
 
-/// Build a [`Value`] from a Rust value.
-///
-/// # Panics
-///
-/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-pub trait ToValue {
-    fn to_value(&self) -> Value;
-}
-
-/// Extract a Rust value from a [`Value`].
-pub trait FromValue: Sized {
-    fn from_value(v: &Value) -> Result<Self>;
-}
-
-/// Wrapper that maps a string to a **string atom** (`-RAY_STR`) rather than the
-/// default symbol mapping of bare `&str`.
+/// Wrapper that converts a string into a **string atom** (`-RAY_STR`) with
+/// `From`, where no bare `&str` converts.
 ///
 /// `Str` alone, `Str<String>`, is also the element marker of a string
 /// vector: `Value<Vector<Str>>`.
@@ -40,166 +29,204 @@ pub struct Str<S: AsRef<str> = String>(pub S);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Guid(pub [u8; 16]);
 
-// ---- ToValue ----
+// ---- std conversions ----
 
-impl<K: Kind> ToValue for Value<K> {
-    fn to_value(&self) -> Value {
-        self.into()
+/// A native number whose bits the core reads as its null: `i64::MIN`, NaN.
+trait Reserved: Copy {
+    /// The value as the refusal names it.
+    const VALUE: &'static str;
+    /// The core type it is the null of, as [`Elem`] names it.
+    const ELEM: &'static str;
+    fn is_reserved(self) -> bool;
+}
+impl Reserved for i64 {
+    const VALUE: &'static str = "i64::MIN";
+    const ELEM: &'static str = "I64";
+    fn is_reserved(self) -> bool {
+        self == Self::MIN
     }
 }
-impl ToValue for bool {
-    fn to_value(&self) -> Value {
-        Value::bool(*self)
-    }
-}
-impl ToValue for u8 {
-    fn to_value(&self) -> Value {
-        Value::u8(*self)
-    }
-}
-impl ToValue for i16 {
-    fn to_value(&self) -> Value {
-        Value::i16(*self)
-    }
-}
-impl ToValue for i32 {
-    fn to_value(&self) -> Value {
-        Value::i32(*self)
-    }
-}
-impl ToValue for i64 {
-    fn to_value(&self) -> Value {
-        Value::i64(*self)
-    }
-}
-impl ToValue for f32 {
-    fn to_value(&self) -> Value {
-        Value::f32(*self)
-    }
-}
-impl ToValue for f64 {
-    fn to_value(&self) -> Value {
-        Value::f64(*self)
-    }
-}
-impl ToValue for str {
-    fn to_value(&self) -> Value {
-        Value::sym(self)
-    }
-}
-impl ToValue for &str {
-    fn to_value(&self) -> Value {
-        Value::sym(self)
-    }
-}
-impl ToValue for String {
-    fn to_value(&self) -> Value {
-        Value::sym(self)
-    }
-}
-impl<S: AsRef<str>> ToValue for Str<S> {
-    fn to_value(&self) -> Value {
-        Value::string(self.0.as_ref())
-    }
-}
-impl ToValue for Guid {
-    fn to_value(&self) -> Value {
-        Value::guid(&self.0)
-    }
-}
-impl<T: ToValue> ToValue for &T {
-    fn to_value(&self) -> Value {
-        (**self).to_value()
-    }
-}
-impl<T: ToValue> ToValue for Option<T> {
-    fn to_value(&self) -> Value {
-        match self {
-            Some(v) => v.to_value(),
-            None => Value::null(),
-        }
+impl Reserved for f64 {
+    const VALUE: &'static str = "NaN";
+    const ELEM: &'static str = "F64";
+    fn is_reserved(self) -> bool {
+        self.is_nan()
     }
 }
 
-// ---- FromValue ----
+/// `x`, or the refusal of an atom the core would read as null.
+fn refuse_atom<T: Reserved>(x: T) -> Result<T> {
+    if x.is_reserved() {
+        return Err(Error::msg(
+            ErrorCode::Range,
+            format!(
+                "{} is the core's {} null; build a null atom with Value::typed_null(Elem::{})",
+                T::VALUE,
+                T::ELEM,
+                T::ELEM
+            ),
+        ));
+    }
+    Ok(x)
+}
 
-impl FromValue for Value {
-    fn from_value(v: &Value) -> Result<Self> {
-        Ok(v.clone())
+/// A vector of `xs`, or the refusal naming the first element the core would
+/// read as null. One scan, then one copy; `Err` with [`ErrorCode::Oom`] when
+/// the core cannot allocate it.
+fn checked_vec<T: Reserved + Native>(xs: &[T]) -> Result<Value<Vector<T::Elem>>> {
+    assert_on_runtime_thread("Value::try_from");
+    if let Some(i) = xs.iter().position(|x| x.is_reserved()) {
+        return Err(Error::msg(
+            ErrorCode::Range,
+            format!(
+                "{} at index {i} is the core's {} null; mark a null element with set_null",
+                T::VALUE,
+                T::ELEM
+            ),
+        ));
+    }
+    Value::try_vec(xs)
+}
+
+/// An `i64` atom. Refuses `i64::MIN`, the core's i64 null, with
+/// [`ErrorCode::Range`]; [`Value::typed_null`] builds the null. `Err` with
+/// [`ErrorCode::Oom`] when the core cannot allocate the atom.
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+impl TryFrom<i64> for Value {
+    type Error = Error;
+    fn try_from(x: i64) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        Self::try_i64(refuse_atom(x)?)
     }
 }
-impl FromValue for bool {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_bool()
+
+/// An `f64` atom. Refuses NaN, the core's f64 null, with
+/// [`ErrorCode::Range`]; [`Value::typed_null`] builds the null. `Err` with
+/// [`ErrorCode::Oom`] when the core cannot allocate the atom.
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+impl TryFrom<f64> for Value {
+    type Error = Error;
+    fn try_from(x: f64) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        Self::try_f64(refuse_atom(x)?)
     }
 }
-impl FromValue for u8 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_u8()
+
+/// A boolean atom.
+impl From<bool> for Value {
+    fn from(b: bool) -> Self {
+        Self::bool(b)
     }
 }
-impl FromValue for i16 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_i16()
-    }
-}
-impl FromValue for i32 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_i32()
-    }
-}
-impl FromValue for i64 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_i64()
-    }
-}
-impl FromValue for f32 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_f32()
-    }
-}
-impl FromValue for f64 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_f64()
-    }
-}
-impl FromValue for String {
-    /// Accepts a symbol or a string atom.
-    fn from_value(v: &Value) -> Result<Self> {
-        match v.as_sym() {
-            Ok(s) => Ok(s),
-            Err(_) => v.as_string(),
+
+/// A run of natives, in each form it arrives in (slice, `Vec`, `&Vec`, array,
+/// `&array`), into a typed vector and into a value of unknown kind, built by
+/// `$build` from the slice.
+macro_rules! bulk {
+    ($conv:ident $t:ty => $m:ty, $build:expr) => {
+        bulk!(@forms $conv $t => $m, $build;
+            [] &[$t], |x| x;
+            [] Vec<$t>, |x| &x;
+            [] &Vec<$t>, |x| x;
+            [const N: usize] [$t; N], |x| &x;
+            [const N: usize] &[$t; N], |x| x;
+        );
+    };
+    (@forms TryFrom $t:ty => $m:ty, $build:expr; $([$($g:tt)*] $src:ty, |$x:ident| $slice:expr;)+) => {$(
+        impl<$($g)*> TryFrom<$src> for Value<Vector<$m>> {
+            type Error = Error;
+            fn try_from($x: $src) -> Result<Self> {
+                $build($slice)
+            }
         }
-    }
-}
-impl FromValue for Guid {
-    fn from_value(v: &Value) -> Result<Self> {
-        Ok(Self(v.as_guid()?))
-    }
-}
-impl<T: FromValue> FromValue for Option<T> {
-    fn from_value(v: &Value) -> Result<Self> {
-        if v.is_null() {
-            Ok(None)
-        } else {
-            Ok(Some(T::from_value(v)?))
+        impl<$($g)*> TryFrom<$src> for Value {
+            type Error = Error;
+            fn try_from($x: $src) -> Result<Self> {
+                $build($slice).map(Value::into_any)
+            }
         }
-    }
+    )+};
+    (@forms From $t:ty => $m:ty, $build:expr; $([$($g:tt)*] $src:ty, |$x:ident| $slice:expr;)+) => {$(
+        impl<$($g)*> From<$src> for Value<Vector<$m>> {
+            fn from($x: $src) -> Self {
+                $build($slice)
+            }
+        }
+        impl<$($g)*> From<$src> for Value {
+            fn from($x: $src) -> Self {
+                $build($slice).into_any()
+            }
+        }
+    )+};
 }
+bulk!(TryFrom i64 => I64, checked_vec);
+bulk!(TryFrom f64 => F64, checked_vec);
+bulk!(From bool => B8, Value::bool_vec);
 
 impl Value {
-    /// Convenience: build a `Value` from any [`ToValue`].
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn new<T: ToValue>(v: T) -> Self {
-        v.to_value()
+    /// Whether this is the null singleton or a null atom of one of
+    /// `elems`: what an `Option` read answers `None` for.
+    fn is_null_of(&self, elems: &[Elem]) -> bool {
+        match self.ty() {
+            Type::Null => true,
+            Type::Atom(e) => elems.contains(&e) && self.is_null(),
+            _ => false,
+        }
     }
+}
 
-    /// Convenience: extract any [`FromValue`] from this value.
-    pub fn extract<T: FromValue>(&self) -> Result<T> {
-        T::from_value(self)
+/// Atom reads into `$t` by `$read`, and into `Option<$t>`, which reads the
+/// null singleton or a null atom of `$elem` as `None`.
+macro_rules! atom_reads {
+    ($($t:ty => $read:expr, [$($elem:ident),+]);+ $(;)?) => {$(
+        impl TryFrom<&Value> for $t {
+            type Error = Error;
+            fn try_from(v: &Value) -> Result<Self> {
+                $read(v)
+            }
+        }
+        impl TryFrom<&Value> for Option<$t> {
+            type Error = Error;
+            fn try_from(v: &Value) -> Result<Self> {
+                if v.is_null_of(&[$(Elem::$elem),+]) {
+                    Ok(None)
+                } else {
+                    $read(v).map(Some)
+                }
+            }
+        }
+    )+};
+}
+atom_reads!(
+    bool => Value::as_bool, [B8];
+    u8 => Value::as_u8, [U8];
+    i16 => Value::as_i16, [I16];
+    i32 => Value::as_i32, [I32];
+    i64 => Value::as_i64, [I64];
+    f32 => Value::as_f32, [F32];
+    f64 => Value::as_f64, [F64];
+    Guid => |v: &Value| v.as_guid().map(Guid), [Guid];
+    // A symbol or a string atom, read as text: either reads.
+    String => |v: &Value| v.as_sym().or_else(|_| v.as_string()), [Sym, Str];
+);
+
+/// A string atom.
+impl<S: AsRef<str>> From<Str<S>> for Value {
+    fn from(s: Str<S>) -> Self {
+        Self::string(s.0.as_ref())
+    }
+}
+
+/// A GUID atom.
+impl From<Guid> for Value {
+    fn from(g: Guid) -> Self {
+        Self::guid(&g.0)
     }
 }
 
@@ -207,8 +234,8 @@ impl Value {
 
 #[cfg(feature = "chrono")]
 mod chrono_impls {
-    use super::{Error, ErrorCode, FromValue, Result, ToValue, Value};
-    use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Timelike, Utc};
+    use super::{Elem, Error, ErrorCode, Result, Value};
+    use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 
     /// Day 0 of the engine's dates, and midnight of it in UTC, its timestamps'.
     const DATE_EPOCH: NaiveDate = match NaiveDate::from_ymd_opt(2000, 1, 1) {
@@ -217,31 +244,34 @@ mod chrono_impls {
     };
     const EPOCH: DateTime<Utc> = DATE_EPOCH.and_time(NaiveTime::MIN).and_utc();
 
-    impl ToValue for NaiveDate {
-        fn to_value(&self) -> Value {
+    /// A date atom.
+    impl From<NaiveDate> for Value {
+        fn from(d: NaiveDate) -> Self {
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "chrono's dates span under 2^31 days either side of the epoch"
             )]
-            let days = self.signed_duration_since(DATE_EPOCH).num_days() as i32;
-            Value::date_days(days)
+            let days = d.signed_duration_since(DATE_EPOCH).num_days() as i32;
+            Self::date_days(days)
         }
     }
-    impl ToValue for NaiveTime {
-        fn to_value(&self) -> Value {
-            let ms = i64::from(self.num_seconds_from_midnight()) * 1000
-                + (i64::from(self.nanosecond()) / 1_000_000);
+    /// A time atom, in whole milliseconds.
+    impl From<NaiveTime> for Value {
+        fn from(t: NaiveTime) -> Self {
+            let ms = i64::from(t.num_seconds_from_midnight()) * 1000
+                + (i64::from(t.nanosecond()) / 1_000_000);
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "a time of day, leap second included, is under 2^31 ms"
             )]
             let ms = ms as i32;
-            Value::time_millis(ms)
+            Self::time_millis(ms)
         }
     }
-    impl ToValue for DateTime<Utc> {
-        fn to_value(&self) -> Value {
-            let delta = self.signed_duration_since(EPOCH);
+    /// A timestamp atom.
+    impl From<DateTime<Utc>> for Value {
+        fn from(ts: DateTime<Utc>) -> Self {
+            let delta = ts.signed_duration_since(EPOCH);
             // The engine timestamp is i64 nanoseconds (±~292 years from the
             // epoch). Dates outside that range can't be represented; saturate
             // toward the limit rather than silently collapsing to the epoch.
@@ -253,58 +283,57 @@ mod chrono_impls {
                 } else {
                     i64::MAX
                 });
-            Value::timestamp_nanos(ns)
+            Self::timestamp_nanos(ns)
         }
     }
 
     /// A timespan atom. The engine's timespan is i64 nanoseconds (±~292
     /// years), which a `chrono::Duration` can exceed; such a duration
     /// saturates toward the limit, never reaching `i64::MIN`, the null.
-    impl ToValue for chrono::Duration {
-        fn to_value(&self) -> Value {
-            let ns = self.num_nanoseconds().unwrap_or(if *self < Self::zero() {
-                i64::MIN + 1
-            } else {
-                i64::MAX
-            });
-            Value::timespan_nanos(ns)
+    impl From<chrono::Duration> for Value {
+        fn from(span: chrono::Duration) -> Self {
+            let ns = span
+                .num_nanoseconds()
+                .unwrap_or(if span < chrono::Duration::zero() {
+                    i64::MIN + 1
+                } else {
+                    i64::MAX
+                });
+            Self::timespan_nanos(ns)
         }
     }
 
-    impl FromValue for NaiveDate {
-        fn from_value(v: &Value) -> Result<Self> {
-            let days = v.as_date_days()?;
+    impl Value {
+        fn as_naive_date(&self) -> Result<NaiveDate> {
+            let days = self.as_date_days()?;
             DATE_EPOCH
                 .checked_add_signed(chrono::Duration::days(i64::from(days)))
                 .ok_or_else(|| Error::msg(ErrorCode::Range, "date out of range"))
         }
-    }
-    impl FromValue for NaiveTime {
-        fn from_value(v: &Value) -> Result<Self> {
-            let ms = u32::try_from(v.as_time_millis()?)
+        fn as_naive_time(&self) -> Result<NaiveTime> {
+            let ms = u32::try_from(self.as_time_millis()?)
                 .map_err(|_| Error::msg(ErrorCode::Range, "time out of range"))?;
-            Self::from_num_seconds_from_midnight_opt(ms / 1000, (ms % 1000) * 1_000_000)
+            NaiveTime::from_num_seconds_from_midnight_opt(ms / 1000, (ms % 1000) * 1_000_000)
                 .ok_or_else(|| Error::msg(ErrorCode::Range, "time out of range"))
         }
-    }
-    impl FromValue for DateTime<Utc> {
-        fn from_value(v: &Value) -> Result<Self> {
-            let ns = v.as_timestamp_nanos()?;
+        fn as_utc(&self) -> Result<DateTime<Utc>> {
+            let ns = self.as_timestamp_nanos()?;
             EPOCH
                 .checked_add_signed(chrono::Duration::nanoseconds(ns))
                 .ok_or_else(|| Error::msg(ErrorCode::Range, "timestamp out of range"))
         }
-    }
-    /// Every i64 nanosecond count fits a `chrono::Duration`. Extract a column
-    /// that may hold nulls as `Option<chrono::Duration>`: a null element boxes
-    /// as the untyped null, which is `None` there and an `Err` here.
-    impl FromValue for chrono::Duration {
-        fn from_value(v: &Value) -> Result<Self> {
-            Ok(Self::nanoseconds(v.as_timespan_nanos()?))
+        /// Every i64 nanosecond count fits a `chrono::Duration`, the null's
+        /// included; read a timespan that may be null as
+        /// `Option<chrono::Duration>`.
+        fn as_duration(&self) -> Result<chrono::Duration> {
+            Ok(chrono::Duration::nanoseconds(self.as_timespan_nanos()?))
         }
     }
 
-    // Silence unused-import warnings when only some traits are exercised.
-    #[allow(unused_imports)]
-    use {Datelike as _, Timelike as _};
+    atom_reads!(
+        NaiveDate => Value::as_naive_date, [Date];
+        NaiveTime => Value::as_naive_time, [Time];
+        DateTime<Utc> => Value::as_utc, [Timestamp];
+        chrono::Duration => Value::as_duration, [Timespan];
+    );
 }

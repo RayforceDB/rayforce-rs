@@ -400,7 +400,8 @@ fn a_decoded_keyed_table_is_a_keyed_table_and_not_a_list() {
         assert_eq!(err.code(), ErrorCode::Type);
         assert!(err.to_string().contains("keyed table"), "{err}");
 
-        let pair = Value::list(&[keyed.keys().into_any(), keyed.values().into_any()]).into_any();
+        let pair = Value::<List>::try_from([keyed.keys().into_any(), keyed.values().into_any()])?
+            .into_any();
         assert!(pair.downcast_ref::<q::KeyedTable>().is_none());
         let pair: Value<List> = pair.try_into()?;
         assert_eq!(pair.len(), 2);

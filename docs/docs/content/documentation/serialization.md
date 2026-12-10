@@ -26,7 +26,7 @@ Runtime::scope(|rt| {
 ```rust
 use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    let v = Value::i64(123456789);
+    let v = Value::try_from(123456789)?;
     let bytes = v.serialize()?;
     let restored = Value::deserialize(&bytes)?;
 
@@ -60,10 +60,10 @@ Runtime::scope(|_rt| {
         Value::deserialize(&v.serialize()?)
     }
 
-    assert_eq!(roundtrip(&Value::f64(123.456))?.as_f64()?, 123.456);
+    assert_eq!(roundtrip(&Value::try_from(123.456)?)?.as_f64()?, 123.456);
     assert_eq!(roundtrip(&Value::sym("hello"))?.as_sym()?, "hello");
     assert_eq!(roundtrip(&Value::string("a string"))?.as_string()?, "a string");
-    assert!(roundtrip(&Value::bool(true))?.as_bool()?);
+    assert!(roundtrip(&Value::from(true))?.as_bool()?);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

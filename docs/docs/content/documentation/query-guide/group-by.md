@@ -28,7 +28,7 @@ first column of the result:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -66,7 +66,7 @@ Stack `.agg` calls to compute several statistics in a single pass:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -107,7 +107,7 @@ naming the new key column. Here we bucket trades by whether they are expensive
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);

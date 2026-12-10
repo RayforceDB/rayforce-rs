@@ -26,7 +26,7 @@ There are two leaves in every expression tree:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -54,7 +54,7 @@ implemented for:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -71,10 +71,9 @@ let e = col("sym").eq("MSFT");    // &str lifted as a string atom
 
 !!! tip "Bare `&str` is a string atom in expressions"
     Inside the DSL a plain `&str` compiles to a **string** atom, which is why
-    `col("sym").eq("MSFT")` compares correctly against a symbol column. This is
-    the opposite of the general [`ToValue`](../data-types/values.md) path, where
-    a `&str` is a *symbol*. The flip is deliberate and only happens in
-    expressions.
+    `col("sym").eq("MSFT")` compares correctly against a symbol column. Outside
+    expressions no bare `&str` converts into a value at all (see
+    [Values](../data-types/values.md)).
 
 ## Operators (overloaded)
 
@@ -91,7 +90,7 @@ the right operand is any `impl IntoExpr`.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Vector, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
@@ -128,7 +127,7 @@ Rust's comparison operators cannot return a custom type, so comparisons are
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Vector, B8};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
@@ -149,7 +148,7 @@ assert!( r.get(3)?.as_bool()?);   // 4 > 2  -> true
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -169,7 +168,7 @@ let r = e.execute()?;                 // -> [false, true, true, false]
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -211,7 +210,7 @@ Aggregations exist in two equivalent spellings: a free function and a method.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -248,7 +247,7 @@ value, reference it by name, and evaluate:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Vector, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
@@ -276,7 +275,7 @@ happens for you.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     List};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
@@ -300,7 +299,7 @@ and its operands. This is what the masked-sum rewrite uses under the hood:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);

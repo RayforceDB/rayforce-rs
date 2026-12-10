@@ -66,6 +66,94 @@ fn refcount_overflow() -> ! {
 ///   `into_any()` there), and [`as_any`](Value::as_any) for a borrow. No
 ///   `&mut` widening exists.
 ///
+/// # Conversions
+///
+/// Values are built from Rust data and read back through the std traits.
+///
+/// - `Value::try_from(42i64)` and `Value::try_from(4.5)` build an `i64` and
+///   an `f64` atom. Each refuses the bits the core reads as its null,
+///   `i64::MIN` and NaN, with [`ErrorCode::Range`](crate::ErrorCode::Range), so
+///   a number meant as data is never stored as a missing value;
+///   [`Value::typed_null`] builds a null. `Value::from(true)` builds a
+///   boolean atom.
+/// - `Value::<Vector<I64>>::try_from(vec![1, 2, 3])` builds a vector from a
+///   `Vec`, array or slice of `i64`, scanning it once for `i64::MIN`; `f64`
+///   builds a `Vector<F64>` the same way, refusing NaN, and `bool` a
+///   `Vector<B8>`, with `From`. A bulk build names its kind: both `Value` and
+///   `Value<Vector<I64>>` accept a `Vec<i64>`, so `Value::try_from(xs)` alone
+///   does not compile.
+/// - `i64::try_from(&value)` reads an atom, and `Option::<i64>::try_from(&value)`
+///   reads [`Value::null`] or a null `i64` atom as `None`; a null atom of
+///   another type is a type mismatch, as a value of it is. Likewise `bool`,
+///   `u8`, `i16`, `i32`, `f32`, `f64`, `Guid`, and `String` from a symbol or a
+///   string atom. A plain read of a typed null answers the bits the core
+///   stores, `i64::MIN` for an `i64`: read through `Option` where a null may
+///   come.
+///
+/// No other native number converts into a value: an `i16`, `i32`, `u8` or
+/// `f32` atom is built with its own constructor, such as [`Value::i32`], and
+/// text with [`Value::sym`] or [`Value::string`].
+///
+/// # The argument rule
+///
+/// A function that takes any value, such as [`Runtime::set_global`](crate::Runtime::set_global),
+/// the sends of [`TcpClient`](crate::TcpClient) and
+/// [`Subscription`](crate::Subscription), `push` on a [`Value<List>`](crate::List)
+/// and [`Value::dict`], takes `impl TryInto<Value, Error: Into<Error>>`: a
+/// handle of any kind, by value or by reference, an `i64`, `f64` or `bool`,
+/// or a `Vec`, array, slice, `&Vec` or `&[T; N]` of them. An unsuffixed
+/// integer is an `i64` atom, as the engine's own `42` is, and an unsuffixed
+/// float an `f64` one. Any other width, and bare text, does not compile:
+///
+/// ```compile_fail
+/// # rayforce::Runtime::scope(|rt| {
+/// let x: i32 = 7;
+/// rt.set_global("x", x)?;
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+/// ```compile_fail
+/// # rayforce::Runtime::scope(|rt| {
+/// let x: u8 = 7;
+/// rt.set_global("x", x)?;
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+/// ```compile_fail
+/// # rayforce::Runtime::scope(|rt| {
+/// rt.set_global("x", "AAPL")?;
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+/// Control — `compile_fail` passes on *any* build failure, a rename included:
+/// ```no_run
+/// # use rayforce::Value;
+/// # rayforce::Runtime::scope(|rt| {
+/// let x: i64 = 7;
+/// rt.set_global("x", x)?;
+/// rt.set_global("x", Value::i32(7))?;
+/// rt.set_global("x", Value::sym("AAPL"))?;
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+///
+/// A bulk build with no kind named is ambiguous:
+///
+/// ```compile_fail
+/// # rayforce::Runtime::scope(|_rt| {
+/// let v = rayforce::Value::try_from(vec![1i64, 2])?;
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+/// Control:
+/// ```no_run
+/// # use rayforce::{Value, Vector, I64};
+/// # rayforce::Runtime::scope(|_rt| {
+/// let v = Value::<Vector<I64>>::try_from(vec![1i64, 2])?;
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+///
 /// # Confined to its scope
 ///
 /// A `Value` points into the engine heap, and tearing the runtime down unmaps

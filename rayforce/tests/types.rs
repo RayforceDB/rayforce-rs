@@ -120,7 +120,7 @@ fn is_null_holds_for_the_singleton_and_every_typed_null_atom() {
 #[test]
 fn is_null_is_false_for_a_value_and_for_every_container() {
     Runtime::scope(|rt| {
-        assert!(!Value::i64(0).is_null());
+        assert!(!Value::try_from(0)?.is_null());
         // A vector holding a null is not itself one.
         let holes = Value::vec(&[1i64, i64::MIN]);
         assert!(holes.is_null_at(1));
@@ -165,13 +165,13 @@ fn display_writes_the_cores_text() {
 #[test]
 fn debug_names_the_handle_the_type_the_length_and_the_text() {
     Runtime::scope(|rt| {
-        assert_eq!(format!("{:?}", Value::i64(7)), r#"Value(i64, "7")"#);
+        assert_eq!(format!("{:?}", Value::try_from(7)?), r#"Value(i64, "7")"#);
         assert_eq!(
             format!("{:?}", Value::vec(&[1i64, 2, 3])),
             r#"Value<Vector<I64>>(I64, len 3, "[1 2 3]")"#
         );
         assert_eq!(format!("{:?}", Value::null()), r#"Value(null, "null")"#);
-        let list = Value::list(&[Value::i64(1)]);
+        let list = Value::<List>::try_from([Value::try_from(1)?])?;
         assert!(format!("{list:?}").starts_with("Value<List>(LIST, len 1, "));
         let t: Value<Table> = rt.eval("(table [a] (list [1 2]))")?.try_into()?;
         assert!(format!("{t:?}").starts_with("Value<Table>(TABLE, len 2, "));
@@ -334,6 +334,16 @@ fn the_null_singleton_is_no_kind() {
         assert_eq!(err.to_string(), "type: expected TABLE, found null");
         let err = Value::<Vector<I64>>::try_from(Value::null()).unwrap_err();
         assert_eq!(err.to_string(), "type: expected I64, found null");
+        // Read as an atom of any type, it is `None`, and a plain read fails.
+        assert_eq!(Option::<bool>::try_from(&null)?, None);
+        assert_eq!(Option::<u8>::try_from(&null)?, None);
+        assert_eq!(Option::<i16>::try_from(&null)?, None);
+        assert_eq!(Option::<i32>::try_from(&null)?, None);
+        assert_eq!(Option::<i64>::try_from(&null)?, None);
+        assert_eq!(Option::<f32>::try_from(&null)?, None);
+        assert_eq!(Option::<f64>::try_from(&null)?, None);
+        let err = i64::try_from(&null).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected i64, found null");
         Ok(())
     })
     .unwrap();

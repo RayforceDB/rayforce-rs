@@ -20,7 +20,7 @@ Runtime::scope(|rt| {
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let s = Value::string("a longer string value");
 assert_eq!(s.as_string()?, "a longer string value");
@@ -36,7 +36,7 @@ The empty string is the string null:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert!(Value::string("").is_null());
 # Ok(())
@@ -45,22 +45,20 @@ assert!(Value::string("").is_null());
 
 ## The `Str` wrapper
 
-Because a bare `&str` converts to a [symbol](symbol.md) through `ToValue`, the
-`Str` wrapper exists to ask for a *string* atom explicitly in the conversion
-path.
+No bare `&str` converts into a value. The `Str` wrapper converts into a
+*string* atom with `From`, so it can go where a function takes any value.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
-use rayforce::ToValue;
-assert_eq!(Str("str").to_value().as_string()?, "str");
+assert_eq!(Value::from(Str("str")).as_string()?, "str");
 # Ok(())
 # }).unwrap();
 ```
 
-So `Value::string("x")` and `Str("x").to_value()` produce the same string atom,
-while `"x".to_value()` produces a symbol.
+So `Value::string("x")` and `Value::from(Str("x"))` produce the same string
+atom, while `Value::sym("x")` produces a symbol.
 
 ## Vectors
 
@@ -68,7 +66,7 @@ while `"x".to_value()` produces a symbol.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let strs = Value::str_vec(&["hello", "a longer value here", ""]);
 assert_eq!(strs.len(), 3);

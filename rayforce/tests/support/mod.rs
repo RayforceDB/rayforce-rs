@@ -233,7 +233,7 @@ pub(crate) fn install_recording_sync_hook(rt: &Runtime) -> rayforce::Result<()> 
 /// value constructor panics on any other thread, so this builds one and
 /// reports whether it got it back.
 pub(crate) fn runtime_on_this_thread() -> bool {
-    std::panic::catch_unwind(|| drop(Value::i64(0))).is_ok()
+    std::panic::catch_unwind(|| drop(Value::from(false))).is_ok()
 }
 
 /// Bind `H` as the native function `name`, and set `.ipc.on.close` to a hook

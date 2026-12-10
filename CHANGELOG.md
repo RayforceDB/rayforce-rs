@@ -15,6 +15,17 @@ All notable changes to `rayforce` are documented here. This project adheres to
   never a pointer.
 - **`Value::ptr_eq(&a, &b)`** tells whether two handles refer to the same
   engine object, as `Rc::ptr_eq` does. It compares identity, not contents.
+- **Values convert through the std traits.** `Value::try_from(42i64)` and
+  `Value::try_from(4.5)` build atoms, and refuse `i64::MIN` and NaN, the
+  bits the core reads as its null, with a `range` error;
+  `Value::from(true)` builds a boolean atom.
+  `Value::<Vector<I64>>::try_from(vec![1, 2])` builds a vector from a
+  `Vec`, array or slice of `i64`, scanning it once for `i64::MIN`; `f64`
+  builds a `Vector<F64>` the same way, and `bool` a `Vector<B8>` with
+  `From`. `Value::<List>::try_from(values)` builds a list, and answers an
+  error where `Value::list` panicked. `i64::try_from(&v)` reads an atom,
+  and `Option::<i64>::try_from(&v)` reads the untyped null or a null i64
+  atom as `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
 ### Changed
 
@@ -71,8 +82,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   - try one kind with `v.downcast_ref::<Table>()`, an `Option`;
   - widen with `into_any()`, `Value::from(&t)` (a clone), or `as_any()` for
     a borrow. A function that took `&Value` and only reads it, such as
-    `set_global`, `eval_value`, the IPC and q sends and `q::encode`, takes
-    a handle of any kind; one that takes `&[Value]` needs `into_any()`.
+    `eval_value` and `q::encode`, takes a handle of any kind; one that
+    takes `&[Value]` needs `into_any()`.
 
   The constructors return typed handles: `Value::vec(&[1i64, 2])` is a
   `Value<Vector<I64>>`, `Value::list` a `Value<List>`, `Value::dict` a
@@ -98,6 +109,40 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `downcast_ref`.
 
   `len_raw` and `name_ref` are no longer public.
+
+- **A function that takes any value takes anything that converts into
+  one.** `set_global`, `TcpClient::send`, `send_timeout` and `send_async`,
+  `Subscription::send`, `push` on a list and `Value::dict` take
+  `impl TryInto<Value, Error: Into<Error>>`: a handle of any kind, by value
+  or by reference, an `i64`, `f64` or `bool`, or a `Vec`, array, slice,
+  `&Vec` or `&[T; N]` of them. `rt.set_global("x", 42)` stores an i64
+  atom, as the engine's own `42` is. A value the core would read as null
+  is refused with the conversion's `range` error.
+
+- **Breaking: `ToValue`, `FromValue`, `Value::new`, `extract` and the
+  `Value::i64`, `Value::f64`, `Value::bool` and `Value::list` constructors
+  are gone; the std conversions replace them.** Move each call:
+
+  - `Value::i64(x)` and `Value::f64(x)` to `Value::try_from(x)?`, which
+    refuses `i64::MIN` and NaN; build a null with
+    `Value::typed_null(Elem::I64)`;
+  - `Value::bool(b)` and `b.to_value()` to `Value::from(b)`;
+  - `Value::list(&items)` to `Value::<List>::try_from(&items[..])?`;
+  - `v.extract::<T>()` to `T::try_from(&v)`, and `Option<T>` the same way;
+    `to_vec::<T>()` takes any `T: TryFrom<&Value>`. An `Option<T>` read of
+    a null atom of another type, such as `Option<i64>` from an empty
+    symbol, is now a `type` error, where `extract` answered `None`;
+  - `Str(s).to_value()`, `Guid(b).to_value()` and the chrono types'
+    `to_value()` to `Value::from(..)`;
+  - `"x".to_value()` to `Value::sym("x")`: no bare `&str` or `String`
+    converts into a value;
+  - `none.to_value()` for an `Option<T>` to `Value::null()` or
+    `Value::typed_null(elem)`.
+
+  An `i16`, `i32`, `u8` or `f32` atom keeps its constructor,
+  `Value::i32(x)` and the rest: no other native width converts, so an
+  unsuffixed literal stays an `i64` or an `f64`. `lit` takes
+  `impl Into<Value>`.
 
 - **Breaking: `Table` is `Value<Table>`.** `Table::new(names, cols)` is
   `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()`

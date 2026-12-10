@@ -35,7 +35,7 @@ A query is built in three steps:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -64,7 +64,7 @@ The whole guide reuses one small trades table — five rows of `sym`, `price`,
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 fn trades() -> Value<Table> {
     let sym   = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -143,9 +143,8 @@ named methods instead.
 
 !!! tip "Bare `&str` is a string atom in expressions"
     Inside an expression, a plain string slice compiles to a *string* atom, so
-    `col("sym").eq("MSFT")` matches symbol columns naturally. (In the general
-    [`ToValue`](../data-types/values.md) path a `&str` is a *symbol* — the rule
-    flips only inside the DSL.)
+    `col("sym").eq("MSFT")` matches symbol columns naturally. (Outside the DSL no
+    bare `&str` converts into a value; see [Values](../data-types/values.md).)
 
 ## A worked example: multi-aggregation select
 
@@ -153,7 +152,7 @@ Group the trades by `sym` and compute five statistics per group in one pass:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);

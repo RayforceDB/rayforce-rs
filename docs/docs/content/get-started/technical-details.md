@@ -68,7 +68,7 @@ The RayforceDB core runs on a single thread with a thread-local VM and permits
 use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
-    let v = Value::i64(42);
+    let v = Value::try_from(42)?;
     // `v` stays on this thread — it is !Send by design.
     Ok(())
 })?;
@@ -124,7 +124,7 @@ and the teardown order under *Teardown* beside it.
 Evaluating, binding a handler, decoding a q response and loading a table from
 files all take the `&Runtime` the closure receives, which cannot reach another
 thread, so calling one from a thread spawned inside the scope does not
-compile. A value constructor such as `Value::i64` takes no runtime: called on
+compile. A value constructor such as `Value::try_from(42)` takes no runtime: called on
 a thread with no live runtime, it panics rather than working against a
 runtime nobody owns. A nested `Runtime::scope` returns an error rather than
 starting a second runtime.

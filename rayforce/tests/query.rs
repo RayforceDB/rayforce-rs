@@ -168,7 +168,11 @@ fn insert_row() {
     Runtime::scope(|_rt| {
         let t = trades();
         let r = t
-            .insert_row(&[Value::sym("TSLA"), Value::f64(250.0), Value::i64(60)])
+            .insert_row(&[
+                Value::sym("TSLA"),
+                Value::try_from(250.0)?,
+                Value::try_from(60)?,
+            ])
             .unwrap();
         assert_eq!(r.nrows(), 6);
         assert_eq!(

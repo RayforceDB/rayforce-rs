@@ -21,7 +21,7 @@ Runtime::scope(|rt| {
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let bytes = [
     0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
@@ -39,7 +39,7 @@ The all-zero GUID is the null:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert!(Value::guid(&[0u8; 16]).is_null());
 # Ok(())
@@ -56,7 +56,7 @@ bulk.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let a = [0x11u8; 16];
 let b = [0x22u8; 16];
@@ -73,7 +73,7 @@ null singleton, and `Option<Guid>` sees it:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # let a = [0x11u8; 16];
 # let b = [0x22u8; 16];
@@ -88,7 +88,7 @@ assert_eq!(v.to_vec::<Option<Guid>>()?, vec![Some(Guid(a)), None, Some(Guid(b))]
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # let a = [0x11u8; 16];
 # let b = [0x22u8; 16];
@@ -101,21 +101,21 @@ assert_eq!(v.as_slice(), &[a, b]);
 
 ## The `Guid` wrapper
 
-`Guid([u8; 16])` implements `ToValue` and `FromValue`, so a GUID flows through the
-generic conversion API as well as the dedicated constructor.
+`Guid([u8; 16])` converts into a value with `From` and reads back with
+`TryFrom`, so a GUID flows through the std conversions as well as the dedicated
+constructor.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
-use rayforce::ToValue;
 let g = Guid([7u8; 16]);
-assert_eq!(g.to_value().extract::<Guid>()?, g);
+assert_eq!(Guid::try_from(&Value::from(g))?, g);
 # Ok(())
 # }).unwrap();
 ```
 
 !!! tip "Two equivalent entry points"
-    `Value::guid(&bytes)` and `Guid(bytes).to_value()` produce the same value.
-    Use the wrapper when you are already going through `ToValue`/`extract`; use
+    `Value::guid(&bytes)` and `Value::from(Guid(bytes))` produce the same value.
+    Use the wrapper where a function takes any value, such as `set_global`; use
     the constructor for a direct one-off.

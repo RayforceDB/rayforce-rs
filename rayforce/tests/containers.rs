@@ -53,7 +53,7 @@ fn vector_get_and_iter() {
 #[test]
 fn an_atom_narrows_to_no_collection() {
     Runtime::scope(|_rt| {
-        let atom = Value::i64(42);
+        let atom = Value::try_from(42)?;
         assert!(atom.downcast_ref::<Vector<I64>>().is_none());
         assert!(atom.downcast_ref::<List>().is_none());
         let err = Value::<Vector<I64>>::try_from(atom).unwrap_err();
@@ -184,8 +184,8 @@ fn symbol_and_string_vectors() {
 #[test]
 fn list_heterogeneous() {
     Runtime::scope(|_rt| {
-        let items = [Value::i64(42), Value::sym("x"), Value::f64(3.5)];
-        let l = Value::list(&items);
+        let items = [Value::try_from(42)?, Value::sym("x"), Value::try_from(3.5)?];
+        let l = Value::<List>::try_from(&items[..])?;
         assert_eq!(l.len(), 3);
         assert_eq!(l.get(0).unwrap().as_i64().unwrap(), 42);
         assert_eq!(l.get(1).unwrap().as_sym().unwrap(), "x");
@@ -202,7 +202,7 @@ fn list_heterogeneous() {
 fn list_push() {
     Runtime::scope(|_rt| {
         let mut l = Value::<List>::with_capacity(2);
-        l.push(Value::i64(1)).unwrap();
+        l.push(Value::try_from(1)?).unwrap();
         l.push(Value::sym("two")).unwrap();
         // a typed handle goes in as it is
         l.push(Value::vec(&[3i64])).unwrap();
@@ -222,7 +222,7 @@ fn dict_with_a_count_mismatch_is_a_domain_error() {
     Runtime::scope(|_rt| {
         let err = Value::dict(Value::vec(&[1i64, 2, 3]), Value::vec(&[1i64, 2])).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
-        let err = Value::dict(Value::i64(1), Value::vec(&[1i64])).unwrap_err();
+        let err = Value::dict(Value::try_from(1)?, Value::vec(&[1i64])).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         let d = Value::dict(Value::vec(&[1i64, 2]), Value::vec(&[1i64, 2]))?;
         assert_eq!(d.len(), 2);
@@ -464,6 +464,44 @@ fn set_null_on_a_global_leaves_the_environment() {
         let bound: Value<Vector<I64>> = rt.eval("set_null_cow_gx")?.try_into()?;
         assert!(!bound.is_null_at(1), "the global changed with its copy");
         assert_eq!(bound.as_slice(), &[1, 2, 3]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_list_builds_from_values_by_try_from() {
+    Runtime::scope(|rt| {
+        let typed = Value::<Vector<I64>>::try_from([3, 4])?;
+        let items = vec![Value::try_from(1i64)?, Value::sym("two"), typed.into_any()];
+        let l = Value::<List>::try_from(&items[..])?;
+        assert_eq!(l.to_string(), rt.eval("(list 1 'two [3 4])")?.to_string());
+        let l = Value::<List>::try_from(items)?;
+        assert_eq!(l.len(), 3);
+        let l = Value::<List>::try_from([Value::from(true), Value::null()])?;
+        assert_eq!(l.len(), 2);
+        assert_eq!(Value::<List>::try_from(Vec::new())?.len(), 0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn push_and_dict_take_any_accepted_argument() {
+    Runtime::scope(|_rt| {
+        let mut l = Value::<List>::with_capacity(0);
+        l.push(1)?;
+        l.push(2.5)?;
+        l.push(true)?;
+        l.push([1, 2])?;
+        assert_eq!(l.len(), 4);
+        let err = l.push(i64::MIN).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        assert_eq!(l.len(), 4);
+        let d = Value::dict(vec![1, 2], [10.5, 20.5])?;
+        assert_eq!(d.len(), 2);
+        let err = Value::dict(vec![1, 2], vec![0, i64::MIN]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
         Ok(())
     })
     .unwrap();

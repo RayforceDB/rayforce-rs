@@ -21,7 +21,7 @@ Runtime::scope(|rt| {
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let s = Value::sym("hello");
 assert_eq!(s.as_sym()?, "hello"); // as_sym -> Result<String>
@@ -29,15 +29,14 @@ assert_eq!(s.as_sym()?, "hello"); // as_sym -> Result<String>
 # }).unwrap();
 ```
 
-`as_sym` returns an owned `String`. A bare `&str` also converts to a symbol
-through `ToValue`:
+`as_sym` returns an owned `String`, and `String::try_from(&value)` reads a
+symbol or a string atom the same way:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
-use rayforce::ToValue;
-assert_eq!("AAPL".to_value().as_sym()?, "AAPL");
+assert_eq!(String::try_from(&Value::sym("AAPL"))?, "AAPL");
 # Ok(())
 # }).unwrap();
 ```
@@ -48,7 +47,7 @@ assert_eq!("AAPL".to_value().as_sym()?, "AAPL");
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let syms = Value::sym_vec(&["aaa", "bbb", "ccc"]);
 assert_eq!(syms.len(), 3);
@@ -62,7 +61,7 @@ string round-trip.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let syms = Value::sym_vec(&["alpha", "beta"]);
 assert_eq!(syms.get(0)?.as_sym()?, "alpha");
@@ -78,12 +77,12 @@ Symbols and [strings](string.md) are different types with different trade-offs:
 |---|--------|--------|
 | Storage | interned id, deduplicated | character vector per value |
 | Best for | repeated labels, keys | free-form, unique text |
-| Atom from `&str` | `Value::sym` / `"x".to_value()` | `Value::string` / `Str("x").to_value()` |
+| Atom from `&str` | `Value::sym` | `Value::string` / `Value::from(Str("x"))` |
 | Reader | `as_sym` | `as_string` |
 
-!!! tip "`&str` defaults to a symbol"
-    Through the general `ToValue` path a bare `&str` becomes a *symbol*. Wrap it
-    in [`Str`](string.md) when you want a string atom instead. (Inside query
-    expressions the default flips to string — see [Values](values.md).)
+!!! tip "A bare `&str` is no value"
+    No bare `&str` converts into a value: build a symbol with `Value::sym`, or a
+    string atom with [`Value::string`](string.md). (Inside query expressions a
+    bare `&str` is a string — see [Values](values.md).)
 
 Dictionary and table keys are typically symbol vectors — see [Dict](dict.md).

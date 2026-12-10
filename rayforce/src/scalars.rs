@@ -15,13 +15,13 @@ use rayforce_sys as sys;
 impl Value {
     // ---- constructors ----
 
-    /// A boolean atom (`-RAY_BOOL`).
+    /// A boolean atom (`-RAY_BOOL`): `Value::from(b)`.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn bool(v: bool) -> Self {
-        assert_on_runtime_thread("Value::bool");
+    pub(crate) fn bool(v: bool) -> Self {
+        assert_on_runtime_thread("Value::from");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_bool(v) };
@@ -71,19 +71,31 @@ impl Value {
         // not yet used: what `owned_or_panic` takes.
         unsafe { owned_or_panic(p, "construct atom") }
     }
-    /// A 64-bit signed integer atom (`-RAY_I64`).
+    /// A 64-bit signed integer atom (`-RAY_I64`), `i64::MIN` included:
+    /// `Value::try_from(x)` refuses that one.
     ///
     /// # Panics
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn i64(v: i64) -> Self {
-        assert_on_runtime_thread("Value::i64");
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+    /// and when the core cannot allocate the atom.
+    #[expect(
+        clippy::panic,
+        reason = "a constructor has no Result: failing to allocate panics, as Box's does"
+    )]
+    pub(crate) fn i64(v: i64) -> Self {
+        Self::try_i64(v).unwrap_or_else(|e| panic!("rayforce: failed to construct atom: {e}"))
+    }
+
+    /// [`Value::i64`], `Err` with [`ErrorCode::Oom`](crate::ErrorCode::Oom)
+    /// where that panics: for a conversion, which answers a `Result`.
+    pub(crate) fn try_i64(v: i64) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_i64(v) };
-        // SAFETY: `ray_i64`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
+        // SAFETY: `ray_i64`'s answer, an owned atom or error, not yet used, on
+        // this thread: what `owned` takes.
+        unsafe { owned(p) }
     }
     /// A 32-bit float atom (`-RAY_F32`).
     ///
@@ -99,19 +111,31 @@ impl Value {
         // not yet used: what `owned_or_panic` takes.
         unsafe { owned_or_panic(p, "construct atom") }
     }
-    /// A 64-bit float atom (`-RAY_F64`).
+    /// A 64-bit float atom (`-RAY_F64`), NaN included: `Value::try_from(x)`
+    /// refuses that one.
     ///
     /// # Panics
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn f64(v: f64) -> Self {
-        assert_on_runtime_thread("Value::f64");
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+    /// and when the core cannot allocate the atom.
+    #[expect(
+        clippy::panic,
+        reason = "a constructor has no Result: failing to allocate panics, as Box's does"
+    )]
+    pub(crate) fn f64(v: f64) -> Self {
+        Self::try_f64(v).unwrap_or_else(|e| panic!("rayforce: failed to construct atom: {e}"))
+    }
+
+    /// [`Value::f64`], `Err` with [`ErrorCode::Oom`](crate::ErrorCode::Oom)
+    /// where that panics: for a conversion, which answers a `Result`.
+    pub(crate) fn try_f64(v: f64) -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_f64(v) };
-        // SAFETY: `ray_f64`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
+        // SAFETY: `ray_f64`'s answer, an owned atom or error, not yet used, on
+        // this thread: what `owned` takes.
+        unsafe { owned(p) }
     }
 
     /// A symbol atom (`-RAY_SYM`): interns `s` in the global table.

@@ -12,13 +12,15 @@
 //! `Runtime::scope` itself. What is left to check here is that the scope really
 //! does tear down, on every path out.
 
-use rayforce::{Runtime, TcpClient, Value};
+use rayforce::{List, Runtime, TcpClient, Value};
 
 #[test]
 fn values_built_in_a_scope_are_dropped_with_it() {
     Runtime::scope(|_rt| {
-        let vals: Vec<Value> = (0..64).map(Value::i64).collect();
-        let list = Value::list(&vals);
+        let vals = (0..64)
+            .map(Value::try_from)
+            .collect::<rayforce::Result<Vec<Value>>>()?;
+        let list = Value::<List>::try_from(&vals[..])?;
         let vec = Value::vec(&[1i64, 2, 3]);
         #[expect(
             clippy::redundant_clone,

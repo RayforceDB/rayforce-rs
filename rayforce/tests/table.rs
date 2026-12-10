@@ -38,7 +38,7 @@ fn construct_and_shape() {
 #[test]
 fn rejects_non_vector_columns() {
     Runtime::scope(|_rt| {
-        let err = Value::table(&["bad"], &[Value::i64(42)]).unwrap_err();
+        let err = Value::table(&["bad"], &[Value::try_from(42)?]).unwrap_err();
         assert!(err.to_string().contains("column 0"));
         assert!(err.to_string().contains("not a vector or list"));
         Ok(())
@@ -107,8 +107,8 @@ fn value_table_interop() {
         assert_eq!(back.shape(), (3, 3));
 
         // a non-table value does not narrow to a table
-        assert!(Value::i64(5).downcast_ref::<Table>().is_none());
-        let err = Value::<Table>::try_from(Value::i64(5)).unwrap_err();
+        assert!(Value::try_from(5)?.downcast_ref::<Table>().is_none());
+        let err = Value::<Table>::try_from(Value::try_from(5)?).unwrap_err();
         assert_eq!(err.to_string(), "type: expected TABLE, found i64");
         Ok(())
     })

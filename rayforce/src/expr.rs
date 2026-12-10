@@ -7,7 +7,6 @@
 //! Comparisons are methods (`col("p").gt(100)`) because Rust's `==`/`<` must
 //! return `bool`; arithmetic uses real operator overloads (`col("p") + 1`).
 
-use crate::convert::ToValue;
 use crate::kinds::Kind;
 use crate::ops::Operation;
 use crate::runtime::eval_value;
@@ -55,10 +54,12 @@ impl<K: Kind> IntoExpr for Value<K> {
     }
 }
 
+/// A literal operand from a native number or `bool`, built as it is: a
+/// reserved value such as `i64::MIN` stays the core's null here.
 macro_rules! into_expr_lit {
-    ($($t:ty),*) => {$(
+    ($($t:ident),*) => {$(
         impl IntoExpr for $t {
-            fn into_expr(self) -> Expr { Expr::Lit(self.to_value()) }
+            fn into_expr(self) -> Expr { Expr::Lit(Value::$t(self)) }
         }
     )*};
 }
@@ -66,8 +67,8 @@ into_expr_lit!(bool, u8, i16, i32, i64, f32, f64);
 
 // In expressions, bare string literals become STRING atoms (matching the
 // Python query compiler): the select/DAG path compares symbol columns against
-// string scalars, whereas a symbol scalar raises a schema error. (This differs
-// from the general `ToValue` path, where `&str` is a symbol.)
+// string scalars, whereas a symbol scalar raises a schema error. (Outside
+// expressions no bare `&str` converts into a value.)
 impl IntoExpr for &str {
     fn into_expr(self) -> Expr {
         Expr::Lit(Value::string(self))
@@ -80,7 +81,7 @@ impl IntoExpr for String {
 }
 impl<S: AsRef<str>> IntoExpr for crate::Str<S> {
     fn into_expr(self) -> Expr {
-        Expr::Lit(self.to_value())
+        Expr::Lit(Value::from(self))
     }
 }
 
@@ -89,13 +90,14 @@ pub fn col(name: impl Into<String>) -> Expr {
     Expr::Col(name.into())
 }
 
-/// A literal value from any [`ToValue`].
+/// A literal value: a handle of any kind, or anything else that converts
+/// into a [`Value`] with `From`.
 ///
 /// # Panics
 ///
 /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-pub fn lit(v: impl ToValue) -> Expr {
-    Expr::Lit(v.to_value())
+pub fn lit(v: impl Into<Value>) -> Expr {
+    Expr::Lit(v.into())
 }
 
 impl Expr {

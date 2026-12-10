@@ -19,10 +19,10 @@ Runtime::scope(|rt| {
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let a = Value::f32(1.25);
-let b = Value::f64(3.5);
+let b = Value::try_from(3.5)?;
 
 assert_eq!(a.as_f32()?, 1.25);
 assert_eq!(b.as_f64()?, 3.5);
@@ -34,26 +34,28 @@ Readers are type-checked: an `F64` will not read back as an `F32` or an `I64`.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
-assert!(Value::f64(5.0).as_i64().is_err());
+assert!(Value::try_from(5.0)?.as_i64().is_err());
 # Ok(())
 # }).unwrap();
 ```
 
 ## NaN is null
 
-The float null is `NaN`. Constructing a float atom from `NaN` produces a null,
-which round-trips through `Option<f64>`:
+The float null is `NaN`, so `Value::try_from(f64::NAN)` is refused with a
+`range` error. `Value::typed_null(Elem::F64)` builds the null, which reads as
+`None` through `Option<f64>`:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::Elem;
 # Runtime::scope(|rt| {
-assert!(Value::f64(f64::NAN).is_null());
-
-let none: Option<f64> = None;
-assert!(none.to_value().is_null());
+let null = Value::typed_null(Elem::F64)?;
+assert!(null.is_null());
+assert_eq!(Option::<f64>::try_from(&null)?, None);
+assert!(Value::try_from(f64::NAN).is_err());
 # Ok(())
 # }).unwrap();
 ```
@@ -67,7 +69,7 @@ assert!(none.to_value().is_null());
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let f = Value::vec(&[1.0f64, 2.0, 3.0]);
 assert_eq!(f.as_slice(), &[1.0, 2.0, 3.0]);

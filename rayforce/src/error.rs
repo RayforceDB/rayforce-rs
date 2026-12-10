@@ -416,6 +416,14 @@ impl fmt::Debug for Error {
     }
 }
 
+/// A conversion that cannot fail, such as widening a handle, meets the
+/// argument rule's `Error: Into<Error>` bound through this impl.
+impl From<std::convert::Infallible> for Error {
+    fn from(never: std::convert::Infallible) -> Self {
+        match never {}
+    }
+}
+
 impl StdError for Error {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         match &self.repr {

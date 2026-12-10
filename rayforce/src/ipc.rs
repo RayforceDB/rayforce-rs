@@ -223,13 +223,13 @@ impl TcpClient {
     /// Send a Rayfall source string for the server to evaluate, returning the
     /// response.
     pub fn execute(&self, query: &str) -> Result<Value> {
-        self.send(&Value::string(query))
+        self.send(Value::string(query))
     }
 
     /// [`execute`](Self::execute), giving up once `timeout` has passed; see
     /// [`send_timeout`](Self::send_timeout).
     pub fn execute_timeout(&self, query: &str, timeout: Duration) -> Result<Value> {
-        self.send_timeout(&Value::string(query), timeout)
+        self.send_timeout(Value::string(query), timeout)
     }
 
     /// Send a pre-built message value, returning the response. Waits as long as
@@ -237,8 +237,8 @@ impl TcpClient {
     ///
     /// If the server goes away mid-exchange, this fails and the client is
     /// closed, as after a [`send_timeout`](Self::send_timeout) expiry.
-    pub fn send<K: Kind>(&self, msg: &Value<K>) -> Result<Value> {
-        self.round_trip(msg, 0)
+    pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
+        self.round_trip(&msg.try_into().map_err(Into::into)?, 0)
     }
 
     /// [`send`](Self::send), giving up once `timeout` has passed.
@@ -253,8 +253,12 @@ impl TcpClient {
     ///
     /// `timeout` is rounded up to whole milliseconds. Zero is refused with a
     /// [`ErrorCode::Other`] error before anything is sent.
-    pub fn send_timeout<K: Kind>(&self, msg: &Value<K>, timeout: Duration) -> Result<Value> {
-        self.round_trip(msg, timeout_ms(timeout)?)
+    pub fn send_timeout(
+        &self,
+        msg: impl TryInto<Value, Error: Into<Error>>,
+        timeout: Duration,
+    ) -> Result<Value> {
+        self.round_trip(&msg.try_into().map_err(Into::into)?, timeout_ms(timeout)?)
     }
 
     /// One synchronous exchange; `timeout_ms` 0 waits as long as it takes.
@@ -318,7 +322,8 @@ impl TcpClient {
     }
 
     /// Fire-and-forget send (no response).
-    pub fn send_async<K: Kind>(&self, msg: &Value<K>) -> Result<()> {
+    pub fn send_async(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<()> {
+        let msg: Value = msg.try_into().map_err(Into::into)?;
         let handle = self.live_handle()?;
         // SAFETY: `msg` is live on the runtime's thread (a `Value`'s
         // invariant), and the send borrows it; `handle` is this client's open
@@ -398,7 +403,7 @@ mod tests {
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");
             stale.opened_ns = live.opened_ns;
 
-            let sent = stale.send_async(&Value::i64(1));
+            let sent = stale.send_async(1);
             assert!(
                 sent.is_err(),
                 "the stale client reached the next connection"
@@ -430,7 +435,7 @@ mod tests {
                 poll.run_for(10)?;
             }
             let refused = stale
-                .send_async(&Value::i64(1))
+                .send_async(1)
                 .expect_err("the loop closed the connection");
             assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
 
@@ -438,7 +443,7 @@ mod tests {
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");
             stale.opened_ns = live.opened_ns;
 
-            let sent = stale.send_async(&Value::i64(1));
+            let sent = stale.send_async(1);
             assert!(
                 sent.is_err(),
                 "the stale client reached the next connection"

@@ -29,7 +29,7 @@ underlying offset directly.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert_eq!(Value::date_days(9000).as_date_days()?, 9000);
 assert_eq!(Value::time_millis(3_600_000).as_time_millis()?, 3_600_000);
@@ -51,26 +51,26 @@ decodes to. Its null is `i64::MIN`, as for a timestamp.
 ## Chrono conversions
 
 With the default `chrono` feature enabled the temporal types convert to and from
-`chrono` calendar types, with the epoch shift handled for you.
+`chrono` calendar types, with `From` and `TryFrom`, and the epoch shift handled
+for you.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
-use rayforce::{ToValue, FromValue};
 
 let d = NaiveDate::from_ymd_opt(2021, 6, 15).unwrap();
-assert_eq!(d.to_value().extract::<NaiveDate>()?, d);
+assert_eq!(NaiveDate::try_from(&Value::from(d))?, d);
 
 let t = NaiveTime::from_hms_milli_opt(13, 30, 45, 250).unwrap();
-assert_eq!(t.to_value().extract::<NaiveTime>()?, t);
+assert_eq!(NaiveTime::try_from(&Value::from(t))?, t);
 
 let ts = Utc.with_ymd_and_hms(2021, 6, 15, 13, 30, 45).unwrap();
-assert_eq!(ts.to_value().extract::<chrono::DateTime<Utc>>()?, ts);
+assert_eq!(chrono::DateTime::<Utc>::try_from(&Value::from(ts))?, ts);
 
 let span = chrono::Duration::milliseconds(-250);
-assert_eq!(span.to_value().extract::<chrono::Duration>()?, span);
+assert_eq!(chrono::Duration::try_from(&Value::from(span))?, span);
 # Ok(())
 # }).unwrap();
 ```
@@ -89,7 +89,7 @@ when it is narrowed to one:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Date, Timestamp, Vector};
 # Runtime::scope(|rt| {
 let mut days = Value::<Vector<Date>>::with_capacity(2);

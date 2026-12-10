@@ -95,7 +95,7 @@ thread_local! {
 }
 
 fn square(x: i64) -> rayforce::Result<i64> {
-    SQUARE.with(|f| f.call(&[Value::i64(x)])?.as_i64())
+    SQUARE.with(|f| f.call(&[Value::try_from(x)?])?.as_i64())
 }
 
 #[test]
@@ -459,7 +459,7 @@ struct LateSub(Subscription<'static>);
 impl Drop for LateSub {
     fn drop(&mut self) {
         let execute = self.0.execute("1+1").map(drop);
-        let send = self.0.send(&Value::string("1+1")).map(drop);
+        let send = self.0.send(Value::string("1+1")).map(drop);
         *LATE_SUB_SENDS.lock().unwrap() = vec![
             ("Subscription::execute", execute),
             ("Subscription::send", send),

@@ -147,8 +147,19 @@ impl Value {
     ///
     /// # Panics
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+    /// and when the core cannot allocate the vector.
+    #[expect(
+        clippy::panic,
+        reason = "a constructor has no Result: failing to allocate panics, as Vec's do"
+    )]
     pub fn vec<T: sealed::Native>(data: &[T]) -> Value<Vector<T::Elem>> {
+        Self::try_vec(data).unwrap_or_else(|e| panic!("rayforce: failed to build vector: {e}"))
+    }
+
+    /// [`Value::vec`], `Err` with [`ErrorCode::Oom`] where that panics: for a
+    /// conversion, which answers a `Result`.
+    pub(crate) fn try_vec<T: sealed::Native>(data: &[T]) -> Result<Value<Vector<T::Elem>>> {
         assert_on_runtime_thread("Value::vec");
         // SAFETY: on the runtime's thread (asserted above). The core copies
         // `data.len()` cells of `T::Elem`'s width out of `data`, and each
@@ -160,9 +171,10 @@ impl Value {
                 raw::to_i64(data.len()),
             )
         };
-        // SAFETY: the constructor's owned answer, just made on this thread,
-        // a vector of `T::Elem`s.
-        unsafe { owned_kind_or_panic(p, "build vector") }
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let v = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the vector of `T::Elem`s the core made.
+        Ok(unsafe { v.into_kind() })
     }
 
     /// Build a GUID vector (`RAY_GUID`) from 16-byte cells: one `memcpy` of
@@ -327,18 +339,22 @@ impl<E: VecElem> Value<Vector<E>> {
     /// temporals, GUID) come back as the untyped null singleton
     /// ([`Value::is_null`]). Symbol and string vectors carry their null
     /// in-band, so an empty element comes back as the empty atom:
-    /// [`Value::is_null`] is true for it and `Option<String>` extraction
-    /// yields `None`, while plain `String` extraction still succeeds.
+    /// [`Value::is_null`] is true for it and an `Option<String>` read
+    /// yields `None`, while a plain `String` read still succeeds.
     pub fn get(&self, idx: usize) -> Result<Value> {
         self.as_any().element(idx)
     }
 
-    /// Collect all elements, converting each via [`crate::FromValue`].
-    pub fn to_vec<T: crate::FromValue>(&self) -> Result<Vec<T>> {
+    /// Collect all elements, reading each with `T::try_from(&element)`:
+    /// `Vec<i64>`, or `Vec<Option<i64>>` to read nulls as `None`.
+    pub fn to_vec<T>(&self) -> Result<Vec<T>>
+    where
+        T: for<'a> TryFrom<&'a Value, Error = Error>,
+    {
         let n = self.len();
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
-            out.push(T::from_value(&self.get(i)?)?);
+            out.push(T::try_from(&self.get(i)?)?);
         }
         Ok(out)
     }
