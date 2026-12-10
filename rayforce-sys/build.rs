@@ -61,7 +61,6 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
     "lang/internal.h",
     "ops/ops.h",
     "store/serde.h",
-    "core/runtime.h",
     "core/ipc.h",
     "core/poll.h",
     "core/sock.h",
@@ -78,9 +77,9 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// undefined behavior with no diagnostic anywhere in the build.
 ///
 /// Everything else bindgen generates comes from the public header; this list,
-/// with the `ray_ipc_header_t` type and the `RAY_LAZY`, `RAY_IPC_MSG_SYNC` and
-/// `RAY_ATTR_ARENA` constants allowlisted beside it in `main`, is the entire deliberate
-/// exception to that, so a core bump that renames or removes one of these
+/// with the `ray_ipc_header_t` type, the `RAY_LAZY` and `RAY_IPC_MSG_SYNC`
+/// constants and the `RAY_FN_*` attributes allowlisted beside it in `main`, is
+/// the entire deliberate exception to that, so a core bump that renames or removes one of these
 /// fails the build rather than passing silently.
 ///
 /// The serve guard's watcher alone uses `ray_cancel_request`, `ray_ipc_request_kind` and
@@ -115,9 +114,8 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_serde_fail_clear",
     // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
     "ray_type_name",
-    // src/core/runtime.h — last per-VM error message (set with a RAY_ERROR)
-    "ray_error_msg",
-    // src/core/ipc.h — whether a handle still names a live connection
+    // src/core/ipc.h — a handle's connection facts; the safe crate reads the
+    // time it opened, as the connection's identity
     "ray_ipc_tx_info",
     // src/core/ipc.h — the message type of the IPC request being evaluated:
     // RAY_IPC_MSG_SYNC or RAY_IPC_MSG_ASYNC, or -1 when none is running. The
@@ -147,7 +145,9 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_env_bind_flat",
     // The global binding of a name alone, past any local frame that
     // shadows it: what the safe crate checks before it reuses or deletes a
-    // global it generated.
+    // global it generated. The public `ray_env_get` sees the local, and a
+    // local holding the lambda under its generated name would then get the
+    // user's global of that name deleted.
     "ray_env_get_global",
     // src/mem/heap.h — copy a shared block before an in-place write. Answers
     // its argument when the caller holds the only reference or the block is an
@@ -344,10 +344,12 @@ fn main() {
     // src/core/ipc.h — the SYNC message type `ray_ipc_request_kind` answers, so the
     // safe crate tells a request that waits for its answer from the core's own value.
     builder = builder.allowlist_var("RAY_IPC_MSG_SYNC");
-    // src/mem/heap.h — the attribute bit of an arena object, whose count `ray_retain`
-    // and `ray_release` leave alone, so the safe crate's guard on a retain skips the
-    // objects the core skips.
-    builder = builder.allowlist_var("RAY_ATTR_ARENA");
+    // src/lang/eval.h — the attributes `ray_fn_unary` and `ray_fn_vary` take, as
+    // `u8` (see [`FnAttrs`]). Every `RAY_FN_*` constant the private headers
+    // define, so a flag the core adds arrives with the bump.
+    builder = builder
+        .allowlist_var("RAY_FN_.*")
+        .parse_callbacks(Box::new(FnAttrs));
 
     builder
         .generate()
@@ -356,6 +358,18 @@ fn main() {
         .expect("failed to write bindings.rs");
 
     println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// Types the `RAY_FN_*` constants `u8`, the `uint8_t fn_attrs` that
+/// `ray_fn_unary` and `ray_fn_vary` take; bindgen would make each `u32`.
+#[derive(Debug)]
+struct FnAttrs;
+
+impl bindgen::callbacks::ParseCallbacks for FnAttrs {
+    fn int_macro(&self, name: &str, _value: i64) -> Option<bindgen::callbacks::IntKind> {
+        name.starts_with("RAY_FN_")
+            .then_some(bindgen::callbacks::IntKind::U8)
+    }
 }
 
 /// Resolve the RayforceDB core source tree, in order of precedence:

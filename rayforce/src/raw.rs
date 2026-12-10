@@ -19,7 +19,7 @@
 //! bytes of a type any bit pattern is valid for. Reading an arm that is not the
 //! one the type code selects answers a meaningless number, not undefined
 //! behaviour; a function that reads a type-specific arm names the types it is
-//! meant for. Only [`is_err`], [`is_lazy`] and [`is_counted`] also take a null `v`.
+//! meant for. Only [`is_err`], [`is_lazy`] and [`has_count`] also take a null `v`.
 
 use rayforce_sys as sys;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -209,18 +209,14 @@ pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
     unsafe { AtomicU32::from_ptr(rc) }.load(Ordering::Relaxed)
 }
 
-/// True if `ray_retain` counts a reference on `v`: it skips a null pointer, an
-/// error object and an arena object (`RAY_NULL_OBJ` among them).
+/// True if `v` has a count for the guard on a retain to read: it is neither
+/// a null pointer nor an error object, which `ray_retain` skips. An arena
+/// object (`RAY_NULL_OBJ` among them) passes: `ray_retain` leaves its count
+/// alone, fixed at 0 or 1, so the guard never fires for it.
 #[inline]
-pub(crate) unsafe fn is_counted(v: Raw) -> bool {
-    if v.is_null() {
-        return false;
-    }
-    // SAFETY: `v` is not null, so live by the module's contract.
-    let err = unsafe { is_err(v) };
-    // SAFETY: `v` is not null, so live by the module's contract, which is
-    // all `attrs` needs.
-    !err && unsafe { attrs(v) } & flag(sys::RAY_ATTR_ARENA) == 0
+pub(crate) unsafe fn has_count(v: Raw) -> bool {
+    // SAFETY: `v` is null or live by the module's contract, as `is_err` takes.
+    !v.is_null() && !unsafe { is_err(v) }
 }
 
 /// `|type|` — canonical type id (atoms are negative, vectors positive).

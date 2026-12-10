@@ -285,7 +285,7 @@ impl<K: Kind> Value<K> {
     /// must not race.
     pub(crate) unsafe fn from_borrowed(ptr: Raw) -> Self {
         // SAFETY: `ptr` is a valid core pointer (this function's contract).
-        let counted = unsafe { raw::is_counted(ptr) };
+        let counted = unsafe { raw::has_count(ptr) };
         // SAFETY: a counted `ptr` is a live object, and the call is on the
         // runtime's thread (this function's contract), as `rc_atomic` asks.
         if counted && unsafe { raw::rc_atomic(ptr) } >= MAX_REFCOUNT {

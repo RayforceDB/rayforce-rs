@@ -183,18 +183,3 @@ pub const Q_ERR_TIMEOUT: ::std::os::raw::c_int = -3;
 pub const Q_KEEPALIVE_AUTO: ::std::os::raw::c_int = 0;
 /// No keepalive.
 pub const Q_KEEPALIVE_OFF: ::std::os::raw::c_int = -1;
-
-/// Function attribute flags for `ray_fn_unary` / `ray_fn_vary`, from the core's
-/// `src/lang/eval.h:33-40`. They are `#define`s in a header `wrapper.h` does
-/// not include, so bindgen never sees them.
-///
-/// `RAY_FN_NONE` is what a plain callback wants: no auto-mapping over vectors,
-/// no aggregation, args evaluated normally.
-pub const RAY_FN_NONE: u8 = 0x00;
-pub const RAY_FN_LEFT_ATOMIC: u8 = 0x01;
-pub const RAY_FN_RIGHT_ATOMIC: u8 = 0x02;
-pub const RAY_FN_ATOMIC: u8 = 0x04;
-pub const RAY_FN_AGGR: u8 = 0x08;
-pub const RAY_FN_SPECIAL_FORM: u8 = 0x10;
-pub const RAY_FN_RESTRICTED: u8 = 0x20;
-pub const RAY_FN_LAZY_AWARE: u8 = 0x80;
