@@ -21,7 +21,6 @@
 //! behaviour; a function that reads a type-specific arm names the types it is
 //! meant for. Only [`is_err`], [`is_lazy`] and [`is_counted`] also take a null `v`.
 
-use crate::types::Type;
 use rayforce_sys as sys;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -237,38 +236,6 @@ pub(crate) fn is_vector_type(t: i8) -> bool {
     (t >= type_id(sys::RAY_BOOL) && t <= type_id(sys::RAY_STR)) || t == type_id(sys::RAY_TIMESPAN)
 }
 
-/// The core's name for type code `t`, as `ray_type_name` (src/lang/format.c)
-/// gives it: lower case for an atom, upper case for a vector. `None` for a
-/// code it has no name of its own for.
-///
-/// [`Type`]'s names, plus the builtins and the index, which `Type` folds into
-/// `Other`, and the core's habit of naming a negated container code as the
-/// container. Not a call: an error keeps the name as a `&'static str`, and the
-/// core builds some names (a parted column's) in a thread-local buffer. A
-/// test checks it against the core.
-pub(crate) fn type_name(t: i8) -> Option<&'static str> {
-    const UNMODELED: [(u32, &str); 4] = [
-        (sys::RAY_INDEX, "INDEX"),
-        (sys::RAY_UNARY, "UNARY"),
-        (sys::RAY_BINARY, "BINARY"),
-        (sys::RAY_VARY, "VARY"),
-    ];
-    let named = |ty: Type| match ty {
-        Type::Null | Type::Other => None,
-        ty => Some(ty.name()),
-    };
-    if let Some(name) = named(Type::of_code(t)) {
-        return Some(name);
-    }
-    let abs = t.checked_abs()?;
-    named(Type::of_code(abs)).or_else(|| {
-        UNMODELED
-            .iter()
-            .find(|&&(c, _)| u32::try_from(abs) == Ok(c))
-            .map(|&(_, name)| name)
-    })
-}
-
 /// Vector / list element count (reads the `len` arm of the value union).
 #[inline]
 pub(crate) unsafe fn len(v: Raw) -> i64 {
@@ -442,27 +409,6 @@ pub(crate) unsafe fn atom_is_null(v: Raw) -> bool {
             let h = unsafe { hdr(v) };
             // SAFETY: an atom's bytes 0-15 are its `aux` bytes, initialised.
             (unsafe { h.__bindgen_anon_1.aux[0] }) & 1 != 0
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::ffi::CStr;
-
-    #[test]
-    fn type_name_is_the_cores() {
-        let parted = type_id(32)..=type_id(64);
-        for t in i8::MIN..=i8::MAX {
-            if parted.contains(&t) || parted.contains(&t.saturating_neg()) {
-                continue; // named by the core per column, not a type of their own
-            }
-            // SAFETY: takes any code, and answers a NUL-terminated name.
-            let name = unsafe { sys::ray_type_name(t) };
-            // SAFETY: outside the parted range above, a static name.
-            let core = unsafe { CStr::from_ptr(name) }.to_str().unwrap();
-            assert_eq!(type_name(t).unwrap_or("?"), core, "type {t}");
         }
     }
 }

@@ -414,7 +414,7 @@ impl Value {
         if i64::from(self.type_code()) == -i64::from(abs) {
             Ok(())
         } else {
-            let atom = raw::type_name(-raw::type_id(abs)).unwrap_or("atom");
+            let atom = crate::types::type_name(-raw::type_id(abs)).unwrap_or("atom");
             Err(Error::mismatch(atom, self.type_code()))
         }
     }

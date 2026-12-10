@@ -257,7 +257,7 @@ impl Value {
     /// whose element width equals `size_of::<T>()`.
     fn raw_slice<T: Copy>(&self, expected: i8) -> Result<&[T]> {
         if !self.is_vec() || self.abs_type() != expected {
-            let name = raw::type_name(expected).unwrap_or("vector");
+            let name = crate::types::type_name(expected).unwrap_or("vector");
             return Err(Error::mismatch(name, self.type_code()));
         }
         let n = self.len();

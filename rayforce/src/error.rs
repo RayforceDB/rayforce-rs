@@ -181,7 +181,7 @@ struct Mismatch {
 impl fmt::Display for Mismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let expected = self.expected;
-        match raw::type_name(self.found) {
+        match crate::types::type_name(self.found) {
             Some(name) => write!(f, "expected {expected}, found {name}"),
             None => write!(f, "expected {expected}, found type {}", self.found),
         }
