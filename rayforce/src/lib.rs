@@ -309,31 +309,45 @@ extern crate self as rayforce;
 #[path = "../tests/support/mod.rs"]
 mod test_support;
 
+// The source tree is in folders that mirror the modules; until the modules
+// regroup, each file keeps its module name, so the folder is only a path.
 mod connect;
+#[path = "types/convert.rs"]
 mod convert;
+#[path = "types/dict.rs"]
 mod dict;
 #[cfg(doctest)]
 mod docs_site;
+#[path = "types/elem.rs"]
 mod elem;
 pub mod env;
 mod error;
 pub mod expr;
 pub mod ipc;
+#[path = "types/kinds.rs"]
 mod kinds;
+#[path = "types/lambda.rs"]
 mod lambda;
+#[path = "types/list.rs"]
 mod list;
+#[path = "expr/ops.rs"]
 mod ops;
 mod poll;
 pub mod q;
+#[path = "expr/query.rs"]
 mod query;
 mod raw;
 mod runtime;
+#[path = "types/scalars.rs"]
 mod scalars;
+#[path = "ipc/serve.rs"]
 mod serve;
+#[path = "types/table.rs"]
 mod table;
 mod text;
 mod types;
 mod value;
+#[path = "types/vector.rs"]
 mod vector;
 
 pub use dict::DictIter;
