@@ -98,13 +98,15 @@
               release; the release removes both"
 )]
 
-pub use crate::serve::{By, Ended, RequestEnd, ServeOptions, Server, Wire};
+pub(crate) mod serve;
+
+pub use serve::{By, Ended, RequestEnd, ServeOptions, Server, Wire};
 
 use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, materialize, Error, ErrorCode, Result};
-use crate::kinds::Kind;
 use crate::poll::Poll;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
+use crate::types::Kind;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::Cell;
@@ -637,7 +639,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, Runtime, sym, List, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::List;
+    /// use rayforce::{ipc, Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
@@ -775,7 +779,8 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, Runtime, sym, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::{ipc, Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     conn.send_async(Value::try_from(sym("ping"))?)?;

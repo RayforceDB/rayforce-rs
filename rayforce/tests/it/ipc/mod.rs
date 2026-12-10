@@ -8,9 +8,12 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-mod support;
+mod serve;
 
-use rayforce::{ipc, ErrorCode, Runtime, Value, Vector, I64};
+use crate::support;
+
+use rayforce::types::{Vector, I64};
+use rayforce::{ipc, ErrorCode, Runtime, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;

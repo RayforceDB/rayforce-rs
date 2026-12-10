@@ -28,7 +28,8 @@ managed by Rust's RAII:
   when the last handle goes away.
 
 ```rust
-use rayforce::{Runtime, Value, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     let b = a.clone();   // same payload, refcount += 1
@@ -97,7 +98,8 @@ Runtime::scope(|rt| { out = Some(rt.eval("1")?); Ok(()) })?;
 ```
 
 ```rust
-use rayforce::{Runtime, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::Runtime;
 
 // Extracting plain data is the way through.
 let sum = Runtime::scope(|rt| Ok(i64::try_from(&rt.eval("(+ 1 1)")?)?))?;
@@ -160,7 +162,8 @@ conversion, no intermediate `Vec`. `I64` is the core's i64 as it is stored,
 null included, and its `get()` answers `None` for the null:
 
 ```rust
-use rayforce::{Runtime, Value, Vector, F64};
+use rayforce::types::{Vector, F64};
+use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     let prices = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0])?;
     // borrows engine memory, no copy

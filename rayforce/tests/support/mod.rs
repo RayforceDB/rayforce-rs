@@ -1,6 +1,6 @@
-//! Shared between the integration tests that drive a server. Every file under `tests/` is its
-//! own crate, so anything two of them need lives here and is pulled in with
-//! `mod support;`. Each test crate uses a different subset, hence the allow.
+//! Shared between the test binaries: `it` declares it as a module, each binary beside it
+//! pulls it in with `mod support;`, and the library's unit tests include it. Each uses a
+//! different subset, hence the allow.
 #![allow(dead_code)]
 #![allow(
     clippy::unwrap_used,
@@ -28,8 +28,9 @@ use rayforce::{q, Poll, Runtime, Value};
 use wire::{frame, RESPONSE};
 
 /// Where each test file's listener ports start, one range per file, all below
-/// every ephemeral range. Each file is its own process with its own counter,
-/// so the ranges keep two files that run at once off each other's ports.
+/// every ephemeral range. Each test binary is its own process with its own
+/// counter, so the ranges keep two binaries that run at once, such as `it`
+/// and the library's unit tests, off each other's ports.
 pub(crate) const Q_SERVE_PORTS: u16 = 21000;
 pub(crate) const IPC_PORTS: u16 = 22000;
 pub(crate) const IPC_SERVE_PORTS: u16 = 23000;
@@ -41,13 +42,23 @@ pub(crate) const SERVE_UNIT_PORTS: u16 = 26000;
 /// Names the test a re-run of this test binary is the child for.
 const CHILD: &str = "RAYFORCE_TEST_CHILD";
 
-/// How long [`in_child`] waits for its child. Far past any child's run, so
+/// How long [`in_child!`] waits for its child. Far past any child's run, so
 /// only one that hangs runs into it.
 const CHILD_WAIT: Duration = Duration::from_secs(60);
 
-/// Run this test binary again with only `test` selected and `env` added. For
-/// a case that can segfault, abort or hang, so a failure fails its own test,
-/// not the whole binary. The child runs `test` even when it is `#[ignore]`d,
+/// The name the test harness runs `test` under, where `module` is the
+/// `module_path!()` of the module that defines it: the module's path inside
+/// its test binary, then the test's own name.
+fn test_name(module: &str, test: &str) -> String {
+    match module.split_once("::") {
+        Some((_crate, path)) => format!("{path}::{test}"),
+        None => test.to_owned(),
+    }
+}
+
+/// Run this test binary again with only `test`, defined in `module` (its
+/// `module_path!()`), selected and `env` added. For a case that can segfault,
+/// abort or hang, so a failure fails its own test, not the whole binary. The child runs `test` even when it is `#[ignore]`d,
 /// since the parent running it means it was asked for.
 ///
 /// What the child printed if it ran `test` and exited 0, else the failure:
@@ -59,10 +70,12 @@ const CHILD_WAIT: Duration = Duration::from_secs(60);
 /// stack, so a value the runner exports cannot change what a stack test
 /// measures. A test that needs it passes it in `env`.
 pub(crate) fn run_child(
+    module: &str,
     test: &str,
     env: &[(&str, &str)],
     wait: Duration,
 ) -> Result<String, String> {
+    let test = &test_name(module, test);
     let exe = std::env::current_exe().expect("the test binary's path");
     let mut child = Command::new(exe)
         .args([
@@ -118,32 +131,60 @@ fn drain(mut pipe: impl Read + Send + 'static) -> thread::JoinHandle<String> {
     })
 }
 
-/// Run `body` in a child process: [`run_child`], with [`CHILD`] naming
-/// `test` so the child runs `body`.
+/// `in_child!(test, body)`: run `body` in a child process, [`run_child`] with
+/// [`CHILD`] naming `test`, a test in the calling module, so the child runs
+/// `body`.
 ///
 /// In the parent, asserts the child ran `test` and exited 0, and returns what
 /// it printed. In the child, runs `body` and returns `None`, so the test
-/// returns at once.
-pub(crate) fn in_child(test: &str, body: impl FnOnce()) -> Option<String> {
-    in_child_with_env(test, &[], body)
+/// returns at once. A macro, so it passes the caller's `module_path!()`.
+#[allow(
+    unused_macros,
+    reason = "not every binary that includes support runs a child"
+)]
+macro_rules! in_child {
+    ($test:expr, $body:expr $(,)?) => {
+        $crate::support::in_child_of(module_path!(), $test, &[], $body)
+    };
 }
 
-/// [`in_child`], with `env` added to the child's environment, for a variable
-/// that must be set before the child starts.
-pub(crate) fn in_child_with_env(
+/// `in_child_with_env!(test, env, body)`: [`in_child!`], with `env` added to
+/// the child's environment, for a variable that must be set before the child
+/// starts.
+#[allow(
+    unused_macros,
+    reason = "not every binary that includes support runs a child"
+)]
+macro_rules! in_child_with_env {
+    ($test:expr, $env:expr, $body:expr $(,)?) => {
+        $crate::support::in_child_of(module_path!(), $test, $env, $body)
+    };
+}
+
+#[allow(
+    unused_imports,
+    reason = "not every binary that includes support runs a child"
+)]
+pub(crate) use {in_child, in_child_with_env};
+
+/// What [`in_child!`] and [`in_child_with_env!`] expand to, with the
+/// `module_path!()` of the module that defines `test`.
+pub(crate) fn in_child_of(
+    module: &str,
     test: &str,
     env: &[(&str, &str)],
     body: impl FnOnce(),
 ) -> Option<String> {
-    if std::env::var(CHILD).is_ok_and(|child| child == test) {
+    let name = test_name(module, test);
+    if std::env::var(CHILD).is_ok_and(|child| child == name) {
         body();
         return None;
     }
-    let env: Vec<_> = [(CHILD, test)]
+    let env: Vec<_> = [(CHILD, name.as_str())]
         .into_iter()
         .chain(env.iter().copied())
         .collect();
-    Some(run_child(test, &env, CHILD_WAIT).unwrap_or_else(|failure| panic!("{failure}")))
+    Some(run_child(module, test, &env, CHILD_WAIT).unwrap_or_else(|failure| panic!("{failure}")))
 }
 
 /// Swallow what the peer sends until it hangs up, then close.

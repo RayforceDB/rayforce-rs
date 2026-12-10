@@ -14,10 +14,10 @@
 )]
 
 use crate::error::{owned, Error, ErrorCode, Result};
-use crate::kinds::Dict;
-use crate::ops::Operation;
+use crate::expr::Operation;
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, eval_value};
+use crate::types::Dict;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
@@ -32,7 +32,9 @@ impl Value<Dict> {
     /// handle is cloned first, one reference-count increment.
     ///
     /// ```
-    /// use rayforce::{sym, ErrorCode, Runtime, Value, Vector, Sym};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::{Sym, Vector};
+    /// use rayforce::{ErrorCode, Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?;
@@ -88,7 +90,8 @@ impl Value<Dict> {
     /// unknown kind: narrow it to read it as a typed vector.
     ///
     /// ```
-    /// use rayforce::{Dict, Runtime, Sym, Value, Vector};
+    /// use rayforce::types::{Dict, Sym, Vector};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
@@ -114,7 +117,9 @@ impl Value<Dict> {
     /// unknown kind.
     ///
     /// ```
-    /// use rayforce::{sym, Runtime, Sym, Value, Vector};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::{Sym, Vector};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?;
@@ -139,7 +144,8 @@ impl Value<Dict> {
     /// Number of key/value pairs.
     ///
     /// ```
-    /// use rayforce::{Dict, Runtime, Value};
+    /// use rayforce::types::Dict;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
@@ -158,7 +164,8 @@ impl Value<Dict> {
     /// True if the dict has no entries.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64, WithCapacity};
+    /// use rayforce::types::{Vector, WithCapacity, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let none = Value::<Vector<I64>>::with_capacity(0);
@@ -177,7 +184,8 @@ impl Value<Dict> {
     /// element of a typed vector comes boxed as an atom.
     ///
     /// ```
-    /// use rayforce::{Dict, Runtime, Value};
+    /// use rayforce::types::Dict;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
@@ -211,7 +219,9 @@ impl Value<Dict> {
     /// so `1.0` finds `1`. With a key held twice, the first entry's value.
     ///
     /// ```
-    /// use rayforce::{sym, Dict, Runtime, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::Dict;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;

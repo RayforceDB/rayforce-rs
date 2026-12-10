@@ -15,7 +15,9 @@ root's `.sym` when `dir` is a partition. Both paths are path-like (a
 needs no annotation.
 
 ```rust
-use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
@@ -40,7 +42,8 @@ Runtime::scope(|_rt| {
     with no symbol column needs no symbol file at all.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::types::Table;
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     // no symbol file named: one goes to /tmp/db/nums/.sym if needed
     let nums = Value::table(
@@ -67,7 +70,9 @@ it too long, and the core then fails the save with `ErrorCode::Io`.
 same `sym_path` you saved with, or `None` for a table saved with `None`.
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector, I64};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector, I64};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     # t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
@@ -89,7 +94,8 @@ of the table. `Value::load_parted(rt, root, name)` loads the named table across
 all partitions under `root` into a single table.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::types::Table;
+# use rayforce::{Runtime, Value};
 Runtime::scope(|rt| {
     # let _ = || -> rayforce::Result<()> {
     let trades = Value::load_parted(rt, "/tmp/pdb", "trades")?;

@@ -7,8 +7,10 @@ with idiomatic Rust and run them inside the RayforceDB runtime with little-to-no
 practical overhead.
 
 ```rust
-use rayforce::expr::sum;
-use rayforce::{col, sym, Runtime, Sym, Table, Value, Vector, I64};
+use rayforce::expr::{col, sum};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector, I64};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
@@ -59,7 +61,10 @@ closure, so return plain Rust data from it.
 [Technical Details](technical-details.md) explains why.
 
 ```rust
-use rayforce::{col, sym, Runtime, Sym, Table, Value, Vector};
+use rayforce::expr::col;
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     // Build a table from typed columns.
@@ -92,7 +97,9 @@ engine's own `42` is. Another width goes through its element type: an `i32`
 atom is `Value::from(I32::try_from(7)?)`.
 
 ```rust
-# use rayforce::{col, Elem, Runtime, Type, Value, Vector, I32, I64};
+# use rayforce::expr::col;
+# use rayforce::types::{Elem, Type, Vector, I32, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|_rt| {
 assert_eq!(Value::try_from(42)?.ty(), Type::Atom(Elem::I64));
 assert_eq!(Value::<Vector<I64>>::try_from([1, 2, 3])?.ty(), Type::Vector(Elem::I64));

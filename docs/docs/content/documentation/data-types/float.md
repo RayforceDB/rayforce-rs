@@ -22,7 +22,8 @@ An `f64` converts into a value directly; an `f32` goes through its type,
 `F32::try_from(x)?`.
 
 ```rust
-# use rayforce::{Runtime, Value, F32};
+# use rayforce::types::F32;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let a = Value::from(F32::try_from(1.25)?);
 let b = Value::try_from(3.5)?;
@@ -50,7 +51,8 @@ The float null is NaN — every NaN — so `Value::try_from(f64::NAN)` and
 the null, which reads as `None` through `get()` and `Option<f64>`:
 
 ```rust
-# use rayforce::{Runtime, Value, F64};
+# use rayforce::types::F64;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let null = Value::from(F64::NULL);
 assert!(null.is_null());
@@ -69,7 +71,8 @@ assert!(Value::try_from(f64::NAN).is_err());
 ## Vectors
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, F32, F64};
+# use rayforce::types::{Vector, F32, F64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let f = Value::<Vector<F64>>::try_from([1.0f64, 2.0, 3.0])?;
 assert_eq!(f.iter().map(F64::get).collect::<Vec<_>>(), [Some(1.0), Some(2.0), Some(3.0)]);

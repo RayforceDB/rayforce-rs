@@ -101,9 +101,9 @@ use rayforce_sys as sys;
 
 use crate::connect::{millis, ClientOptions, HostPort};
 use crate::error::{check, owned, Error, ErrorCode, Result};
-use crate::kinds::{Kind, List, Table};
 use crate::poll::{Access, Poll};
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
+use crate::types::{Kind, List, Table};
 use crate::value::Value;
 
 /// How a [`Connection`] notices a peer that vanished without closing, such as
@@ -569,7 +569,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, sym, List, Runtime, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::List;
+    /// use rayforce::{q, Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let conn = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
@@ -1175,7 +1177,9 @@ impl Subscription {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, sym, List, Runtime, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::List;
+    /// use rayforce::{q, Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
     ///     let sub = q::Connection::connect(rt, "localhost:5010", &q::ConnectOptions::default())?
@@ -1561,7 +1565,9 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// own transport read:
 ///
 /// ```
-/// use rayforce::{q, sym, ErrorCode, Runtime, Sym, Table, Value, Vector, F64, I64};
+/// use rayforce::text::sym;
+/// use rayforce::types::{Sym, Table, Vector, F64, I64};
+/// use rayforce::{q, ErrorCode, Runtime, Value};
 /// Runtime::scope(|rt| {
 ///     let wide = Value::table(
 ///         &["seq", "sym", "px"],
@@ -1664,7 +1670,9 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
 /// standing in for a response a q peer sent:
 ///
 /// ```
-/// use rayforce::{q, sym, Runtime, Sym, Table, Value, Vector, I64};
+/// use rayforce::text::sym;
+/// use rayforce::types::{Sym, Table, Vector, I64};
+/// use rayforce::{q, Runtime, Value};
 /// Runtime::scope(|rt| {
 ///     let keys = Value::table(&["k"], &[Value::<Vector<Sym>>::try_from([sym("x"), sym("y")])?.into_any()])?;
 ///     let vals = Value::table(&["a"], &[Value::<Vector<I64>>::try_from([1i64, 2])?.into_any()])?;
@@ -1687,7 +1695,7 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
 pub struct KeyedTable(());
 
 /// rayforce-q's keyed-table attribute bit (`RAY_ATTR_DICT` in its q.c), which
-/// the core's header does not export. The keyed-table tests in tests/q.rs
+/// the core's header does not export. The keyed-table tests in tests/it/q/
 /// fail if it drifts.
 const ATTR_KEYED: u8 = 0x02;
 
@@ -1712,7 +1720,7 @@ pub(crate) fn is_keyed_table(v: &Value) -> bool {
     })
 }
 
-impl crate::kinds::sealed::Sealed for KeyedTable {
+impl crate::types::kinds::sealed::Sealed for KeyedTable {
     const NAME: &'static str = "keyed table";
     fn write_handle(f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("Value<q::KeyedTable>")
@@ -1722,7 +1730,7 @@ impl crate::kinds::sealed::Sealed for KeyedTable {
     }
 }
 impl Kind for KeyedTable {}
-impl crate::kinds::Typed for KeyedTable {}
+impl crate::types::Typed for KeyedTable {}
 
 impl Value<KeyedTable> {
     /// The key table, a new reference to it: its columns are the key

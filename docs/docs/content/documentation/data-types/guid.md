@@ -5,7 +5,8 @@ for keys that must be unique across machines without coordination.
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{Guid, Runtime, Value};
+use rayforce::types::Guid;
+use rayforce::{Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -23,7 +24,8 @@ from `[u8; 16]`, `get()` gives the bytes back, and it prints and parses in the
 reads it.
 
 ```rust
-# use rayforce::{Guid, Runtime, Value};
+# use rayforce::types::Guid;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let bytes = [
     0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef,
@@ -46,7 +48,8 @@ and `Guid::try_from([0; 16])` refuses it, so zeros meant as data never turn
 into a null:
 
 ```rust
-# use rayforce::{Guid, Runtime, Value};
+# use rayforce::types::Guid;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 assert!(Value::from(Guid::NULL).is_null());
 assert_eq!(Guid::try_from(&Value::from(Guid::NULL))?.get(), None);
@@ -63,7 +66,8 @@ from a `Vec`, array or slice of `Guid`s with a single `memcpy`, and its
 the way to move a column of keys in and out in bulk. A `Guid::NULL` in it is a null.
 
 ```rust
-# use rayforce::{Guid, Runtime, Value, Vector};
+# use rayforce::types::{Guid, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let a = Guid::try_from([0x11u8; 16])?;
 let b = Guid::try_from([0x22u8; 16])?;

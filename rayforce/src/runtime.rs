@@ -23,7 +23,7 @@
 //!   thread-locals are dropped before its runtime is destroyed. The teardown
 //!   order is on [`Runtime::scope`].
 //!
-//! So a `thread_local!` cache of a compiled [`crate::Lambda`] works for the
+//! So a `thread_local!` cache of a compiled [`crate::types::Lambda`] works for the
 //! whole scope, and the next scope starts with it empty.
 //!
 //! The last point holds on Linux and macOS only. It rests on a thread's
@@ -63,9 +63,9 @@
 
 use crate::env::{UnaryFn, VaryFn};
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
-use crate::kinds::Kind;
-use crate::lambda::Lambdas;
 use crate::poll::Poll;
+use crate::types::lambda::Lambdas;
+use crate::types::Kind;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::{Cell, OnceCell};
@@ -184,7 +184,7 @@ impl Phase {
 /// connection ([`crate::ipc::Connection::connect`],
 /// [`crate::q::Connection::connect`]), decoding a q response
 /// ([`crate::q::decode_response`]), loading a table from files
-/// ([`Value::read_csv`]) and running an expression ([`crate::Expr::execute`]).
+/// ([`Value::read_csv`]) and running an expression ([`crate::expr::Expr::execute`]).
 /// A `&Runtime` cannot reach another thread, so
 /// such a call from a thread spawned inside the scope does not compile.
 ///
@@ -408,7 +408,8 @@ impl Runtime {
     /// `Send` slice ([#113]). Each route is refused:
     ///
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The slice, returned from the scope.
     /// let s: &'static [I64] = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -417,7 +418,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The slice, leaked inside the closure and returned.
     /// let s: &'static &'static [I64] = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -426,7 +428,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The slice, sent to a thread that can outlive the scope.
     /// Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -436,7 +439,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The element iterator, returned from the scope.
     /// let it = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -445,7 +449,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The iterator, leaked too and returned.
     /// let it = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -454,7 +459,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{string, Runtime, Text, Value};
+    /// # use rayforce::text::{string, Text};
+    /// # use rayforce::{Runtime, Value};
     /// // An atom's text, returned from the scope.
     /// let t: Option<&'static Text> = Runtime::scope(|_rt| {
     ///     let v: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
@@ -463,7 +469,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{string, Runtime, Text, Value};
+    /// # use rayforce::text::{string, Text};
+    /// # use rayforce::{Runtime, Value};
     /// // An atom's text, leaked inside the closure and returned.
     /// let t: &'static Option<&'static Text> = Runtime::scope(|_rt| {
     ///     let v: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
@@ -472,7 +479,9 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{sym, Runtime, Text, Value, Vector, Sym};
+    /// # use rayforce::text::{sym, Text};
+    /// # use rayforce::types::{Sym, Vector};
+    /// # use rayforce::{Runtime, Value};
     /// // A text vector element, returned from the scope.
     /// let t = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
@@ -485,7 +494,9 @@ impl Runtime {
     /// routes, each copying out instead, compile and run.
     ///
     /// ```
-    /// use rayforce::{string, sym, Runtime, Sym, Table, Value, Vector, I64};
+    /// use rayforce::text::{string, sym};
+    /// use rayforce::types::{Sym, Table, Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// let (cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names) =
     ///     Runtime::scope(|rt| {
@@ -704,7 +715,7 @@ impl Runtime {
     /// An unsuffixed integer is an `i64` atom, as the engine's own `42` is:
     ///
     /// ```
-    /// # use rayforce::{Elem, Type};
+    /// # use rayforce::types::{Elem, Type};
     /// # rayforce::Runtime::scope(|rt| {
     /// rt.set_global("x", 42)?;
     /// assert_eq!(rt.get_global("x")?.unwrap().ty(), Type::Atom(Elem::I64));
@@ -870,7 +881,7 @@ impl Runtime {
         RUNTIME.try_with(|slot| slot.get().map(f)).ok().flatten()
     }
 
-    /// The **Globals** [`Value::<Lambda>::apply`](crate::Lambda) generated.
+    /// The **Globals** [`Value::<Lambda>::apply`](crate::types::Lambda) generated.
     pub(crate) fn lambdas(&self) -> &Lambdas {
         &self.lambdas
     }
@@ -944,7 +955,7 @@ impl Drop for Runtime {
         // `Value` is left, since the scope's closure has returned.
         unsafe { sys::ray_runtime_destroy(self.rt) };
         PHASE.set(Phase::Destroyed);
-        crate::serve::stop_installed();
+        crate::ipc::serve::stop_installed();
         // Last, so the next scope's create cannot overlap this teardown.
         LIVE.store(false, Ordering::SeqCst);
     }
@@ -958,7 +969,7 @@ pub(crate) fn loop_open() -> bool {
 
 /// The most stack a scope's thread takes from the process stack limit. A limit
 /// of several GiB would otherwise reserve that much for every scope, or fail
-/// to start its thread. `tests/lifecycle.rs` mirrors the value.
+/// to start its thread. `tests/it/runtime/lifecycle.rs` mirrors the value.
 const MAX_SCOPE_STACK: usize = 1 << 30;
 
 /// A scope thread's stack when the process stack limit is unlimited: Rust's

@@ -1,5 +1,6 @@
-//! Text: the element markers [`Sym`] and [`Str`], the writers [`sym`] and
-//! [`string`], and [`Text`], the engine's text as a closure borrows it.
+//! Text: the writers [`sym`] and [`string`], and [`Text`], the engine's text
+//! as a closure borrows it. A text vector's element markers, [`Sym`] and
+//! [`Str`], are element types, in [`types`](crate::types).
 //!
 //! The core keeps a **Symbol** as an id into its intern table and a
 //! **String** as bytes, UTF-8 or not, and reads the empty value of either as
@@ -28,39 +29,27 @@
 )]
 
 use crate::error::{owned, Error, ErrorCode, Result};
-use crate::kinds::Vector;
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::vector::sealed::Sealed;
+use crate::types::Vector;
 use crate::types::{Elem, Type};
+use crate::types::{Str, Sym, VecElem};
 use crate::value::Value;
-use crate::vector::sealed::Sealed;
-use crate::vector::VecElem;
 use core::ffi::c_void;
 use rayforce_sys as sys;
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::iter::FusedIterator;
 
-/// The element marker of a symbol vector: `Value<Vector<Sym>>`. Zero-sized,
-/// with a private field, so it appears in type position alone.
-#[derive(Debug)]
-pub struct Sym(());
-
-/// The element marker of a string vector: `Value<Vector<Str>>`. Zero-sized,
-/// with a private field, so it appears in type position alone.
-#[derive(Debug)]
-pub struct Str(());
-
-impl Sym {
-    /// The symbol null, the empty symbol: written into an atom or a vector,
-    /// it stores a null the core counts, where `sym("")` is refused.
-    pub const NULL: SymText<'static> = SymText(None);
+impl SymText<'static> {
+    /// [`Sym::NULL`]'s text: the null, which [`sym`] cannot make.
+    pub(crate) const NULL: Self = Self(None);
 }
 
-impl Str {
-    /// The string null, the empty string: written into an atom or a vector,
-    /// it stores a null the core counts, where `string("")` is refused.
-    pub const NULL: StrText<'static> = StrText(None);
+impl StrText<'static> {
+    /// [`Str::NULL`]'s text: the null, which [`string`] cannot make.
+    pub(crate) const NULL: Self = Self(None);
 }
 
 /// Text to write as a **Symbol**, made by [`sym`], or [`Sym::NULL`].
@@ -77,7 +66,9 @@ pub struct StrText<'a>(Option<&'a [u8]>);
 /// Making it touches no engine, so it needs no runtime.
 ///
 /// ```
-/// use rayforce::{sym, ErrorCode, Runtime, Sym, Value, Vector};
+/// use rayforce::text::sym;
+/// use rayforce::types::{Sym, Vector};
+/// use rayforce::{ErrorCode, Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let one = Value::try_from(sym("AAPL"))?;
@@ -102,7 +93,9 @@ pub fn sym(s: &str) -> SymText<'_> {
 /// Making it touches no engine, so it needs no runtime.
 ///
 /// ```
-/// use rayforce::{string, Runtime, Str, Value, Vector};
+/// use rayforce::text::string;
+/// use rayforce::types::{Str, Vector};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let s = Value::try_from(string("caf\u{e9}"))?;
@@ -298,14 +291,14 @@ impl Value<Vector<Str>> {
     }
 }
 
-crate::convert::bulk!(@forms TryFrom SymText<'a> => Sym, Value::<Vector<Sym>>::try_from_syms;
+crate::types::convert::bulk!(@forms TryFrom SymText<'a> => Sym, Value::<Vector<Sym>>::try_from_syms;
     ['a] &[SymText<'a>], |x| x;
     ['a] Vec<SymText<'a>>, |x| &x;
     ['a] &Vec<SymText<'a>>, |x| x;
     ['a, const N: usize] [SymText<'a>; N], |x| &x;
     ['a, const N: usize] &[SymText<'a>; N], |x| x;
 );
-crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::try_from_strs;
+crate::types::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::try_from_strs;
     ['a] &[StrText<'a>], |x| x;
     ['a] Vec<StrText<'a>>, |x| &x;
     ['a] &Vec<StrText<'a>>, |x| x;
@@ -337,7 +330,8 @@ crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::t
 /// `String::try_from(&value)` a `String`.
 ///
 /// ```
-/// use rayforce::{string, sym, Runtime, Value};
+/// use rayforce::text::{string, sym};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let s = Value::try_from(sym("AAPL"))?;
@@ -357,7 +351,8 @@ crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::t
 /// The borrow cannot leave the closure:
 ///
 /// ```compile_fail
-/// # use rayforce::{sym, Runtime, Text, Value};
+/// # use rayforce::text::{sym, Text};
+/// # use rayforce::{Runtime, Value};
 /// # Runtime::scope(|_rt| {
 /// let s = Value::try_from(sym("AAPL"))?;
 /// let t: Option<&Text> = s.with_text(|t| t)?;
@@ -379,7 +374,8 @@ impl Text {
     /// The bytes as a `&str`, borrowed.
     ///
     /// ```
-    /// use rayforce::{string, ErrorCode, Runtime, Value};
+    /// use rayforce::text::string;
+    /// use rayforce::{ErrorCode, Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let ok = Value::try_from(string("hi"))?;
@@ -404,7 +400,8 @@ impl Text {
     /// The bytes as the engine stores them, never empty.
     ///
     /// ```
-    /// use rayforce::{string, Runtime, Value};
+    /// use rayforce::text::string;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let v = Value::try_from(string(b"\x00\xff"))?;
@@ -423,7 +420,8 @@ impl Text {
     /// UTF-8.
     ///
     /// ```
-    /// use rayforce::{string, Runtime, Value};
+    /// use rayforce::text::string;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let v = Value::try_from(string(b"ok\xff"))?;
@@ -522,7 +520,9 @@ impl fmt::Debug for Text {
 /// `&Text` too.
 ///
 /// ```
-/// use rayforce::{string, sym, Runtime, Str, Sym, TextBuf, Value, Vector};
+/// use rayforce::text::{string, sym, TextBuf};
+/// use rayforce::types::{Str, Sym, Vector};
+/// use rayforce::{Runtime, Value};
 ///
 /// let (name, raw) = Runtime::scope(|_rt| {
 ///     let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), Sym::NULL])?;
@@ -642,7 +642,9 @@ impl Value {
     /// copy, and lives only for the call: see [`Text`].
     ///
     /// ```
-    /// use rayforce::{sym, Runtime, Sym, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::Sym;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let a = Value::try_from(sym("a"))?;
@@ -667,7 +669,9 @@ impl Value {
 /// the empty symbol or string, the core's text null.
 ///
 /// ```
-/// use rayforce::{string, sym, ErrorCode, Runtime, Sym, Value};
+/// use rayforce::text::{string, sym};
+/// use rayforce::types::Sym;
+/// use rayforce::{ErrorCode, Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let a = Value::try_from(sym("a"))?;
@@ -712,12 +716,12 @@ impl TryFrom<&Value> for String {
 
 pub(crate) mod sealed {
     use super::Text;
-    use crate::kinds::Vector;
+    use crate::types::Vector;
     use crate::value::Value;
     use crate::Result;
 
     /// A text element: how a vector of them reads element `idx`.
-    pub trait TextCell: crate::vector::VecElem + Sized {
+    pub trait TextCell: crate::types::VecElem + Sized {
         /// Element `idx`, `None` for the empty value.
         ///
         /// # Errors
@@ -797,7 +801,9 @@ macro_rules! text_reads {
             /// it without a copy.
             ///
             /// ```
-            /// use rayforce::{sym, Runtime, Sym, Value, Vector};
+            /// use rayforce::text::sym;
+            /// use rayforce::types::{Sym, Vector};
+            /// use rayforce::{Runtime, Value};
             ///
             /// Runtime::scope(|_rt| {
             ///     let v = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL])?;
@@ -822,7 +828,9 @@ macro_rules! text_reads {
             /// not a copy, and lives only for the call: see [`Text`].
             ///
             /// ```
-            /// use rayforce::{string, Runtime, Str, Value, Vector};
+            /// use rayforce::text::string;
+            /// use rayforce::types::{Str, Vector};
+            /// use rayforce::{Runtime, Value};
             ///
             /// Runtime::scope(|_rt| {
             ///     let v = Value::<Vector<Str>>::try_from([string(b"a\xff"), Str::NULL])?;
@@ -857,7 +865,9 @@ macro_rules! text_reads {
             /// `None` for the empty value, as [`get`](Self::get) reads them.
             ///
             /// ```
-            /// use rayforce::{string, Runtime, Str, TextBuf, Value, Vector};
+            /// use rayforce::text::{string, TextBuf};
+            /// use rayforce::types::{Str, Vector};
+            /// use rayforce::{Runtime, Value};
             ///
             /// Runtime::scope(|_rt| {
             ///     let v = Value::<Vector<Str>>::try_from([string("x"), Str::NULL])?;

@@ -23,8 +23,12 @@ Runtime::scope(|rt| {
 atom. `String::try_from` copies its text out:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, string, Expr, Guid, Operation, Runtime, Str, Table, Text, Value, Vector};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{string, Text};
+# use rayforce::types::{Guid, Str, Table, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let s = Value::try_from(string("a longer string value"))?;
 assert_eq!(String::try_from(&s)?, "a longer string value");
@@ -46,8 +50,12 @@ gives them as they are, and `to_string_lossy()` replaces them. The borrow
 lives for the closure's call only, so it cannot outlive the runtime.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, string, Expr, Guid, Operation, Runtime, Str, Table, Text, Value, Vector};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{string, Text};
+# use rayforce::types::{Guid, Str, Table, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let s = Value::try_from(string(&[b'a', 0xff][..]))?;
 assert!(String::try_from(&s).is_err());
@@ -70,8 +78,12 @@ The core reads the empty string as its string null. A read gives `None` for
 it, writing `string("")` fails, and `Str::NULL` writes the null:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, string, Expr, Guid, Operation, Runtime, Str, Table, Text, Value, Vector};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{string, Text};
+# use rayforce::types::{Guid, Str, Table, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 assert!(Value::try_from(string("")).is_err());
 let null = Value::try_from(Str::NULL)?;
@@ -94,8 +106,12 @@ back, and `to_string_lossy()` replaces bytes that are not UTF-8.
 `with_text(i, f)` lends element `i`'s bytes to `f` without a copy.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, string, Expr, Guid, Operation, Runtime, Str, Table, Text, Value, Vector};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{string, Text};
+# use rayforce::types::{Guid, Str, Table, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let strs = Value::<Vector<Str>>::try_from([string("hello"), string("a longer value here"), Str::NULL])?;
 assert_eq!(strs.len(), 3);

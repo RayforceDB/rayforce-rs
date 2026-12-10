@@ -52,15 +52,16 @@
 //!
 //! # Values and kinds
 //!
-//! A [`Value`] is a handle to one engine object: an atom, a vector, a list,
-//! a dict, a table or a lambda. Cloning it bumps the core's reference count
-//! and copies nothing. The handle names its kind in its type:
-//! [`Value<Table>`](Table), [`Value<Vector<I64>>`](Vector),
-//! [`Value<List>`](List), [`Value<Dict>`](Dict), [`Value<Lambda>`](Lambda),
-//! and plain `Value`, which is [`Value<Any>`](Any), when the kind is not
-//! known, as for an `eval` result or an IPC reply. Every handle is the same
-//! one pointer. A method lives on the kind it applies to, so a table method
-//! called on a dict does not compile.
+//! A [`Value`] is a handle to one engine object: an atom, a vector, a list, a
+//! dict, a table or a lambda. Cloning it bumps the core's reference count and
+//! copies nothing. The handle names its kind in its type:
+//! [`Value<Table>`](types::Table), [`Value<Vector<I64>>`](types::Vector),
+//! [`Value<List>`](types::List), [`Value<Dict>`](types::Dict),
+//! [`Value<Lambda>`](types::Lambda), and plain `Value`, which is
+//! [`Value<Any>`](types::Any), when the kind is not known, as for an `eval`
+//! result or an IPC reply. Every handle is the same one pointer. A method lives
+//! on the kind it applies to, so a table method called on a dict does not
+//! compile.
 //!
 //! `try_into` narrows a `Value` to a kind, checking the engine's type once,
 //! and fails with [`ErrorCode::Type`], naming what it found.
@@ -69,7 +70,8 @@
 //! engine's [`Type`], which prints as the core's `type` builtin names it.
 //!
 //! ```
-//! use rayforce::{Runtime, Table, Value};
+//! use rayforce::types::Table;
+//! use rayforce::{Runtime, Value};
 //!
 //! let rows = Runtime::scope(|rt| {
 //!     let t: Value<Table> = rt.eval("(table [a b] (list [1 2 3] [4.0 5.0 6.0]))")?.try_into()?;
@@ -110,7 +112,8 @@
 //! atom of any type.
 //!
 //! ```
-//! use rayforce::{ErrorCode, Runtime, Value, Vector, I64};
+//! use rayforce::types::{Vector, I64};
+//! use rayforce::{ErrorCode, Runtime, Value};
 //!
 //! assert_eq!(I64::try_from(i64::MIN).unwrap_err().code(), ErrorCode::Range);
 //! let read = Runtime::scope(|_rt| {
@@ -129,14 +132,16 @@
 //! [`string`]`("AAPL")` a string, and no bare `&str` converts into a value.
 //!
 //! A read copies the exact bytes out as a [`TextBuf`], or lends them to a
-//! closure as [`&Text`](Text), and leaves the decoding to you:
+//! closure as [`&Text`](text::Text), and leaves the decoding to you:
 //! [`Text::as_str`] refuses bytes that are not UTF-8, and [`Text::as_bytes`]
 //! gives them as they are; [`TextBuf::into_string`] gives a `String`. The empty text is the core's
 //! null for both types, so writing `sym("")` fails; [`Sym::NULL`] and
 //! [`Str::NULL`] write it.
 //!
 //! ```
-//! use rayforce::{sym, Runtime, Sym, Value, Vector};
+//! use rayforce::text::sym;
+//! use rayforce::types::{Sym, Vector};
+//! use rayforce::{Runtime, Value};
 //!
 //! let first = Runtime::scope(|_rt| {
 //!     let v = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
@@ -160,7 +165,7 @@
 //! # #[cfg(feature = "jiff")]
 //! # {
 //! use jiff::civil::date;
-//! use rayforce::Date;
+//! use rayforce::types::Date;
 //!
 //! let d = Date::try_from(date(2000, 1, 2))?;
 //! assert_eq!(d.get(), Some(1));
@@ -207,7 +212,10 @@
 //! aggregates.
 //!
 //! ```
-//! use rayforce::{col, sym, Runtime, Table, Value};
+//! use rayforce::expr::col;
+//! use rayforce::text::sym;
+//! use rayforce::types::Table;
+//! use rayforce::{Runtime, Value};
 //!
 //! let big_aapl = col("sym").eq(sym("AAPL")).and(col("size").gt(100));
 //! let rows = Runtime::scope(move |rt| {
@@ -222,15 +230,16 @@
 //!
 //! # Lambdas
 //!
-//! A function written in Rayfall is a [`Value<Lambda>`](Lambda). It comes
-//! from evaluation, and `try_into` narrows it, as it does every kind.
+//! A function written in Rayfall is a [`Value<Lambda>`](types::Lambda). It
+//! comes from evaluation, and `try_into` narrows it, as it does every kind.
 //! [`call`](Value::call) runs it with plain Rust arguments: a tuple, an
 //! array, a `Vec` or a slice. [`apply`](Value::apply) builds an [`Expr`]
 //! that runs it inside a query. To have the engine call Rust instead, bind a
 //! handler with [`env`](mod@env).
 //!
 //! ```
-//! use rayforce::{Lambda, Runtime, Value};
+//! use rayforce::types::Lambda;
+//! use rayforce::{Runtime, Value};
 //!
 //! let sum = Runtime::scope(|rt| {
 //!     let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
@@ -275,6 +284,8 @@
 //!
 //! - [`Value`], for every conversion to and from Rust, and the methods of
 //!   each kind.
+//! - [`types`], for the kinds, the element types and [`Type`], and
+//!   [`text`], for writing and reading text.
 //! - [`expr`], for names, literals and the aggregates of a query, and
 //!   [`Select`] and [`Update`] for the builders.
 //! - [`env`](mod@env), to bind Rust functions the engine calls.
@@ -284,6 +295,28 @@
 //! - [Migrating from 1.x], in the changelog, which maps each 1.x call to
 //!   its 2.0 form.
 //!
+//! [`Type`]: types::Type
+//! [`I64`]: types::I64
+//! [`F64`]: types::F64
+//! [`Date`]: types::Date
+//! [`Guid`]: types::Guid
+//! [`Time`]: types::Time
+//! [`Timestamp`]: types::Timestamp
+//! [`Timespan`]: types::Timespan
+//! [`Sym::NULL`]: types::Sym::NULL
+//! [`Str::NULL`]: types::Str::NULL
+//! [`sym`]: text::sym
+//! [`string`]: text::string
+//! [`Text`]: text::Text
+//! [`Text::as_str`]: text::Text::as_str
+//! [`Text::as_bytes`]: text::Text::as_bytes
+//! [`TextBuf`]: text::TextBuf
+//! [`TextBuf::into_string`]: text::TextBuf::into_string
+//! [`col`]: expr::col
+//! [`lit`]: expr::lit
+//! [`Expr`]: expr::Expr
+//! [`Select`]: expr::Select
+//! [`Update`]: expr::Update
 //! [#113]: https://github.com/RayforceDB/rayforce-rs/issues/113
 //! [Migrating from 1.x]: https://rs.rayforcedb.com/content/CHANGELOG.html#migrating-from-1x
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -309,61 +342,22 @@ extern crate self as rayforce;
 #[path = "../tests/support/mod.rs"]
 mod test_support;
 
-// The source tree is in folders that mirror the modules; until the modules
-// regroup, each file keeps its module name, so the folder is only a path.
 mod connect;
-#[path = "types/convert.rs"]
-mod convert;
-#[path = "types/dict.rs"]
-mod dict;
 #[cfg(doctest)]
 mod docs_site;
-#[path = "types/elem.rs"]
-mod elem;
 pub mod env;
 mod error;
 pub mod expr;
 pub mod ipc;
-#[path = "types/kinds.rs"]
-mod kinds;
-#[path = "types/lambda.rs"]
-mod lambda;
-#[path = "types/list.rs"]
-mod list;
-#[path = "expr/ops.rs"]
-mod ops;
 mod poll;
 pub mod q;
-#[path = "expr/query.rs"]
-mod query;
 mod raw;
 mod runtime;
-#[path = "types/scalars.rs"]
-mod scalars;
-#[path = "ipc/serve.rs"]
-mod serve;
-#[path = "types/table.rs"]
-mod table;
-mod text;
-mod types;
+pub mod text;
+pub mod types;
 mod value;
-#[path = "types/vector.rs"]
-mod vector;
 
-pub use dict::DictIter;
 pub use error::{Error, ErrorCode, Result};
-pub use expr::{col, lit, Expr};
-pub use kinds::{Any, Dict, Kind, Lambda, List, Table, Typed, Vector};
-pub use lambda::IntoArgs;
-pub use list::ListIter;
-pub use ops::Operation;
 pub use poll::Poll;
-pub use query::{Order, Select, Update};
 pub use runtime::Runtime;
-pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextBuf, TextIter};
-pub use types::{Elem, Type};
-pub use value::{Value, WithCapacity};
-pub use vector::{
-    Date, FixedElem, Guid, Time, Timespan, Timestamp, VecElem, VectorIter, B8, F32, F64, I16, I32,
-    I64, U8,
-};
+pub use value::Value;

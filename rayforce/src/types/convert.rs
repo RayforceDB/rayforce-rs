@@ -6,8 +6,8 @@
 //! its null included; `i64` and `f64` with `TryFrom`, refusing the bits the
 //! core reads as its null; `bool` with `From`; a `Vec`, array or slice of
 //! newtypes or of `bool` with `From`, and of `i64` or `f64` with `TryFrom`.
-//! No bare `&str` or `String` converts: [`sym`](crate::sym) and
-//! [`string`](crate::string) say which text type is meant, and their
+//! No bare `&str` or `String` converts: [`sym`](crate::text::sym) and
+//! [`string`](crate::text::string) say which text type is meant, and their
 //! conversions live with them. Out of a value: `TryFrom<&Value>` into each
 //! newtype, null included, and into the native numbers and their `Option`s,
 //! which never show a reserved value.
@@ -25,14 +25,14 @@
 )]
 
 use crate::error::{owned, Error, ErrorCode, Result};
-use crate::kinds::Vector;
 use crate::runtime::assert_on_runtime_thread;
-use crate::types::{Elem, Type};
-use crate::value::Value;
-use crate::vector::sealed::Sealed;
-use crate::vector::{
+use crate::types::vector::sealed::Sealed;
+use crate::types::Vector;
+use crate::types::{
     Date, FixedElem, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8,
 };
+use crate::types::{Elem, Type};
+use crate::value::Value;
 use rayforce_sys as sys;
 
 // ---- std conversions ----
@@ -114,7 +114,8 @@ impl Value {
 /// An atom of `e`, its null as the core's typed null.
 ///
 /// ```
-/// use rayforce::{Date, Runtime, Value, I64};
+/// use rayforce::types::{Date, I64};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     assert_eq!(Value::from(Date::try_from(366)?).to_string(), "2001.01.01");
@@ -396,7 +397,7 @@ native_reads!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F
 #[cfg(feature = "chrono")]
 mod chrono_impls {
     use super::{Error, ErrorCode, Result};
-    use crate::vector::{Date, Time, Timespan, Timestamp};
+    use crate::types::{Date, Time, Timespan, Timestamp};
     use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 
     /// Day 0 of the engine's dates, and midnight of it in UTC, its timestamps'.
@@ -566,7 +567,7 @@ mod chrono_impls {
 #[cfg(feature = "jiff")]
 mod jiff_impls {
     use super::{Error, ErrorCode, Result};
-    use crate::vector::{Date, Time, Timespan, Timestamp};
+    use crate::types::{Date, Time, Timespan, Timestamp};
     use jiff::civil;
     use jiff::SignedDuration;
 

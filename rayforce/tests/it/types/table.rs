@@ -4,7 +4,9 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{sym, Elem, ErrorCode, Runtime, Sym, Table, Type, Value, VecElem, Vector, F64, I64};
+use rayforce::text::sym;
+use rayforce::types::{Elem, Sym, Table, Type, VecElem, Vector, F64, I64};
+use rayforce::{ErrorCode, Runtime, Value};
 use std::ffi::NulError;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;

@@ -9,7 +9,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use rayforce::{Runtime, Value, Vector, WithCapacity, I64};
+use rayforce::types::{Vector, WithCapacity, I64};
+use rayforce::{Runtime, Value};
 
 struct Counting;
 

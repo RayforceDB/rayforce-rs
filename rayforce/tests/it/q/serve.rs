@@ -12,7 +12,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-mod support;
+use crate::support;
 
 use std::io::Write;
 use std::net::TcpStream;
@@ -21,7 +21,9 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::q::{self, MsgType};
-use rayforce::{sym, Dict, ErrorCode, List, Runtime, Value, Vector, I64};
+use rayforce::text::sym;
+use rayforce::types::{Dict, List, Vector, I64};
+use rayforce::{ErrorCode, Runtime, Value};
 use support::wire::{
     char_vec, dict, frame, list, long_atom, long_vec, q_client_login, read_frame, sym_atom,
     sym_vec, ASYNC, RESPONSE, SYNC,
@@ -102,7 +104,7 @@ fn an_async_push_reaches_a_rayfall_function() {
 
         let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
         let got: Value<Dict> = got.try_into()?;
-        let keys: Value<Vector<rayforce::Sym>> = got.keys().try_into()?;
+        let keys: Value<Vector<rayforce::types::Sym>> = got.keys().try_into()?;
         assert_eq!(keys.get(0)?.flatten().unwrap(), "trade");
         let values: Value<List> = got.values().try_into()?;
         let column: Value<Vector<I64>> = values.get(0)?.try_into()?;

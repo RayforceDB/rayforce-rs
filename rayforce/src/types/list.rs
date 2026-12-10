@@ -17,9 +17,9 @@
 )]
 
 use crate::error::{owned, Error, Result};
-use crate::kinds::List;
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::List;
 use crate::value::{Value, WithCapacity};
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
@@ -56,7 +56,8 @@ impl Value<List> {
     /// Item count. A nested list counts as one item.
     ///
     /// ```
-    /// use rayforce::{List, Runtime, Value};
+    /// use rayforce::types::List;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let l: Value<List> = rt.eval("(list 1 (list 2 3))")?.try_into()?;
@@ -73,7 +74,8 @@ impl Value<List> {
     /// True if the list has no items.
     ///
     /// ```
-    /// use rayforce::{List, Runtime, Value, WithCapacity};
+    /// use rayforce::types::{List, WithCapacity};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     assert!(Value::<List>::with_capacity(8).is_empty());
@@ -90,7 +92,8 @@ impl Value<List> {
     /// object, not a copy.
     ///
     /// ```
-    /// use rayforce::{ErrorCode, List, Runtime, Value};
+    /// use rayforce::types::List;
+    /// use rayforce::{ErrorCode, Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let l: Value<List> = rt.eval("(list 1 'a)")?.try_into()?;
@@ -127,7 +130,8 @@ impl Value<List> {
     /// The items, each a new handle, front to back or back to front.
     ///
     /// ```
-    /// use rayforce::{List, Runtime, Value};
+    /// use rayforce::types::List;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let l: Value<List> = rt.eval("(list 1 2.5 'a)")?.try_into()?;
@@ -152,7 +156,9 @@ impl Value<List> {
     /// shares is copied first, so the write reaches this value alone.
     ///
     /// ```
-    /// use rayforce::{string, List, Runtime, Value, Vector, I64, WithCapacity};
+    /// use rayforce::text::string;
+    /// use rayforce::types::{List, Vector, WithCapacity, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let mut l = Value::<List>::with_capacity(3);
@@ -187,7 +193,9 @@ impl Value<List> {
 /// An empty list with room for `capacity` values.
 ///
 /// ```
-/// use rayforce::{sym, List, Runtime, Value, WithCapacity};
+/// use rayforce::text::sym;
+/// use rayforce::types::{List, WithCapacity};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let mut row = Value::<List>::with_capacity(2);
@@ -219,7 +227,9 @@ impl WithCapacity for Value<List> {
 /// their own references.
 ///
 /// ```
-/// use rayforce::{sym, List, Runtime, Value};
+/// use rayforce::text::sym;
+/// use rayforce::types::List;
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let items = [Value::try_from(1)?, Value::try_from(sym("a"))?];

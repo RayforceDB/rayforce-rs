@@ -12,7 +12,9 @@
 //! `Runtime::scope` itself. What is left to check here is that the scope really
 //! does tear down, on every path out.
 
-use rayforce::{ipc, sym, List, Runtime, Value, Vector, I64};
+use rayforce::text::sym;
+use rayforce::types::{List, Vector, I64};
+use rayforce::{ipc, Runtime, Value};
 
 #[test]
 fn values_built_in_a_scope_are_dropped_with_it() {

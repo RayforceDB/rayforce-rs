@@ -8,7 +8,8 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use rayforce::{ErrorCode, Runtime, Table, Value, Vector, I64};
+use rayforce::types::{Table, Vector, I64};
+use rayforce::{ErrorCode, Runtime, Value};
 
 struct Counting;
 

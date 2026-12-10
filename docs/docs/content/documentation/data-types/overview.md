@@ -7,14 +7,17 @@ handle onto memory owned by the engine, so cloning one is cheap and never copies
 the payload. The API reference is on docs.rs:
 [`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html), whose page lists
 every conversion, and each element type, such as
-[`I64`](https://docs.rs/rayforce/2/rayforce/struct.I64.html).
+[`I64`](https://docs.rs/rayforce/2/rayforce/types/struct.I64.html).
 
 /// note | Assume a live runtime
 Every `Value` but `Value::null()` exists only inside `Runtime::scope`, on the
 scope's thread. Every example below assumes you have already written:
 
 ```rust
-use rayforce::{Date, Guid, Runtime, Time, Timespan, Timestamp, Value, Vector, B8, F32, F64, I16, I32, I64, U8};
+use rayforce::types::{
+    Date, Guid, Time, Timespan, Timestamp, Vector, B8, F32, F64, I16, I32, I64, U8,
+};
+use rayforce::{Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -95,7 +98,8 @@ and `get()` answers `None` for it; `TryFrom` refuses the reserved value, so a
 number meant as data never turns into a null.
 
 ```rust
-# use rayforce::{Runtime, Value, F64, I64};
+# use rayforce::types::{F64, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 assert!(Value::from(I64::NULL).is_null());
 assert!(Value::from(F64::NULL).is_null());

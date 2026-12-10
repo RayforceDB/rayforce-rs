@@ -12,6 +12,29 @@ Each 1.x call, grouped by area, with its 2.0 form. The entries under
 *Still compiles* names code that builds unchanged on 2.0 and does something
 else, which the compiler will not point out.
 
+#### Imports
+
+The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
+`Result`. Every other item has one path, in its module; `env`, `ipc` and
+`q` keep theirs.
+
+- `rayforce::Guid` and `rayforce::VecElem` → `rayforce::types::Guid` and
+  `rayforce::types::VecElem`. `rayforce::Table`, a value type in 1.x, is
+  the kind `rayforce::types::Table`, under *Values*, and `rayforce::Str`
+  the string vector's marker `rayforce::types::Str`, under *Text*.
+- `rayforce::Select`, `Update` and `Operation` → `rayforce::expr::Select`,
+  `expr::Update` and `expr::Operation`.
+- `rayforce::col`, `lit` and `Expr` → `rayforce::expr::col`, `expr::lit`
+  and `expr::Expr`; the aggregates are under *Expressions*.
+- The items new in 2.0 have their module's path from the start:
+  `rayforce::types` holds the kinds `Any`, `Dict`, `List`, `Lambda`,
+  `Vector`, `Kind` and `Typed`, the element types `B8`, `U8`, `I16`, `I32`,
+  `I64`, `F32`, `F64`, `Date`, `Time`, `Timestamp`, `Timespan` and `Sym`,
+  and `Type`, `Elem`, `FixedElem`, `VectorIter`, `ListIter`, `DictIter`,
+  `IntoArgs` and `WithCapacity`; `rayforce::text` holds `sym`, `string`,
+  `SymText`, `StrText`, `Text`, `TextBuf` and `TextIter`; and
+  `rayforce::expr` holds `Order`.
+
 #### Runtime
 
 - `rayforce::eval(src)`, `eval_value(&ast)` and `set_global(name, &v)` →
@@ -83,7 +106,7 @@ else, which the compiler will not point out.
   `list_push(v)` → `push(v)`.
 - `Value::empty_vec(code, n)` → `Value::<Vector<I64>>::with_capacity(n)`,
   and `Value::empty_list(n)` → `Value::<List>::with_capacity(n)`, with
-  `use rayforce::WithCapacity;`.
+  `use rayforce::types::WithCapacity;`.
 - `Value::typed_null(code)` → `Value::typed_null(Elem::I64)?`, and
   `none.to_value()` → `Value::null()` or `Value::typed_null(elem)?`.
 - `v.as_slice::<i64>()?`, `bool_slice()`, `date_days_slice()`,
@@ -366,6 +389,17 @@ else, which the compiler will not point out.
   connection before the drop would.
 
 ### Changed
+
+- **Breaking: the crate root keeps six items, and every other item is
+  imported from its module.** The 1.x root held some fifty items side by
+  side: values, element types, query builders, expression functions, the
+  runtime's free functions and the q and IPC types. The root now holds
+  `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and `Result`;
+  `rayforce::types` holds the kinds, the element types with `Sym` and
+  `Str`, `Type`, `Elem` and the iterators; `rayforce::text` holds `sym`,
+  `string` and the text types; and `rayforce::expr` holds `col`, `lit`,
+  `Expr`, the aggregates, `Select`, `Update`, `Order` and `Operation`.
+  *Migrating from 1.x*, under *Imports*, maps each 1.x path.
 
 - **Breaking: the minimum supported Rust is 1.85, where it was 1.83.**
   jiff 1, the time library the crate converts to by default, needs it.
@@ -661,7 +695,7 @@ else, which the compiler will not point out.
     `rayforce::expr::{sum, avg, count, min, max, first, last, med,
     distinct, dev, stddev}`, so a glob import of the crate no longer
     shadows `std::cmp::{min, max}`. `median` is `med`; `dev` and `stddev`
-    are new. `col` and `lit` stay at the root.
+    are new. `col`, `lit` and `Expr` are there too, and only there.
   - The methods take the core's names: `std()` is `stddev()`, `median()`
     is `med()`, `deviation()` is `dev()`.
   - `order_by(cols, true)` is `order_by(cols, Order::Desc)`, and `false`

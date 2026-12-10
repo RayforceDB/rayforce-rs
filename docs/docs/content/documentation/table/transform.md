@@ -5,7 +5,9 @@ The simplest transforms slice rows off a [:octicons-table-24: Table](overview.md
 untouched.
 
 ```rust
-use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
@@ -24,7 +26,9 @@ Runtime::scope(|_rt| {
 ## `head(n)` — first `n` rows
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let top = t.head(2)?;
@@ -50,7 +54,9 @@ Runtime::scope(|_rt| {
 ## `tail(n)` — last `n` rows
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let bottom = t.tail(2)?;
@@ -66,7 +72,9 @@ asking for more rows than the table has returns every row, and an empty table
 returns an empty table.
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     assert_eq!(t.head(10)?.nrows(), 3);
@@ -84,7 +92,9 @@ the front (like `head`), and a **negative** `n` takes from the end (like
 row count the rows repeat, so `take(5)` of a 3-row table is rows 1, 2, 3, 1, 2.
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let first_two = t.take(2)?;     // same rows as head(2)

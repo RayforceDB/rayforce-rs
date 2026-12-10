@@ -9,7 +9,7 @@
 //! in the next one, teardown can run the embedder's code, and the process
 //! stays up.
 //!
-//! The cases that crashed the process run in a child (`support::in_child`).
+//! The cases that crashed the process run in a child (`support::in_child!`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -17,7 +17,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-mod support;
+use crate::support;
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -26,8 +26,11 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::UnaryFn;
+use rayforce::expr::col;
 use rayforce::q::Subscription;
-use rayforce::{col, q, string, ErrorCode, Lambda, Poll, Runtime, Value, Vector, I64};
+use rayforce::text::string;
+use rayforce::types::{Lambda, Vector, I64};
+use rayforce::{q, ErrorCode, Poll, Runtime, Value};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
@@ -116,7 +119,7 @@ fn square(rt: &Runtime, x: i64) -> rayforce::Result<i64> {
 
 #[test]
 fn a_lambda_cached_in_a_thread_local_is_built_again_in_the_next_scope() {
-    in_child(
+    in_child!(
         "a_lambda_cached_in_a_thread_local_is_built_again_in_the_next_scope",
         || {
             assert_eq!(Runtime::scope(|rt| square(rt, 3)).unwrap(), 9);
@@ -131,7 +134,7 @@ thread_local! {
 
 #[test]
 fn a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends() {
-    in_child(
+    in_child!(
         "a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends",
         || {
             thread::spawn(|| {
@@ -172,7 +175,7 @@ fn a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends() {
 
 #[test]
 fn a_value_cached_in_one_scope_is_gone_in_the_next() {
-    in_child("a_value_cached_in_one_scope_is_gone_in_the_next", || {
+    in_child!("a_value_cached_in_one_scope_is_gone_in_the_next", || {
         Runtime::scope(|_| {
             CACHED.with(|c| {
                 *c.borrow_mut() = Some(Value::<Vector<I64>>::try_from([1i64, 2, 3]).unwrap());
@@ -201,7 +204,7 @@ fn a_value_cached_in_one_scope_is_gone_in_the_next() {
 
 #[test]
 fn a_close_hook_can_keep_its_argument_in_a_thread_local() {
-    in_child(
+    in_child!(
         "a_close_hook_can_keep_its_argument_in_a_thread_local",
         || {
             let peer = silent_peer();
@@ -228,7 +231,7 @@ fn a_close_hook_can_keep_its_argument_in_a_thread_local() {
 
 #[test]
 fn a_panic_in_the_closure_closes_its_connections_and_propagates() {
-    in_child(
+    in_child!(
         "a_panic_in_the_closure_closes_its_connections_and_propagates",
         || {
             let peer = silent_peer();
@@ -341,7 +344,7 @@ thread_local! {
 
 #[test]
 fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
-    in_child(
+    in_child!(
         "a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it",
         || {
             let peer = silent_peer();
@@ -469,7 +472,7 @@ fn thread_count() -> usize {
 #[test]
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn a_forgotten_ipc_servers_watcher_ends_with_its_scope() {
-    in_child(
+    in_child!(
         "a_forgotten_ipc_servers_watcher_ends_with_its_scope",
         || {
             let before = thread_count();
@@ -517,7 +520,7 @@ thread_local! {
 
 #[test]
 fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
-    in_child(
+    in_child!(
         "a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit",
         || {
             let peer = silent_q_peer();
@@ -558,7 +561,7 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
 
 #[test]
 fn process_exit_inside_a_scope_exits_without_teardown() {
-    let Some(out) = in_child("process_exit_inside_a_scope_exits_without_teardown", || {
+    let Some(out) = in_child!("process_exit_inside_a_scope_exits_without_teardown", || {
         let peer = silent_peer();
         let _ = Runtime::scope(|rt| -> rayforce::Result<()> {
             CACHED.with(|c| {
@@ -604,7 +607,7 @@ extern "C" fn report_runtime_at_exit() {
 
 #[test]
 fn process_exit_from_a_close_hook_exits_without_teardown() {
-    let Some(out) = in_child(
+    let Some(out) = in_child!(
         "process_exit_from_a_close_hook_exits_without_teardown",
         || {
             let peer = silent_peer();
@@ -739,7 +742,7 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
     let Some(limit) = stack_limit() else {
         return;
     };
-    in_child("a_scope_recurses_as_deep_as_the_main_thread", || {
+    in_child!("a_scope_recurses_as_deep_as_the_main_thread", || {
         assert_scope_recurses(limit.min(MAX_SCOPE_STACK) / 2 / FRAME);
     });
 }
@@ -750,7 +753,7 @@ fn a_scope_recurses_as_deep_as_the_main_thread() {
     ignore = "macOS caps the hard stack limit at 64 MiB, so the soft one cannot be lifted"
 )]
 fn a_scope_runs_under_an_unlimited_stack_limit() {
-    in_child("a_scope_runs_under_an_unlimited_stack_limit", || {
+    in_child!("a_scope_runs_under_an_unlimited_stack_limit", || {
         if !raise_stack_limit(libc::RLIM_INFINITY) {
             return;
         }
@@ -765,7 +768,7 @@ fn a_scope_runs_under_an_unlimited_stack_limit() {
     ignore = "macOS caps the hard stack limit at 64 MiB, so the soft one cannot be lifted"
 )]
 fn a_scope_runs_under_a_stack_limit_past_the_address_space() {
-    in_child(
+    in_child!(
         "a_scope_runs_under_a_stack_limit_past_the_address_space",
         || {
             // 256 TiB, more than a 64-bit process can map, so a thread asking
@@ -785,7 +788,7 @@ fn rust_min_stack_sizes_a_scope_past_the_stack_limit() {
         return;
     };
     let min_stack = (2 * limit).to_string();
-    in_child_with_env(
+    in_child_with_env!(
         "rust_min_stack_sizes_a_scope_past_the_stack_limit",
         &[("RUST_MIN_STACK", &min_stack)],
         || assert_scope_recurses(limit / 2 * 3 / FRAME),
@@ -826,7 +829,7 @@ fn rust_min_stack_sizes_a_scope_below_the_stack_limit() {
     // glibc gives a smaller request a larger stack, 230080 bytes for 64 KiB
     // on aarch64, so the size stays above that floor.
     const MIN_STACK: usize = MIB;
-    in_child_with_env(
+    in_child_with_env!(
         "rust_min_stack_sizes_a_scope_below_the_stack_limit",
         &[("RUST_MIN_STACK", &MIN_STACK.to_string())],
         || {
@@ -859,7 +862,7 @@ fn a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit() {
     let Some(limit) = stack_limit() else {
         return;
     };
-    in_child_with_env(
+    in_child_with_env!(
         "a_rust_min_stack_that_is_not_a_number_leaves_the_scope_the_stack_limit",
         &[("RUST_MIN_STACK", "8M")],
         || assert_scope_recurses(limit.min(MAX_SCOPE_STACK) / 2 / FRAME),
@@ -871,7 +874,7 @@ fn rust_min_stack_set_after_a_thread_has_started_sizes_the_scope() {
     let Some(limit) = stack_limit_to_recurse_past() else {
         return;
     };
-    in_child(
+    in_child!(
         "rust_min_stack_set_after_a_thread_has_started_sizes_the_scope",
         || {
             // std reads RUST_MIN_STACK at its first default-size spawn and
@@ -918,7 +921,7 @@ impl UnaryFn for SendOnClose {
 
 #[test]
 fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
-    in_child(
+    in_child!(
         "a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes",
         || {
             let peer = silent_peer();

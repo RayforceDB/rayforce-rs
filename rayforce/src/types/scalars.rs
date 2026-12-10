@@ -103,7 +103,8 @@ impl Value {
     /// ```
     /// Control — `compile_fail` passes on *any* build failure:
     /// ```
-    /// use rayforce::{Elem, Runtime, Value};
+    /// use rayforce::types::Elem;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let null = Value::typed_null(Elem::I64)?;

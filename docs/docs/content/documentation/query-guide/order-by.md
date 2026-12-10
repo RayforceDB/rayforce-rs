@@ -6,7 +6,10 @@ the direction, `Order::Asc` or `Order::Desc`.
 
 /// note | Assume a live runtime and the trades table
 ```rust
-use rayforce::{col, sym, Order, Runtime, Sym, Table, Value, Vector, F64, I64};
+use rayforce::expr::{col, Order};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector, F64, I64};
+use rayforce::{Runtime, Value};
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
@@ -24,8 +27,12 @@ Runtime::scope(|_rt| {
 ## Descending sort
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -64,8 +71,12 @@ println!("{r}");
 `Order::Asc` sorts smallest first:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -84,8 +95,12 @@ let r = t.select().col("price").order_by(["price"], Order::Asc).execute()?;
 Provide more than one column to sort by the first, breaking ties with the next:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -109,8 +124,12 @@ let r = t
 projection. It applies to the final result:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();

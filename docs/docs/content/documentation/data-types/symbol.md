@@ -24,8 +24,12 @@ atom. `String::try_from` copies its text out of the engine's symbol table,
 and `with_text` lends it to a closure as `&Text`, without copying:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{sym, Text};
+# use rayforce::types::{Guid, Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let s = Value::try_from(sym("hello"))?;
 assert_eq!(String::try_from(&s)?, "hello"); // fails on bytes that are not UTF-8
@@ -47,8 +51,12 @@ and writing `sym("")` fails, so text meant as data is never stored as a missing
 value. `Sym::NULL` writes the null:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{sym, Text};
+# use rayforce::types::{Guid, Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let err = Value::try_from(sym("")).unwrap_err();
 assert_eq!(
@@ -67,8 +75,12 @@ An array or `Vec` of `sym(..)` builds a `Value<Vector<Sym>>`, interning each
 entry and storing the ids contiguously.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{sym, Text};
+# use rayforce::types::{Guid, Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let syms = Value::<Vector<Sym>>::try_from([sym("aaa"), sym("bbb"), sym("ccc")])?;
 assert_eq!(syms.len(), 3);
@@ -85,8 +97,12 @@ with `&str` and gives a `String` through `into_string()`; `with_text(i, f)`
 lends the text to `f` with no copy. Iterating yields `Option<TextBuf>`:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{sym, Text};
+# use rayforce::types::{Guid, Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let syms = Value::<Vector<Sym>>::try_from([sym("alpha"), Sym::NULL, sym("beta")])?;
 let names: Vec<_> = syms.iter().collect();

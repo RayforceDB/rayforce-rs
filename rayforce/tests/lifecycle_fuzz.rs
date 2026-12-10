@@ -1,7 +1,7 @@
 //! Random orderings of scopes, values, caches, close hooks, connections,
 //! panics and threads, checked against what an embedder relies on.
 //!
-//! Every lifecycle bug `lifecycle.rs` pins down was an ordering: teardown
+//! Every lifecycle bug `it/runtime/lifecycle.rs` pins down was an ordering: teardown
 //! against thread-local destruction, close hooks, a hand-off between threads.
 //! This test looks for the orderings nobody wrote down. A failure is a crash,
 //! a hang, a report from the debug core's double-free detector, or a value
@@ -11,7 +11,7 @@
 //!
 //! A pull request runs [`PR_CASES`] cases. `PROPTEST_CASES` sets another count,
 //! as `make fuzz` does for the weekly run. Save a shrunk failure as a plain test
-//! in `lifecycle.rs`. The failure prints the case as text too, and
+//! in `it/runtime/lifecycle.rs`. The failure prints the case as text too, and
 //! `RAYFORCE_FUZZ_CASE=<text> cargo test --test lifecycle_fuzz fuzz_case`
 //! replays it alone.
 #![allow(
@@ -35,7 +35,8 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::UnaryFn;
-use rayforce::{ipc, Runtime, Value, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::{ipc, Runtime, Value};
 use support::ipc::silent_peer;
 use support::{panic_message, run_child, set_close_hook};
 
@@ -410,7 +411,7 @@ impl Case {
 
 /// [`PR_CASES`] unless `PROPTEST_CASES` says otherwise, shrinking for at most
 /// [`MAX_SHRINK_MS`], and no regression file: a shrunk failure becomes a test
-/// in `lifecycle.rs` by hand.
+/// in `it/runtime/lifecycle.rs` by hand.
 fn config() -> Config {
     let mut config = Config {
         failure_persistence: None,
@@ -443,7 +444,7 @@ proptest! {
     fn every_ordering_keeps_handles_with_their_runtime(case in case()) {
         // A child that crashes, hangs or runs no test fails the case, so
         // it shrinks.
-        if let Err(failure) = run_child("fuzz_case", &[(CASE, &case.to_string())], CASE_WAIT) {
+        if let Err(failure) = run_child(module_path!(), "fuzz_case", &[(CASE, &case.to_string())], CASE_WAIT) {
             prop_assert!(false, "case {case}: {failure}");
         }
     }

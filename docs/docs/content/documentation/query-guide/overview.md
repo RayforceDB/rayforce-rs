@@ -5,16 +5,17 @@ Rayforce gives you a small, composable query DSL for working with
 expression tree (`Expr`), the engine compiles it to a Rayfall program, and
 `.execute()` runs it and hands you back a materialized `Value<Table>`. The API
 reference for the builders is on docs.rs:
-[`Select`](https://docs.rs/rayforce/2/rayforce/struct.Select.html) and
-[`Update`](https://docs.rs/rayforce/2/rayforce/struct.Update.html).
+[`Select`](https://docs.rs/rayforce/2/rayforce/expr/struct.Select.html) and
+[`Update`](https://docs.rs/rayforce/2/rayforce/expr/struct.Update.html).
 
 /// note | Assume a live runtime
 Every example in this guide assumes a single live [`Runtime`](../../get-started/overview.md)
 and the trades table built below.
 
 ```rust
-use rayforce::expr::{avg, count, max, min, sum};
-use rayforce::{col, lit, Runtime, Table, Value};
+use rayforce::expr::{avg, col, count, lit, max, min, sum};
+use rayforce::types::Table;
+use rayforce::{Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -40,8 +41,12 @@ A query is built in three steps:
    `Result<Value>` (for a standalone `Expr`).
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -71,8 +76,12 @@ The whole guide reuses one small trades table — five rows of `sym`, `price`,
 `size`:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 fn trades() -> Value<Table> {
     let sym   = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -160,8 +169,12 @@ named methods instead.
 Group the trades by `sym` and compute five statistics per group in one pass:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();

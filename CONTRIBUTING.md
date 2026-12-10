@@ -50,7 +50,7 @@ Four things about the tests are worth knowing:
 
 - **They run on one thread.** The runtime is a process-wide singleton, so the Makefile
   and `.cargo/config.toml` set `RUST_TEST_THREADS=1`. Do not override it.
-- **The IPC tests need a server binary.** `rayforce/tests/ipc.rs` and the q tests start a
+- **The IPC tests need a server binary.** `rayforce/tests/it/ipc/` and the q tests start a
   real `rayforce` process. `make test` builds it from the vendored core and fails if a
   test cannot find it. A bare `cargo test` has no binary, and those tests then return
   early and report as passed.
@@ -62,7 +62,8 @@ Four things about the tests are worth knowing:
   runs random orderings of scopes, caches, close hooks, connections, panics and threads,
   each case in a child process, a few hundred of them in `make test`. The weekly run takes
   the many more that `CASES` in the Makefile sets, with `make fuzz CORE=debug`. A failure
-  prints its shrunk case; save it as a plain test in `rayforce/tests/lifecycle.rs`.
+  prints its shrunk case; save it as a plain test in
+  `rayforce/tests/it/runtime/lifecycle.rs`.
 
 `make coverage` prints how much of the crate the tests run, `make semver` compares the
 public API with the newest release (CI reports it on a pull request without blocking),

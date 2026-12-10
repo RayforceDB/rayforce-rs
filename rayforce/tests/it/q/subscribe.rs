@@ -8,7 +8,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-mod support;
+use crate::support;
 
 use std::cell::RefCell;
 use std::io::Write;
@@ -19,7 +19,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q;
-use rayforce::{env, Dict, ErrorCode, Poll, Runtime, Value, Vector, I64};
+use rayforce::types::{Dict, Vector, I64};
+use rayforce::{env, ErrorCode, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
     answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,

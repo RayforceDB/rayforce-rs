@@ -112,8 +112,11 @@ Then edit `rayforce-sys/build.rs` to match — `CORE_VERSION` is the tag without
 its leading `v`:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::types::{Guid, Str, Table};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 const CORE_VERSION: &str = "3.5.0";
 const CORE_COMMIT: &str = "1a2b3c4";

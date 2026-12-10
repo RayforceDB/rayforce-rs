@@ -25,8 +25,12 @@ kind — and returns `Result<Value<Dict>>`. Keys and values of different lengths
 not a vector or a list, give an error with `ErrorCode::Domain`.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
@@ -43,8 +47,12 @@ assert_eq!(d.len(), 3);
 a plain `Value`; narrow it to read it as a vector.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
@@ -65,8 +73,12 @@ assert_eq!(vals.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Som
 when the key is absent.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;

@@ -1,9 +1,10 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
-use rayforce::{
-    string, sym, Date, Elem, ErrorCode, Guid, Runtime, Str, Sym, Time, Timespan, Timestamp, Type,
-    Value, Vector, F32, I16, I32, U8,
+use rayforce::text::{string, sym};
+use rayforce::types::{
+    Date, Elem, Guid, Str, Sym, Time, Timespan, Timestamp, Type, Vector, F32, I16, I32, U8,
 };
+use rayforce::{ErrorCode, Runtime, Value};
 
 #[test]
 fn integer_roundtrips() {

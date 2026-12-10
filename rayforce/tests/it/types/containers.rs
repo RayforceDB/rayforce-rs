@@ -1,9 +1,11 @@
 //! Phase 3: vectors (zero-copy), lists, dicts.
 
-use rayforce::{
-    string, sym, Date, Dict, ErrorCode, Guid, List, Runtime, Str, Sym, TextBuf, Timestamp, Value,
-    Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
+use rayforce::text::{string, sym, TextBuf};
+use rayforce::types::{
+    Date, Dict, Guid, List, Str, Sym, Timestamp, Vector, WithCapacity, B8, F32, F64, I16, I32, I64,
+    U8,
 };
+use rayforce::{ErrorCode, Runtime, Value};
 
 #[test]
 fn vector_zero_copy_slice() {

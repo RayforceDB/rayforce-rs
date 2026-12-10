@@ -9,7 +9,8 @@ every method and conversion is on docs.rs:
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{Guid, Runtime, Str, Value};
+use rayforce::types::{Guid, Str};
+use rayforce::{Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -22,9 +23,11 @@ Runtime::scope(|rt| {
 ## Inspecting a value
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value};
-# use rayforce::{Elem, Type};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::types::{Elem, Guid, Str, Table, Type};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v = Value::try_from(42)?;
 assert_eq!(v.ty(), Type::Atom(Elem::I64));
@@ -43,8 +46,11 @@ Values are built and read through the std traits: `From` and `TryFrom`, and
 their `Into` and `TryInto` twins.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::types::{Guid, Str, Table};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v = Value::try_from(42i64)?; // an i64 atom
 let n = i64::try_from(&v)?;
@@ -61,8 +67,11 @@ each as its null, `i64::MIN` and NaN. A number meant as data is refused with a
 `range` error rather than stored as a missing value:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value, I32, I64, U8};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::types::{Guid, Str, Table, I32, I64, U8};
+# use rayforce::{Runtime, Value};
 # use rayforce::ErrorCode;
 # Runtime::scope(|rt| {
 let err = Value::try_from(i64::MIN).unwrap_err();
@@ -99,7 +108,9 @@ or lends them to a closure as `&Text`, whichever of the two it was;
 `String::try_from` is the shortcut that refuses bytes that are not UTF-8.
 
 ```rust
-# use rayforce::{string, sym, Elem, Runtime, Type, Value};
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Elem, Type};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let s = Value::try_from(sym("sym"))?;
 let t = Value::try_from(string("str"))?;
@@ -137,7 +148,8 @@ which refuses the reserved value. `NULL` names the null.
 | symbol, string | markers `Sym`, `Str` | the empty value | yes | yes |
 
 ```rust
-# use rayforce::{Runtime, Value, I64};
+# use rayforce::types::I64;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let null = Value::from(I64::NULL);
 assert_eq!(I64::try_from(&null)?.get(), None);
@@ -169,7 +181,8 @@ A 16-byte globally-unique identifier is a `Guid`, which converts into a value
 with `From` and reads back with `TryFrom`.
 
 ```rust
-# use rayforce::{Guid, Runtime, Value};
+# use rayforce::types::Guid;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let g = Guid::try_from([7u8; 16])?;
 assert_eq!(Guid::try_from(&Value::from(g))?, g);
@@ -185,8 +198,11 @@ Values you build in Rust are bit-for-bit the same as ones the engine produces, s
 they format identically:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::types::{Guid, Str, Table};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 assert_eq!(Value::try_from(2)?.to_string(), rt.eval("(+ 1 1)")?.to_string());
 # Ok(())

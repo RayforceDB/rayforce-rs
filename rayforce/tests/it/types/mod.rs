@@ -1,10 +1,20 @@
 //! A value's `Type`, the null predicate, identity and printing; narrowing a
 //! value of unknown kind to a typed handle, and widening it back.
 
-use rayforce::{
-    sym, Any, Date, Dict, Elem, ErrorCode, Guid, Lambda, List, Runtime, Str, Sym, Table, Time,
-    Timespan, Timestamp, Type, Value, Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
+mod containers;
+mod elements;
+mod failed_write;
+mod lambda;
+mod scalars;
+mod serialization;
+mod table;
+
+use rayforce::text::sym;
+use rayforce::types::{
+    Any, Date, Dict, Elem, Guid, Lambda, List, Str, Sym, Table, Time, Timespan, Timestamp, Type,
+    Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
 };
+use rayforce::{ErrorCode, Runtime, Value};
 
 /// Every element type, with the core's spelling of its atom and its vector.
 const ELEMS: [(Elem, &str, &str); 14] = [
@@ -27,7 +37,7 @@ const ELEMS: [(Elem, &str, &str); 14] = [
 /// An empty vector of `elem`, widened; none for an element type this file
 /// does not know.
 fn empty_vec(elem: Elem) -> Option<Value> {
-    fn of<E: rayforce::VecElem>() -> Value {
+    fn of<E: rayforce::types::VecElem>() -> Value {
         Value::<Vector<E>>::with_capacity(0).into_any()
     }
     Some(match elem {

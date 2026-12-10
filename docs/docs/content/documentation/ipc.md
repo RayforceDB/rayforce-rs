@@ -117,7 +117,8 @@ socket is released. You can also close it explicitly with `client.close()`.
 returns the result as a `Value`.
 
 ```rust no_run
-use rayforce::{ipc, Runtime, Value, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::{ipc, Runtime, Value};
 Runtime::scope(|rt| {
     let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
@@ -152,7 +153,8 @@ To send a `Value` (rather than a source string), use `send`. It transmits the
 value to the server, waits for the response, and returns it as a `Value`:
 
 ```rust no_run
-use rayforce::{ipc, Runtime, Value, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::{ipc, Runtime, Value};
 Runtime::scope(|rt| {
     let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 
@@ -205,7 +207,8 @@ For fire-and-forget messages where you do not need a reply, `send_async` sends a
 value and returns immediately:
 
 ```rust no_run
-use rayforce::{ipc, sym, Runtime, Value};
+use rayforce::text::sym;
+use rayforce::{ipc, Runtime, Value};
 Runtime::scope(|rt| {
     let client = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
 

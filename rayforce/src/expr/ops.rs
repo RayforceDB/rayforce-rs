@@ -16,13 +16,14 @@
 
 /// A builtin of the core, named as Rayfall names it.
 ///
-/// [`Expr::op`](crate::Expr::op) applies one to its operands, for the
-/// builtins [`Expr`](crate::Expr) has no method or operator for. Each
+/// [`Expr::op`](crate::expr::Expr::op) applies one to its operands, for the
+/// builtins [`Expr`](crate::expr::Expr) has no method or operator for. Each
 /// variant's doc gives the Rayfall name; the core checks the operands when
 /// the query runs, not when the expression is built.
 ///
 /// ```
-/// use rayforce::{lit, Expr, Operation, Runtime};
+/// use rayforce::expr::{lit, Expr, Operation};
+/// use rayforce::Runtime;
 ///
 /// let e = Expr::op(Operation::Reverse, [lit([1i64, 2, 3])]);
 /// assert_eq!(format!("{e:?}"), "(reverse [1 2 3])");
@@ -145,9 +146,9 @@ pub enum Operation {
     /// `raze`, a list of vectors flattened into one vector.
     Raze,
     // Query
-    /// `select`, the query builtin behind [`Select`](crate::Select).
+    /// `select`, the query builtin behind [`Select`](crate::expr::Select).
     Select,
-    /// `update`, the query builtin behind [`Update`](crate::Update).
+    /// `update`, the query builtin behind [`Update`](crate::expr::Update).
     Update,
     /// `insert`, appending rows to a table.
     Insert,
@@ -221,7 +222,9 @@ pub enum Operation {
     /// timestamp.
     ///
     /// ```
-    /// # use rayforce::{lit, sym, Expr, Operation, Runtime};
+    /// # use rayforce::expr::{lit, Expr, Operation};
+    /// # use rayforce::text::sym;
+    /// # use rayforce::Runtime;
     /// # Runtime::scope(|rt| {
     /// let ts = Expr::op(Operation::As, [lit(sym("timestamp")), lit(0i64)]);
     /// assert_eq!(ts.execute(rt)?.to_string(), "2000.01.01D00:00:00.000000000");
@@ -288,7 +291,7 @@ impl Operation {
     /// `Display` print it.
     ///
     /// ```
-    /// use rayforce::Operation;
+    /// use rayforce::expr::Operation;
     ///
     /// assert_eq!(Operation::GreaterEqual.as_str(), ">=");
     /// assert_eq!(Operation::Median.as_str(), "med");

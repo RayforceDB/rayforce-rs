@@ -5,7 +5,10 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-mod support;
+mod serve;
+mod subscribe;
+
+use crate::support;
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -13,10 +16,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q::{Keepalive, MsgType};
-use rayforce::{
-    q, Elem, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Timespan, Type, Value, Vector, F64,
-    I64,
-};
+use rayforce::types::{Elem, Kind, List, Str, Sym, Table, Timespan, Type, Vector, F64, I64};
+use rayforce::{q, ErrorCode, Runtime, Value};
 use support::linger;
 use support::wire::{
     answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, read_frame, sym_vec,

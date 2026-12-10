@@ -19,11 +19,11 @@
 use std::collections::HashSet;
 
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
+use crate::expr::Operation;
 use crate::expr::{col, Expr, Node};
-use crate::kinds::{Dict, Kind, List, Table, Vector};
-use crate::ops::Operation;
 use crate::runtime::eval_value;
-use crate::text::Sym;
+use crate::types::Sym;
+use crate::types::{Dict, Kind, List, Table, Vector};
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -113,7 +113,9 @@ fn lower_query_expr(e: &Expr) -> Result<Value> {
 /// The direction of [`Select::order_by`].
 ///
 /// ```
-/// use rayforce::{Order, Runtime, Table, Value};
+/// use rayforce::expr::Order;
+/// use rayforce::types::Table;
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|rt| {
 ///     let t: Value<Table> = rt.eval("(table [x] (list [2 3 1]))")?.try_into()?;
@@ -140,7 +142,10 @@ pub enum Order {
 /// query keeps every column, as SQL's `SELECT *` does.
 ///
 /// ```
-/// use rayforce::{col, sym, Order, Runtime, Table, Value};
+/// use rayforce::expr::{col, Order};
+/// use rayforce::text::sym;
+/// use rayforce::types::Table;
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|rt| {
 ///     let t: Value<Table> =
@@ -163,8 +168,8 @@ pub enum Order {
 /// ```compile_fail
 /// #![deny(unused_must_use)]
 /// # rayforce::Runtime::scope(|rt| {
-/// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
-/// t.select().filter(rayforce::col("x").gt(1));
+/// # let t: rayforce::Value<rayforce::types::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+/// t.select().filter(rayforce::expr::col("x").gt(1));
 /// # Ok(())
 /// # }).unwrap();
 /// ```
@@ -172,8 +177,8 @@ pub enum Order {
 /// ```
 /// #![deny(unused_must_use)]
 /// # rayforce::Runtime::scope(|rt| {
-/// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
-/// let big = t.select().filter(rayforce::col("x").gt(1)).execute()?;
+/// # let t: rayforce::Value<rayforce::types::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+/// let big = t.select().filter(rayforce::expr::col("x").gt(1)).execute()?;
 /// assert_eq!(big.nrows(), 2);
 /// # Ok(())
 /// # }).unwrap();
@@ -201,12 +206,13 @@ impl Select {
 
     /// Project the column `name` through unchanged.
     ///
-    /// The name resolves as [`col`](crate::col) resolves it: a name the
+    /// The name resolves as [`col`](crate::expr::col) resolves it: a name the
     /// table lacks is read as a **Global** or a builtin, and fails at
     /// [`execute`](Self::execute) when nothing has it.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
     /// let r = t.select().col("b").execute()?;
@@ -224,7 +230,8 @@ impl Select {
     /// does one.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [a b c] (list [1] [2] [3]))")?.try_into()?;
     /// let r = t.select().cols(["c", "a"]).execute()?;
@@ -254,7 +261,9 @@ impl Select {
     /// `desc`, `nearest`), fails [`execute`](Self::execute).
     ///
     /// ```
-    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # use rayforce::expr::col;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [p q] (list [1 2 3] [10 20 30]))")?.try_into()?;
     /// let per_row = t.select().agg("pq", col("p") * col("q")).execute()?;
@@ -275,7 +284,9 @@ impl Select {
     /// grouping and aggregation.
     ///
     /// ```
-    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # use rayforce::expr::col;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3 4]))")?.try_into()?;
     /// let r = t.select().filter(col("x").gt(1)).filter(col("x").lt(4)).execute()?;
@@ -298,7 +309,9 @@ impl Select {
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain).
     ///
     /// ```
-    /// # use rayforce::{col, Order, Runtime, Table, Value};
+    /// # use rayforce::expr::{col, Order};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [k x] (list ['b 'a 'b] [1 2 3]))")?.try_into()?;
     /// let r = t.select().agg("s", col("x").sum()).by("k").order_by(["k"], Order::Asc).execute()?;
@@ -316,7 +329,9 @@ impl Select {
     /// Group by the value of `expr`, kept as the key column `name`.
     ///
     /// ```
-    /// # use rayforce::{col, Order, Runtime, Table, Value};
+    /// # use rayforce::expr::{col, Order};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let r = t
@@ -344,7 +359,9 @@ impl Select {
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain).
     ///
     /// ```
-    /// # use rayforce::{Order, Runtime, Table, Value};
+    /// # use rayforce::expr::Order;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [2 3 1]))")?.try_into()?;
     /// let r = t.select().order_by(["x"], Order::Desc).execute()?;
@@ -434,7 +451,9 @@ impl Select {
     ///   when it cannot allocate the query the builder makes.
     ///
     /// ```
-    /// # use rayforce::{col, ErrorCode, Runtime, Table, Value};
+    /// # use rayforce::expr::col;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{ErrorCode, Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2]))")?.try_into()?;
     /// let err = t.select().col("nope").execute().unwrap_err();
@@ -476,7 +495,10 @@ impl Select {
 /// leaves the source unchanged.
 ///
 /// ```
-/// use rayforce::{col, sym, Runtime, Table, Value};
+/// use rayforce::expr::col;
+/// use rayforce::text::sym;
+/// use rayforce::types::Table;
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|rt| {
 ///     let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b] [1 2]))")?.try_into()?;
@@ -511,7 +533,9 @@ impl Update {
     /// change.
     ///
     /// ```
-    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # use rayforce::expr::col;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let r = t.update().set("y", col("x") * 10).execute()?;
@@ -530,7 +554,9 @@ impl Update {
     /// values and stay in the result.
     ///
     /// ```
-    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # use rayforce::expr::col;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let r = t.update().set("x", 0).filter(col("x").gt(1)).execute()?;
@@ -581,7 +607,9 @@ impl Update {
     /// included.
     ///
     /// ```
-    /// # use rayforce::{col, ErrorCode, Runtime, Table, Value};
+    /// # use rayforce::expr::col;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{ErrorCode, Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2]))")?.try_into()?;
     /// let err = t.update().set("y", col("nope")).execute().unwrap_err();
@@ -609,7 +637,9 @@ impl Value<Table> {
     /// The builder holds its own handle to the table, so it outlives `self`.
     ///
     /// ```
-    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # use rayforce::expr::col;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let big = t.select().filter(col("x").gt(1)).execute()?;
@@ -626,7 +656,9 @@ impl Value<Table> {
     /// unchanged.
     ///
     /// ```
-    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # use rayforce::expr::col;
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let r = t.update().set("x", col("x") + 1).execute()?;
@@ -644,7 +676,7 @@ impl Value<Table> {
     /// ```compile_fail
     /// #![deny(unused_must_use)]
     /// # rayforce::Runtime::scope(|rt| {
-    /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// # let t: rayforce::Value<rayforce::types::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let row = [rayforce::Value::try_from(4)?];
     /// t.insert_row(&row);
     /// # Ok(())
@@ -654,7 +686,7 @@ impl Value<Table> {
     /// ```
     /// #![deny(unused_must_use)]
     /// # rayforce::Runtime::scope(|rt| {
-    /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// # let t: rayforce::Value<rayforce::types::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let row = [rayforce::Value::try_from(4)?];
     /// let t = t.insert_row(&row)?;
     /// assert_eq!(t.nrows(), 4);
@@ -676,7 +708,8 @@ impl Value<Table> {
     /// core cannot allocate the query it builds.
     ///
     /// ```
-    /// # use rayforce::{ErrorCode, Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{ErrorCode, Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
     /// let err = t.insert_row(&[Value::try_from(3)?]).unwrap_err();
@@ -697,7 +730,8 @@ impl Value<Table> {
     /// same length: the rows to append.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [k x] (list ['a] [1]))")?.try_into()?;
     /// let t = t.insert_columns(&[rt.eval("['b 'c]")?, rt.eval("[2 3]")?])?;
@@ -757,7 +791,8 @@ impl Value<Table> {
     /// `columns` is laid out as for [`insert_columns`](Self::insert_columns).
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b] [1 2]))")?.try_into()?;
     /// let t = t.upsert_columns(1, &[rt.eval("['a 'z]")?, rt.eval("[10 26]")?])?;
@@ -794,7 +829,8 @@ impl Value<Table> {
     /// [`take`](Self::take) is the one that cycles past the row count.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// assert_eq!(t.head(2)?.column("x")?.expect("x").to_string(), "[1 2]");
@@ -807,7 +843,7 @@ impl Value<Table> {
     ///
     /// ```compile_fail
     /// # rayforce::Runtime::scope(|rt| {
-    /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// # let t: rayforce::Value<rayforce::types::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// t.head(-1)?;
     /// # Ok(())
     /// # }).unwrap();
@@ -815,7 +851,7 @@ impl Value<Table> {
     /// Control:
     /// ```
     /// # rayforce::Runtime::scope(|rt| {
-    /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// # let t: rayforce::Value<rayforce::types::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let _ = t.head(1)?;
     /// # Ok(())
     /// # }).unwrap();
@@ -834,7 +870,8 @@ impl Value<Table> {
     /// fewer, as [`head`](Self::head) stops at the row count.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// assert_eq!(t.tail(2)?.column("x")?.expect("x").to_string(), "[2 3]");
@@ -865,7 +902,8 @@ impl Value<Table> {
     /// table is rows 1, 2, 3, 1, 2 and `take(-5)` is rows 2, 3, 1, 2, 3.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value, Vector, I64};
+    /// # use rayforce::types::{Table, Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let t = rt.eval("(table [x] (list [1 2 3 4 5]))")?;
     ///     let t: Value<Table> = t.try_into()?;
@@ -892,7 +930,8 @@ impl Value<Table> {
     /// dropped.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b 'c] [1 2 3]))")?.try_into()?;
     /// let u: Value<Table> = rt.eval("(table [k y] (list ['a 'b 'z] [10 20 99]))")?.try_into()?;
@@ -918,7 +957,8 @@ impl Value<Table> {
     /// columns `on` match, and nulls where none does.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [k x] (list ['a 'c] [1 3]))")?.try_into()?;
     /// let u: Value<Table> = rt.eval("(table [k y] (list ['a 'b] [10 20]))")?.try_into()?;
@@ -946,7 +986,8 @@ impl Value<Table> {
     /// A row with no such `other` row gets nulls.
     ///
     /// ```
-    /// # use rayforce::{Runtime, Table, Value};
+    /// # use rayforce::types::Table;
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let quotes: Value<Table> =
     ///     rt.eval("(table [k ts px] (list ['a 'a 'b] [1 3 2] [100 300 200]))")?.try_into()?;

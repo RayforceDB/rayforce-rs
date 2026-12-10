@@ -29,7 +29,8 @@ Runtime::scope(|rt| {
 and `get()` reads the count back, `None` for the null.
 
 ```rust
-# use rayforce::{Date, Runtime, Time, Timespan, Timestamp, Value};
+# use rayforce::types::{Date, Time, Timespan, Timestamp};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let d = Value::from(Date::try_from(9000)?);
 assert_eq!(Date::try_from(&d)?.get(), Some(9000));
@@ -62,7 +63,8 @@ Out is `TryFrom` into an `Option`, so the null comes out as `None`, and a
 core value jiff cannot hold, such as a time outside one day, is refused.
 
 ```rust
-# use rayforce::{Date, Runtime, Time, Timespan, Timestamp, Value};
+# use rayforce::types::{Date, Time, Timespan, Timestamp};
+# use rayforce::{Runtime, Value};
 # #[cfg(feature = "jiff")]
 # Runtime::scope(|rt| {
 use jiff::civil::{date, time};
@@ -99,7 +101,8 @@ nothing saturates. A time is truncated to whole milliseconds, as with jiff.
 Out is `TryFrom` into an `Option`, so the null comes out as `None`.
 
 ```rust
-# use rayforce::{Date, Runtime, Time, Timespan, Timestamp, Value};
+# use rayforce::types::{Date, Time, Timespan, Timestamp};
+# use rayforce::{Runtime, Value};
 # #[cfg(feature = "chrono")]
 # Runtime::scope(|rt| {
 use chrono::{DateTime, NaiveDate, NaiveTime, TimeZone, Utc};
@@ -131,7 +134,8 @@ A temporal vector is a `Value<Vector<Date>>`, `Value<Vector<Time>>`,
 it is narrowed to one:
 
 ```rust
-# use rayforce::{Date, Runtime, Timestamp, Value, Vector, WithCapacity};
+# use rayforce::types::{Date, Timestamp, Vector, WithCapacity};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let mut days = Value::<Vector<Date>>::with_capacity(2);
 days.push(Date::try_from(0)?)?; // 2000-01-01

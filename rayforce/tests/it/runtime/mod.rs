@@ -4,9 +4,15 @@
 //! `Runtime::scope`, which also exercises create → destroy → recreate within one
 //! process — the property the whole test suite relies on.
 
-mod support;
+mod env;
+mod error;
+mod lifecycle;
+mod soundness;
 
-use rayforce::{Elem, ErrorCode, Result, Runtime, Type, Value, Vector, B8, F64, I64};
+use crate::support;
+
+use rayforce::types::{Elem, Type, Vector, B8, F64, I64};
+use rayforce::{ErrorCode, Result, Runtime, Value};
 
 #[test]
 fn eval_arithmetic() {

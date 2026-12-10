@@ -21,8 +21,8 @@
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::types::Type;
+use crate::types::VecElem;
 use crate::value::Value;
-use crate::vector::VecElem;
 use std::marker::PhantomData;
 
 pub(crate) mod sealed {
@@ -83,7 +83,8 @@ pub trait Typed: Kind {}
 /// ```
 /// Control — `compile_fail` passes on *any* build failure:
 /// ```
-/// # use rayforce::{Value, Vector, I64};
+/// # use rayforce::types::{Vector, I64};
+/// # use rayforce::Value;
 /// # rayforce::Runtime::scope(|rt| {
 /// let v: Value<Vector<I64>> = rt.eval("[1 2 3]")?.try_into()?;
 /// let n = v.len();
@@ -95,11 +96,11 @@ pub trait Typed: Kind {}
 /// appear in type position alone:
 ///
 /// ```compile_fail
-/// let _ = rayforce::Table(());
+/// let _ = rayforce::types::Table(());
 /// ```
 /// Control:
 /// ```
-/// let _: Option<rayforce::Table> = None;
+/// let _: Option<rayforce::types::Table> = None;
 /// ```
 #[derive(Debug)]
 pub struct Any(());
@@ -108,7 +109,8 @@ pub struct Any(());
 /// [`Value<Table>`](Value#impl-Value%3CTable%3E), and only there:
 ///
 /// ```compile_fail
-/// # use rayforce::{Dict, Value};
+/// # use rayforce::types::Dict;
+/// # use rayforce::Value;
 /// # rayforce::Runtime::scope(|rt| {
 /// let d: Value<Dict> = rt.eval("(dict [a] (list 1))")?.try_into()?;
 /// let rows = d.nrows();
@@ -117,7 +119,8 @@ pub struct Any(());
 /// ```
 /// Control — `compile_fail` passes on *any* build failure:
 /// ```
-/// # use rayforce::{Table, Value};
+/// # use rayforce::types::Table;
+/// # use rayforce::Value;
 /// # rayforce::Runtime::scope(|rt| {
 /// let t: Value<Table> = rt.eval("(table [a] (list [1 2]))")?.try_into()?;
 /// let rows = t.nrows();
@@ -148,7 +151,7 @@ pub struct List(());
 /// ```
 /// Control — an `Fn` bound beside the import compiles:
 /// ```
-/// use rayforce::Lambda;
+/// use rayforce::types::Lambda;
 /// fn twice<F: Fn() -> i64>(f: F) -> i64 {
 ///     f() + f()
 /// }
@@ -237,8 +240,8 @@ const _: () = {
     assert!(size_of::<Value<Dict>>() == one);
     assert!(size_of::<Value<List>>() == one);
     assert!(size_of::<Value<Lambda>>() == one);
-    assert!(size_of::<Value<Vector<crate::I64>>>() == one);
-    assert!(size_of::<Value<Vector<crate::Sym>>>() == one);
+    assert!(size_of::<Value<Vector<crate::types::I64>>>() == one);
+    assert!(size_of::<Value<Vector<crate::types::Sym>>>() == one);
     assert!(size_of::<Value<crate::q::KeyedTable>>() == one);
 };
 
@@ -249,7 +252,8 @@ impl Value {
     /// `downcast_ref` is. The untyped null is of no kind.
     ///
     /// ```
-    /// use rayforce::{Dict, List, Runtime};
+    /// use rayforce::types::{Dict, List};
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let reply = rt.eval("(list 1 2)")?;
@@ -267,7 +271,8 @@ impl Value {
     /// first, with [`as_any`](Value::as_any):
     ///
     /// ```compile_fail
-    /// # use rayforce::{Dict, List, Runtime, Value};
+    /// # use rayforce::types::{Dict, List};
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let d: Value<Dict> = rt.eval("(dict [a] (list 1))")?.try_into()?;
     /// let _ = d.downcast_ref::<List>();
@@ -276,7 +281,8 @@ impl Value {
     /// ```
     /// Control — `compile_fail` passes on *any* build failure:
     /// ```
-    /// # use rayforce::{Dict, List, Runtime, Value};
+    /// # use rayforce::types::{Dict, List};
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let d: Value<Dict> = rt.eval("(dict [a] (list 1))")?.try_into()?;
     /// let _ = d.as_any().downcast_ref::<List>();
@@ -329,7 +335,8 @@ impl<K: Typed> Value<K> {
     /// no reference-count change.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let xs = Value::<Vector<I64>>::try_from([1i64, 2])?;
@@ -370,7 +377,8 @@ impl<K: Kind> From<&Value<K>> for Value {
 /// to the vector does not reach another holder of the list.
 ///
 /// ```
-/// use rayforce::{Runtime, Value, Vector, I64};
+/// use rayforce::types::{Vector, I64};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|rt| {
 ///     let xs: Value<Vector<I64>> = rt.eval("[1 2 3]")?.try_into()?;
