@@ -3,7 +3,7 @@
 //! the runtime's environment. This is what turns a runtime into an RDB that a q
 //! publisher can write into.
 //!
-//! Driven by raw TCP peers on helper threads. A `QConnection` on the runtime
+//! Driven by raw TCP peers on helper threads. A `q::Connection` on the runtime
 //! thread could not be the peer: its `execute` blocks for a response that only
 //! the poll can produce, and the poll runs on the same thread.
 #![allow(
@@ -19,7 +19,8 @@ use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use rayforce::{Dict, List, Runtime, Text, Value, Vector, I64};
+use rayforce::q::{self, MsgType};
+use rayforce::{sym, Dict, List, Runtime, Text, Value, Vector, I64};
 use support::wire::{
     char_vec, dict, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec, ASYNC,
     RESPONSE, SYNC,
@@ -102,6 +103,40 @@ fn an_async_push_reaches_a_rayfall_function() {
         assert_eq!(
             column.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(10), Some(11), Some(12)]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A frame `q::encode` stamps async is a push: the listener dispatches it and
+/// sends nothing back.
+#[test]
+fn an_encoded_async_frame_is_dispatched_without_a_reply() {
+    Runtime::scope(|rt| {
+        rt.eval("(set upd (fn [p] (set got p)))")?;
+        let poll = rt.poll()?;
+        let port = free_port(Q_SERVE_PORTS);
+        let _listener = poll.serve_q(port)?;
+
+        let peer = connect(port);
+        let mut sock = pump_until(&poll, || peer.try_recv().ok()).expect("logged in");
+        let push =
+            Value::<List>::try_from(vec![Value::try_from(sym("upd"))?, Value::try_from(42)?])?;
+        sock.write_all(&q::encode(&push, MsgType::Async)?).unwrap();
+
+        let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
+        assert_eq!(i64::try_from(&got)?, 42);
+
+        // Served on: a reply would be waiting by now.
+        sock.set_nonblocking(true).unwrap();
+        poll.run_for(50)?;
+        let mut byte = [0u8; 1];
+        let read = std::io::Read::read(&mut sock, &mut byte);
+        assert!(
+            read.as_ref()
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
+            "the listener answered a push: {read:?}"
         );
         Ok(())
     })

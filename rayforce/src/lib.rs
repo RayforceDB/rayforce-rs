@@ -28,6 +28,7 @@
               the public signatures these ask to change, then removes this allowance"
 )]
 
+mod connect;
 mod convert;
 mod dict;
 #[cfg(doctest)]
@@ -36,7 +37,7 @@ mod elem;
 pub mod env;
 mod error;
 pub mod expr;
-mod ipc;
+pub mod ipc;
 mod kinds;
 mod lambda;
 mod list;
@@ -54,19 +55,18 @@ mod types;
 mod value;
 mod vector;
 
+pub use connect::ConnectOptions;
 pub use dict::DictIter;
 pub use error::{Error, ErrorCode, Result};
 pub use expr::{col, lit, Expr};
-pub use ipc::TcpClient;
 pub use kinds::{Any, Dict, Kind, Lambda, List, Table, Typed, Vector};
 pub use lambda::Fn;
 pub use list::ListIter;
 pub use ops::Operation;
 pub use poll::Poll;
-pub use q::{ConnectOpts, Keepalive, QConnection, QListener, Subscription};
 pub use query::{Order, Select, Update};
 pub use runtime::Runtime;
-pub use serve::{By, Clock, Ended, IpcServer, Monotonic, RequestEnd, ServeIpc};
+pub use serve::{Clock, Monotonic};
 pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextIter};
 pub use types::{Elem, Type};
 pub use value::Value;

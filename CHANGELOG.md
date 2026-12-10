@@ -31,6 +31,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and `Option::<i64>::try_from(&v)` reads the untyped null or a null i64
   atom as `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
+- **`q::Connection` gains `send` and `close`**, so `execute`, `send` and
+  `close(self)` mean the same on `ipc::Connection`, `q::Connection` and
+  `q::Subscription`. `send` takes any value a function that takes any value
+  takes, sends it as a sync q frame and decodes the answer; `close` ends the
+  connection before the drop would.
+
 ### Changed
 
 - **Breaking: `Type` and `Elem` name the engine's types, and the raw
@@ -308,6 +314,59 @@ All notable changes to `rayforce` are documented here. This project adheres to
   methods that return a new table (`insert_row`, `insert_columns`,
   `upsert_columns`, `head`, `tail`, `take` and the joins): dropping one
   warns, except through `?`, where Rust does not fire the lint.
+
+- **Breaking: each wire protocol's types live in its own module,
+  `rayforce::ipc` or `rayforce::q`, and the crate root re-exports none of
+  them.** A type no longer repeats its module's name. Move each name:
+
+  - `TcpClient` is `ipc::Connection`;
+  - `IpcServer` is `ipc::Server` and `ServeIpc` is `ipc::ServerBuilder`;
+    `RequestEnd`, `Ended` and `By` are `ipc::RequestEnd`, `ipc::Ended` and
+    `ipc::By`;
+  - `QConnection` is `q::Connection` and `QListener` is `q::Listener`;
+    `Subscription` and `Keepalive` are `q::Subscription` and `q::Keepalive`.
+
+  An error that named `TcpClient`, `QConnection` or `ServeIpc` names
+  `ipc::Connection`, `q::Connection` or `ServerBuilder`. Dropping the
+  `ipc::Server` that `start` returns is a warning: it removes the guard,
+  and the port goes on serving unguarded.
+
+- **Breaking: each protocol has one `connect`, taking the runtime token and
+  `ConnectOptions`.** `ipc::Connection::connect(rt, host, port, &opts)` and
+  `q::Connection::connect(rt, host, port, &opts)` replace
+  `TcpClient::connect(host, port, user, password)`, `QConnection::connect`,
+  `connect_with` and `connect_opts`. `ConnectOptions::default()` is no
+  credentials, the protocol's default timeout and `Keepalive::Auto`;
+  `.credentials(user, password)`, `.timeout(Duration)` and
+  `.keepalive(Keepalive)` set the rest, and a dropped result is a warning.
+  Its fields are private, and `{:?}` shows the user and `<redacted>` for the
+  password. `q::ConnectOpts` is gone. Move each call:
+
+  - `TcpClient::connect(host, port, "", "")` is
+    `ipc::Connection::connect(rt, host, port, &ConnectOptions::default())`,
+    and with a user and password
+    `&ConnectOptions::default().credentials(user, password)`;
+  - `QConnection::connect_with(host, port, user, password, ms)` and
+    `connect_opts` set the same through the builder.
+
+  Without credentials none are offered, so a native IPC server that requires
+  them answers `access: ... server requires authentication`, where empty
+  strings made it a rejected password. A native IPC connection takes a
+  timeout now, where the core's 5 s was fixed; it bounds the connect, and on
+  q the connect and every request. A zero timeout is refused with `range` on
+  both protocols, where q refused it with `error` and native IPC could not
+  take one, and so is a zero keepalive budget; a value under 1 ms rounds up
+  and one past `i32::MAX` ms is refused with `range`. A keepalive other than
+  `Auto` on native IPC is refused with `error`: the core's public API has no
+  keepalive for its own client. A password holding a NUL is refused with
+  `domain` as before, but no longer carries the `NulError` as its source,
+  whose `Debug` printed the whole password.
+
+- **Breaking: `q::encode` takes the message type.**
+  `q::encode(&msg, MsgType::Async)` stamps the header's message-type byte,
+  where `encode(&msg)` stamped every frame sync and a publisher patched byte
+  1 by hand. `MsgType` has `Async`, `Sync` and `Response`, the q wire's three
+  kinds; `q::encode(&msg)` is `q::encode(&msg, MsgType::Sync)`.
 
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =

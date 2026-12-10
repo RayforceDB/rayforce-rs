@@ -20,7 +20,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
-use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, Text, Value};
+use rayforce::ipc::{By, Ended, RequestEnd};
+use rayforce::{Clock, ConnectOptions, ErrorCode, Poll, Runtime, Text, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{
@@ -82,13 +83,13 @@ impl Clock for Lapsing {
     }
 }
 
-fn ended(ends: &[rayforce::RequestEnd]) -> Vec<Ended> {
+fn ended(ends: &[RequestEnd]) -> Vec<Ended> {
     ends.iter().map(|e| e.ended).collect()
 }
 
 /// Serve IPC on `poll` with a budget every request is past at the watcher's
 /// first tick.
-fn serve_lapsing(poll: &Poll) -> rayforce::Result<IpcServer<'_>> {
+fn serve_lapsing(poll: &Poll) -> rayforce::Result<rayforce::ipc::Server<'_>> {
     poll.serve_ipc(free_port(IPC_SERVE_PORTS))
         .budget(BUDGET)
         .clock(Lapsing::new())
@@ -208,14 +209,16 @@ fn an_expression_whose_value_is_lazy_is_cancelled_past_its_budget() {
 /// What the last `(.test.ask port)` was answered, -1 before one is.
 static ASKED: AtomicI64 = AtomicI64::new(-1);
 
-/// `(.test.ask port)`: send `1` to the peer on `port` through a `TcpClient`,
+/// `(.test.ask port)`: send `1` to the peer on `port` through an `ipc::Connection`,
 /// and answer what it answers.
 struct Ask;
 
 impl UnaryFn for Ask {
-    fn call(_rt: &Runtime, port: Value) -> Value {
+    fn call(rt: &Runtime, port: Value) -> Value {
         let port = u16::try_from(i64::try_from(&port).unwrap()).unwrap();
-        let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+        let client =
+            rayforce::ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
+                .unwrap();
         let answer = client.execute("1").unwrap();
         ASKED.store(i64::try_from(&answer).unwrap(), Ordering::SeqCst);
         answer

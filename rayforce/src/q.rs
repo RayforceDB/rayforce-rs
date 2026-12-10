@@ -5,16 +5,16 @@
 //! the copy it vendors, or from a checkout `RAYFORCE_Q_SRC` names. Requires a
 //! live [`crate::Runtime`].
 //!
-//! [`QConnection`] is sync request/reply. To *receive* — a tickerplant or a
+//! [`Connection`] is sync request/reply. To *receive* — a tickerplant or a
 //! dict-form publisher pushing at you — attach it to the event loop with
-//! [`QConnection::attach`] and drive a [`Subscription`]; see that type for why
+//! [`Connection::attach`] and drive a [`Subscription`]; see that type for why
 //! the plain client cannot do it. To *be* the server — accept q peers, answer
 //! their queries, take their pushes — see [`Poll::serve_q`].
 //!
 //! ```no_run
-//! use rayforce::{Runtime, q::QConnection};
-//! Runtime::scope(|_rt| {
-//!     let conn = QConnection::connect("localhost", 5010).unwrap();
+//! use rayforce::{q, ConnectOptions, Runtime};
+//! Runtime::scope(|rt| {
+//!     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default()).unwrap();
 //!     let fills = conn.execute("select from fixmsgs where i > 0").unwrap();
 //!     Ok(())
 //! })
@@ -31,13 +31,14 @@ use std::time::Duration;
 
 use rayforce_sys as sys;
 
+use crate::connect::{millis, ConnectOptions};
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::kinds::{Kind, List, Table};
 use crate::poll::Poll;
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 
-/// How a [`QConnection`] notices a peer that vanished without closing, such as
+/// How a [`Connection`] notices a peer that vanished without closing, such as
 /// a suspended host or a VPN tunnel reaped with no FIN. Without keepalive
 /// nothing arrives and nothing fails, and a [`Subscription`] that only receives
 /// stays alive forever.
@@ -65,63 +66,15 @@ pub enum Keepalive {
     Budget(Duration),
 }
 
-/// What [`QConnection::connect_opts`] takes beyond the address. The default is
-/// no credentials, no timeout and [`Keepalive::Auto`]:
-///
-/// ```no_run
-/// use std::time::Duration;
-/// use rayforce::{q::{ConnectOpts, Keepalive, QConnection}, Runtime};
-/// Runtime::scope(|_rt| {
-///     let opts = ConnectOpts {
-///         keepalive: Keepalive::Budget(Duration::from_secs(25)),
-///         ..ConnectOpts::default()
-///     };
-///     let conn = QConnection::connect_opts("localhost", 5010, &opts)?;
-///     Ok(())
-/// })
-/// # .unwrap();
-/// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ConnectOpts<'a> {
-    /// Empty `user` and `password` degrade to the no-auth handshake.
-    pub user: &'a str,
-    pub password: &'a str,
-    /// Bounds the connect, each request on the plain client, and each
-    /// [`Subscription::send`] once attached. `None` blocks.
-    pub timeout: Option<Duration>,
-    pub keepalive: Keepalive,
-}
-
-/// `keepalive` as the `keepalive_ms` `q_connect_opts` takes.
-fn keepalive_ms(keepalive: Keepalive) -> Result<c_int> {
-    match keepalive {
-        Keepalive::Auto => Ok(sys::Q_KEEPALIVE_AUTO),
-        Keepalive::Off => Ok(sys::Q_KEEPALIVE_OFF),
-        Keepalive::Budget(budget) => positive_ms("keepalive budget", budget),
+impl Keepalive {
+    /// The `keepalive_ms` `q_connect_opts` takes.
+    fn c_ms(self) -> Result<c_int> {
+        match self {
+            Self::Auto => Ok(sys::Q_KEEPALIVE_AUTO),
+            Self::Off => Ok(sys::Q_KEEPALIVE_OFF),
+            Self::Budget(budget) => millis("keepalive budget", budget),
+        }
     }
-}
-
-/// `duration` in the whole milliseconds the C side takes, rounded up. Zero is
-/// refused, because the C side reads 0 as something else: no timeout at all, or
-/// the default keepalive. Truncated, a sub-millisecond value would become that
-/// 0, hence the rounding.
-fn positive_ms(what: &str, duration: Duration) -> Result<c_int> {
-    if duration.is_zero() {
-        return Err(Error::msg(
-            ErrorCode::Other,
-            format!("Q: a {what} must be greater than zero"),
-        ));
-    }
-    let ms = duration.as_nanos().div_ceil(1_000_000);
-    c_int::try_from(ms).map_err(|_| {
-        Error::msg(
-            ErrorCode::Range,
-            format!(
-                "Q: a {what} of {duration:?} is past the {} ms the C side takes",
-                c_int::MAX
-            ),
-        )
-    })
 }
 
 /// An open connection to a Q server. Closed on drop.
@@ -139,104 +92,64 @@ fn positive_ms(what: &str, duration: Duration) -> Result<c_int> {
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::QConnection>();
+/// assert_send::<rayforce::q::Connection>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::QConnection>();
+/// assert_sync::<rayforce::q::Connection>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::QConnection>();
+/// assert_exists::<rayforce::q::Connection>();
 /// ```
-pub struct QConnection {
+pub struct Connection {
     fd: i32,
     _not_send: PhantomData<*mut ()>,
 }
 
-impl std::fmt::Debug for QConnection {
+impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("QConnection")
+        f.debug_struct("Connection")
             .field("fd", &self.fd)
             .finish_non_exhaustive()
     }
 }
 
-impl QConnection {
-    /// Open a TCP connection and perform the Q login handshake (no auth).
+impl Connection {
+    /// Connect to the q peer at `host:port` and log in, with what `opts`
+    /// sets: credentials, a timeout and the [`Keepalive`]. See
+    /// [`ConnectOptions`] for what each means here; on q the timeout bounds
+    /// every request on the connection too.
     ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn connect(host: &str, port: u16) -> Result<Self> {
-        Self::connect_with(host, port, "", "", 0)
-    }
-
-    /// Open a TCP connection with optional credentials and a connect/op timeout
-    /// (`timeout_ms <= 0` blocks). Empty `user`/`password` degrade to the
-    /// no-auth handshake. Keepalive is [`Keepalive::Auto`]; see
-    /// [`QConnection::connect_opts`] to choose it.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn connect_with(
-        host: &str,
-        port: u16,
-        user: &str,
-        password: &str,
-        timeout_ms: i32,
-    ) -> Result<Self> {
-        let timeout = u64::try_from(timeout_ms)
-            .ok()
-            .filter(|&ms| ms > 0)
-            .map(Duration::from_millis);
-        Self::connect_opts(
-            host,
-            port,
-            &ConnectOpts {
-                user,
-                password,
-                timeout,
-                keepalive: Keepalive::Auto,
-            },
-        )
-    }
-
-    /// Open a TCP connection with everything [`ConnectOpts`] holds: credentials,
-    /// a connect/op timeout and the [`Keepalive`].
-    ///
-    /// A zero `timeout` or keepalive budget is refused, and so is either past
-    /// `i32::MAX` milliseconds, the most the C side takes. Both are checked
-    /// before anything connects.
-    ///
-    /// A failed connect gives [`ErrorCode::Io`] when the socket failed or
-    /// the connect timed out, and [`ErrorCode::Access`] when the handshake
-    /// failed: rayforce-q has one code for a rejected login and a peer that
-    /// hung up during the handshake.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn connect_opts(host: &str, port: u16, opts: &ConnectOpts<'_>) -> Result<Self> {
-        assert_on_runtime_thread("QConnection::connect");
-        let timeout_ms = opts
-            .timeout
-            .map_or(Ok(0), |timeout| positive_ms("timeout", timeout))?;
-        let keepalive_ms = keepalive_ms(opts.keepalive)?;
+    /// The options are checked before anything connects. A failed connect
+    /// gives [`ErrorCode::Io`] when the socket failed or the connect timed
+    /// out, and [`ErrorCode::Access`] when the handshake failed: rayforce-q
+    /// has one code for a rejected login and a peer that hung up during the
+    /// handshake. A zero timeout or keepalive budget, or either past
+    /// `i32::MAX` milliseconds, gives [`ErrorCode::Range`].
+    pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
+        assert_on_runtime_thread("q::Connection::connect");
+        // 0 is no timeout to q; `timeout_ms` refuses a zero timeout.
+        let timeout_ms = opts.timeout_ms()?.unwrap_or(0);
+        let keepalive_ms = opts.keepalive_setting().c_ms()?;
         let host_c = CString::new(host).map_err(|e| Error::nul("Q host contains NUL", e))?;
-        let user_c = CString::new(opts.user).map_err(|e| Error::nul("Q user contains NUL", e))?;
-        let pass_c =
-            CString::new(opts.password).map_err(|e| Error::nul("Q password contains NUL", e))?;
-        // SAFETY: the three strings are NUL-terminated and outlive the call,
-        // which only reads them; the fd it answers is ours to close.
+        let credentials = opts.c_credentials()?;
+        // Null without credentials, which q.c reads as an empty name.
+        let (user, password) = credentials
+            .as_ref()
+            .map_or((std::ptr::null(), std::ptr::null()), |(user, password)| {
+                (user.as_ptr(), password.as_ptr())
+            });
+        // SAFETY: `host_c` is NUL-terminated and `user` and `password` null or
+        // NUL-terminated, all outliving the call, which only reads them; the
+        // fd it answers is ours to close.
         let fd = unsafe {
             sys::q_connect_opts(
                 host_c.as_ptr(),
                 i32::from(port),
-                user_c.as_ptr(),
-                pass_c.as_ptr(),
+                user,
+                password,
                 timeout_ms,
                 keepalive_ms,
             )
@@ -281,8 +194,23 @@ impl QConnection {
     /// for a body that does not decompress or has bytes left over. The
     /// connection stays open.
     pub fn execute(&self, query: &str) -> Result<Value> {
-        let req = encode(&Value::string_bytes(query.as_bytes()))?;
-        self.exchange(&req)
+        self.send(Value::string_bytes(query.as_bytes()))
+    }
+
+    /// Send `msg` as a sync q frame and return the peer's answer decoded, as
+    /// [`Subscription::send`] does on an attached connection. It fails as
+    /// [`execute`](Self::execute) does, and a value `encode` refuses fails
+    /// before anything is sent.
+    pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
+        let msg: Value = msg.try_into().map_err(Into::into)?;
+        self.exchange(&encode(&msg, MsgType::Sync)?)
+    }
+
+    /// Close the connection now rather than on drop. A failed `close(2)` is
+    /// not reported: the connection is gone either way, and there is nothing
+    /// to retry.
+    pub fn close(self) {
+        // Consuming `self` runs `Drop`, which is where the close lives.
     }
 
     /// Send `req`, a whole wire message, and decode the reply.
@@ -378,15 +306,15 @@ fn release_selector(id: i64, token: u64) {
     });
 }
 
-impl QConnection {
+impl Connection {
     /// Hand this connection to the event loop and return a [`Subscription`].
     ///
-    /// Consumes the `QConnection`: from here the poll owns the fd and closing
+    /// Consumes the `Connection`: from here the poll owns the fd and closing
     /// it directly is illegal, so there is no way to hold both handles at once.
     pub fn attach(self, poll: &Poll) -> Result<Subscription<'_>> {
-        debug_assert_on_runtime_thread("QConnection::attach");
+        debug_assert_on_runtime_thread("q::Connection::attach");
         // Before the fd is handed over: refused here, `self` still closes it.
-        let poll_ptr = poll.live_ptr("QConnection::attach")?;
+        let poll_ptr = poll.live_ptr("q::Connection::attach")?;
         let fd = self.fd;
         // The poll takes the fd on success; suppress our `q_close`.
         std::mem::forget(self);
@@ -431,7 +359,7 @@ impl QConnection {
     }
 }
 
-impl Drop for QConnection {
+impl Drop for Connection {
     fn drop(&mut self) {
         // Closing releases engine objects held for the connection, so this has
         // to run while the heap is still mapped. It does: a connection cannot
@@ -465,7 +393,7 @@ impl Poll {
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
-    pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
+    pub fn serve_q(&self, port: u16) -> Result<Listener<'_>> {
         debug_assert_on_runtime_thread("Poll::serve_q");
         let poll = self.live_ptr("Poll::serve_q")?;
         // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
@@ -477,7 +405,7 @@ impl Poll {
                 format!("Q: could not listen on port {port}"),
             ));
         }
-        Ok(QListener {
+        Ok(Listener {
             id,
             port,
             _poll: PhantomData,
@@ -503,18 +431,18 @@ impl Poll {
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::QListener<'static>>();
+/// assert_send::<rayforce::q::Listener<'static>>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::QListener<'static>>();
+/// assert_sync::<rayforce::q::Listener<'static>>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::QListener<'static>>();
+/// assert_exists::<rayforce::q::Listener<'static>>();
 /// ```
-pub struct QListener<'p> {
+pub struct Listener<'p> {
     /// The poll selector the listening socket was registered under.
     id: i64,
     port: u16,
@@ -524,15 +452,15 @@ pub struct QListener<'p> {
     _not_send: PhantomData<*mut ()>,
 }
 
-impl std::fmt::Debug for QListener<'_> {
+impl std::fmt::Debug for Listener<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("QListener")
+        f.debug_struct("Listener")
             .field("port", &self.port)
             .finish_non_exhaustive()
     }
 }
 
-impl QListener<'_> {
+impl Listener<'_> {
     /// The port being served.
     pub fn port(&self) -> u16 {
         self.port
@@ -548,7 +476,7 @@ impl QListener<'_> {
 ///
 /// # Why this exists
 ///
-/// [`QConnection::execute`] is blocking request/response over a raw socket, so
+/// [`Connection::execute`] is blocking request/response over a raw socket, so
 /// a frame the peer pushes unsolicited would be read as the answer to the next
 /// call. That makes a subscription impossible with the client alone — you send
 /// `.u.sub` and then every batch that arrives corrupts the next round-trip.
@@ -560,7 +488,7 @@ impl QListener<'_> {
 /// lands in your code.
 ///
 /// ```no_run
-/// # use rayforce::{env, q::QConnection, Poll, Runtime, Value};
+/// # use rayforce::{env, q::Connection, ConnectOptions, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
 ///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
@@ -573,7 +501,7 @@ impl QListener<'_> {
 ///     let poll = rt.poll()?;
 ///     rt.bind_vary::<OnUpd>("upd")?;
 ///
-///     let sub = QConnection::connect("localhost", 5010)?.attach(&poll)?;
+///     let sub = Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?.attach(&poll)?;
 ///     sub.execute(".u.sub[`trade;`]")?;
 ///     while sub.is_alive() {
 ///         poll.run_for(200)?;   // on_upd fires from in here
@@ -600,16 +528,16 @@ impl QListener<'_> {
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::Subscription<'static>>();
+/// assert_send::<rayforce::q::Subscription<'static>>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::Subscription<'static>>();
+/// assert_sync::<rayforce::q::Subscription<'static>>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::Subscription<'static>>();
+/// assert_exists::<rayforce::q::Subscription<'static>>();
 /// ```
 pub struct Subscription<'p> {
     poll: &'p Poll,
@@ -702,7 +630,7 @@ impl Subscription<'_> {
     }
 
     /// The poll, unless its event loop is closed (an `Other` refusal naming
-    /// `api`) or the connection is gone (`io`). `TcpClient::live_handle` in
+    /// `api`) or the connection is gone (`io`). `ipc::Connection::live_handle` in
     /// ipc.rs keeps the same order; change both together.
     ///
     /// The loop is asked first: off a closed loop `is_alive` reads false too,
@@ -748,24 +676,40 @@ impl Drop for Subscription<'_> {
     }
 }
 
-/// Encode `msg` as a complete Q wire message — the 8-byte header followed by
-/// the serialized body — ready to hand to any transport.
+/// The kind of a q wire message, byte 1 of its header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MsgType {
+    /// A push: the peer evaluates or dispatches it and answers nothing.
+    Async,
+    /// A request: the peer answers it with a `Response`.
+    Sync,
+    /// The answer to a `Sync` request.
+    Response,
+}
+
+impl MsgType {
+    /// The header byte q gives this kind.
+    fn header_byte(self) -> u8 {
+        match self {
+            Self::Async => 0,
+            Self::Sync => 1,
+            Self::Response => 2,
+        }
+    }
+}
+
+/// Encode `msg` as a complete q wire message of the kind `kind` names: the
+/// 8-byte header followed by the serialized body, ready to hand to any
+/// transport.
 ///
 /// The mirror of [`decode_response`], and the half a *publisher* needs: build a
-/// value, encode it, write the bytes on a socket you own.
-///
-/// # The message-type byte
-///
-/// The header is stamped `SYNC`, because that is what the underlying encoder
-/// emits and it has no way to know your intent. A publisher pushing
-/// unsolicited must retype byte 1 in place before writing:
+/// value, encode it, write the bytes on a socket you own. A push is
+/// [`MsgType::Async`]:
 ///
 /// ```no_run
 /// # use rayforce::{q, Runtime, Value};
 /// Runtime::scope(|_rt| {
-///     const ASYNC: u8 = 0;
-///     let mut frame = q::encode(&Value::try_from(42)?)?;
-///     frame[1] = ASYNC;          // 0 async, 1 sync, 2 response
+///     let frame = q::encode(&Value::try_from(42)?, q::MsgType::Async)?;
 ///     Ok(())
 /// })?;
 /// # Ok::<(), rayforce::Error>(())
@@ -781,7 +725,7 @@ impl Drop for Subscription<'_> {
 /// the wire. A peer expecting a true q dict (type 99) will not see one. Encode
 /// the keys and values separately and splice the `0x63` marker between their
 /// bodies if you need to emit that shape.
-pub fn encode<K: Kind>(msg: &Value<K>) -> Result<Vec<u8>> {
+pub fn encode<K: Kind>(msg: &Value<K>, kind: MsgType) -> Result<Vec<u8>> {
     let mut buf: *mut u8 = std::ptr::null_mut();
     let mut len: i64 = 0;
     let mut err = [0 as std::os::raw::c_char; 256];
@@ -804,10 +748,15 @@ pub fn encode<K: Kind>(msg: &Value<K>) -> Result<Vec<u8>> {
     // The buffer is malloc'd by C; copy it out and hand it straight back.
     // SAFETY: on success `buf` is the request `q_encode` malloc'd and filled,
     // `len` bytes of it (at most 4 GiB, q.c refuses more), live until the free.
-    let out = unsafe { std::slice::from_raw_parts(buf, crate::raw::to_usize(len)) }.to_vec();
+    let mut out = unsafe { std::slice::from_raw_parts(buf, crate::raw::to_usize(len)) }.to_vec();
     // SAFETY: `buf` came from C's malloc; `out` is a copy, and nothing reads
     // `buf` after.
     unsafe { libc_free(buf.cast()) };
+    // `q_encode` stamps every message SYNC; byte 1 is the kind, after the
+    // endianness byte of a header q.c always writes whole.
+    if let Some(byte) = out.get_mut(1) {
+        *byte = kind.header_byte();
+    }
     Ok(out)
 }
 

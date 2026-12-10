@@ -7,7 +7,7 @@
 //!
 //! There is one poll per runtime, owned by the runtime and torn down with it.
 //! [`Runtime::poll`](crate::Runtime::poll) returns a handle to it, creating it
-//! on first use, so a [`crate::TcpClient`] and a subscription never fight over
+//! on first use, so a [`crate::ipc::Connection`] and a subscription never fight over
 //! it.
 //!
 //! ```no_run
@@ -39,7 +39,7 @@ use crate::error::{Error, ErrorCode, Result};
 /// The poll belongs to the [`crate::Runtime`], not to this handle, and its
 /// [teardown](crate::Runtime::scope) closes the loop first, while the heap the
 /// connections hold objects on is alive. A `Poll` is therefore just a borrow
-/// of it, and any number of them may exist at once: [`crate::TcpClient`]
+/// of it, and any number of them may exist at once: [`crate::ipc::Connection`]
 /// installs one the same way.
 ///
 /// What keeps a `Poll` inside its runtime is that it is `!Send`, which is the
@@ -205,8 +205,8 @@ impl Poll {
     /// The flag is the poll's, one for all its listeners, and every connection
     /// on the poll copies it when it is made. Inbound, that is a Rayforce IPC
     /// connection the listener accepts and a q connection [`Poll::serve_q`]
-    /// accepts. Outbound, it is a [`crate::TcpClient`] or `.ipc.open`, and a q
-    /// connection from [`crate::q::QConnection::attach`] or `.q.connect`. On
+    /// accepts. Outbound, it is a [`crate::ipc::Connection`] or `.ipc.open`, and a q
+    /// connection from [`crate::q::Connection::attach`] or `.q.connect`. On
     /// an outbound connection it restricts what the server pushes back. A
     /// connection made before the call keeps the mode it was made with. So
     /// call this before the listener's first accept and before the first

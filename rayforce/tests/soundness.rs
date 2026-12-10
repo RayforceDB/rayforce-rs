@@ -12,7 +12,7 @@
 //! `Runtime::scope` itself. What is left to check here is that the scope really
 //! does tear down, on every path out.
 
-use rayforce::{sym, List, Runtime, TcpClient, Text, Value, Vector, I64};
+use rayforce::{ipc, sym, ConnectOptions, List, Runtime, Text, Value, Vector, I64};
 
 #[test]
 fn values_built_in_a_scope_are_dropped_with_it() {
@@ -78,10 +78,10 @@ fn value_is_one_pointer_wide() {
 fn a_refused_connection_leaves_the_scope_usable() {
     // Nothing is listening on port 1. A refused connection is routine, so it
     // must leave nothing behind: the same scope keeps working, and the next one
-    // starts. The failing path returns before a `TcpClient` exists, so its
+    // starts. The failing path returns before a `ipc::Connection` exists, so its
     // `Drop` — which calls `ray_ipc_close` — must not run.
     Runtime::scope(|rt| {
-        assert!(TcpClient::connect("127.0.0.1", 1, "", "").is_err());
+        assert!(ipc::Connection::connect(rt, "127.0.0.1", 1, &ConnectOptions::default()).is_err());
         assert_eq!(i64::try_from(&rt.eval("(+ 1 1)")?)?, 2);
         Ok(())
     })

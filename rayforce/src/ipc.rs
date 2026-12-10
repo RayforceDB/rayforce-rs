@@ -1,19 +1,27 @@
-//! IPC client for talking to a RayforceDB server over TCP.
+//! Rayforce's own IPC: the wire `rayforce -p` serves and `.ipc.open` speaks.
+//! The q protocol is in [`crate::q`].
 //!
-//! [`TcpClient`] wraps the core's blocking client API (`ray_ipc_connect` /
-//! `ray_ipc_send_timeout` / `ray_ipc_send_async` / `ray_ipc_close`). Connection
-//! handles are process-local; the client is `!Send`/`!Sync` like the rest of
-//! the crate.
+//! [`Connection`] is the client. It wraps the core's blocking client API
+//! (`ray_ipc_connect` / `ray_ipc_send_timeout` / `ray_ipc_send_async` /
+//! `ray_ipc_close`); its handles are process-local, and it is `!Send`/`!Sync`
+//! like the rest of the crate. [`Poll::serve_ipc`] serves the wire from a
+//! runtime, every request guarded, through a [`ServerBuilder`] and the
+//! [`Server`] it starts.
 
+pub use crate::serve::{By, Ended, RequestEnd, Server, ServerBuilder};
+
+use crate::connect::ConnectOptions;
 use crate::error::{check, materialize, Error, ErrorCode, Result};
 use crate::kinds::Kind;
 use crate::poll::Poll;
-use crate::runtime::assert_on_runtime_thread;
+use crate::q::Keepalive;
+use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::Cell;
 use std::ffi::CString;
 use std::mem::MaybeUninit;
+use std::ptr;
 use std::time::Duration;
 
 /// When the connection in slot `handle` of the runtime's poll was opened, in
@@ -25,7 +33,7 @@ use std::time::Duration;
 /// them. The core reads `CLOCK_REALTIME`, a wall clock: not monotonic, and its
 /// resolution is not promised (4 ms on Linux's jiffies clocksource), so a
 /// connection that takes a freed slot within the same tick looks the same.
-/// [`TcpClient`] closes that gap once it has seen the close; see its `closed`
+/// [`Connection`] closes that gap once it has seen the close; see its `closed`
 /// field. A core connection id that is never reused, requested upstream as
 /// RayforceDB/rayforce#2380, will replace this check.
 fn opened_ns(handle: i64) -> Option<i64> {
@@ -50,7 +58,7 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
     if timeout.is_zero() {
         return Err(Error::msg(
             ErrorCode::Other,
-            "TcpClient: a send timeout must be greater than zero",
+            "ipc::Connection: a send timeout must be greater than zero",
         ));
     }
     let ms = timeout.as_nanos().div_ceil(1_000_000);
@@ -100,18 +108,18 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::TcpClient>();
+/// assert_send::<rayforce::ipc::Connection>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::TcpClient>();
+/// assert_sync::<rayforce::ipc::Connection>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::TcpClient>();
+/// assert_exists::<rayforce::ipc::Connection>();
 /// ```
-pub struct TcpClient {
+pub struct Connection {
     /// The loop the connection lives in. Every use of the connection is
     /// gated on it being open.
     poll: Poll,
@@ -135,18 +143,31 @@ pub struct TcpClient {
     closed: Cell<bool>,
 }
 
-impl std::fmt::Debug for TcpClient {
+impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TcpClient")
+        f.debug_struct("Connection")
             .field("handle", &self.handle)
             .finish_non_exhaustive()
     }
 }
 
-impl TcpClient {
-    /// Connect to `host:port`, optionally authenticating.
+impl Connection {
+    /// Connect to `host:port`, with what `opts` sets: credentials and a
+    /// timeout. See [`ConnectOptions`] for what each means here. The
+    /// connection lives in the runtime's event loop, which this creates if
+    /// [`Runtime::poll`] has not.
     ///
-    /// A failure names its cause, and its [`ErrorCode`](crate::ErrorCode)
+    /// ```no_run
+    /// use rayforce::{ipc, ConnectOptions, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// A failure names its cause, and its [`ErrorCode`]
     /// sorts it:
     ///
     /// - [`Io`](crate::ErrorCode::Io): the server refused the connection, did
@@ -154,49 +175,57 @@ impl TcpClient {
     ///   with some other OS error, which is the error's
     ///   [`source`](std::error::Error::source); also a transport the link
     ///   cannot take, or a failed move off TCP.
-    /// - [`Access`](crate::ErrorCode::Access): the server demanded
-    ///   credentials or rejected the ones given.
+    /// - [`Access`](crate::ErrorCode::Access): the server requires
+    ///   credentials and `opts` has none, or it rejected the ones given.
     /// - [`Version`](crate::ErrorCode::Version): the server speaks a
     ///   different wire version.
     /// - [`Range`](crate::ErrorCode::Range): `user:password` is longer than
-    ///   the 254 bytes the handshake carries.
+    ///   the 254 bytes the handshake carries, or the timeout is zero or past
+    ///   `i32::MAX` milliseconds.
     /// - [`Limit`](crate::ErrorCode::Limit): the core ran out of memory or
     ///   connections; back off and retry.
+    /// - [`Other`](crate::ErrorCode::Other): `opts` sets a keepalive other
+    ///   than [`Keepalive::Auto`], which the core's
+    ///   public API has no setting for on its own client.
     ///
     /// Two of those read less plainly than they look:
     ///
     /// - `timed out` also covers a server that is alive and listening but busy
     ///   inside a long evaluation — the core folds `EAGAIN`/`EWOULDBLOCK` in
-    ///   with `ETIMEDOUT`, because from here they are the same silence. The
-    ///   budget is the core's 5s default; this call does not set one.
+    ///   with `ETIMEDOUT`, because from here they are the same silence.
     /// - The OS error text behind the last case comes from `errno`, which the
     ///   core does not reliably bridge from `WSAGetLastError()` on Windows.
     ///   Only the Unix targets are built and tested here. A `host` that fails
     ///   to resolve arrives through it as `No route to host`, because that is
     ///   the `errno` the core stamps on a name-resolution failure.
-    ///
-    /// `server requires authentication` is not reachable through this method:
-    /// the core raises it when handed a null password, and an empty `password`
-    /// still arrives as a valid pointer to an empty string, which the server
-    /// rejects as a bad credential instead.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<Self> {
-        assert_on_runtime_thread("TcpClient::connect");
+    pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
+        assert_on_runtime_thread("ipc::Connection::connect");
+        if opts.keepalive_setting() != Keepalive::Auto {
+            return Err(Error::msg(
+                ErrorCode::Other,
+                "ipc::Connection::connect: keepalive is not supported on native IPC: \
+                 the core's public API has no keepalive setting for its own client",
+            ));
+        }
+        // 0 is the core's 5 s default; `timeout_ms` refuses a zero timeout.
+        let timeout_ms = opts.timeout_ms()?.unwrap_or(0);
         let host_c = CString::new(host).map_err(|e| Error::nul("host contains NUL", e))?;
-        let user_c = CString::new(user).map_err(|e| Error::nul("user contains NUL", e))?;
-        let pass_c = CString::new(password).map_err(|e| Error::nul("password contains NUL", e))?;
+        let credentials = opts.c_credentials()?;
+        // Null without credentials: the core then reports a server that
+        // requires them, where an empty password would be a rejected one.
+        let (user, password) = credentials
+            .as_ref()
+            .map_or((ptr::null(), ptr::null()), |(user, password)| {
+                (user.as_ptr(), password.as_ptr())
+            });
         // The connection lives in the loop, which the runtime owns.
-        let poll = Poll::install_for("TcpClient::connect")?;
-        // engine added a 5th arg (timeout_ms) after commit a7294066; 0 = block.
+        let poll = Poll::install_for("ipc::Connection::connect")?;
         // SAFETY: on the runtime's thread (asserted above), with the loop
-        // `install_for` attached; the three strings are NUL-terminated and
-        // outlive the call, which only reads them.
-        let handle = unsafe {
-            sys::ray_ipc_connect(host_c.as_ptr(), port, user_c.as_ptr(), pass_c.as_ptr(), 0)
-        };
+        // `install_for` attached; `host_c` is NUL-terminated and `user` and
+        // `password` null or NUL-terminated, all outliving the call, which
+        // only reads them.
+        let handle =
+            unsafe { sys::ray_ipc_connect(host_c.as_ptr(), port, user, password, timeout_ms) };
         if handle < 0 {
             // Read first: the formatting below allocates, which may set it.
             let os = std::io::Error::last_os_error();
@@ -310,11 +339,11 @@ impl TcpClient {
     /// destroy is still walking. `Subscription::live_poll` in q.rs keeps the
     /// same order; change both together.
     fn live_handle(&self) -> Result<i64> {
-        self.poll.check_current_for("TcpClient")?;
+        self.poll.check_current_for("ipc::Connection")?;
         if self.is_closed() {
             return Err(Error::msg(
                 ErrorCode::Io,
-                "TcpClient: the connection is closed (a send timed out, or the \
+                "ipc::Connection: the connection is closed (a send timed out, or the \
                  server went away)",
             ));
         }
@@ -338,7 +367,7 @@ impl TcpClient {
     }
 }
 
-impl Drop for TcpClient {
+impl Drop for Connection {
     fn drop(&mut self) {
         // Closing a connection releases engine objects held for it, so this
         // has to run while the heap is still mapped. It does: a client cannot
@@ -392,14 +421,16 @@ mod tests {
         // On a coarse wall clock, Linux's jiffies clocksource for one, the
         // connection that takes the freed slot can be stamped with the same
         // opened time. Copying the stamp over stands in for that clock.
-        Runtime::scope(|_rt| {
+        Runtime::scope(|rt| {
             let port = silent_peer();
-            let mut stale = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+            let mut stale =
+                Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
             assert!(stale
                 .execute_timeout("1", Duration::from_millis(50))
                 .is_err());
 
-            let live = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
+            let live =
+                Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default()).unwrap();
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");
             stale.opened_ns = live.opened_ns;
 
@@ -427,7 +458,12 @@ mod tests {
         // the freed slot before the stale client drops. Copying the stamp
         // over stands in for a coarse clock, as above.
         Runtime::scope(|rt| {
-            let mut stale = TcpClient::connect("127.0.0.1", handshake_peer(drop), "", "")?;
+            let mut stale = Connection::connect(
+                rt,
+                "127.0.0.1",
+                handshake_peer(drop),
+                &ConnectOptions::default(),
+            )?;
             let poll = rt.poll()?;
             let deadline = Instant::now() + Duration::from_secs(5);
             while opened_ns(stale.handle).is_some() {
@@ -439,7 +475,8 @@ mod tests {
                 .expect_err("the loop closed the connection");
             assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
 
-            let live = TcpClient::connect("127.0.0.1", silent_peer(), "", "")?;
+            let live =
+                Connection::connect(rt, "127.0.0.1", silent_peer(), &ConnectOptions::default())?;
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");
             stale.opened_ns = live.opened_ns;
 

@@ -59,7 +59,7 @@ The RayforceDB core runs on a single thread with a thread-local VM and permits
   cannot drop or move out of. It returns once that thread has ended and taken
   the runtime with it, on the error path and on unwind alike. Everything built
   inside, values kept in a `thread_local!` included, is dropped first.
-- `Value`, `Table`, `TcpClient` and `QConnection` are **`!Send`** and
+- `Value`, `Table`, `ipc::Connection` and `q::Connection` are **`!Send`** and
   **`!Sync`**. They cannot be moved or shared across threads, which statically
   prevents you from touching the engine from a thread other than the one that
   owns the runtime.
