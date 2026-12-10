@@ -176,9 +176,10 @@ impl ConnectOptions {
     /// q only: the core's public API has no keepalive setting for its own IPC
     /// client, so a native IPC `connect` refuses anything but
     /// [`Keepalive::Auto`] rather than ignore it, with
-    /// [`Other`](ErrorCode::Other). On q, `connect` refuses a zero budget,
-    /// or one past `i32::MAX` milliseconds, with [`Range`](ErrorCode::Range),
-    /// as it does a timeout.
+    /// [`Other`](ErrorCode::Other). On q, `connect` refuses a zero budget
+    /// with [`Range`](ErrorCode::Range), as it does a timeout, and one of
+    /// 65,536 s or more, whose first probe Linux would not schedule; see
+    /// [`Keepalive::Budget`].
     ///
     /// ```
     /// use std::time::Duration;

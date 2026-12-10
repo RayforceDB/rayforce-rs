@@ -960,6 +960,11 @@ else, which the compiler will not point out.
   rayforce-q's own login buffers still keep it (RayforceDB/rayforce#2589,
   RayforceDB/rayforce-q#79).
 
+- **Breaking: a keepalive budget of 65,536 s or more is refused with
+  `range`.** Linux refuses the idle time it implies and the core ignores
+  that, so the first probe silently waited the system's own, two hours by
+  default (RayforceDB/rayforce#2587).
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
