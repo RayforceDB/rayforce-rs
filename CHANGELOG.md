@@ -218,6 +218,8 @@ else, which the compiler will not point out.
   `poll.q().serve(("0.0.0.0", port), &q::ServeOptions::default())?`: the
   address is what `TcpListener::bind` takes, so name the interface,
   `127.0.0.1` for this host alone. `ServeIpc` is gone.
+- Still compiles: a zero `send_timeout`, `execute_timeout` or
+  `ServeOptions::budget` fails with `range`, where it was `error`.
 - `ipc_server.port()` and `listener.port()` → `.local_addr().port()`.
   Native IPC serves port 0, and `local_addr` reports the port picked.
 - Still compiles, refused at run time: `poll.q().serve` on port 0, and
@@ -1059,6 +1061,10 @@ else, which the compiler will not point out.
   `poll.q().serve(addr, &q::ServeOptions::default().read_only(true))?`; a
   runtime that restricted only its outbound connections serves read-only
   first, as the flag reaches the connections made after the first server.
+
+- **Breaking: a zero `send_timeout`, `execute_timeout` or server budget is
+  refused with `range`**, as a zero connect or request timeout and a zero
+  `run_for` slice are, where it was `error`.
 
 ### Fixed
 

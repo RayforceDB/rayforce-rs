@@ -305,7 +305,7 @@ const MAX_TIMEOUT_MS: i64 = i64::MAX / 2;
 fn timeout_ms(timeout: Duration) -> Result<i64> {
     if timeout.is_zero() {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Range,
             "ipc::Connection: a send timeout must be greater than zero",
         ));
     }
@@ -641,8 +641,9 @@ impl Connection {
     /// and a forced one: a response carries no request id, so a late one
     /// would be taken as the answer to the next request.
     ///
-    /// `timeout` is rounded up to whole milliseconds. Zero is refused with a
-    /// [`ErrorCode::Other`] error before anything is sent. One too long for
+    /// `timeout` is rounded up to whole milliseconds. Zero is refused with
+    /// [`ErrorCode::Range`] before anything is sent, as a zero connect or
+    /// request timeout is. One too long for
     /// the core's clock is cut to about 146 million years, the most it can
     /// add without overflow.
     ///
@@ -663,7 +664,7 @@ impl Connection {
     ///
     /// - As [`send`](Self::send).
     /// - [`ErrorCode::Io`]: the deadline passed. The connection is closed.
-    /// - [`ErrorCode::Other`]: `timeout` is zero.
+    /// - [`ErrorCode::Range`]: `timeout` is zero.
     pub fn send_timeout(
         &self,
         msg: impl TryInto<Value, Error: Into<Error>>,

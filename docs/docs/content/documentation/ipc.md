@@ -195,8 +195,9 @@ or the event loop notices.
 An error the server *answers* with, such as an unknown symbol, leaves the
 connection open.
 
-The timeout is rounded up to whole milliseconds. `Duration::ZERO` is refused,
-because the core would read a zero timeout as no deadline at all.
+The timeout is rounded up to whole milliseconds. `Duration::ZERO` is refused
+with `ErrorCode::Range`, because the core would read a zero timeout as no
+deadline at all.
 
 ### :material-send-outline: Fire and forget
 
@@ -532,7 +533,8 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   kernel picks, which `local_addr()` reports. IPv6 is refused with
   `ErrorCode::Nyi`, as the core's listener is IPv4 alone
   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
-- A zero budget, which would cancel every request, is refused. A port
+- A zero budget, which would cancel every request, is refused with
+  `ErrorCode::Range`. A port
   another socket holds is refused with `ErrorCode::Io`.
 - The budget and the hang-up check are a stopgap until a core release has a
   time limit per request and a stop on a hang-up, asked for in

@@ -384,7 +384,7 @@ impl ServeOptions {
     ///     // Refused before anything listens.
     ///     let opts = ipc::ServeOptions::default().budget(Duration::ZERO);
     ///     let err = rt.poll()?.ipc().serve("127.0.0.1:0", &opts).unwrap_err();
-    ///     assert_eq!(err.code(), ErrorCode::Other);
+    ///     assert_eq!(err.code(), ErrorCode::Range);
     ///     assert!(err.to_string().contains("zero budget"), "{err}");
     ///     Ok(())
     /// })?;
@@ -444,12 +444,13 @@ impl Wire<'_> {
     ///   runtime
     ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
-    /// - [`ErrorCode::Range`]: the password is past 253 bytes.
+    /// - [`ErrorCode::Range`]: the password is past 253 bytes, or the
+    ///   budget is zero, which would cancel every request.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or the core cannot
     ///   listen on it, such as a port another socket holds or an address
     ///   that is not this host's.
-    /// - [`ErrorCode::Other`]: the budget is zero, which would cancel every
-    ///   request; this process already serves IPC through here, because the
+    /// - [`ErrorCode::Other`]: this process already serves IPC through
+    ///   here, because the
     ///   core's hooks are one per process; the event loop is closed, from
     ///   step 1 of the runtime's [teardown](crate::Runtime::scope) on; or the
     ///   watcher thread did not start.
@@ -489,7 +490,7 @@ impl Wire<'_> {
         self.poll.check_current_for(API)?;
         if opts.budget == Some(Duration::ZERO) {
             return Err(Error::msg(
-                ErrorCode::Other,
+                ErrorCode::Range,
                 "IPC: a zero budget would cancel every request",
             ));
         }

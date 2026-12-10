@@ -731,7 +731,7 @@ fn a_zero_send_timeout_is_refused() {
         let e = client
             .execute_timeout("(+ 1 2)", Duration::ZERO)
             .expect_err("a zero timeout should be refused");
-        assert_eq!(e.code(), ErrorCode::Other, "{e}");
+        assert_eq!(e.code(), ErrorCode::Range, "{e}");
         assert!(e.to_string().contains("greater than zero"), "{e}");
         Ok(())
     })

@@ -643,7 +643,8 @@ fn a_zero_budget_is_refused() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
         let opts = rayforce::ipc::ServeOptions::default().budget(Duration::ZERO);
-        assert!(poll.ipc().serve("127.0.0.1:0", &opts).is_err());
+        let err = poll.ipc().serve("127.0.0.1:0", &opts).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
         Ok(())
     })
     .unwrap();
