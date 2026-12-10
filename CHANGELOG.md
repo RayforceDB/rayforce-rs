@@ -286,9 +286,9 @@ else, which the compiler will not point out.
 - Still compiles: an arm on `ErrorCode::Other` misses most errors the
   bindings raise, which carry a code now. Match on `Type` for a value of the
   wrong kind or element type, `Range` for an index or count out of bounds,
-  `Domain` for text holding a NUL byte, `Io` for a refused or timed-out
-  connect, a send on a connection that is gone and a failed q exchange, and
-  `Access` for a rejected password.
+  `Domain` for text holding a NUL byte or a value the q wire cannot carry,
+  `Io` for a refused or timed-out connect, a send on a connection that is
+  gone and a failed q exchange, and `Access` for a rejected password.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `Io` now.
 
@@ -878,6 +878,8 @@ else, which the compiler will not point out.
   - text holding an interior NUL byte (`eval` source, a bound function's
     name, a host, user, password or q column name) gives `Domain`,
     wrapping the `NulError`, except for a password;
+  - a value q's wire cannot carry, such as a lambda, gives `Domain` from
+    `q::encode` and `q::Connection::send`, as from `q::Subscription::send`;
   - the scope's thread or the `serve_ipc` watcher thread failing to start
     still gives `Other`, now wrapping the OS error.
 
@@ -941,7 +943,8 @@ else, which the compiler will not point out.
   a body of 2 GiB or more, is a failed exchange too: it gives `Io` where it
   gave `Other`, and may come back on a new connection. A reply that arrives
   whole but cannot be decoded no longer shuts the connection, so the next call
-  works. A message that cannot be encoded still fails with `Other`. A server's
+  works. A message that cannot be encoded fails with `Domain`, as it does on
+  a `q::Subscription`. A server's
   own error, such as `'io`, leaves the connection open, so `Io` alone does not
   mean it is shut.
 

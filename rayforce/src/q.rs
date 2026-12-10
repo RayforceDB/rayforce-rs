@@ -548,9 +548,9 @@ impl Connection {
     /// # Errors
     ///
     /// - The error converting `msg` into a [`Value`].
-    /// - [`ErrorCode::Other`]: `encode` refused the value, such as a lambda,
-    ///   which q's wire cannot carry. Nothing is sent, and the connection
-    ///   stays open.
+    /// - [`ErrorCode::Domain`]: `encode` refused the value, such as a
+    ///   lambda, which q's wire cannot carry. Nothing is sent, and the
+    ///   connection stays open.
     /// - Otherwise as [`execute`](Self::execute).
     pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
         let msg: Value = msg.try_into().map_err(Into::into)?;
@@ -1140,7 +1140,7 @@ impl Subscription {
     ///   connection stays open.
     /// - [`ErrorCode::Domain`]: a value the encoder refuses, such as a
     ///   lambda. Nothing is sent, and the connection stays open.
-    ///   [`Connection::send`] gives `Other` for the same value.
+    ///   [`Connection::send`] and [`encode`] give the same.
     /// - [`ErrorCode::Io`]: the connection is gone, its peer having hung up
     ///   or this send having timed out; the code the core gives a send on a
     ///   closed connection. Also a sync send from inside a handler, as
@@ -1354,8 +1354,8 @@ impl MsgType {
 ///
 /// # Errors
 ///
-/// [`ErrorCode::Other`] for a value q's wire cannot carry, such as a lambda,
-/// or a message past 4 GiB.
+/// [`ErrorCode::Domain`] for a value q's wire cannot carry, such as a
+/// lambda, or a message past 4 GiB, as [`Subscription::send`] refuses it.
 ///
 /// # Dictionaries
 ///
@@ -1382,7 +1382,7 @@ pub fn encode<K: Kind>(msg: &Value<K>, kind: MsgType) -> Result<Vec<u8>> {
     };
     if rc < 0 || buf.is_null() {
         let reason = c_reason(&err, "q_encode failed");
-        return Err(Error::msg(ErrorCode::Other, format!("Q: {reason}")));
+        return Err(Error::msg(ErrorCode::Domain, format!("Q: {reason}")));
     }
     // The buffer is malloc'd by C; copy it out and hand it straight back.
     // SAFETY: on success `buf` is the request `q_encode` malloc'd and filled,

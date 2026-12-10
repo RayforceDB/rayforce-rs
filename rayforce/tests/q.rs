@@ -269,6 +269,30 @@ fn a_connect_timeout_does_not_bound_a_request() {
     .unwrap();
 }
 
+/// A value q's wire cannot carry, such as a lambda, is refused with `domain`
+/// before anything is sent, by `q::encode` and `Connection::send` alike, as
+/// `Subscription::send` refuses it; the connection stays open.
+#[test]
+fn a_value_the_q_wire_cannot_carry_is_domain() {
+    Runtime::scope(|rt| {
+        let lambda = rt.eval("(fn [x] x)")?;
+        let encoded = q::encode(&lambda, MsgType::Sync).unwrap_err();
+        assert_eq!(encoded.code(), ErrorCode::Domain, "{encoded}");
+
+        let port = spawn_mock(msg(&long_vec(&[7])));
+        let conn = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?;
+        let sent = conn.send(&lambda).unwrap_err();
+        assert_eq!(sent.code(), ErrorCode::Domain, "{sent}");
+        assert!(format!("{conn:?}").contains("open: true"), "{conn:?}");
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// `send` encodes a value as a sync frame and decodes the answer, as
 /// `execute` does for text.
 #[test]
