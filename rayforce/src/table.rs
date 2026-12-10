@@ -6,9 +6,12 @@ use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::kinds::Table;
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
-use crate::types::Type;
+use crate::types::{Elem, Type};
 use crate::value::Value;
 use rayforce_sys as sys;
+use std::ffi::CString;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 
 impl Value<Table> {
     // ---- construction ----
@@ -169,17 +172,17 @@ impl Value<Table> {
 
     // ---- CSV / on-disk I/O ----
 
-    /// Read a CSV file with an explicit column schema (type names like
-    /// `"I64"`, `"F64"`, `"SYMBOL"`, `"STR"`, `"DATE"`, `"TIME"`,
-    /// `"TIMESTAMP"`, `"B8"`, `"GUID"`, `"I32"`, `"I16"`, `"U8"`).
-    pub fn read_csv<S: AsRef<str>>(_rt: &Runtime, column_types: &[S], path: &str) -> Result<Self> {
+    /// Read a CSV file, parsing its columns, in order, as `column_types`:
+    /// `&[Elem::Sym, Elem::F64, Elem::I64]`.
+    pub fn read_csv(_rt: &Runtime, column_types: &[Elem], path: impl AsRef<Path>) -> Result<Self> {
         assert_on_runtime_thread("Value::read_csv");
-        let upper: Vec<String> = column_types
+        // The core's reader knows each vector type by the name it prints.
+        let names: Vec<&str> = column_types
             .iter()
-            .map(|t| normalize_type_token(t.as_ref()))
+            .map(|&e| Type::Vector(e).name())
             .collect();
-        let schema = Value::sym_vec(&upper);
-        let path_v = Value::string(path);
+        let schema = Value::sym_vec(&names);
+        let path_v = path_atom(path.as_ref())?;
         let mut args = [schema.as_ptr(), path_v.as_ptr()];
         // SAFETY: on the runtime's thread (asserted above). The builtin only
         // reads its `n` arguments and keeps none (`ray_read_csv_fn`,
@@ -191,10 +194,10 @@ impl Value<Table> {
     }
 
     /// Write this table to a CSV file.
-    pub fn write_csv(&self, path: &str) -> Result<()> {
-        let path_v = Value::string(path);
+    pub fn write_csv(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path_v = path_atom(path.as_ref())?;
         let mut args = [self.as_ptr(), path_v.as_ptr()];
-        // SAFETY: on the runtime's thread (`Value::string` asserted it). The
+        // SAFETY: on the runtime's thread (building the path atom asserted it). The
         // builtin only reads its `n` arguments and keeps none
         // (`ray_write_csv_fn`, src/ops/builtins.c); both are live until the
         // call returns.
@@ -207,13 +210,14 @@ impl Value<Table> {
     }
 
     /// Save as a splayed (column-per-file) table under `dir`. An optional
-    /// symbol-file path may be supplied for enumerated symbol columns.
-    pub fn save_splayed(&self, dir: &str, sym_path: Option<&str>) -> Result<()> {
-        let dir_v = Value::string(dir);
-        let sym_v = sym_path.map(Value::string);
+    /// symbol-file path may be supplied for enumerated symbol columns, of
+    /// the same type as `dir`, so a bare `None` needs no annotation.
+    pub fn save_splayed<P: AsRef<Path>>(&self, dir: P, sym_path: Option<P>) -> Result<()> {
+        let dir_v = path_atom(dir.as_ref())?;
+        let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
         let r = if let Some(s) = &sym_v {
             let mut args = [dir_v.as_ptr(), self.as_ptr(), s.as_ptr()];
-            // SAFETY: on the runtime's thread (`Value::string` asserted it). The
+            // SAFETY: on the runtime's thread (building the path atom asserted it). The
             // builtin only reads its `n` arguments, and keeps the table only by
             // a reference it takes (`ray_set_splayed_fn`, src/ops/system.c);
             // all are live until it returns.
@@ -231,11 +235,16 @@ impl Value<Table> {
         Ok(())
     }
 
-    /// Load a splayed table from `dir`.
-    pub fn load_splayed(_rt: &Runtime, dir: &str, sym_path: Option<&str>) -> Result<Self> {
+    /// Load a splayed table from `dir`, with the symbol file at `sym_path`
+    /// if one is given, of the same type as `dir`.
+    pub fn load_splayed<P: AsRef<Path>>(
+        _rt: &Runtime,
+        dir: P,
+        sym_path: Option<P>,
+    ) -> Result<Self> {
         assert_on_runtime_thread("Value::load_splayed");
-        let dir_v = Value::string(dir);
-        let sym_v = sym_path.map(Value::string);
+        let dir_v = path_atom(dir.as_ref())?;
+        let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
         let r = if let Some(s) = &sym_v {
             let mut args = [dir_v.as_ptr(), s.as_ptr()];
             // SAFETY: on the runtime's thread (asserted above). The builtin
@@ -254,9 +263,9 @@ impl Value<Table> {
     }
 
     /// Load a partitioned table named `name` rooted at `root`.
-    pub fn load_parted(_rt: &Runtime, root: &str, name: &str) -> Result<Self> {
+    pub fn load_parted(_rt: &Runtime, root: impl AsRef<Path>, name: &str) -> Result<Self> {
         assert_on_runtime_thread("Value::load_parted");
-        let root_v = Value::string(root);
+        let root_v = path_atom(root.as_ref())?;
         let name_v = Value::sym(name);
         let mut args = [root_v.as_ptr(), name_v.as_ptr()];
         // SAFETY: on the runtime's thread (asserted above). The builtin only
@@ -290,16 +299,18 @@ unsafe fn column_answer(col: raw::Raw) -> Result<Option<Value>> {
     Ok(Some(unsafe { Value::from_borrowed(col) }))
 }
 
-/// Normalize a user-supplied CSV column-type token to the engine's canonical
-/// uppercase name, accepting common aliases.
-fn normalize_type_token(t: &str) -> String {
-    let u = t.to_uppercase();
-    match u.as_str() {
-        "SYM" => "SYMBOL".to_string(),
-        "STRING" => "STR".to_string(),
-        "BOOL" | "BOOLEAN" => "B8".to_string(),
-        _ => u,
-    }
+/// `path` as the string atom the core's file builtins take, its bytes
+/// exactly: a path is bytes on the targets the crate builds for.
+///
+/// A path with an interior NUL is [`ErrorCode::Domain`], as `std::fs`
+/// refuses it: the core opens the path as a C string, which would end at the
+/// NUL and name a different file.
+fn path_atom(path: &Path) -> Result<Value> {
+    let c = CString::new(path.as_os_str().as_bytes()).map_err(|e| {
+        let shown = path.as_os_str().as_bytes().escape_ascii();
+        Error::nul(format!("path {shown} contains NUL"), e)
+    })?;
+    Ok(Value::string_bytes(c.as_bytes()))
 }
 
 /// Resolve a symbol id to an owned `String` via the global intern table.

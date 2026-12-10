@@ -9,7 +9,9 @@ can touch only the columns they need.
 
 `save_splayed(dir, sym_path)` writes the table into directory `dir`, one file
 per column. The second argument is an optional path to a **symbol file** that
-enumerated symbol columns are written against.
+enumerated symbol columns are written against. Both paths are path-like (a
+`&str`, a `Path` or a `PathBuf`) and of the same type, so a bare `None`
+needs no annotation.
 
 ```rust
 use rayforce::{Runtime, Table, Value};

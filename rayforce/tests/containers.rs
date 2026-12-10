@@ -80,12 +80,58 @@ fn vector_mutation() {
 fn vector_slice_and_concat() {
     Runtime::scope(|_rt| {
         let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-        let sliced = v.slice(1, 3).unwrap();
+        let sliced = v.slice(1..4).unwrap();
         assert_eq!(sliced.as_slice(), &[2, 3, 4]);
+        assert_eq!(v.slice(..).unwrap().as_slice(), &[1, 2, 3, 4, 5]);
+        assert_eq!(v.slice(3..=4).unwrap().as_slice(), &[4, 5]);
+        assert_eq!(v.slice(..2).unwrap().as_slice(), &[1, 2]);
+        assert!(
+            v.slice(5..).unwrap().is_empty(),
+            "an empty range at the end"
+        );
         let a = Value::vec(&[1i64, 2]);
         let b = Value::vec(&[3i64, 4]);
         let joined = a.concat(&b).unwrap();
         assert_eq!(joined.as_slice(), &[1, 2, 3, 4]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_slice_past_the_end_is_a_range_error() {
+    Runtime::scope(|_rt| {
+        let v = Value::vec(&[1i64, 2, 3, 4, 5]);
+        for err in [
+            v.slice(3..6).unwrap_err(),
+            v.slice(..=5).unwrap_err(),
+            v.slice(6..).unwrap_err(),
+        ] {
+            assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        }
+        assert_eq!(
+            v.slice(3..6).unwrap_err().to_string(),
+            "range: slice: range ends at 6, past the vector's length 5"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_slice_whose_start_exceeds_its_end_is_a_range_error() {
+    Runtime::scope(|_rt| {
+        let v = Value::vec(&[1i64, 2, 3, 4, 5]);
+        #[expect(
+            clippy::reversed_empty_ranges,
+            reason = "the reversed range is the case under test"
+        )]
+        let err = v.slice(3..2).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        assert_eq!(
+            err.to_string(),
+            "range: slice: range starts at 3 but ends at 2"
+        );
         Ok(())
     })
     .unwrap();
@@ -441,7 +487,7 @@ fn a_refused_set_null_on_a_clone_copies_nothing() {
 fn set_null_past_the_end_of_a_shared_slice_answers_type() {
     Runtime::scope(|_rt| {
         let v = Value::vec(&[1i64, 2, 3, 4]);
-        let s = v.slice(1, 2)?;
+        let s = v.slice(1..3)?;
         let mut t = s.clone();
         let err = t.set_null(5, true).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");

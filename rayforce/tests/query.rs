@@ -5,7 +5,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{col, sum, Runtime, Sym, Table, Value, VecElem, Vector, F64, I64};
+use rayforce::{col, sum, ErrorCode, Runtime, Sym, Table, Value, VecElem, Vector, F64, I64};
 
 fn trades() -> Value<Table> {
     // 5 rows
@@ -219,23 +219,19 @@ fn head_tail_take() {
             column::<I64>(&tl, "size").get(0).unwrap().as_i64().unwrap(),
             50
         );
-        let h_neg = t.head(-2).unwrap();
-        assert_eq!(
-            column::<I64>(&h_neg, "size").as_slice().to_vec(),
-            vec![10, 20]
-        );
-        let tl_neg = t.tail(-2).unwrap();
-        assert_eq!(
-            column::<I64>(&tl_neg, "size").as_slice().to_vec(),
-            vec![40, 50]
-        );
+        let all = t.nrows();
+        assert_eq!(t.head(all).unwrap().nrows(), all, "a count is a usize");
         let take_neg = t.take(-2).unwrap();
         assert_eq!(
             column::<I64>(&take_neg, "size").as_slice().to_vec(),
             vec![40, 50]
         );
-        assert!(t.head(i64::MIN).is_err());
-        assert!(t.tail(i64::MIN).is_err());
+        for err in [
+            t.head(usize::MAX).unwrap_err(),
+            t.tail(usize::MAX).unwrap_err(),
+        ] {
+            assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        }
         Ok(())
     })
     .unwrap();

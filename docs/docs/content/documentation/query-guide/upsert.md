@@ -1,6 +1,6 @@
 # :material-table-merge-cells: Upsert
 
-`upsert_columns(key_columns: i64, &[Value])` is a key-aware
+`upsert_columns(key_columns: usize, &[Value])` is a key-aware
 [insert](insert.md): rows whose key already exists are **updated**, and rows
 with a new key are **appended**.
 
