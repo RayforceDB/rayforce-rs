@@ -6,7 +6,7 @@ mod elements;
 mod failed_write;
 mod lambda;
 mod scalars;
-mod serde;
+mod serialization;
 mod table;
 
 use rayforce::text::sym;
