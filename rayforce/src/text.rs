@@ -267,9 +267,10 @@ crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::t
 /// A read answers `Option<&Text>`, `None` for the empty value, the core's
 /// null for text, so a `Text` that a read gives is never empty.
 ///
-/// The borrow is sound: a symbol's text lives in the runtime's symbol table,
-/// which never moves it, and a string's in its atom or vector, which every
-/// write through another handle copies first.
+/// The bytes stay put while the runtime lives: a symbol's text lives in the
+/// runtime's symbol table, which never moves or frees it before the runtime
+/// ends, and a string's in its atom or vector, which every write through
+/// another handle copies first.
 #[derive(PartialEq, Eq)]
 #[repr(transparent)]
 pub struct Text([u8]);
