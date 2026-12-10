@@ -23,9 +23,9 @@ fn a_failed_push_keeps_the_value() {
     Runtime::scope(|_rt| {
         let mut v = Value::i64(5);
         let err = v.push(1i64).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Type, "{err}");
-        assert_eq!(err.code_str, "type");
-        assert!(err.message.starts_with("push"), "{err}");
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
+        assert_eq!(err.code().as_str(), "type");
+        assert!(err.to_string().starts_with("type: push"), "{err}");
         assert!(!v.is_null(), "the failed push emptied the value");
         assert_eq!(v.as_i64().unwrap(), 5);
         Ok(())

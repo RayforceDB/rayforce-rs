@@ -236,11 +236,11 @@ fn the_next_scope_starts_on_another_thread_as_soon_as_one_returns() {
 static LATE_CALLS: Mutex<Vec<(&'static str, bool)>> = Mutex::new(Vec::new());
 
 /// Whether `result` is the refusal of a closed loop, naming `api`.
-fn refused_by<T>(result: rayforce::Result<T>, api: &str) -> bool {
-    result.is_err_and(|e| {
-        e.code == ErrorCode::Other
-            && e.message.starts_with(api)
-            && e.message.contains("event loop is closed")
+fn refused_by<T>(result: &rayforce::Result<T>, api: &str) -> bool {
+    result.as_ref().is_err_and(|e| {
+        e.code() == ErrorCode::Other
+            && e.to_string().starts_with(&format!("error: {api}"))
+            && e.to_string().contains("event loop is closed")
     })
 }
 
@@ -258,23 +258,23 @@ impl Drop for LateLoop {
             ("the poll is not current", !self.poll.is_current()),
             (
                 "run_for fails, naming itself",
-                refused_by(self.poll.run_for(1), "Poll::run_for"),
+                refused_by(&self.poll.run_for(1), "Poll::run_for"),
             ),
             (
                 "set_restricted fails, naming itself",
-                refused_by(self.poll.set_restricted(true), "Poll::set_restricted"),
+                refused_by(&self.poll.set_restricted(true), "Poll::set_restricted"),
             ),
             (
                 "serve_q fails, naming itself",
                 refused_by(
-                    self.poll.serve_q(free_port(LIFECYCLE_PORTS)),
+                    &self.poll.serve_q(free_port(LIFECYCLE_PORTS)),
                     "Poll::serve_q",
                 ),
             ),
             (
                 "ServeIpc::start fails, naming itself",
                 refused_by(
-                    self.poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start(),
+                    &self.poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start(),
                     "ServeIpc::start",
                 ),
             ),
@@ -282,17 +282,17 @@ impl Drop for LateLoop {
             (
                 "TcpClient::connect fails, naming itself",
                 TcpClient::connect("127.0.0.1", self.peer, "", "")
-                    .is_err_and(|e| e.message.starts_with("TcpClient::connect")),
+                    .is_err_and(|e| e.to_string().starts_with("error: TcpClient::connect")),
             ),
             (
                 "TcpClient::connect checks its arguments first",
                 TcpClient::connect("127.0.0.1\0", self.peer, "", "")
-                    .is_err_and(|e| e.message.contains("NUL")),
+                    .is_err_and(|e| e.code() == ErrorCode::Domain && e.to_string().contains("NUL")),
             ),
             (
                 "a send on the kept client fails, naming it",
                 refused_by(
-                    client.execute_timeout("1", Duration::from_secs(1)),
+                    &client.execute_timeout("1", Duration::from_secs(1)),
                     "TcpClient",
                 ),
             ),
@@ -488,7 +488,7 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
             // asks it too, so it reads false there: only asking the loop first
             // gives this refusal rather than a gone connection's.
             for (api, result) in sent {
-                assert!(refused_by(result.clone(), api), "{api}: {result:?}");
+                assert!(refused_by(&result, api), "{api}: {result:?}");
             }
             assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
         },
@@ -519,7 +519,7 @@ fn a_lambda_name_from_one_scope_is_undefined_in_another() {
     .join()
     .unwrap();
     let err = reused.expect_err("the name escaped its runtime");
-    assert_eq!(err.code, ErrorCode::Name, "{err}");
+    assert_eq!(err.code(), ErrorCode::Name, "{err}");
 }
 
 #[test]

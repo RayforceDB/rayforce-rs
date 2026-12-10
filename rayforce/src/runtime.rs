@@ -41,7 +41,7 @@
 //! [`on_runtime_thread`] is asserted at every entry point that reaches the
 //! engine.
 
-use crate::error::{owned_materialized, RayError, Result};
+use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::{Cell, OnceCell};
@@ -174,7 +174,7 @@ impl Runtime {
     /// # use rayforce::Runtime;
     /// let sum = Runtime::scope(|rt| Ok(rt.eval("(+ 1 1)")?.as_i64()?))?;
     /// assert_eq!(sum, 2);
-    /// # Ok::<(), rayforce::RayError>(())
+    /// # Ok::<(), rayforce::Error>(())
     /// ```
     ///
     /// `f` runs on a thread this call starts, and this call returns once that
@@ -268,7 +268,7 @@ impl Runtime {
     /// let mut out = None;
     /// Runtime::scope(|rt| { out = Some(rt.eval("(+ 1 1)")?.format()); Ok(()) })?;
     /// assert_eq!(out.unwrap(), "2");
-    /// # Ok::<(), rayforce::RayError>(())
+    /// # Ok::<(), rayforce::Error>(())
     /// ```
     ///
     /// The cost is that an unrelated `!Send` capture, an `Rc` or a `RefCell`
@@ -294,7 +294,8 @@ impl Runtime {
         R: Send,
     {
         if on_runtime_thread() {
-            return Err(RayError::binding(
+            return Err(Error::msg(
+                ErrorCode::Other,
                 "a rayforce runtime is already live on this thread — \
                  Runtime::scope cannot be nested",
             ));
@@ -325,9 +326,11 @@ impl Runtime {
         match joined {
             Ok(Ok(result)) => result,
             Ok(Err(panic)) => std::panic::resume_unwind(panic),
-            Err(spawn) => Err(RayError::binding(format!(
-                "could not start the runtime's thread: {spawn}"
-            ))),
+            Err(spawn) => Err(Error::caused(
+                ErrorCode::Other,
+                "could not start the runtime's thread",
+                spawn,
+            )),
         }
     }
 
@@ -338,7 +341,8 @@ impl Runtime {
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
-            return Err(RayError::binding(
+            return Err(Error::msg(
+                ErrorCode::Other,
                 "a rayforce runtime is already live on another thread — \
                  the core permits one per process",
             ));
@@ -348,7 +352,7 @@ impl Runtime {
         let rt = unsafe { sys::ray_runtime_create(0, ptr::null_mut()) };
         if rt.is_null() {
             LIVE.store(false, Ordering::SeqCst);
-            return Err(RayError::binding("ray_runtime_create failed"));
+            return Err(Error::msg(ErrorCode::Other, "ray_runtime_create failed"));
         }
         // rayforce-q's `.q.*` verbs, in every runtime as in rayforce-q's own
         // binary, so a `.q.on` hook can take what a q connection pushes. It
@@ -543,7 +547,7 @@ pub fn set_global(name: &str, value: &Value) -> Result<()> {
     // SAFETY: `value` is live; the core retains it for the binding and the
     // caller keeps its own reference.
     let e = unsafe { sys::ray_env_set(id, value.as_ptr()) };
-    RayError::check_code(e, || format!("set_global({name})"))
+    Error::check_code(e, || format!("set_global({name})"))
 }
 
 /// Look up a global binding. Requires a live [`Runtime`] on this thread.
@@ -556,7 +560,10 @@ pub fn get_global(name: &str) -> Result<Value> {
     // binding's own value, borrowed, or NULL.
     let v = unsafe { sys::ray_env_get(id) };
     if v.is_null() {
-        return Err(RayError::binding(format!("global not found: {name}")));
+        return Err(Error::msg(
+            ErrorCode::Other,
+            format!("global not found: {name}"),
+        ));
     }
     // SAFETY: `v` is not null, and live while the binding is unchanged.
     if unsafe { crate::raw::is_err(v) } {
@@ -564,8 +571,8 @@ pub fn get_global(name: &str) -> Result<Value> {
         // SAFETY: a live error, which the core borrows.
         let code = unsafe { sys::ray_err_from_obj(v) };
         let op = || format!("get_global({name}): the global is an error");
-        RayError::check_code(code, op)?;
-        return Err(RayError::binding(op()));
+        Error::check_code(code, op)?;
+        return Err(Error::msg(ErrorCode::Other, op()));
     }
     // SAFETY: the binding's value, live until the name is rebound, which no
     // code runs to do before this retain; on the runtime's thread (asserted
@@ -578,7 +585,7 @@ pub fn get_global(name: &str) -> Result<Value> {
 /// A void / null result becomes [`Value::null`]; a core error becomes `Err`.
 pub fn eval(source: &str) -> Result<Value> {
     assert_on_runtime_thread("eval");
-    let c = CString::new(source).map_err(|_| RayError::binding("source contains a NUL byte"))?;
+    let c = CString::new(source).map_err(|e| Error::nul("source contains a NUL byte", e))?;
     // SAFETY: on the runtime's thread (asserted above); `c` is NUL-terminated.
     // The answer is owned.
     let r = unsafe { sys::ray_eval_str(c.as_ptr()) };

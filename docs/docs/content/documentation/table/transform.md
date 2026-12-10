@@ -18,7 +18,7 @@ Runtime::scope(|_rt| {
     )?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## `head(n)` — first `n` rows
@@ -32,7 +32,7 @@ Runtime::scope(|_rt| {
     println!("{top}");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ```text
@@ -57,7 +57,7 @@ Runtime::scope(|_rt| {
     assert_eq!(bottom.column("sym")?.get(0)?.as_sym()?, "MSFT");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## `take(n)` — `n` rows, signed
@@ -77,7 +77,7 @@ Runtime::scope(|_rt| {
     assert_eq!(last_two.column("sym")?.get(0)?.as_sym()?, "MSFT");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 !!! note "`head`/`tail`/`take` all take `i64`"

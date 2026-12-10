@@ -24,7 +24,7 @@ Runtime::scope(|_rt| {
     assert_eq!(t.shape(), (3, 3));   // (rows, cols)
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Building columns
@@ -70,7 +70,7 @@ Runtime::scope(|_rt| {
     assert!(bad.is_err());
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Interoperating with `Value`
@@ -99,7 +99,7 @@ Runtime::scope(|_rt| {
     assert!(Value::i64(5).as_table().is_err());
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 Next: [access columns and values](access-values.md).

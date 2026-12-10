@@ -210,7 +210,7 @@ impl UnaryFn for SendKept {
         let _ = CLIENTS.try_with(|clients| {
             for client in clients.borrow().iter() {
                 match client.execute_timeout("1", Duration::from_millis(50)) {
-                    Err(e) if e.message.contains("event loop is closed") => {}
+                    Err(e) if e.to_string().contains("event loop is closed") => {}
                     _ => {
                         SENT_WRONG.fetch_add(1, Ordering::SeqCst);
                     }
@@ -276,7 +276,7 @@ impl Scope {
             Ok(Ok(())) => End::Ran,
             Ok(Err(e))
                 if matches!(overlap, Overlap::Possible)
-                    && e.message.contains("already live on another thread") =>
+                    && e.to_string().contains("already live on another thread") =>
             {
                 End::Refused
             }

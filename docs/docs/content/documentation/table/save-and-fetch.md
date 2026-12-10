@@ -24,7 +24,7 @@ Runtime::scope(|_rt| {
     t.write_csv("/tmp/trades.csv")?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Reading — `Table::read_csv`
@@ -44,7 +44,7 @@ Runtime::scope(|_rt| {
     assert_eq!(loaded.column("price")?.as_slice::<f64>()?, &[101.5, 202.0, 303.25]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Type tokens
@@ -86,7 +86,7 @@ Runtime::scope(|_rt| {
     # let _ = (a, b); Ok(()) };
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 !!! tip "Reading order"

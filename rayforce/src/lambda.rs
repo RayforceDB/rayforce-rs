@@ -74,7 +74,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayforce_sys as sys;
 
-use crate::error::{RayError, Result};
+use crate::error::{Error, ErrorCode, Result};
 use crate::expr::{Expr, IntoExpr};
 use crate::ops::Operation;
 use crate::runtime::{eval, eval_value, get_global, set_global};
@@ -107,7 +107,8 @@ impl Fn {
     /// to a lambda. Requires a live [`crate::Runtime`].
     pub fn new(source: &str) -> Result<Self> {
         if !starts_with_fn_form(source) {
-            return Err(RayError::binding(
+            return Err(Error::msg(
+                ErrorCode::Type,
                 "Fn::new: source must be a `(fn …)` expression",
             ));
         }
@@ -134,10 +135,7 @@ impl Fn {
     /// Errors if `value` is not a `RAY_LAMBDA`.
     pub fn from_value(value: Value) -> Result<Self> {
         if value.type_code() != crate::raw::type_id(sys::RAY_LAMBDA) {
-            return Err(RayError::binding(format!(
-                "Fn::from_value: expected a lambda, got type {}",
-                value.type_code()
-            )));
+            return Err(Error::mismatch("LAMBDA", value.type_code()));
         }
         Ok(Self {
             value,

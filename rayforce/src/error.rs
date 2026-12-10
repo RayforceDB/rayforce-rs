@@ -1,13 +1,16 @@
-//! Error types for the safe API.
+//! The crate's error type.
 //!
 //! Core operations return a `*mut ray_t` that may be a `RAY_ERROR` object. We
-//! detect it ([`raw::is_err`]), extract the short ASCII code and the per-thread
-//! message, free the error, and surface a typed [`RayError`].
+//! detect it ([`raw::is_err`]), read its code and the per-thread message, free
+//! it, and surface an [`Error`]. Errors the bindings raise themselves carry the
+//! core code that names the failure.
 
 use crate::raw::{self, Raw};
 use crate::value::Value;
 use rayforce_sys as sys;
-use std::ffi::CStr;
+use std::borrow::Cow;
+use std::error::Error as StdError;
+use std::ffi::{CStr, NulError};
 use std::fmt;
 
 /// A categorized RayforceDB error code (mirrors the core `ray_err_t` enum and
@@ -15,7 +18,7 @@ use std::fmt;
 ///
 /// The core adds codes, and a variant follows each, so a `match` on this
 /// outside the crate needs a `_` arm.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ErrorCode {
     Oom,
@@ -39,14 +42,16 @@ pub enum ErrorCode {
     /// code string is `reserve`.
     Reserved,
     /// A serialized object or stored column in a format version this core
-    /// does not read or write.
+    /// does not read or write, or a peer that speaks another wire version.
     Version,
     /// Unsupported floating-point controls.
     FpEnv,
-    /// Refused in restricted mode.
+    /// Refused in restricted mode, or a connect whose credentials the peer
+    /// asked for or rejected.
     Access,
-    /// An error the bindings raised, whose `code_str` is empty, or a core code
-    /// this crate does not map yet.
+    /// Any other failure: one the bindings raise that no core code names, or
+    /// a core code this crate does not map yet. Its code string is `error`,
+    /// the word the core answers past its last code.
     Other,
 }
 
@@ -75,33 +80,213 @@ impl ErrorCode {
             _ => Self::Other,
         }
     }
+
+    /// The core's code string for this code (`ray_err_code_str`), the word
+    /// the core's own logs show: `"type"`, `"io"`, `"reserve"`, and `"error"`
+    /// for [`ErrorCode::Other`].
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Oom => "oom",
+            Self::Type => "type",
+            Self::Range => "range",
+            Self::Length => "length",
+            Self::Rank => "rank",
+            Self::Domain => "domain",
+            Self::Nyi => "nyi",
+            Self::Io => "io",
+            Self::Schema => "schema",
+            Self::Corrupt => "corrupt",
+            Self::Cancel => "cancel",
+            Self::Parse => "parse",
+            Self::Name => "name",
+            Self::Limit => "limit",
+            Self::Reserved => "reserve",
+            Self::Version => "version",
+            Self::FpEnv => "fpenv",
+            Self::Access => "access",
+            Self::Other => "error",
+        }
+    }
 }
 
-/// An error returned by a RayforceDB operation.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RayError {
-    /// Categorized error code.
-    pub code: ErrorCode,
-    /// The raw short code string as produced by the core (e.g. `"type"`).
-    pub code_str: String,
-    /// Human-readable detail, when the core provided one.
-    pub message: String,
+impl fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
-impl RayError {
-    /// Construct a binding-side error (not originating from a core object).
-    pub(crate) fn binding(message: impl Into<String>) -> Self {
-        Self {
-            code: ErrorCode::Other,
-            code_str: String::new(),
-            message: message.into(),
+/// An error returned by a RayforceDB operation, built the way
+/// [`std::io::Error`] is.
+///
+/// Match on [`code`](Self::code). The text is the [`Display`](fmt::Display),
+/// one line: the code's string, a colon, then the message, as in
+/// `type: expected i64, found sym`. An error that wraps another, as
+/// [`Error::other`] does, answers it from [`source`](StdError::source).
+///
+/// `Error` is neither `Clone` nor `PartialEq`, as `std::io::Error` is
+/// neither: compare [`code`](Self::code)s instead.
+///
+/// ```
+/// use rayforce::{Error, ErrorCode};
+///
+/// #[derive(Debug)]
+/// struct Mine;
+/// impl std::fmt::Display for Mine {
+///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+///         f.write_str("mine failed")
+///     }
+/// }
+/// impl std::error::Error for Mine {}
+///
+/// let e = Error::other(Mine);
+/// assert_eq!(e.code(), ErrorCode::Other);
+/// assert_eq!(e.to_string(), "error: mine failed");
+/// assert!(std::error::Error::source(&e).is_some_and(|s| s.is::<Mine>()));
+///
+/// let e = Error::new(ErrorCode::Domain, "no such market");
+/// assert_eq!(e.to_string(), "domain: no such market");
+/// assert!(std::error::Error::source(&e).is_none());
+/// ```
+pub struct Error {
+    repr: Repr,
+}
+
+/// What an [`Error`] holds. Only a message made at run time is owned, and a
+/// mismatch allocates nothing until it is printed.
+enum Repr {
+    /// A code and its message: the core's text, one the bindings formatted,
+    /// or a fixed one. Empty for none.
+    Message {
+        code: ErrorCode,
+        message: Cow<'static, str>,
+    },
+    /// A value of another type than the one asked for: [`ErrorCode::Type`].
+    Mismatch(Mismatch),
+    /// A cause, with what the bindings were doing when they met it, if they
+    /// have that to say.
+    Wrapped {
+        code: ErrorCode,
+        context: Option<Cow<'static, str>>,
+        cause: Box<dyn StdError + Send + Sync>,
+    },
+}
+
+/// `expected` names the kind asked for, `found` is the type code met. Its
+/// `Display` is the message after the code.
+struct Mismatch {
+    expected: &'static str,
+    found: i8,
+}
+
+impl fmt::Display for Mismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let expected = self.expected;
+        match raw::type_name(self.found) {
+            Some(name) => write!(f, "expected {expected}, found {name}"),
+            None => write!(f, "expected {expected}, found type {}", self.found),
+        }
+    }
+}
+
+// `Runtime::scope` hands an error back across threads.
+const _: () = {
+    const fn send_sync<T: Send + Sync>() {}
+    send_sync::<Error>();
+};
+
+impl Error {
+    /// An error with `code`. A `&str` or a `String` becomes the message; any
+    /// other error becomes the [`source`](StdError::source), and its text the
+    /// message. It takes what `std::io::Error::new` takes; unlike
+    /// `std::io::Error`, whose `source()` is the wrapped error's own source,
+    /// this one's is the wrapped error itself.
+    ///
+    /// Only `&str`, `String` and `Cow<str>` count as text. Other text types,
+    /// such as `Box<str>`, `Arc<str>` and `&String`, are not accepted at all
+    /// (pass `s.to_string()` or `&*s`), and text already boxed into a
+    /// `Box<dyn Error>` is an error like any other, so it becomes the
+    /// `source()`.
+    pub fn new<E>(code: ErrorCode, error: E) -> Self
+    where
+        E: Into<Box<dyn StdError + Send + Sync>>,
+    {
+        // `Into<Box<dyn Error>>` takes text and errors alike; only the type
+        // said which it was, and the box no longer does.
+        let text = is_text::<E>();
+        let cause = error.into();
+        if text {
+            Self::msg(code, cause.to_string())
+        } else {
+            Self::wrapped(code, None, cause)
         }
     }
 
-    /// An `io` error the bindings raise for a connection the core has already
-    /// closed, with the code the core gives a send on one.
-    pub(crate) fn io(message: impl Into<String>) -> Self {
-        Self::with_code(sys::ray_err_t_RAY_ERR_IO, message.into())
+    /// [`Error::new`] with [`ErrorCode::Other`], as `std::io::Error::other` is
+    /// `std::io::Error::new` with `ErrorKind::Other`: for an error of your own
+    /// leaving a [`crate::Runtime::scope`] closure. Text is told from an error
+    /// as `Error::new` tells it: only `&str`, `String` and `Cow<str>` become
+    /// the message.
+    pub fn other<E>(error: E) -> Self
+    where
+        E: Into<Box<dyn StdError + Send + Sync>>,
+    {
+        Self::new(ErrorCode::Other, error)
+    }
+
+    /// What failed, by the core's category.
+    pub fn code(&self) -> ErrorCode {
+        match &self.repr {
+            Repr::Message { code, .. } | Repr::Wrapped { code, .. } => *code,
+            Repr::Mismatch(_) => ErrorCode::Type,
+        }
+    }
+
+    /// An error with `code` and `message`.
+    pub(crate) fn msg(code: ErrorCode, message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            repr: Repr::Message {
+                code,
+                message: message.into(),
+            },
+        }
+    }
+
+    /// A value whose type code is `found` where a value of the kind
+    /// `expected` names was asked for.
+    pub(crate) fn mismatch(expected: &'static str, found: i8) -> Self {
+        Self {
+            repr: Repr::Mismatch(Mismatch { expected, found }),
+        }
+    }
+
+    /// An error with `code` whose source is `cause`, met while doing
+    /// `context`.
+    pub(crate) fn caused(
+        code: ErrorCode,
+        context: impl Into<Cow<'static, str>>,
+        cause: impl Into<Box<dyn StdError + Send + Sync>>,
+    ) -> Self {
+        Self::wrapped(code, Some(context.into()), cause.into())
+    }
+
+    fn wrapped(
+        code: ErrorCode,
+        context: Option<Cow<'static, str>>,
+        cause: Box<dyn StdError + Send + Sync>,
+    ) -> Self {
+        Self {
+            repr: Repr::Wrapped {
+                code,
+                context,
+                cause,
+            },
+        }
+    }
+
+    /// Text holding an interior NUL byte, which no C string can carry:
+    /// [`ErrorCode::Domain`], the `NulError` as the source.
+    pub(crate) fn nul(context: impl Into<Cow<'static, str>>, cause: NulError) -> Self {
+        Self::caused(ErrorCode::Domain, context, cause)
     }
 
     /// Check a `ray_err_t` a core call answered: `Ok` for `RAY_OK`, otherwise
@@ -110,43 +295,39 @@ impl RayError {
         if e == sys::ray_err_t_RAY_OK {
             return Ok(());
         }
-        Err(Self::with_code(e, op()))
+        Err(Self::msg(ErrorCode::from_err_t(e), op()))
     }
 
-    /// An error carrying the core's code `e` and its code string.
-    fn with_code(e: sys::ray_err_t, message: String) -> Self {
-        // SAFETY: takes any value of `e`, and answers a static string.
-        let code_str = unsafe { sys::ray_err_code_str(e) };
-        Self {
-            code: ErrorCode::from_err_t(e),
-            // SAFETY: `ray_err_code_str` answers a static, NUL-terminated string.
-            code_str: unsafe { cstr_to_string(code_str) },
-            message,
+    /// The same error under `code`: a core error the bindings know more
+    /// about than its code says.
+    pub(crate) fn with_code(self, new: ErrorCode) -> Self {
+        match self.repr {
+            Repr::Message { message, .. } => Self::msg(new, message),
+            Repr::Wrapped { context, cause, .. } => Self::wrapped(new, context, cause),
+            Repr::Mismatch(mismatch) => Self::msg(new, mismatch.to_string()),
         }
     }
 
-    /// Name the operation that failed, keeping the core's category and code.
-    pub(crate) fn context(mut self, op: &str) -> Self {
-        self.message = if self.message.is_empty() {
-            op.to_owned()
-        } else {
-            format!("{op}: {}", self.message)
-        };
-        self
+    /// Name the operation that failed, keeping the code.
+    pub(crate) fn context(self, op: &str) -> Self {
+        match self.repr {
+            Repr::Message { code, message } => Self::msg(code, prefixed(op, &message)),
+            Repr::Wrapped {
+                code,
+                context,
+                cause,
+            } => Self::caused(code, prefixed(op, context.as_deref().unwrap_or("")), cause),
+            Repr::Mismatch(mismatch) => Self::msg(ErrorCode::Type, format!("{op}: {mismatch}")),
+        }
     }
 
-    /// Build a [`RayError`] from a core `RAY_ERROR` object and release it.
+    /// Build an [`Error`] from a core `RAY_ERROR` object and release it.
     ///
     /// # Safety
     /// `err` must be a valid `RAY_ERROR` pointer (see [`raw::is_err`]).
     pub(crate) unsafe fn from_obj(err: Raw) -> Self {
         // SAFETY: `err` is a live error (this function's contract); borrowed.
         let code = ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) });
-        // SAFETY: `err` is still live and borrowed; the answer is static text,
-        // or NULL for a non-error.
-        let code_str = unsafe { sys::ray_err_code(err) };
-        // SAFETY: static, NUL-terminated text, or NULL.
-        let code_str = unsafe { cstr_to_string(code_str) };
         // SAFETY: the calling thread's last message, or NULL.
         let message = unsafe { sys::ray_error_msg() };
         // SAFETY: NUL-terminated and valid until the next error on this thread,
@@ -155,16 +336,41 @@ impl RayError {
         // ray_release is a no-op for error objects; free explicitly.
         // SAFETY: this function owns `err` (its contract) and reads it no more.
         unsafe { sys::ray_error_free(err) };
-        Self {
-            code,
-            code_str,
-            message,
-        }
+        Self::msg(code, message)
+    }
+}
+
+/// Whether `E` is one of the text types `Box<dyn Error>` converts from:
+/// `&str`, `String` and `Cow<str>`. `type_name` drops lifetimes, so a
+/// borrowed `&'a str` matches too.
+///
+/// std documents `type_name` as neither stable nor unique. Both sides of
+/// the comparison come from the same compiler build, so instability cannot
+/// split them; a collision would need another type printed exactly as one of
+/// these three. `TypeId` would be exact but needs `'static`, which a
+/// borrowed `&str` is not.
+fn is_text<E>() -> bool {
+    use std::any::type_name;
+    let name = type_name::<E>();
+    [
+        type_name::<&str>(),
+        type_name::<String>(),
+        type_name::<Cow<'_, str>>(),
+    ]
+    .contains(&name)
+}
+
+/// `text` with `op` in front, or `op` alone for no text.
+fn prefixed(op: &str, text: &str) -> Cow<'static, str> {
+    if text.is_empty() {
+        op.to_owned().into()
+    } else {
+        format!("{op}: {text}").into()
     }
 }
 
 /// The category of a core `RAY_ERROR` object, which stays the caller's: unlike
-/// [`RayError::from_obj`] this frees nothing, for a caller that hands the object
+/// [`Error::from_obj`] this frees nothing, for a caller that hands the object
 /// on, as the IPC guard hands a request's error back to its client.
 ///
 /// # Safety
@@ -174,25 +380,56 @@ pub(crate) unsafe fn code_of(err: Raw) -> ErrorCode {
     ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) })
 }
 
-impl fmt::Display for RayError {
+impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let label = if self.code_str.is_empty() {
-            "rayforce error"
-        } else {
-            &self.code_str
-        };
-        if self.message.is_empty() {
-            write!(f, "{label}")
-        } else {
-            write!(f, "{label}: {}", self.message)
+        f.write_str(self.code().as_str())?;
+        match &self.repr {
+            Repr::Message { message, .. } if message.is_empty() => Ok(()),
+            Repr::Message { message, .. } => write!(f, ": {message}"),
+            Repr::Mismatch(mismatch) => write!(f, ": {mismatch}"),
+            Repr::Wrapped {
+                context: None,
+                cause,
+                ..
+            } => write!(f, ": {cause}"),
+            Repr::Wrapped {
+                context: Some(context),
+                cause,
+                ..
+            } => write!(f, ": {context}: {cause}"),
         }
     }
 }
 
-impl std::error::Error for RayError {}
+impl fmt::Debug for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut d = f.debug_struct("Error");
+        d.field("code", &self.code());
+        match &self.repr {
+            Repr::Message { message, .. } => d.field("message", message),
+            Repr::Mismatch(Mismatch { expected, found }) => {
+                d.field("expected", expected).field("found", found)
+            }
+            Repr::Wrapped { context, cause, .. } => {
+                d.field("context", context).field("source", cause)
+            }
+        };
+        d.finish()
+    }
+}
 
-/// Convenience result alias for the crate.
-pub type Result<T> = std::result::Result<T, RayError>;
+impl StdError for Error {
+    fn source(&self) -> Option<&(dyn StdError + 'static)> {
+        match &self.repr {
+            Repr::Wrapped { cause, .. } => Some(&**cause),
+            Repr::Message { .. } | Repr::Mismatch(_) => None,
+        }
+    }
+}
+
+/// The crate's result: its error defaults to [`Error`], and takes another,
+/// so `Result<T, MyError>` works where this alias is imported.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// A lossy copy of a C string; empty for null.
 ///
@@ -217,7 +454,7 @@ pub(crate) unsafe fn check(v: Raw) -> Result<Raw> {
     // SAFETY: `v` is null or owned, so live (this function's contract).
     if unsafe { raw::is_err(v) } {
         // SAFETY: an owned error, which `from_obj` takes over and frees.
-        Err(unsafe { RayError::from_obj(v) })
+        Err(unsafe { Error::from_obj(v) })
     } else {
         Ok(v)
     }
@@ -238,12 +475,12 @@ pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
     // owned value or error.
     let m = unsafe { sys::ray_lazy_materialize(v) };
     if m.is_null() {
-        return Err(RayError::binding("lazy materialization failed"));
+        return Err(Error::msg(ErrorCode::Other, "lazy materialization failed"));
     }
     // SAFETY: `m` is not null and owned, so live.
     if unsafe { raw::is_err(m) } {
         // SAFETY: an owned error, which `from_obj` takes over and frees.
-        return Err(unsafe { RayError::from_obj(m) });
+        return Err(unsafe { Error::from_obj(m) });
     }
     Ok(m)
 }
@@ -307,15 +544,38 @@ mod tests {
 
     #[test]
     fn check_code_passes_ok_and_keeps_the_cores_code_otherwise() {
-        RayError::check_code(sys::ray_err_t_RAY_OK, || {
+        Error::check_code(sys::ray_err_t_RAY_OK, || {
             unreachable!("formatted on success")
         })
         .unwrap();
-        let err =
-            RayError::check_code(sys::ray_err_t_RAY_ERR_RESERVED, || "op".into()).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Reserved);
-        assert_eq!(err.code_str, "reserve");
-        assert_eq!(err.message, "op");
+        let err = Error::check_code(sys::ray_err_t_RAY_ERR_RESERVED, || "op".into()).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Reserved);
+        assert_eq!(err.to_string(), "reserve: op");
+    }
+
+    #[test]
+    fn context_names_the_operation_and_keeps_the_code() {
+        let err = Error::msg(ErrorCode::Range, "too far").context("set");
+        assert_eq!(
+            (err.code(), err.to_string()),
+            (ErrorCode::Range, "range: set: too far".into())
+        );
+        let err = Error::msg(ErrorCode::Oom, "").context("push");
+        assert_eq!(err.to_string(), "oom: push");
+        let err = Error::mismatch("i64", 12).context("get");
+        assert_eq!(err.code(), ErrorCode::Type);
+        assert_eq!(err.to_string(), "type: get: expected i64, found SYM");
+        let err = Error::mismatch("i64", 12).with_code(ErrorCode::Domain);
+        assert_eq!(err.to_string(), "domain: expected i64, found SYM");
+    }
+
+    #[test]
+    fn with_code_keeps_the_text() {
+        let err = Error::msg(ErrorCode::Domain, "timeout").with_code(ErrorCode::Io);
+        assert_eq!(
+            (err.code(), err.to_string()),
+            (ErrorCode::Io, "io: timeout".into())
+        );
     }
 
     #[test]
@@ -340,15 +600,21 @@ mod tests {
                 let back = unsafe { sys::ray_err_from_obj(obj) };
                 // SAFETY: `obj` is still the owned error, now handed to `from_obj`,
                 // which frees it; it is not read after.
-                let err = unsafe { RayError::from_obj(obj) };
-                assert_eq!(err.code_str, core_str);
+                let err = unsafe { Error::from_obj(obj) };
+                assert_eq!(err.code().as_str(), core_str);
+                assert!(err.to_string().starts_with(core_str.as_str()), "{err}");
                 assert_eq!(back, e, "{err}");
-                assert_ne!(err.code, ErrorCode::Other, "{err}");
-                let name = format!("{:?}", err.code).to_lowercase();
-                assert!(name.starts_with(&err.code_str), "{name} for {err}");
+                assert_ne!(err.code(), ErrorCode::Other, "{err}");
+                let name = format!("{:?}", err.code()).to_lowercase();
+                assert!(name.starts_with(core_str.as_str()), "{name} for {err}");
                 e += 1;
             }
             assert!(e > sys::ray_err_t_RAY_ERR_ACCESS);
+            // SAFETY: takes any value of `e`, and answers a static string.
+            let past = unsafe { sys::ray_err_code_str(e) };
+            // SAFETY: `past` is static and NUL-terminated.
+            let past = unsafe { cstr_to_string(past) };
+            assert_eq!(ErrorCode::Other.as_str(), past);
             Ok(())
         })
         .unwrap();

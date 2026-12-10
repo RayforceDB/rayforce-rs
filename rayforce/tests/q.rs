@@ -7,7 +7,7 @@
 
 mod support;
 
-use std::io::Write;
+use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -115,7 +115,7 @@ fn q_surfaces_server_error() {
         let conn = QConnection::connect("127.0.0.1", port).unwrap();
         let err = conn.execute("1+`a").unwrap_err();
         // The peer's answer, not a failed exchange.
-        assert_ne!(err.code, ErrorCode::Io, "{err}");
+        assert_ne!(err.code(), ErrorCode::Io, "{err}");
         assert!(err.to_string().contains("type"), "{err}");
         Ok(())
     })
@@ -137,7 +137,7 @@ fn execute_keeps_the_connection_after_a_reply_it_cannot_decode() {
         let conn = QConnection::connect("127.0.0.1", port).unwrap();
 
         let err = conn.execute("1").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Other, "{err}");
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
 
         let v = conn.execute("7").unwrap();
         assert_eq!(v.as_slice::<i64>().unwrap(), &[7]);
@@ -157,11 +157,11 @@ fn execute_fails_with_io_when_the_q_server_goes_away() {
         let conn = QConnection::connect("127.0.0.1", port).unwrap();
 
         let err = conn.execute("1+1").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
 
         // The connection is shut, so the next call fails with `Io` too.
         let err = conn.execute("1+1").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
         Ok(())
     })
     .unwrap();
@@ -187,12 +187,12 @@ fn execute_fails_with_io_when_its_timeout_runs_out() {
         let conn = QConnection::connect_opts("127.0.0.1", port, &opts).unwrap();
 
         let err = conn.execute("1").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
 
         // Past the late reply's arrival, so an open connection would read it.
         thread::sleep(Duration::from_millis(400));
         let err = conn.execute("2").unwrap_err();
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
         Ok(())
     })
     .unwrap();
@@ -202,6 +202,7 @@ fn execute_fails_with_io_when_its_timeout_runs_out() {
 fn decode_response_rejects_big_endian_messages() {
     Runtime::scope(|_rt| {
         let err = q::decode_response(&msg_big_endian(&long_vec(&[1, 2, 3]))).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("little-endian"),
             "unexpected error: {err}"
@@ -245,6 +246,7 @@ fn decode_response_rejects_non_response_messages() {
         response[1] = 1; // sync request, not response
 
         let err = q::decode_response(&response).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("expected response message type 2"),
             "unexpected error: {err}"
@@ -455,7 +457,10 @@ fn decode_response_cols_refuses_bad_names() {
             "unexpected error: {err}"
         );
         let err = q::decode_response_cols(&full, &["s\0q"]).unwrap_err();
-        assert!(err.to_string().contains("NUL"), "unexpected error: {err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        let nul =
+            std::error::Error::source(&err).and_then(|s| s.downcast_ref::<std::ffi::NulError>());
+        assert!(nul.is_some(), "the NulError is the source: {err:?}");
         Ok(())
     })
     .unwrap();
@@ -532,6 +537,7 @@ fn decode_response_cols_checks_the_wire_header() {
         let mut request = msg(&wide_table());
         request[1] = 1; // sync request, not response
         let err = q::decode_response_cols(&request, &["seq"]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("expected response message type 2"),
             "unexpected error: {err}"
@@ -616,6 +622,7 @@ fn connect_opts_refuses_a_zero_keepalive_budget() {
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
             .expect_err("a zero budget is refused before connecting");
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -635,6 +642,7 @@ fn connect_opts_refuses_a_keepalive_budget_past_the_c_int() {
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
             .expect_err("a budget past i32::MAX ms is refused before connecting");
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert!(
             err.to_string().contains("keepalive"),
             "unexpected error: {err}"
@@ -655,10 +663,51 @@ fn connect_opts_refuses_a_zero_timeout() {
         };
         let err = QConnection::connect_opts("127.0.0.1", 1, &opts)
             .expect_err("a zero timeout is refused before connecting");
+        assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("timeout"),
             "unexpected error: {err}"
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_refused_q_connect_is_io() {
+    Runtime::scope(|_rt| {
+        // A port bound and let go: nothing listens there.
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let err = QConnection::connect("127.0.0.1", port).expect_err("nothing listens");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A q peer that hangs up instead of answering the login, as one that
+/// rejects the credentials does.
+fn hang_up_on_login(sock: &mut std::net::TcpStream) -> bool {
+    let mut byte = [0u8; 1];
+    while sock.read_exact(&mut byte).is_ok() && byte[0] != 0 {}
+    false
+}
+
+#[test]
+fn a_q_peer_that_goes_away_during_the_login_is_access() {
+    Runtime::scope(|_rt| {
+        let port = support::peer(hang_up_on_login, drop);
+        let opts = ConnectOpts {
+            user: "me",
+            password: "wrong",
+            ..ConnectOpts::default()
+        };
+        let err = QConnection::connect_opts("127.0.0.1", port, &opts).expect_err("rejected");
+        assert_eq!(err.code(), ErrorCode::Access, "{err}");
         Ok(())
     })
     .unwrap();

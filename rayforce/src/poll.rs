@@ -16,7 +16,7 @@
 //!     poll.run_for(200)?;   // one 200 ms slice
 //!     Ok(())
 //! })?;
-//! # Ok::<(), rayforce::RayError>(())
+//! # Ok::<(), rayforce::Error>(())
 //! ```
 
 use std::ffi::c_void;
@@ -25,7 +25,7 @@ use std::os::fd::RawFd;
 
 use rayforce_sys as sys;
 
-use crate::error::{RayError, Result};
+use crate::error::{Error, ErrorCode, Result};
 
 /// The runtime's event loop.
 ///
@@ -103,10 +103,13 @@ impl Poll {
     /// [`Poll::install`] for the public function `api`, which a refusal names.
     pub(crate) fn install_for(api: &str) -> Result<Self> {
         if !crate::runtime::loop_open() {
-            return Err(RayError::binding(format!(
-                "{api} requires a live rayforce runtime on this thread, \
+            return Err(Error::msg(
+                ErrorCode::Other,
+                format!(
+                    "{api} requires a live rayforce runtime on this thread, \
                  its event loop still open"
-            )));
+                ),
+            ));
         }
         // SAFETY: the loop is open, so this is the runtime's thread with a
         // live runtime; the call reads the poll this runtime has attached.
@@ -121,7 +124,7 @@ impl Poll {
         // poll or NULL.
         let ptr = unsafe { sys::ray_poll_create() };
         if ptr.is_null() {
-            return Err(RayError::binding("ray_poll_create failed"));
+            return Err(Error::msg(ErrorCode::Other, "ray_poll_create failed"));
         }
         // The public header types `ray_poll_create` as `ray_poll_t*` while
         // `ray_runtime_set_poll` still takes `void*`, hence the cast.
@@ -152,9 +155,10 @@ impl Poll {
         if self.is_current() {
             Ok(())
         } else {
-            Err(RayError::binding(format!(
-                "{api}: the runtime's event loop is closed"
-            )))
+            Err(Error::msg(
+                ErrorCode::Other,
+                format!("{api}: the runtime's event loop is closed"),
+            ))
         }
     }
 
@@ -173,7 +177,7 @@ impl Poll {
         // teardown destroys.
         let rc = unsafe { sys::ray_poll_run_for(self.ptr, timeout_ms) };
         if rc < 0 {
-            return Err(RayError::binding("ray_poll_run_for failed"));
+            return Err(Error::msg(ErrorCode::Other, "ray_poll_run_for failed"));
         }
         Ok(rc)
     }

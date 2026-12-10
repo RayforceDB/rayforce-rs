@@ -16,6 +16,59 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Changed
 
+- **Breaking: `RayError` is now `Error`, one opaque type shaped like
+  `std::io::Error`.** Its fields are private: read the code with
+  `err.code()`, the text with `Display`, and the cause with `source()`.
+  `Display` is one line, `<code>: <message>`, where the code is
+  `ErrorCode::as_str()`, the core's own word (`type`, `io`, `reserve`, and
+  `error` for `ErrorCode::Other`). An error the bindings raised printed
+  `rayforce error: ...` before. `code_str` is gone; use
+  `err.code().as_str()`. `Error` is no longer `Clone` or `PartialEq`, as
+  `std::io::Error` is neither: compare `err.code()`s. `ErrorCode` gains
+  `Hash` and `Display`. `Error::new(code, cause)` and `Error::other(cause)`
+  build one from a message or from an error of your own, which `source()`
+  then returns, so your error leaves a `Runtime::scope` closure with its
+  cause intact. `Result<T, E = Error>` takes another error type.
+
+  Errors the bindings raise carry the core code that names the failure,
+  where most carried `ErrorCode::Other`. Match on the new code where you
+  matched `Other`:
+
+  - a value of the wrong kind or element type (`as_i64` on a symbol,
+    `as_slice::<f64>()` on an `I64` vector, `push`, `set`, the `dict_*`
+    methods and `list_push` on another kind, `Table::from_value`,
+    `Table::new` given a column that is no vector or list,
+    `Fn::from_value`, `Fn::new` on source that is no `(fn …)`) gives
+    `Type`. Its text names what was expected and what was found, and a
+    failed check allocates nothing, so trying one kind after another is
+    cheap;
+  - an index or count out of bounds (`get`, `set`, `Table::column_at`,
+    `Table::head` or `tail` of `i64::MIN` rows, a chrono date, time or
+    timestamp past chrono's range, a q timeout or keepalive past
+    `i32::MAX` ms, more q column names than an `i32` counts) gives
+    `Range`;
+  - text holding an interior NUL byte (`eval` source, a bound function's
+    name, a host, user, password or q column name) gives `Domain`, with
+    the `NulError` as `source()`;
+  - the scope's thread or the `serve_ipc` watcher thread failing to start
+    still gives `Other`, now with the OS error as `source()`.
+
+  A closed event loop still refuses with `Other` and a message naming the
+  refusing call.
+
+  A failed connect carries a code a caller can match, where every one
+  carried `Other`. `TcpClient::connect` gives `Io` for a refused
+  connection, a timeout, a socket error (with the OS error as `source()`),
+  a handshake cut short, a transport policy refusal and a failed upgrade;
+  `Access` for a missing or rejected password; `Version` for another wire
+  version; `Range` for a `user:password` past 254 bytes; and `Limit` when
+  the core runs out of memory or connections. `QConnection::connect` and
+  its siblings give `Io` for a socket failure or a timeout, and `Access`
+  for a failed login, which rayforce-q also reports for a peer that hangs
+  up during it. Match on `ErrorCode::Io` where you matched `Other` for a
+  refused or timed-out connect, and on `ErrorCode::Access` for a rejected
+  password. `QConnection::execute`'s move to `Io` already shipped in #89.
+
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
   the same, but code that leaned on the calling thread breaks two ways. The

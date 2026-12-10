@@ -4,7 +4,7 @@
 //! `(select dict)` and evaluated; `update`/`insert`/`upsert` call the core
 //! query builtins directly. Mirrors `rayforce-py/types/table.py`.
 
-use crate::error::{owned_materialized, RayError, Result};
+use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::expr::Expr;
 use crate::ops::Operation;
 use crate::runtime::eval_value;
@@ -380,6 +380,10 @@ fn take_rows(table: &Value, n: i64) -> Result<Value> {
 }
 
 fn take_magnitude(n: i64, op: &str) -> Result<i64> {
-    n.checked_abs()
-        .ok_or_else(|| RayError::binding(format!("{op}: count magnitude overflows i64")))
+    n.checked_abs().ok_or_else(|| {
+        Error::msg(
+            ErrorCode::Range,
+            format!("{op}: count magnitude overflows i64"),
+        )
+    })
 }

@@ -255,7 +255,7 @@ fn subscription_notices_the_peer_going_away() {
         // Sending on a dead subscription errors rather than hanging, with the
         // code the core gives a send on a closed connection.
         let err = sub.execute("1+1").expect_err("the peer is gone");
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
         Ok(())
     })
     .unwrap();
@@ -273,7 +273,7 @@ fn a_timed_out_send_fails_with_io() {
         };
         let sub = QConnection::connect_opts("127.0.0.1", silent_q_peer(), &opts)?.attach(&poll)?;
         let err = sub.execute("1+1").expect_err("the peer never answers");
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
         assert!(!sub.is_alive());
         Ok(())
     })
@@ -344,9 +344,9 @@ fn a_refused_binding_reports_the_cores_code() {
         // `ns` holds a number, so the dotted bind cannot nest `f` under it.
         rayforce::set_global("ns", &Value::i64(1))?;
         let err = env::bind_unary::<OnEod>("ns.f").unwrap_err();
-        assert_eq!(err.code, rayforce::ErrorCode::Type, "{err}");
-        assert_eq!(err.code_str, "type");
-        assert!(err.message.contains("ns.f"), "{err}");
+        assert_eq!(err.code(), rayforce::ErrorCode::Type, "{err}");
+        assert_eq!(err.code().as_str(), "type");
+        assert!(err.to_string().contains("ns.f"), "{err}");
         Ok(())
     })
     .unwrap();

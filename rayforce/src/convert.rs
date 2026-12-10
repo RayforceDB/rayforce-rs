@@ -7,10 +7,10 @@
 //! `chrono` feature, date/time/timestamp types convert directly, and a
 //! timespan converts to and from `chrono::Duration`.
 
-// `RayError` is only constructed by the chrono conversions below.
-#[cfg(feature = "chrono")]
-use crate::error::RayError;
+// `Error` is only constructed by the chrono conversions below.
 use crate::error::Result;
+#[cfg(feature = "chrono")]
+use crate::error::{Error, ErrorCode};
 use crate::value::Value;
 
 /// Build a [`Value`] from a Rust value.
@@ -195,7 +195,7 @@ impl Value {
 
 #[cfg(feature = "chrono")]
 mod chrono_impls {
-    use super::{FromValue, RayError, Result, ToValue, Value};
+    use super::{Error, ErrorCode, FromValue, Result, ToValue, Value};
     use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Timelike, Utc};
 
     /// Day 0 of the engine's dates, and midnight of it in UTC, its timestamps'.
@@ -264,15 +264,15 @@ mod chrono_impls {
             let days = v.as_date_days()?;
             DATE_EPOCH
                 .checked_add_signed(chrono::Duration::days(i64::from(days)))
-                .ok_or_else(|| RayError::binding("date out of range"))
+                .ok_or_else(|| Error::msg(ErrorCode::Range, "date out of range"))
         }
     }
     impl FromValue for NaiveTime {
         fn from_value(v: &Value) -> Result<Self> {
             let ms = u32::try_from(v.as_time_millis()?)
-                .map_err(|_| RayError::binding("time out of range"))?;
+                .map_err(|_| Error::msg(ErrorCode::Range, "time out of range"))?;
             Self::from_num_seconds_from_midnight_opt(ms / 1000, (ms % 1000) * 1_000_000)
-                .ok_or_else(|| RayError::binding("time out of range"))
+                .ok_or_else(|| Error::msg(ErrorCode::Range, "time out of range"))
         }
     }
     impl FromValue for DateTime<Utc> {
@@ -280,7 +280,7 @@ mod chrono_impls {
             let ns = v.as_timestamp_nanos()?;
             EPOCH
                 .checked_add_signed(chrono::Duration::nanoseconds(ns))
-                .ok_or_else(|| RayError::binding("timestamp out of range"))
+                .ok_or_else(|| Error::msg(ErrorCode::Range, "timestamp out of range"))
         }
     }
     /// Every i64 nanosecond count fits a `chrono::Duration`. Extract a column

@@ -1,6 +1,6 @@
 //! Dictionaries (`RAY_DICT`) — a `[keys, values]` pair of parallel vectors/lists.
 
-use crate::error::{owned, RayError, Result};
+use crate::error::{owned, Error, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -34,7 +34,7 @@ impl Value {
     /// The keys collection (borrowed view).
     pub fn dict_keys(&self) -> Result<Self> {
         if !self.is_dict() {
-            return Err(RayError::binding("dict_keys: value is not a dict"));
+            return Err(Error::mismatch("DICT", self.type_code()));
         }
         // SAFETY: `self` is a live dict (checked above) on the runtime's
         // thread; the keys are borrowed from it.
@@ -49,7 +49,7 @@ impl Value {
     /// The values collection (borrowed view).
     pub fn dict_values(&self) -> Result<Self> {
         if !self.is_dict() {
-            return Err(RayError::binding("dict_values: value is not a dict"));
+            return Err(Error::mismatch("DICT", self.type_code()));
         }
         // SAFETY: `self` is a live dict (checked above) on the runtime's
         // thread; the values are borrowed from it.
@@ -64,7 +64,7 @@ impl Value {
     /// Number of key/value pairs.
     pub fn dict_len(&self) -> Result<usize> {
         if !self.is_dict() {
-            return Err(RayError::binding("dict_len: value is not a dict"));
+            return Err(Error::mismatch("DICT", self.type_code()));
         }
         // SAFETY: `self` is a live dict (checked above) on the runtime's
         // thread; the core borrows it and reads its keys' length.
@@ -74,7 +74,7 @@ impl Value {
     /// Look up a key, returning the associated value if present.
     pub fn dict_get(&self, key: &Self) -> Result<Option<Self>> {
         if !self.is_dict() {
-            return Err(RayError::binding("dict_get: value is not a dict"));
+            return Err(Error::mismatch("DICT", self.type_code()));
         }
         // SAFETY: `self` (a dict, checked above) and `key` are live on the
         // runtime's thread; the core borrows both and answers an owned value,
@@ -86,7 +86,7 @@ impl Value {
         // SAFETY: `r` is not null, and owned, so live.
         if unsafe { raw::is_err(r) } {
             // SAFETY: an owned error, which `from_obj` takes over and frees.
-            return Err(unsafe { RayError::from_obj(r) });
+            return Err(unsafe { Error::from_obj(r) });
         }
         // SAFETY: an owned, non-error value, whose reference the `Value` takes.
         Ok(Some(unsafe { Self::from_owned(r) }))

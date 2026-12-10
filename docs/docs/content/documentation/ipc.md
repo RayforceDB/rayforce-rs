@@ -12,7 +12,7 @@ Runtime::scope(|rt| {
     // …
 #   Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 ///
 
@@ -47,22 +47,27 @@ Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
-A failure names its cause rather than reporting "failed":
+A failure names its cause rather than reporting "failed", and its code sorts
+it, so a `match` on `err.code()` tells them apart without reading the text:
 
-| Message ends with | What happened |
-| --- | --- |
-| `connection refused` | Nothing is listening on the port |
-| `authentication failed` | The server rejected the credentials |
-| `wire version mismatch` | The peer speaks a serialization version this build would misparse |
-| `timed out` | No answer within the 5s budget — including from a server that is up but busy inside a long evaluation |
-| an OS error, e.g. `No route to host (os error 113)` | Anything else the socket layer reported; a host that fails to resolve arrives here |
-| `handshake cut short` | The server closed the connection before the handshake finished, or answered something this client does not know |
-| `user:password too long` | `user:password` is past the 254 bytes the handshake carries |
-| `transport not available on this link`, `transport upgrade failed` | The transport policy names one the link cannot take, or moving off TCP failed midway |
-| `no poll attached`, `out of memory or connections` | The runtime has no poll, or the poll took no more connections |
+| Code | Message ends with | What happened |
+| --- | --- | --- |
+| `Io` | `connection refused` | Nothing is listening on the port |
+| `Io` | `timed out` | No answer within the 5s budget — including from a server that is up but busy inside a long evaluation |
+| `Io` | an OS error, e.g. `No route to host (os error 113)` | Anything else the socket layer reported, which is the error's `source()`; a host that fails to resolve arrives here |
+| `Io` | `handshake cut short` | The server closed the connection before the handshake finished, or answered something this client does not know |
+| `Io` | `transport not available on this link`, `transport upgrade failed` | The transport policy names one the link cannot take, or moving off TCP failed midway |
+| `Access` | `authentication failed` | The server rejected the credentials |
+| `Version` | `wire version mismatch` | The peer speaks a serialization version this build would misparse |
+| `Range` | `user:password too long` | `user:password` is past the 254 bytes the handshake carries |
+| `Limit` | `out of memory or connections` | The core ran out of memory, or the poll took no more connections |
+
+A q connection answers the same way: `Io` when its socket fails or the connect
+times out, and `Access` when the login fails, which rayforce-q also reports for
+a peer that hangs up during the login.
 
 The connection is **closed on drop** — when the `TcpClient` goes out of scope the
 socket is released. You can also close it explicitly with `client.close()`.
@@ -86,7 +91,7 @@ Runtime::scope(|_rt| {
     assert_eq!(v.as_slice::<i64>()?, &[0, 1, 2, 3, 4]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 Server-side errors come back as a `Result::Err`:
@@ -99,7 +104,7 @@ Runtime::scope(|_rt| {
     assert!(client.execute("(undefined_symbol_xyz)").is_err());
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-send: Sending values
@@ -116,7 +121,7 @@ Runtime::scope(|_rt| {
     let reply = client.send(&payload)?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ### :material-timer-outline: Bounding a request
@@ -133,12 +138,12 @@ Runtime::scope(|_rt| {
 
     match client.execute_timeout("(+ 1 2)", Duration::from_secs(2)) {
         Ok(v) => println!("{}", v.as_i64()?),
-        Err(e) if e.code == ErrorCode::Io => println!("gave up: {e}"),
+        Err(e) if e.code() == ErrorCode::Io => println!("gave up: {e}"),
         Err(e) => return Err(e),
     }
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 When the deadline passes, the server is asked to cancel the query, as with
@@ -166,7 +171,7 @@ Runtime::scope(|_rt| {
     client.send_async(&Value::sym("ping"))?;   // returns () on success
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-code-tags: A full example
@@ -325,7 +330,7 @@ Runtime::scope(|rt| {
         poll.run_for(200)?;   // peers are accepted and served in here
     }
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 The `QListener` is a handle, not an owner: the socket belongs to the poll and
@@ -353,7 +358,7 @@ Runtime::scope(|rt| {
         poll.run_for(200)?;
     }
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 `Poll::set_restricted`'s documentation has a table of what a restricted peer
@@ -384,7 +389,7 @@ Runtime::scope(|_rt| {
         }
     }
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 `drain` hands back each request that ended since the last call: its whole text,

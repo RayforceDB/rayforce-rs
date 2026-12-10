@@ -12,7 +12,7 @@ Runtime::scope(|rt| {
     // …
 #   Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 ///
 
@@ -33,7 +33,7 @@ Runtime::scope(|_rt| {
     assert_eq!(restored.as_i64()?, 123456789);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 A round-trip preserves the value exactly — including its formatting:
@@ -46,7 +46,7 @@ Runtime::scope(|_rt| {
     assert_eq!(v.format(), back.format());
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-atom: Atoms
@@ -66,7 +66,7 @@ Runtime::scope(|_rt| {
     assert!(roundtrip(&Value::bool(true))?.as_bool()?);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-vector-line: Vectors
@@ -86,7 +86,7 @@ Runtime::scope(|_rt| {
     assert_eq!(back.get(1)?.as_sym()?, "bb");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-table: Tables
@@ -112,7 +112,7 @@ Runtime::scope(|_rt| {
     assert_eq!(restored.column("px")?.as_slice::<f64>()?, &[100.0, 200.0]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 /// tip | Invalid input is an error, not a panic
@@ -125,7 +125,7 @@ Runtime::scope(|_rt| {
     assert!(Value::deserialize(&[0u8, 1, 2, 3, 4, 5, 6, 7]).is_err());
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 ///
 

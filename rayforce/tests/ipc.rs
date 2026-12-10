@@ -142,6 +142,7 @@ fn connect_failure_names_its_cause() {
         let port = free_port(IPC_PORTS);
         let e =
             TcpClient::connect("127.0.0.1", port, "", "").expect_err("connect should have failed");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
         let msg = e.to_string();
         assert!(
             msg.contains("connection refused"),
@@ -178,10 +179,80 @@ fn connect_reports_a_wire_version_mismatch() {
         let port = spawn_wrong_version_peer();
         let e =
             TcpClient::connect("127.0.0.1", port, "", "").expect_err("connect should have failed");
+        assert_eq!(e.code(), ErrorCode::Version, "{e}");
         let msg = e.to_string();
         assert!(
             msg.contains("wire version mismatch"),
             "expected a wire-version cause, got {msg:?}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The server's side of a handshake that asks for a password and rejects
+/// whatever comes, as a server given other credentials does.
+fn reject_credentials(sock: &mut TcpStream) -> bool {
+    let mut hs = [0u8; 2];
+    let mut len = [0u8; 1];
+    if sock.read_exact(&mut hs).is_err()
+        || sock.write_all(&[hs[0], 0x01]).is_err()
+        || sock.read_exact(&mut len).is_err()
+    {
+        return false;
+    }
+    let mut cred = vec![0u8; usize::from(len[0])];
+    let _ = sock.read_exact(&mut cred).is_ok() && sock.write_all(&[0x01]).is_ok();
+    false
+}
+
+#[test]
+fn a_rejected_password_is_access() {
+    Runtime::scope(|_rt| {
+        let port = support::peer(reject_credentials, drop);
+        for password in ["wrong", ""] {
+            let e = TcpClient::connect("127.0.0.1", port, "me", password)
+                .expect_err("the peer rejects every password");
+            assert_eq!(e.code(), ErrorCode::Access, "password {password:?}: {e}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A peer that takes the connection and never answers the handshake.
+fn never_answer(sock: &mut TcpStream) -> bool {
+    let _ = std::io::copy(sock, &mut std::io::sink());
+    false
+}
+
+#[test]
+fn a_handshake_never_answered_times_out_as_io() {
+    // The core's connect budget is 5 s, and this call does not set one.
+    Runtime::scope(|_rt| {
+        let port = support::peer(never_answer, drop);
+        let e = TcpClient::connect("127.0.0.1", port, "", "")
+            .expect_err("a silent peer times the connect out");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert!(e.to_string().contains("timed out"), "{e}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_socket_error_carries_the_os_error() {
+    // A host that does not resolve, which the core stamps EHOSTUNREACH on.
+    // `.invalid` never resolves (RFC 6761), and resolvers answer it locally.
+    Runtime::scope(|_rt| {
+        let e =
+            TcpClient::connect("nohost.invalid", 1, "", "").expect_err("no host, no connection");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        let os = std::error::Error::source(&e).and_then(|s| s.downcast_ref::<std::io::Error>());
+        assert_eq!(
+            os.and_then(std::io::Error::raw_os_error),
+            Some(libc::EHOSTUNREACH),
+            "{e:?}"
         );
         Ok(())
     })
@@ -242,8 +313,8 @@ fn a_failed_send_async_reports_the_cores_code() {
                 Ok(()) => panic!("send_async to a peer that hung up kept succeeding"),
             }
         };
-        assert_eq!(err.code, ErrorCode::Io, "{err}");
-        assert_eq!(err.code_str, "io");
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(err.code().as_str(), "io");
         Ok(())
     })
     .unwrap();
@@ -278,8 +349,8 @@ fn send_timeout_expires_and_closes_the_client() {
             .execute_timeout("(+ 1 2)", budget)
             .expect_err("a peer that never answers should time out");
         let waited = started.elapsed();
-        assert_eq!(e.code, ErrorCode::Io, "{e}");
-        assert!(e.message.contains("timed out"), "{e}");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert!(e.to_string().contains("timed out"), "{e}");
         // The core's deadline is on a clock of whole milliseconds, so it can
         // fire up to 1 ms early.
         assert!(
@@ -295,8 +366,8 @@ fn send_timeout_expires_and_closes_the_client() {
             .execute("(+ 1 2)")
             .expect_err("a timed-out client should stay closed");
         assert!(started.elapsed() < budget);
-        assert_eq!(e.code, ErrorCode::Io, "{e}");
-        assert_eq!(e.code_str, "io");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert_eq!(e.code().as_str(), "io");
         Ok(())
     })
     .unwrap();
@@ -312,7 +383,8 @@ fn a_zero_send_timeout_is_refused() {
         let e = client
             .execute_timeout("(+ 1 2)", Duration::ZERO)
             .expect_err("a zero timeout should be refused");
-        assert!(e.message.contains("greater than zero"), "{e}");
+        assert_eq!(e.code(), ErrorCode::Other, "{e}");
+        assert!(e.to_string().contains("greater than zero"), "{e}");
         Ok(())
     })
     .unwrap();
@@ -387,7 +459,7 @@ fn a_client_whose_server_died_does_not_reach_the_next_connection() {
         let e = stale
             .execute("(+ 1 2)")
             .expect_err("the stale client reached the next connection");
-        assert_eq!(e.code, ErrorCode::Io, "{e}");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
         Ok(())
@@ -417,8 +489,8 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
         let e = stale
             .execute("(+ 1 2)")
             .expect_err("the stale client reached the next connection");
-        assert_eq!(e.code, ErrorCode::Io, "{e}");
-        assert_eq!(e.code_str, "io");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert_eq!(e.code().as_str(), "io");
         drop(stale);
         assert_eq!(live.execute("(+ 1 2)").unwrap().as_i64().unwrap(), 3);
         Ok(())
