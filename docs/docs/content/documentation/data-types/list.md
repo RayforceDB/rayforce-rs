@@ -19,7 +19,8 @@ Runtime::scope(|rt| {
 ## Construction
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Table, Value};
 # use rayforce::List;
 # Runtime::scope(|rt| {
 let items = [Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?];
@@ -34,7 +35,8 @@ assert_eq!(l.len(), 3);
 is built:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Table, Value};
 # use rayforce::List;
 # Runtime::scope(|rt| {
 let items = [Value::try_from(42)?, Value::try_from(sym("x"))?];
@@ -50,7 +52,8 @@ Use `get` to pull element `i` back out as a `Value`, then read it with the
 appropriate typed reader:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Table, Text, Value};
 # use rayforce::List;
 # Runtime::scope(|rt| {
 let l = Value::<List>::try_from([Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?])?;
@@ -67,7 +70,8 @@ Start from `Value::<List>::with_capacity(capacity)` and append with `push`,
 which takes any value or a reference to one:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, List, Operation, Runtime, Str, Table, Text, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, List, Operation, Runtime, Str, Table, Text, Value};
 # Runtime::scope(|rt| {
 let mut l = Value::<List>::with_capacity(2);
 l.push(&Value::try_from(1)?)?;

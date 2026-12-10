@@ -5,7 +5,8 @@
     reason = "an example stops at its first failure, and unwrap is how it says so"
 )]
 
-use rayforce::{col, sum, sym, Fn, Runtime, Sym, Value, Vector, I64};
+use rayforce::expr::sum;
+use rayforce::{col, sym, Fn, Runtime, Sym, Value, Vector, I64};
 
 fn main() {
     // Нужен живой рантайм (один на процесс).

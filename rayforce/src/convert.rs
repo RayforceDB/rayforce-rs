@@ -82,7 +82,7 @@ fn bool_vec(xs: &[bool]) -> Value<Vector<B8>> {
 impl Value {
     /// An atom of `e`, its null as the core's typed null; `Err` with
     /// [`ErrorCode::Oom`] when the core cannot allocate it.
-    fn try_atom<E: FixedElem>(e: E) -> Result<Self> {
+    pub(crate) fn try_atom<E: FixedElem>(e: E) -> Result<Self> {
         assert_on_runtime_thread("Value::from");
         let p = if e.is_null() {
             // The core takes the atom's own tag, the negated vector code.

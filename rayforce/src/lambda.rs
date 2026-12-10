@@ -80,7 +80,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rayforce_sys as sys;
 
 use crate::error::{Error, ErrorCode, Result};
-use crate::expr::{Expr, IntoExpr};
+use crate::expr::{call, Expr};
 use crate::ops::Operation;
 use crate::runtime::{eval, eval_value, get_global, set_global};
 use crate::value::Value;
@@ -196,11 +196,9 @@ impl Fn {
     pub fn apply<I>(&self, args: I) -> Result<Expr>
     where
         I: IntoIterator,
-        I::Item: IntoExpr,
+        I::Item: Into<Expr>,
     {
-        let name = self.bind()?;
-        let operands = args.into_iter().map(IntoExpr::into_expr).collect();
-        Ok(Expr::Call(name, operands))
+        Ok(call(self.bind()?, args))
     }
 
     /// The source string this lambda was built from, if any.

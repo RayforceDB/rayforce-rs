@@ -20,7 +20,8 @@ Runtime::scope(|rt| {
 ## Inspecting a value
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value};
 # use rayforce::{Elem, Type};
 # Runtime::scope(|rt| {
 let v = Value::try_from(42)?;
@@ -40,7 +41,8 @@ Values are built and read through the std traits: `From` and `TryFrom`, and
 their `Into` and `TryInto` twins.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let v = Value::try_from(42i64)?; // an i64 atom
 let n = i64::try_from(&v)?;
@@ -57,7 +59,8 @@ each as its null, `i64::MIN` and NaN. A number meant as data is refused with a
 `range` error rather than stored as a missing value:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, I32, I64, U8};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value, I32, I64, U8};
 # use rayforce::ErrorCode;
 # Runtime::scope(|rt| {
 let err = Value::try_from(i64::MIN).unwrap_err();
@@ -106,9 +109,10 @@ assert_eq!(<&Text>::try_from(&t)?, "str");
 
 See [Symbols](symbol.md) and [Strings](string.md) for why the two differ.
 
-!!! tip "In query expressions a bare `&str` is a string"
-    Inside the query DSL a bare `&str` compiles to a *string* atom so that
-    `col("sym").eq("MSFT")` reads naturally.
+!!! tip "Query expressions take the same text"
+    In the query DSL too, text is `sym("MSFT")` or `string("MSFT")`:
+    `col("sym").eq(sym("MSFT"))`. See
+    [Expressions](../query-guide/expressions.md).
 
 ## Nulls { #nulls }
 
@@ -177,7 +181,8 @@ Values you build in Rust are bit-for-bit the same as ones the engine produces, s
 they format identically:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert_eq!(Value::try_from(2)?.to_string(), rt.eval("(+ 1 1)")?.to_string());
 # Ok(())

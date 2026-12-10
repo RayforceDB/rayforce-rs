@@ -35,7 +35,7 @@ mod docs_site;
 mod elem;
 pub mod env;
 mod error;
-mod expr;
+pub mod expr;
 mod ipc;
 mod kinds;
 mod lambda;
@@ -56,9 +56,7 @@ mod vector;
 
 pub use dict::DictIter;
 pub use error::{Error, ErrorCode, Result};
-pub use expr::{
-    avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, IntoExpr,
-};
+pub use expr::{col, lit, Expr};
 pub use ipc::TcpClient;
 pub use kinds::{Any, Dict, Kind, Lambda, List, Table, Typed, Vector};
 pub use lambda::Fn;
@@ -66,7 +64,7 @@ pub use list::ListIter;
 pub use ops::Operation;
 pub use poll::Poll;
 pub use q::{ConnectOpts, Keepalive, QConnection, QListener, Subscription};
-pub use query::{Select, Update};
+pub use query::{Order, Select, Update};
 pub use runtime::Runtime;
 pub use serve::{By, Clock, Ended, IpcServer, Monotonic, RequestEnd, ServeIpc};
 pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextIter};

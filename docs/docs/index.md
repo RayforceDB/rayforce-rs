@@ -137,7 +137,8 @@ View on GitHub
 <p>Build a table, run a grouped aggregation, and print it — all from safe Rust.</p>
 
 ```rust
-use rayforce::{col, sum, sym, Runtime, Sym, Table, Value, Vector};
+use rayforce::expr::sum;
+use rayforce::{col, sym, Runtime, Sym, Table, Value, Vector};
 
 Runtime::scope(|_rt| {
     let t = Value::table(

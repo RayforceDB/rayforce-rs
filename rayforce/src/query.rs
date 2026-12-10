@@ -5,7 +5,7 @@
 //! query builtins directly. Mirrors `rayforce-py/types/table.py`.
 
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
-use crate::expr::Expr;
+use crate::expr::{col, Expr, Node};
 use crate::kinds::{Dict, Kind, List, Table, Vector};
 use crate::ops::Operation;
 use crate::runtime::eval_value;
@@ -32,61 +32,79 @@ fn is_aggregation(op: Operation) -> bool {
 /// where `filter` isn't DAG-lowerable but `if` lowers to an element-wise mask.
 /// Recurses through the tree.
 fn dag_rewrite(e: &Expr) -> Expr {
-    match e {
-        Expr::Op(Operation::Sum, ops) if ops.len() == 1 => {
-            if let Expr::Op(Operation::Filter, f) = &ops[0] {
-                if f.len() == 2 {
-                    return Expr::Op(
+    let Expr(node) = e;
+    match node {
+        Node::Op(op @ (Operation::Sum | Operation::Count), ops) if ops.len() == 1 => {
+            if let Expr(Node::Op(Operation::Filter, f)) = &ops[0] {
+                if let [c, m] = f.as_slice() {
+                    // A count sums a 1 per kept row.
+                    let kept = if *op == Operation::Sum {
+                        dag_rewrite(c)
+                    } else {
+                        Expr::from(1)
+                    };
+                    return Expr::op(
                         Operation::Sum,
-                        vec![Expr::Op(
+                        [Expr::op(
                             Operation::If,
-                            vec![
-                                dag_rewrite(&f[1]),
-                                dag_rewrite(&f[0]),
-                                Expr::Lit(Value::i64(0)),
-                            ],
+                            [dag_rewrite(m), kept, Expr::from(0)],
                         )],
                     );
                 }
             }
-            Expr::Op(Operation::Sum, vec![dag_rewrite(&ops[0])])
+            Expr::op(*op, [dag_rewrite(&ops[0])])
         }
-        Expr::Op(Operation::Count, ops) if ops.len() == 1 => {
-            if let Expr::Op(Operation::Filter, f) = &ops[0] {
-                if f.len() == 2 {
-                    return Expr::Op(
-                        Operation::Sum,
-                        vec![Expr::Op(
-                            Operation::If,
-                            vec![
-                                dag_rewrite(&f[1]),
-                                Expr::Lit(Value::i64(1)),
-                                Expr::Lit(Value::i64(0)),
-                            ],
-                        )],
-                    );
-                }
-            }
-            Expr::Op(Operation::Count, vec![dag_rewrite(&ops[0])])
-        }
-        Expr::Op(op, ops) => Expr::Op(*op, ops.iter().map(dag_rewrite).collect()),
-        Expr::Call(name, ops) => Expr::Call(name.clone(), ops.iter().map(dag_rewrite).collect()),
-        other => other.clone(),
+        Node::Op(op, ops) => Expr::op(*op, ops.iter().map(dag_rewrite)),
+        Node::Call(name, ops) => Expr(Node::Call(
+            name.clone(),
+            ops.iter().map(dag_rewrite).collect(),
+        )),
+        Node::Col(_) | Node::Lit(_) => e.clone(),
     }
 }
 
-fn compile_query_expr(e: &Expr) -> Value {
-    dag_rewrite(e).compile()
+/// `e` in the engine's form for the select/DAG path.
+fn lower_query_expr(e: &Expr) -> Result<Value> {
+    dag_rewrite(e).lower()
 }
 
-/// A `select` query builder.
+/// The direction of [`Select::order_by`], the core's `asc` and `desc`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Order {
+    /// Smallest first, the core's `xasc`.
+    Asc,
+    /// Largest first, the core's `xdesc`.
+    Desc,
+}
+
+/// A `select` query builder: it runs nothing until [`execute`](Self::execute).
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// # rayforce::Runtime::scope(|rt| {
+/// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+/// t.select().filter(rayforce::col("x").gt(1));
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+/// Control:
+/// ```
+/// #![deny(unused_must_use)]
+/// # rayforce::Runtime::scope(|rt| {
+/// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+/// let big = t.select().filter(rayforce::col("x").gt(1)).execute()?;
+/// assert_eq!(big.nrows(), 2);
+/// # Ok(())
+/// # }).unwrap();
+/// ```
 #[derive(Debug)]
+#[must_use = "a query does nothing until `execute` runs it"]
 pub struct Select {
     from: Value,
     proj: Vec<(String, Expr)>,
     wheres: Vec<Expr>,
     by: Vec<(String, Expr)>,
-    order: Option<(Vec<String>, bool)>,
+    order: Option<(Vec<String>, Order)>,
 }
 
 impl Select {
@@ -103,7 +121,7 @@ impl Select {
     /// Project a column through unchanged.
     pub fn col(mut self, name: impl Into<String>) -> Self {
         let n = name.into();
-        self.proj.push((n.clone(), Expr::Col(n)));
+        self.proj.push((n.clone(), col(n)));
         self
     }
 
@@ -115,43 +133,44 @@ impl Select {
     {
         for n in names {
             let n = n.into();
-            self.proj.push((n.clone(), Expr::Col(n)));
+            self.proj.push((n.clone(), col(n)));
         }
         self
     }
 
     /// Add a named computed / aggregation column.
-    pub fn agg(mut self, name: impl Into<String>, expr: Expr) -> Self {
-        self.proj.push((name.into(), expr));
+    pub fn agg(mut self, name: impl Into<String>, expr: impl Into<Expr>) -> Self {
+        self.proj.push((name.into(), expr.into()));
         self
     }
 
     /// Add a `where` predicate (multiple predicates are AND-combined).
-    pub fn filter(mut self, predicate: Expr) -> Self {
-        self.wheres.push(predicate);
+    pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
+        self.wheres.push(predicate.into());
         self
     }
 
     /// Group by a column.
     pub fn by(mut self, name: impl Into<String>) -> Self {
         let n = name.into();
-        self.by.push((n.clone(), Expr::Col(n)));
+        self.by.push((n.clone(), col(n)));
         self
     }
 
     /// Group by a named computed expression.
-    pub fn by_expr(mut self, name: impl Into<String>, expr: Expr) -> Self {
-        self.by.push((name.into(), expr));
+    pub fn by_expr(mut self, name: impl Into<String>, expr: impl Into<Expr>) -> Self {
+        self.by.push((name.into(), expr.into()));
         self
     }
 
-    /// Order the result by columns (ascending unless `desc`).
-    pub fn order_by<I, S>(mut self, cols: I, desc: bool) -> Self
+    /// Order the result by columns, in `order`:
+    /// `order_by(["price"], Order::Desc)`.
+    pub fn order_by<I, S>(mut self, cols: I, order: Order) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        self.order = Some((cols.into_iter().map(Into::into).collect(), desc));
+        self.order = Some((cols.into_iter().map(Into::into).collect(), order));
         self
     }
 
@@ -162,12 +181,16 @@ impl Select {
 
         for (name, expr) in &self.proj {
             keys.push(name.clone());
-            vals.push(compile_query_expr(expr));
+            vals.push(lower_query_expr(expr)?);
         }
 
         if !self.by.is_empty() {
             let bk: Vec<String> = self.by.iter().map(|(n, _)| n.clone()).collect();
-            let bv: Vec<Value> = self.by.iter().map(|(_, e)| compile_query_expr(e)).collect();
+            let bv: Vec<Value> = self
+                .by
+                .iter()
+                .map(|(_, e)| lower_query_expr(e))
+                .collect::<Result<_>>()?;
             keys.push("by".to_string());
             vals.push(Value::dict(Value::<Vector<Sym>>::names(&bk)?, Value::list(&bv))?.into_any());
         }
@@ -181,7 +204,7 @@ impl Select {
                 combined = combined.and(w.clone());
             }
             keys.push("where".to_string());
-            vals.push(compile_query_expr(&combined));
+            vals.push(lower_query_expr(&combined)?);
         }
 
         Value::dict(Value::<Vector<Sym>>::names(&keys)?, Value::list(&vals))
@@ -191,10 +214,9 @@ impl Select {
         if !self.by.is_empty() || self.proj.is_empty() {
             return false;
         }
-        self.proj.iter().all(|(_, e)| match e {
-            Expr::Op(op, _) => is_aggregation(*op),
-            _ => false,
-        })
+        self.proj
+            .iter()
+            .all(|(_, e)| matches!(e, Expr(Node::Op(op, _)) if is_aggregation(*op)))
     }
 
     /// Compile, evaluate, and return the resulting table.
@@ -203,10 +225,13 @@ impl Select {
         let select_ast = Value::list(&[Value::name_ref("select"), dict.into_any()]);
 
         let result = match &self.order {
-            Some((cols, desc)) => {
-                let op = if *desc { "xdesc" } else { "xasc" };
+            Some((cols, order)) => {
+                let op = match order {
+                    Order::Asc => Operation::Xasc,
+                    Order::Desc => Operation::Xdesc,
+                };
                 let ast = Value::list(&[
-                    Value::name_ref(op),
+                    Value::name_ref(op.as_str()),
                     select_ast.into_any(),
                     Value::<Vector<Sym>>::names(cols)?.into_any(),
                 ]);
@@ -224,8 +249,10 @@ impl Select {
     }
 }
 
-/// An `update` query builder.
+/// An `update` query builder: it runs nothing until
+/// [`execute`](Self::execute).
 #[derive(Debug)]
+#[must_use = "a query does nothing until `execute` runs it"]
 pub struct Update {
     from: Value,
     sets: Vec<(String, Expr)>,
@@ -242,14 +269,14 @@ impl Update {
     }
 
     /// Set / add a column to the given expression.
-    pub fn set(mut self, name: impl Into<String>, expr: Expr) -> Self {
-        self.sets.push((name.into(), expr));
+    pub fn set(mut self, name: impl Into<String>, expr: impl Into<Expr>) -> Self {
+        self.sets.push((name.into(), expr.into()));
         self
     }
 
     /// Restrict the update to matching rows.
-    pub fn filter(mut self, predicate: Expr) -> Self {
-        self.wheres.push(predicate);
+    pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
+        self.wheres.push(predicate.into());
         self
     }
 
@@ -258,7 +285,7 @@ impl Update {
         let mut vals: Vec<Value> = Vec::new();
         for (name, expr) in &self.sets {
             keys.push(name.clone());
-            vals.push(compile_query_expr(expr));
+            vals.push(lower_query_expr(expr)?);
         }
         keys.push("from".to_string());
         vals.push(self.from.clone());
@@ -268,7 +295,7 @@ impl Update {
                 combined = combined.and(w.clone());
             }
             keys.push("where".to_string());
-            vals.push(compile_query_expr(&combined));
+            vals.push(lower_query_expr(&combined)?);
         }
         Value::dict(Value::<Vector<Sym>>::names(&keys)?, Value::list(&vals))
     }
@@ -298,13 +325,40 @@ impl Value<Table> {
         Update::new(self.clone().into_any())
     }
 
-    /// Append a single row of scalar values.
+    /// Append a single row of scalar values, returning the new table; `self`
+    /// is unchanged, so a dropped result is flagged:
+    ///
+    /// ```compile_fail
+    /// #![deny(unused_must_use)]
+    /// # rayforce::Runtime::scope(|rt| {
+    /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// let row = [rayforce::Value::try_from(4)?];
+    /// t.insert_row(&row);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    /// Control:
+    /// ```
+    /// #![deny(unused_must_use)]
+    /// # rayforce::Runtime::scope(|rt| {
+    /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// let row = [rayforce::Value::try_from(4)?];
+    /// let t = t.insert_row(&row)?;
+    /// assert_eq!(t.nrows(), 4);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// Rust does not fire the warning through `?`: `t.insert_row(&row)?;`
+    /// compiles silently.
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_row(&self, values: &[Value]) -> Result<Self> {
         let data = Value::list(values);
         self.insert_data(&data)
     }
 
     /// Append rows column-wise (each `Value` is a column vector).
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_columns(&self, columns: &[Value]) -> Result<Self> {
         let data = Value::list(columns);
         self.insert_data(&data)
@@ -327,6 +381,7 @@ impl Value<Table> {
     /// # Errors
     /// [`ErrorCode::Range`] when `key_columns` exceeds `i64::MAX`, the core's
     /// count, and the core's error when it refuses the upsert.
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn upsert_columns(&self, key_columns: usize, columns: &[Value]) -> Result<Self> {
         let keys = Value::i64(count_i64(key_columns, "upsert_columns")?);
         let data = Value::list(columns);
@@ -362,6 +417,7 @@ impl Value<Table> {
     ///
     /// # Errors
     /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count.
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn head(&self, n: usize) -> Result<Self> {
         take_rows(self, count_i64(n, "head")?)?.try_into()
     }
@@ -370,6 +426,7 @@ impl Value<Table> {
     ///
     /// # Errors
     /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count.
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn tail(&self, n: usize) -> Result<Self> {
         take_rows(self, -count_i64(n, "tail")?)?.try_into()
     }
@@ -389,21 +446,25 @@ impl Value<Table> {
     /// })
     /// # .unwrap();
     /// ```
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn take(&self, n: i64) -> Result<Self> {
         take_rows(self, n)?.try_into()
     }
 
     /// Inner join with `other` on the given key columns.
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn inner_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::InnerJoin, other, on)
     }
 
     /// Left join with `other` on the given key columns.
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn left_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::LeftJoin, other, on)
     }
 
     /// As-of join with `other` on the given key columns.
+    #[must_use = "returns a new table; the original is unchanged"]
     pub fn asof_join<S: AsRef<str>>(&self, other: &Self, on: &[S]) -> Result<Self> {
         self.join(Operation::AsofJoin, other, on)
     }

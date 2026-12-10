@@ -26,9 +26,7 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::UnaryFn;
-use rayforce::{
-    col, string, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription, Vector, I64,
-};
+use rayforce::{col, string, ErrorCode, Fn, Poll, QConnection, Runtime, Subscription, Vector, I64};
 use rayforce::{TcpClient, Value};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
@@ -533,10 +531,10 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
 
 /// The global name `f.apply` binds `f` under.
 fn bound_name(f: &Fn) -> rayforce::Result<String> {
-    match f.apply([col("x")])? {
-        Expr::Call(name, _) => Ok(name),
-        _ => panic!("apply builds a call by name"),
-    }
+    // A call prints as `(name x)`.
+    let call = format!("{:?}", f.apply([col("x")])?);
+    let name = call.strip_prefix('(').and_then(|c| c.strip_suffix(" x)"));
+    Ok(name.expect("apply builds a call by name").to_owned())
 }
 
 #[test]
