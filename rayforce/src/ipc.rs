@@ -12,10 +12,11 @@
 //! # A client's lifecycle
 //!
 //! [`Connection::connect`] opens a connection with what a
-//! [`ConnectOptions`] sets: credentials and a connect timeout. Its
-//! [`execute`](Connection::execute) and [`send`](Connection::send) block
-//! until the server answers, and their `_timeout` forms give up after a
-//! deadline. [`send_async`](Connection::send_async) sends and returns at once.
+//! [`ConnectOptions`] sets: credentials, a connect timeout and a request
+//! timeout. Its [`execute`](Connection::execute) and
+//! [`send`](Connection::send) block until the server answers, or until the
+//! request timeout, and their `_timeout` forms give up after a deadline of
+//! their own. [`send_async`](Connection::send_async) sends and returns at once.
 //! An error the server answers with leaves the connection open. A deadline
 //! that passes, or a server that goes away, closes it for good: every later
 //! call fails with [`ErrorCode::Io`], and the cure is a new `connect`.
@@ -25,9 +26,9 @@
 //! ```no_run
 //! // Needs a server: rayforce -p 5000
 //! use std::time::Duration;
-//! use rayforce::{ipc, ConnectOptions, Runtime};
+//! use rayforce::{ipc, Runtime};
 //! Runtime::scope(|rt| {
-//!     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+//!     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
 //!     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
 //!     let sum = conn.execute_timeout("(sum (til 1000))", Duration::from_secs(2))?;
 //!     println!("{sum}");
@@ -100,19 +101,178 @@
 
 pub use crate::serve::{By, Ended, RequestEnd, Server, ServerBuilder};
 
-use crate::connect::ConnectOptions;
+use crate::connect::ClientOptions;
 use crate::error::{check, materialize, Error, ErrorCode, Result};
 use crate::kinds::Kind;
 use crate::poll::Poll;
-use crate::q::Keepalive;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::Cell;
 use std::ffi::CString;
+use std::fmt;
 use std::mem::MaybeUninit;
 use std::ptr;
 use std::time::Duration;
+
+/// What [`Connection::connect`] takes beyond the address. The default is no
+/// credentials, the core's 5 s to connect and no limit on a request; set
+/// what you need by chaining:
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use rayforce::{ipc, Runtime};
+/// Runtime::scope(|rt| {
+///     let opts = ipc::ConnectOptions::default()
+///         .credentials("me", "secret")
+///         .connect_timeout(Duration::from_secs(2))
+///         .request_timeout(Duration::from_secs(30));
+///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &opts)?;
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// [`q::ConnectOptions`](crate::q::ConnectOptions) is its twin for the q
+/// wire, with the same methods where the wires share a setting. It has a
+/// keepalive this one lacks: the core's public API has no keepalive setting
+/// for its own client
+/// ([RayforceDB/rayforce#2602](https://github.com/RayforceDB/rayforce/issues/2602)),
+/// so a native connection keeps the core's default, a silent peer dead after
+/// about 60 s. Asking for one does not compile:
+///
+/// ```compile_fail
+/// use rayforce::{ipc, q::Keepalive};
+/// let opts = ipc::ConnectOptions::default().keepalive(Keepalive::Off);
+/// ```
+/// Control, the q twin:
+/// ```
+/// use rayforce::q::{self, Keepalive};
+/// let opts = q::ConnectOptions::default().keepalive(Keepalive::Off);
+/// ```
+///
+/// `{:?}` shows the user and `<redacted>` for the password.
+///
+/// The fields are private, so a later option is not a breaking change. A
+/// struct literal does not compile:
+///
+/// ```compile_fail
+/// let opts = rayforce::ipc::ConnectOptions { connect_timeout: None, ..Default::default() };
+/// ```
+/// Control, the builder:
+/// ```
+/// let opts = rayforce::ipc::ConnectOptions::default()
+///     .connect_timeout(std::time::Duration::from_secs(1));
+/// ```
+///
+/// A builder method returns the options it set; dropping them is a warning,
+/// as the setting would be lost:
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// let opts = rayforce::ipc::ConnectOptions::default();
+/// opts.connect_timeout(std::time::Duration::from_secs(1));
+/// ```
+/// Control, the result kept:
+/// ```
+/// #![deny(unused_must_use)]
+/// let opts = rayforce::ipc::ConnectOptions::default();
+/// let _opts = opts.connect_timeout(std::time::Duration::from_secs(1));
+/// ```
+#[derive(Clone, Default)]
+pub struct ConnectOptions {
+    client: ClientOptions,
+}
+
+impl fmt::Debug for ConnectOptions {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("ConnectOptions");
+        self.client.debug_fields(&mut s);
+        s.finish()
+    }
+}
+
+impl ConnectOptions {
+    /// Log in as `user` with `password`.
+    ///
+    /// Without credentials none are offered, and a server that requires them
+    /// refuses the connect with [`Access`](ErrorCode::Access),
+    /// `server requires authentication`.
+    ///
+    /// `connect` refuses a NUL byte in either before anything connects, with
+    /// [`Domain`](ErrorCode::Domain); the password's refusal does not quote
+    /// it. The core sends the pair only to a server that asks for it, and
+    /// refuses `user:password` past the 254 bytes the handshake carries
+    /// then, with [`Range`](ErrorCode::Range), after the socket has
+    /// connected. A server that asks for nothing never sees the pair.
+    ///
+    /// `{:?}` prints `<redacted>` in place of the password. The crate's
+    /// copies of it are overwritten with zeros before they are freed: the
+    /// options' own, a clone's, one that a second `credentials` call
+    /// replaces, and the copy `connect` makes for the C call, a refused one
+    /// included. A `String` you pass in is moved in and wiped with them; a
+    /// `&str` is copied, and stays yours. Not wiped is the core's login
+    /// buffer, which keeps it in freed memory, and in a core dump, until
+    /// overwritten
+    /// ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
+    ///
+    /// ```
+    /// use rayforce::ipc::ConnectOptions;
+    /// let opts = ConnectOptions::default().credentials("me", "secret");
+    /// let shown = format!("{opts:?}");
+    /// assert!(shown.contains(r#"user: Some("me")"#), "{shown}");
+    /// assert!(shown.contains("<redacted>") && !shown.contains("secret"), "{shown}");
+    /// ```
+    #[must_use]
+    pub fn credentials(mut self, user: impl Into<String>, password: impl Into<String>) -> Self {
+        self.client.set_credentials(user.into(), password.into());
+        self
+    }
+
+    /// Give up connecting after `timeout`: it bounds the TCP connect and the
+    /// handshake, the login included. Without one, the core waits 5 s.
+    ///
+    /// `connect` checks it before anything connects: zero is refused with
+    /// [`Range`](ErrorCode::Range), since the core reads a zero timeout as
+    /// its 5 s default; it rounds up to whole milliseconds, so one under 1 ms
+    /// is 1 ms; and one past `i32::MAX` milliseconds, the most the core
+    /// takes, is refused with `Range`.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::{ipc, ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     // Refused before any socket opens, so no server is needed.
+    ///     let zero = ipc::ConnectOptions::default().connect_timeout(Duration::ZERO);
+    ///     let err = ipc::Connection::connect(rt, "127.0.0.1", 5000, &zero).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Range);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
+    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.client.set_connect_timeout(timeout);
+        self
+    }
+
+    /// Give up on a request after `timeout`: the deadline of every
+    /// [`execute`](Connection::execute) and [`send`](Connection::send) on
+    /// the connection, which an expiry closes, as
+    /// [`send_timeout`](Connection::send_timeout) says. A `send_timeout` or
+    /// `execute_timeout` call sets its own deadline in its place. Without
+    /// one, a request waits as long as the server takes.
+    ///
+    /// `connect` checks it as it does
+    /// [`connect_timeout`](Self::connect_timeout): zero and one past
+    /// `i32::MAX` milliseconds are refused with [`Range`](ErrorCode::Range),
+    /// and it rounds up to whole milliseconds.
+    #[must_use]
+    pub fn request_timeout(mut self, timeout: Duration) -> Self {
+        self.client.set_request_timeout(timeout);
+        self
+    }
+}
 
 /// When the connection in slot `handle` of the runtime's poll was opened, in
 /// the core's nanoseconds, or `None` when the slot holds no connection.
@@ -239,6 +399,9 @@ pub struct Connection {
     /// took the slot; or a frame the server pushed during an exchange closed
     /// this connection and opened another here before the send returned.
     closed: Cell<bool>,
+    /// The deadline of a request sent without one of its own, in the core's
+    /// milliseconds; 0 waits as long as the server takes.
+    request_timeout_ms: i64,
 }
 
 /// The address and whether the connection is still usable: its loop open and
@@ -254,16 +417,16 @@ impl std::fmt::Debug for Connection {
 }
 
 impl Connection {
-    /// Connect to `host:port`, with what `opts` sets: credentials and a
-    /// timeout. See [`ConnectOptions`] for what each means here. The
+    /// Connect to `host:port`, with what `opts` sets: credentials and the
+    /// connect and request timeouts. See [`ConnectOptions`]. The
     /// connection lives in the runtime's event loop, which this creates if
     /// [`Runtime::poll`] has not.
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, ConnectOptions, Runtime};
+    /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
     ///     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
     ///     Ok(())
     /// })?;
@@ -274,9 +437,9 @@ impl Connection {
     /// server, provided nothing listens on port 1:
     ///
     /// ```
-    /// use rayforce::{ipc, ConnectOptions, ErrorCode, Runtime};
+    /// use rayforce::{ipc, ErrorCode, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let err = ipc::Connection::connect(rt, "127.0.0.1", 1, &ConnectOptions::default())
+    ///     let err = ipc::Connection::connect(rt, "127.0.0.1", 1, &ipc::ConnectOptions::default())
     ///         .unwrap_err();
     ///     assert_eq!(err.code(), ErrorCode::Io);
     ///     assert!(err.to_string().ends_with("connection refused"), "{err}");
@@ -300,17 +463,14 @@ impl Connection {
     /// - [`Version`](crate::ErrorCode::Version): the server speaks a
     ///   different wire version.
     /// - [`Range`](crate::ErrorCode::Range): `user:password` is longer than
-    ///   the 254 bytes the handshake carries, or the timeout is zero or past
+    ///   the 254 bytes the handshake carries, or a timeout is zero or past
     ///   `i32::MAX` milliseconds.
     /// - [`Limit`](crate::ErrorCode::Limit): the core ran out of memory or
     ///   connections; back off and retry.
     /// - [`Domain`](crate::ErrorCode::Domain): `host`, the user or the
     ///   password holds a NUL byte.
-    /// - [`Other`](crate::ErrorCode::Other): `opts` sets a keepalive other
-    ///   than [`Keepalive::Auto`], which the core's
-    ///   public API has no setting for on its own client; or the runtime's
-    ///   event loop is closed, from step 1 of its
-    ///   [teardown](crate::Runtime::scope) on.
+    /// - [`Other`](crate::ErrorCode::Other): the runtime's event loop is
+    ///   closed, from step 1 of its [teardown](crate::Runtime::scope) on.
     ///
     /// Two of those read less plainly than they look:
     ///
@@ -324,17 +484,11 @@ impl Connection {
     ///   the `errno` the core stamps on a name-resolution failure.
     pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
         assert_on_runtime_thread("ipc::Connection::connect");
-        if opts.keepalive_setting() != Keepalive::Auto {
-            return Err(Error::msg(
-                ErrorCode::Other,
-                "ipc::Connection::connect: keepalive is not supported on native IPC: \
-                 the core's public API has no keepalive setting for its own client",
-            ));
-        }
-        // 0 is the core's 5 s default; `timeout_ms` refuses a zero timeout.
-        let timeout_ms = opts.timeout_ms()?.unwrap_or(0);
+        // 0 is the core's 5 s default; `millis` refuses a zero timeout.
+        let timeout_ms = opts.client.connect_timeout_ms()?.unwrap_or(0);
+        let request_timeout_ms = opts.client.request_timeout_ms()?.map_or(0, i64::from);
         let host_c = CString::new(host).map_err(|e| Error::nul("host contains NUL", e))?;
-        let credentials = opts.c_credentials()?;
+        let credentials = opts.client.c_credentials()?;
         // Null without credentials: the core then reports a server that
         // requires them, where an empty password would be a rejected one.
         let (user, password) = credentials
@@ -372,21 +526,24 @@ impl Connection {
             handle,
             opened_ns,
             closed: Cell::new(false),
+            request_timeout_ms,
         })
     }
 
     /// Send a Rayfall source string for the server to evaluate, returning the
-    /// response. Waits as long as the server takes; see
-    /// [`execute_timeout`](Self::execute_timeout) for a deadline.
+    /// response. Waits until the connection's
+    /// [`request_timeout`](ConnectOptions::request_timeout), and without one
+    /// as long as the server takes; see
+    /// [`execute_timeout`](Self::execute_timeout) for a deadline of its own.
     ///
     /// The server reads the bytes of `query` as source text, as its own REPL
     /// would.
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, ConnectOptions, Runtime, ErrorCode};
+    /// use rayforce::{ipc, Runtime, ErrorCode};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
     ///     assert_eq!(i64::try_from(&conn.execute("(+ 1 2)")?)?, 3);
     ///     // The server's own error; the connection stays open.
     ///     let err = conn.execute("(undefined_symbol_xyz)").unwrap_err();
@@ -409,9 +566,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, ConnectOptions, Runtime, ErrorCode};
+    /// use rayforce::{ipc, Runtime, ErrorCode};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
     ///     use std::time::Duration;
     ///     match conn.execute_timeout("(sum (til 1000000))", Duration::from_millis(500)) {
     ///         Ok(v) => println!("{v}"),
@@ -431,8 +588,9 @@ impl Connection {
         self.send_timeout(Value::string_bytes(query.as_bytes()), timeout)
     }
 
-    /// Send a pre-built message value, returning the response. Waits as long as
-    /// the server takes.
+    /// Send a pre-built message value, returning the response. Waits until
+    /// the connection's [`request_timeout`](ConnectOptions::request_timeout),
+    /// and without one as long as the server takes.
     ///
     /// `msg` is anything that converts into a [`Value`]: a handle of any
     /// kind, by value or by reference, or a Rust value such as an `i64`. The
@@ -445,9 +603,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, ConnectOptions, Runtime, sym, List, Value};
+    /// use rayforce::{ipc, Runtime, sym, List, Value};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
     ///     println!("{}", conn.send(&call)?);
     ///     Ok(())
@@ -459,13 +617,18 @@ impl Connection {
     ///
     /// - The error converting `msg` into a [`Value`]; nothing is sent.
     /// - The server's error, with its own code. The connection stays open.
-    /// - [`ErrorCode::Io`]: the server went away mid-exchange, or this client
-    ///   was closed before the call by an earlier expiry or hang-up.
+    /// - [`ErrorCode::Io`]: the server went away mid-exchange, the request
+    ///   timeout passed, which closes the connection as a
+    ///   [`send_timeout`](Self::send_timeout) expiry does, or this client was
+    ///   closed before the call by an earlier expiry or hang-up.
     /// - [`ErrorCode::Other`]: the runtime's event loop is closed, from step 1
     ///   of its [teardown](crate::Runtime::scope) on, or the core failed the
     ///   send without an answer.
     pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
-        self.round_trip(&msg.try_into().map_err(Into::into)?, 0)
+        self.round_trip(
+            &msg.try_into().map_err(Into::into)?,
+            self.request_timeout_ms,
+        )
     }
 
     /// [`send`](Self::send), giving up once `timeout` has passed.
@@ -485,9 +648,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, ConnectOptions, Runtime, Value};
+    /// use rayforce::{ipc, Runtime, Value};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
     ///     use std::time::Duration;
     ///     let reply = conn.send_timeout(Value::try_from(42)?, Duration::from_secs(1))?;
     ///     assert_eq!(i64::try_from(&reply)?, 42);
@@ -577,9 +740,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, ConnectOptions, Runtime, sym, Value};
+    /// use rayforce::{ipc, Runtime, sym, Value};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
     ///     conn.send_async(Value::try_from(sym("ping"))?)?;
     ///     Ok(())
     /// })?;
@@ -610,9 +773,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, ConnectOptions, Runtime};
+    /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ConnectOptions::default())?;
+    ///     let conn = ipc::Connection::connect(rt, "127.0.0.1", 5000, &ipc::ConnectOptions::default())?;
     ///     conn.execute("(set x 1)")?;
     ///     conn.close();
     ///     Ok(())

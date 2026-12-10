@@ -35,7 +35,7 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::UnaryFn;
-use rayforce::{ipc, ConnectOptions, Runtime, Value, Vector, I64};
+use rayforce::{ipc, Runtime, Value, Vector, I64};
 use support::ipc::silent_peer;
 use support::{panic_message, run_child, set_close_hook};
 
@@ -147,7 +147,7 @@ fn peer() -> u16 {
 
 /// A client of [`peer`].
 fn connect(rt: &Runtime) -> rayforce::Result<ipc::Connection> {
-    ipc::Connection::connect(rt, "127.0.0.1", peer(), &ConnectOptions::default())
+    ipc::Connection::connect(rt, "127.0.0.1", peer(), &ipc::ConnectOptions::default())
 }
 
 /// A value this test built.

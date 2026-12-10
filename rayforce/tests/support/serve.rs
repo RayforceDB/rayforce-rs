@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
-use rayforce::{ConnectOptions, Runtime, Value};
+use rayforce::{ipc, Runtime, Value};
 
 /// What the last `(.test.ask port)` was answered, -1 before one is.
 pub(crate) static ASKED: AtomicI64 = AtomicI64::new(-1);
@@ -20,9 +20,13 @@ pub(crate) struct Ask;
 impl UnaryFn for Ask {
     fn call(rt: &Runtime, port: Value) -> Value {
         let port = u16::try_from(i64::try_from(&port).unwrap()).unwrap();
-        let client =
-            rayforce::ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-                .unwrap();
+        let client = rayforce::ipc::Connection::connect(
+            rt,
+            "127.0.0.1",
+            port,
+            &ipc::ConnectOptions::default(),
+        )
+        .unwrap();
         let answer = client.execute("1").unwrap();
         ASKED.store(i64::try_from(&answer).unwrap(), Ordering::SeqCst);
         answer

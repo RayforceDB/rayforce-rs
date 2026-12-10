@@ -248,7 +248,8 @@
 //! speaks the q wire, to kdb+ and other q peers: [`q::Connection`] for
 //! requests, [`q::Subscription`] for a tickerplant's pushes, and
 //! [`Poll::serve_q`] to listen. A connection takes the runtime token and a
-//! [`ConnectOptions`]. Pushes and served requests arrive on the runtime's
+//! `ConnectOptions` of its wire's own, [`ipc::ConnectOptions`] or
+//! [`q::ConnectOptions`]. Pushes and served requests arrive on the runtime's
 //! event loop, a [`Poll`] from [`Runtime::poll`], which you run for a slice
 //! at a time.
 //!
@@ -333,7 +334,6 @@ mod types;
 mod value;
 mod vector;
 
-pub use connect::ConnectOptions;
 pub use dict::DictIter;
 pub use error::{Error, ErrorCode, Result};
 pub use expr::{col, lit, Expr};

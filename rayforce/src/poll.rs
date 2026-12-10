@@ -222,7 +222,7 @@ impl Poll {
     /// come back from the loop to check it.
     ///
     /// `slice` follows the rule a connect timeout does
-    /// ([`ConnectOptions::timeout`](crate::ConnectOptions::timeout)): zero is
+    /// ([`ipc::ConnectOptions::connect_timeout`](crate::ipc::ConnectOptions::connect_timeout)): zero is
     /// refused with [`Range`](ErrorCode::Range), since the core reads 0 as
     /// "no wait"; it rounds up to whole milliseconds; and one past `i32::MAX`
     /// milliseconds is refused with `Range`.

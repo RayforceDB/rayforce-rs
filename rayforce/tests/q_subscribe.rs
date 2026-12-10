@@ -19,7 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q;
-use rayforce::{env, ConnectOptions, Dict, ErrorCode, Poll, Runtime, Value, Vector, I64};
+use rayforce::{env, Dict, ErrorCode, Poll, Runtime, Value, Vector, I64};
 use support::ipc::{self, Reply};
 use support::wire::{
     answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,
@@ -217,7 +217,7 @@ struct Feed {
 impl Feed {
     fn open(rt: &Runtime, port: u16) -> rayforce::Result<Self> {
         let poll = rt.poll()?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())?
             .attach(&poll)?;
         Ok(Self { poll, sub })
     }
@@ -258,7 +258,7 @@ fn subscription_receives_pushed_frames() {
         let poll = rt.poll().unwrap();
         rt.bind_vary::<OnUpd>("upd").unwrap();
 
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())
             .unwrap()
             .attach(&poll)
             .unwrap();
@@ -297,7 +297,7 @@ fn a_subscription_sends_a_value_and_closes() {
             let _ = tx.send(None);
         });
         let poll = rt.poll()?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())?
             .attach(&poll)?;
 
         let answer: Value<Vector<I64>> = sub.send(Value::from(true))?.try_into()?;
@@ -331,7 +331,7 @@ fn subscription_notices_the_peer_going_away() {
         let poll = rt.poll().unwrap();
         rt.bind_vary::<OnUpd>("upd").unwrap();
 
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())
             .unwrap()
             .attach(&poll)
             .unwrap();
@@ -364,7 +364,7 @@ fn subscription_notices_the_peer_going_away() {
 fn a_timed_out_send_fails_with_io() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let opts = ConnectOptions::default().timeout(Duration::from_millis(200));
+        let opts = q::ConnectOptions::default().request_timeout(Duration::from_millis(200));
         let sub = q::Connection::connect(rt, "127.0.0.1", silent_q_peer(), &opts)?.attach(&poll)?;
         let err = sub.execute("1+1").expect_err("the peer never answers");
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
@@ -387,7 +387,7 @@ fn a_stale_subscription_does_not_close_its_successor() {
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
 
         let port1 = spawn_publisher(&ack, vec![], Some(Duration::from_millis(50)));
-        let first = q::Connection::connect(rt, "127.0.0.1", port1, &ConnectOptions::default())
+        let first = q::Connection::connect(rt, "127.0.0.1", port1, &q::ConnectOptions::default())
             .unwrap()
             .attach(&poll)
             .unwrap();
@@ -400,7 +400,7 @@ fn a_stale_subscription_does_not_close_its_successor() {
         );
 
         let port2 = spawn_publisher(&ack, vec![], None);
-        let second = q::Connection::connect(rt, "127.0.0.1", port2, &ConnectOptions::default())
+        let second = q::Connection::connect(rt, "127.0.0.1", port2, &q::ConnectOptions::default())
             .unwrap()
             .attach(&poll)
             .unwrap();
@@ -444,7 +444,7 @@ fn dropping_a_subscription_leaves_the_poll_usable() {
     Runtime::scope(|rt| {
         let port = spawn_publisher(&long_vec(&[]), vec![], None);
         let poll = rt.poll().unwrap();
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())
             .unwrap()
             .attach(&poll)
             .unwrap();
@@ -468,7 +468,7 @@ fn attaching_leaves_the_next_scope_startable() {
         let poll = rt.poll()?;
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
         let port = spawn_publisher(&ack, vec![], Some(Duration::from_millis(50)));
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())?
             .attach(&poll)?;
         drop(sub);
         Ok(())
@@ -495,7 +495,7 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
         rt.bind_vary::<OnUpd>("upd")?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())?
             .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
@@ -560,7 +560,7 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
         let port = spawn_publisher(&long_vec(&[]), vec![call], None);
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())?
             .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
@@ -593,7 +593,7 @@ fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
         let (port, reply) = spawn_sync_publisher(request, None, None);
         let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())?
             .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
@@ -698,7 +698,7 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
         poll.set_restricted(true)?;
         rt.bind_vary::<OnLanded>("landed")?;
         rt.bind_unary::<Pump>("pump")?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())?
             .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
@@ -738,7 +738,7 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
         IPC_PORT.store(server.port(), Ordering::SeqCst);
         rt.bind_vary::<OnLanded>("landed")?;
         rt.bind_unary::<Pump>("pump")?;
-        let sub = q::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())?
+        let sub = q::Connection::connect(rt, "127.0.0.1", port, &q::ConnectOptions::default())?
             .attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 

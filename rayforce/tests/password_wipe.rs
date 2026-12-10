@@ -11,7 +11,7 @@ use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use rayforce::{ipc, q, ConnectOptions, ErrorCode, Runtime};
+use rayforce::{ipc, q, ErrorCode, Runtime};
 
 /// The password, in no other heap block: the test passes it as a `&'static
 /// str`, so the only heap copies are the ones the crate makes.
@@ -82,7 +82,7 @@ fn freed_with_password(f: impl FnOnce()) -> usize {
 #[test]
 fn the_options_their_clones_and_a_replaced_password_are_wiped() {
     let left = freed_with_password(|| {
-        let opts = ConnectOptions::default().credentials("me", PASSWORD);
+        let opts = ipc::ConnectOptions::default().credentials("me", PASSWORD);
         let clone = opts.clone();
         // Replacing the credentials drops the old pair.
         let replaced = clone.credentials("me", "another");
@@ -98,15 +98,18 @@ fn the_options_their_clones_and_a_replaced_password_are_wiped() {
 #[test]
 fn the_copy_connect_makes_for_the_c_call_is_wiped() {
     Runtime::scope(|rt| {
-        let opts = ConnectOptions::default()
+        let q_opts = q::ConnectOptions::default()
             .credentials("me", PASSWORD)
-            .timeout(Duration::from_secs(2));
+            .connect_timeout(Duration::from_secs(2));
+        let ipc_opts = ipc::ConnectOptions::default()
+            .credentials("me", PASSWORD)
+            .connect_timeout(Duration::from_secs(2));
         let left = freed_with_password(|| {
             // Port 1: nothing listens, so each connect fails after the copy
             // is made and handed to the C side.
-            let q_err = q::Connection::connect(rt, "127.0.0.1", 1, &opts).unwrap_err();
+            let q_err = q::Connection::connect(rt, "127.0.0.1", 1, &q_opts).unwrap_err();
             assert_eq!(q_err.code(), ErrorCode::Io, "{q_err}");
-            let ipc_err = ipc::Connection::connect(rt, "127.0.0.1", 1, &opts).unwrap_err();
+            let ipc_err = ipc::Connection::connect(rt, "127.0.0.1", 1, &ipc_opts).unwrap_err();
             assert_eq!(ipc_err.code(), ErrorCode::Io, "{ipc_err}");
         });
         assert_eq!(left, 0, "freed blocks still holding the password");
@@ -119,7 +122,7 @@ fn the_copy_connect_makes_for_the_c_call_is_wiped() {
 fn a_password_refused_for_a_nul_is_wiped() {
     Runtime::scope(|rt| {
         let left = freed_with_password(|| {
-            let opts = ConnectOptions::default().credentials("me", "pw-wipe-7f3c9a1e\0tail");
+            let opts = q::ConnectOptions::default().credentials("me", "pw-wipe-7f3c9a1e\0tail");
             let err = q::Connection::connect(rt, "127.0.0.1", 1, &opts).unwrap_err();
             assert_eq!(err.code(), ErrorCode::Domain, "{err}");
             assert!(!err.to_string().contains(PASSWORD), "{err}");

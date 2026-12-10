@@ -14,20 +14,20 @@
 //! # Connecting and asking
 //!
 //! [`Connection::connect`] opens a connection and logs in, with the
-//! credentials, timeout and [`Keepalive`] a [`ConnectOptions`] sets. Its
+//! credentials, timeouts and [`Keepalive`] a [`ConnectOptions`] sets. Its
 //! [`execute`](Connection::execute) sends q source text for the peer to
 //! evaluate, and [`send`](Connection::send) sends a value; each blocks until
-//! the answer arrives, decoded into a [`Value`], or the connection's timeout
-//! runs out. An error the peer answers with leaves the connection open; a
-//! failed exchange shuts it for good, and every later call fails with
-//! [`ErrorCode::Io`]. Dropping the connection, or
+//! the answer arrives, decoded into a [`Value`], or the connection's request
+//! timeout runs out. An error the peer answers with leaves the connection
+//! open; a failed exchange shuts it for good, and every later call fails
+//! with [`ErrorCode::Io`]. Dropping the connection, or
 //! [`close`](Connection::close), closes the socket.
 //!
 //! ```no_run
 //! // Needs a q process listening on port 5010.
-//! use rayforce::{q, ConnectOptions, Runtime};
+//! use rayforce::{q, Runtime};
 //! Runtime::scope(|rt| {
-//!     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+//!     let conn = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?;
 //!     let fills = conn.execute("select from fixmsgs where i > 0")?;
 //!     println!("{fills}");
 //!     Ok(())
@@ -93,12 +93,14 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::marker::PhantomData;
+use std::net::TcpStream;
+use std::os::fd::FromRawFd;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
 
 use rayforce_sys as sys;
 
-use crate::connect::{millis, ConnectOptions};
+use crate::connect::{millis, ClientOptions};
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::kinds::{Kind, List, Table};
 use crate::poll::Poll;
@@ -187,6 +189,145 @@ impl Keepalive {
     }
 }
 
+/// What [`Connection::connect`] takes beyond the address. The default is no
+/// credentials, no limit on the connect or on a request, and
+/// [`Keepalive::Auto`]; set what you need by chaining:
+///
+/// ```no_run
+/// use std::time::Duration;
+/// use rayforce::{q, Runtime};
+/// Runtime::scope(|rt| {
+///     let opts = q::ConnectOptions::default()
+///         .credentials("me", "secret")
+///         .connect_timeout(Duration::from_secs(2))
+///         .request_timeout(Duration::from_secs(30));
+///     let conn = q::Connection::connect(rt, "localhost", 5010, &opts)?;
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// [`ipc::ConnectOptions`](crate::ipc::ConnectOptions) is its twin for
+/// Rayforce's own wire, with the same methods where the wires share a
+/// setting; it has no [`keepalive`](Self::keepalive).
+///
+/// `{:?}` shows the user and `<redacted>` for the password. The fields are
+/// private, so a later option is not a breaking change, and a builder
+/// method's result is `#[must_use]`.
+#[derive(Clone, Default)]
+pub struct ConnectOptions {
+    client: ClientOptions,
+    keepalive: Keepalive,
+}
+
+impl std::fmt::Debug for ConnectOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("ConnectOptions");
+        self.client.debug_fields(&mut s);
+        s.field("keepalive", &self.keepalive).finish()
+    }
+}
+
+impl ConnectOptions {
+    /// Log in as `user` with `password`.
+    ///
+    /// Without credentials q's anonymous login is sent. A q peer sends one
+    /// code for a refused login and a failed handshake, so `connect` reports
+    /// both as [`Access`](ErrorCode::Access).
+    ///
+    /// `connect` refuses a NUL byte in either before anything connects, with
+    /// [`Domain`](ErrorCode::Domain); the password's refusal does not quote
+    /// it.
+    ///
+    /// `{:?}` prints `<redacted>` in place of the password. The crate's
+    /// copies of it are overwritten with zeros before they are freed: the
+    /// options' own, a clone's, one that a second `credentials` call
+    /// replaces, and the copy `connect` makes for the C call, a refused one
+    /// included. A `String` you pass in is moved in and wiped with them; a
+    /// `&str` is copied, and stays yours. Not wiped is rayforce-q's login
+    /// buffer, which keeps it in freed memory, and in a core dump, until
+    /// overwritten
+    /// ([RayforceDB/rayforce-q#79](https://github.com/RayforceDB/rayforce-q/issues/79)).
+    ///
+    /// ```
+    /// use rayforce::q::ConnectOptions;
+    /// let opts = ConnectOptions::default().credentials("me", "secret");
+    /// let shown = format!("{opts:?}");
+    /// assert!(shown.contains(r#"user: Some("me")"#), "{shown}");
+    /// assert!(shown.contains("<redacted>") && !shown.contains("secret"), "{shown}");
+    /// ```
+    #[must_use]
+    pub fn credentials(mut self, user: impl Into<String>, password: impl Into<String>) -> Self {
+        self.client.set_credentials(user.into(), password.into());
+        self
+    }
+
+    /// Give up connecting after `timeout`: it bounds the TCP connect and the
+    /// login. Without one, q waits as long as the connect takes.
+    ///
+    /// `connect` checks it before anything connects: zero is refused with
+    /// [`Range`](ErrorCode::Range), since q reads a zero timeout as none at
+    /// all; it rounds up to whole milliseconds, so one under 1 ms is 1 ms;
+    /// and one past `i32::MAX` milliseconds is refused with `Range`.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::{q, ErrorCode, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     // Refused before any socket opens, so no server is needed.
+    ///     let zero = q::ConnectOptions::default().connect_timeout(Duration::ZERO);
+    ///     let err = q::Connection::connect(rt, "127.0.0.1", 5010, &zero).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Range);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
+    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.client.set_connect_timeout(timeout);
+        self
+    }
+
+    /// Give up on a request after `timeout`: it bounds every
+    /// [`execute`](Connection::execute) and [`send`](Connection::send), and
+    /// once the connection is [attached](Connection::attach), every
+    /// [`Subscription::send`]. A request that runs out of it shuts the
+    /// connection. Without one, a request waits as long as the peer takes.
+    ///
+    /// It is the socket's receive and send timeout (`SO_RCVTIMEO`,
+    /// `SO_SNDTIMEO`), set once the login is done; rayforce-q reads it at
+    /// attach as a subscription's round-trip budget.
+    ///
+    /// `connect` checks it as it does
+    /// [`connect_timeout`](Self::connect_timeout): zero and one past
+    /// `i32::MAX` milliseconds are refused with [`Range`](ErrorCode::Range),
+    /// and it rounds up to whole milliseconds.
+    #[must_use]
+    pub fn request_timeout(mut self, timeout: Duration) -> Self {
+        self.client.set_request_timeout(timeout);
+        self
+    }
+
+    /// How the connection notices a peer that vanished without closing; see
+    /// [`Keepalive`].
+    ///
+    /// `connect` refuses a zero budget with [`Range`](ErrorCode::Range), as
+    /// it does a timeout, and one of 65,536 s or more, whose idle time Linux
+    /// refuses, so the first probe would wait the system's own; see
+    /// [`Keepalive::Budget`].
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::q::{ConnectOptions, Keepalive};
+    /// let opts = ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_secs(25)));
+    /// ```
+    #[must_use]
+    pub fn keepalive(mut self, keepalive: Keepalive) -> Self {
+        self.keepalive = keepalive;
+        self
+    }
+}
+
 /// An open connection to a Q server, made by [`Connection::connect`]. Closed
 /// on drop.
 ///
@@ -247,16 +388,15 @@ impl std::fmt::Debug for Connection {
 
 impl Connection {
     /// Connect to the q peer at `host:port` and log in, with what `opts`
-    /// sets: credentials, a timeout and the [`Keepalive`]. See
-    /// [`ConnectOptions`] for what each means here; on q the timeout bounds
-    /// every request on the connection too.
+    /// sets: credentials, the connect and request timeouts and the
+    /// [`Keepalive`]. See [`ConnectOptions`].
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
     /// use std::time::Duration;
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let opts = ConnectOptions::default().timeout(Duration::from_secs(5));
+    ///     let opts = q::ConnectOptions::default().connect_timeout(Duration::from_secs(5));
     ///     let conn = q::Connection::connect(rt, "localhost", 5010, &opts)?;
     ///     assert_eq!(i64::try_from(&conn.execute("1+2")?)?, 3);
     ///     Ok(())
@@ -278,11 +418,12 @@ impl Connection {
     /// - [`ErrorCode::Other`]: a failure rayforce-q gives no code for.
     pub fn connect(_rt: &Runtime, host: &str, port: u16, opts: &ConnectOptions) -> Result<Self> {
         assert_on_runtime_thread("q::Connection::connect");
-        // 0 is no timeout to q; `timeout_ms` refuses a zero timeout.
-        let timeout_ms = opts.timeout_ms()?.unwrap_or(0);
-        let keepalive_ms = opts.keepalive_setting().c_ms()?;
+        // 0 is no timeout to q; `millis` refuses a zero timeout.
+        let timeout_ms = opts.client.connect_timeout_ms()?.unwrap_or(0);
+        let request_timeout_ms = opts.client.request_timeout_ms()?;
+        let keepalive_ms = opts.keepalive.c_ms()?;
         let host_c = CString::new(host).map_err(|e| Error::nul("Q host contains NUL", e))?;
-        let credentials = opts.c_credentials()?;
+        let credentials = opts.client.c_credentials()?;
         // Null without credentials, which q.c reads as an empty name.
         let (user, password) = credentials
             .as_ref()
@@ -314,13 +455,28 @@ impl Connection {
                 format!("Q: connect to {host}:{port} {reason}"),
             ));
         }
-        Ok(Self {
+        let conn = Self {
             fd,
             host: host.to_owned(),
             port,
             shut: Cell::new(false),
             _not_send: PhantomData,
-        })
+        };
+        conn.set_request_timeout(request_timeout_ms)?;
+        Ok(conn)
+    }
+
+    /// Set the socket's receive and send timeout, which bound each request,
+    /// to `ms`, or to none. `q_connect_opts` left the connect timeout there.
+    fn set_request_timeout(&self, ms: Option<c_int>) -> Result<()> {
+        // `c_int` milliseconds are positive here (`millis`), so they convert.
+        let timeout = ms.map(|ms| Duration::from_millis(u64::try_from(ms).unwrap_or(0)));
+        // SAFETY: `self.fd` is this connection's open socket. The stream
+        // borrows it for the two calls and never closes it: `ManuallyDrop`.
+        let sock = std::mem::ManuallyDrop::new(unsafe { TcpStream::from_raw_fd(self.fd) });
+        sock.set_read_timeout(timeout)
+            .and_then(|()| sock.set_write_timeout(timeout))
+            .map_err(|e| Error::caused(ErrorCode::Io, "Q: could not set the request timeout", e))
     }
 
     /// Send a query string for remote evaluation; return the response decoded
@@ -334,7 +490,8 @@ impl Connection {
     /// A failed exchange fails with `Io` and shuts the connection, so every
     /// later call fails with `Io` too; connect again to carry on. That is a
     /// send or receive that fails, the server having gone away or the
-    /// `timeout` the connection was opened with having run out, and also a
+    /// [`request_timeout`](ConnectOptions::request_timeout) the connection
+    /// was opened with having run out, and also a
     /// reply that is not a well-formed response frame, such as an async
     /// message the server pushed or a body of 2 GiB or more. Such a frame
     /// comes from the server, so it may come back on a new connection.
@@ -347,9 +504,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, ErrorCode, Runtime};
+    /// use rayforce::{q, ErrorCode, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?;
     ///     assert_eq!(i64::try_from(&conn.execute("sum 1 2 3")?)?, 6);
     ///     // The peer's own error; the connection stays open.
     ///     let err = conn.execute("1+`a").unwrap_err();
@@ -381,9 +538,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, sym, ConnectOptions, List, Runtime, Value};
+    /// use rayforce::{q, sym, List, Runtime, Value};
     /// Runtime::scope(|rt| {
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
     ///     println!("{}", conn.send(&call)?);
     ///     Ok(())
@@ -409,9 +566,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?;
     ///     conn.execute("x:1")?;
     ///     conn.close();
     ///     Ok(())
@@ -532,10 +689,10 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?;
+    ///     let conn = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?;
     ///     let sub = conn.attach(&poll)?;
     ///     assert!(sub.is_alive());
     ///     Ok(())
@@ -737,7 +894,7 @@ impl Listener {
 ///
 /// ```no_run
 /// # use std::time::Duration;
-/// # use rayforce::{env, q::Connection, ConnectOptions, Poll, Runtime, Value};
+/// # use rayforce::{env, q::{self, Connection}, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
 ///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
@@ -750,7 +907,7 @@ impl Listener {
 ///     let poll = rt.poll()?;
 ///     rt.bind_vary::<OnUpd>("upd")?;
 ///
-///     let sub = Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?.attach(&poll)?;
+///     let sub = Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?.attach(&poll)?;
 ///     sub.execute(".u.sub[`trade;`]")?;
 ///     while sub.is_alive() {
 ///         poll.run_for(Duration::from_millis(200))?;   // on_upd fires from in here
@@ -829,16 +986,17 @@ impl Subscription {
     /// sync send on a busy handle, and you will get an error rather than a
     /// deadlock.
     ///
-    /// The send waits as long as the `timeout` the connection was opened
-    /// with, and forever without one. A send that times out closes the
+    /// The send waits as long as the
+    /// [`request_timeout`](ConnectOptions::request_timeout) the connection
+    /// was opened with, and forever without one. A send that times out closes the
     /// connection.
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
-    /// use rayforce::{q, sym, ConnectOptions, List, Runtime, Value};
+    /// use rayforce::{q, sym, List, Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?
+    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?
     ///         .attach(&poll)?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
     ///     println!("{}", sub.send(&call)?);
@@ -875,10 +1033,10 @@ impl Subscription {
     ///
     /// ```no_run
     /// // Needs a q tickerplant listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?
+    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?
     ///         .attach(&poll)?;
     ///     sub.execute(".u.sub[`trade;`]")?;
     ///     Ok(())
@@ -958,10 +1116,10 @@ impl Subscription {
     /// ```no_run
     /// // Needs a q tickerplant listening on port 5010.
     /// use std::time::Duration;
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?
+    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?
     ///         .attach(&poll)?;
     ///     sub.execute(".u.sub[`trade;`]")?;
     ///     while sub.is_alive() {
@@ -984,10 +1142,10 @@ impl Subscription {
     ///
     /// ```no_run
     /// // Needs a q tickerplant listening on port 5010.
-    /// use rayforce::{q, ConnectOptions, Runtime};
+    /// use rayforce::{q, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?
+    ///     let sub = q::Connection::connect(rt, "localhost", 5010, &q::ConnectOptions::default())?
     ///         .attach(&poll)?;
     ///     sub.execute(".u.sub[`trade;`]")?;
     ///     sub.close();

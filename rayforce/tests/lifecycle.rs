@@ -27,9 +27,7 @@ use std::time::Duration;
 
 use rayforce::env::UnaryFn;
 use rayforce::q::Subscription;
-use rayforce::{
-    col, q, string, ConnectOptions, ErrorCode, Lambda, Poll, Runtime, Value, Vector, I64,
-};
+use rayforce::{col, q, string, ErrorCode, Lambda, Poll, Runtime, Value, Vector, I64};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
@@ -89,7 +87,12 @@ const HOOK_ARG_SUM: i64 = 499_500;
 /// A client of `port` whose connection runs a close hook when it goes away.
 fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<rayforce::ipc::Connection> {
     set_close_hook::<OnClose>(rt, "onclose", "(til 1000)")?;
-    rayforce::ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
+    rayforce::ipc::Connection::connect(
+        rt,
+        "127.0.0.1",
+        port,
+        &rayforce::ipc::ConnectOptions::default(),
+    )
 }
 
 thread_local! {
@@ -349,7 +352,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
                             rt,
                             "127.0.0.1",
                             peer,
-                            &ConnectOptions::default(),
+                            &rayforce::ipc::ConnectOptions::default(),
                         )?),
                     };
                     LATE_LOOP.with(|l| *l.borrow_mut() = Some(late));
@@ -515,9 +518,13 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
                     // Touched before the attach, so its destructor runs after
                     // those of anything the attach touches first.
                     SUBSCRIPTION.with(|s| assert!(s.borrow().is_none()));
-                    let sub =
-                        q::Connection::connect(rt, "127.0.0.1", peer, &ConnectOptions::default())?
-                            .attach(&rt.poll()?)?;
+                    let sub = q::Connection::connect(
+                        rt,
+                        "127.0.0.1",
+                        peer,
+                        &q::ConnectOptions::default(),
+                    )?
+                    .attach(&rt.poll()?)?;
                     assert!(sub.is_alive());
                     SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
                     Ok(())
@@ -605,7 +612,7 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
                     rt,
                     "127.0.0.1",
                     peer,
-                    &ConnectOptions::default(),
+                    &rayforce::ipc::ConnectOptions::default(),
                 )?);
                 Ok(())
             });
@@ -895,7 +902,13 @@ impl UnaryFn for SendOnClose {
         });
         *HOOK_SEND.lock().unwrap() = Some(sent.map(drop).map_err(|e| e.to_string()));
         let connects = ["127.0.0.1", "127.0.0.1\0"].map(|host| {
-            rayforce::ipc::Connection::connect(rt, host, 1, &ConnectOptions::default()).map(drop)
+            rayforce::ipc::Connection::connect(
+                rt,
+                host,
+                1,
+                &rayforce::ipc::ConnectOptions::default(),
+            )
+            .map(drop)
         });
         HOOK_CONNECT.lock().unwrap().extend(connects);
         Value::null()
@@ -914,7 +927,7 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
                     rt,
                     "127.0.0.1",
                     peer,
-                    &ConnectOptions::default(),
+                    &rayforce::ipc::ConnectOptions::default(),
                 )?;
                 HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));
                 Ok(())

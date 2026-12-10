@@ -215,14 +215,19 @@ else, which the compiler will not point out.
 - `QConnection` → `q::Connection`, `QListener` → `q::Listener`, and
   `Subscription`, `Keepalive` → `q::Subscription`, `q::Keepalive`.
 - `TcpClient::connect(host, port, "", "")` →
-  `ipc::Connection::connect(rt, host, port, &ConnectOptions::default())`,
+  `ipc::Connection::connect(rt, host, port, &ipc::ConnectOptions::default())`,
   and with a user and password
-  `&ConnectOptions::default().credentials(user, password)`.
+  `&ipc::ConnectOptions::default().credentials(user, password)`.
 - `QConnection::connect(host, port)`, `connect_with(host, port, user,
   password, ms)`, `connect_opts` and `q::ConnectOpts` →
   `q::Connection::connect(rt, host, port, &opts)`, with
-  `ConnectOptions::default().credentials(user, password)
-  .timeout(Duration::from_millis(ms))`.
+  `q::ConnectOptions::default().credentials(user, password)`, and the
+  `ms` as both `.connect_timeout(Duration::from_millis(ms))` and
+  `.request_timeout(Duration::from_millis(ms))`, which the one q timeout
+  bounded.
+- Still compiles: `ipc::Connection::execute` and `send` wait as long as the
+  server takes unless the options set a `request_timeout`; a native
+  connection has no keepalive setting.
 - `q::encode(&msg)` → `q::encode(&msg, MsgType::Sync)`.
 - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` →
   `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg, cols)`.
@@ -637,33 +642,42 @@ else, which the compiler will not point out.
   and the port goes on serving unguarded.
 
 - **Breaking: each protocol has one `connect`, taking the runtime token and
-  `ConnectOptions`.** `ipc::Connection::connect(rt, host, port, &opts)` and
-  `q::Connection::connect(rt, host, port, &opts)` replace
-  `TcpClient::connect(host, port, user, password)`, `QConnection::connect`,
-  `connect_with` and `connect_opts`. `ConnectOptions::default()` is no
-  credentials, the protocol's default timeout and `Keepalive::Auto`;
-  `.credentials(user, password)`, `.timeout(Duration)` and
-  `.keepalive(Keepalive)` set the rest, and a dropped result is a warning.
-  Its fields are private, and `{:?}` shows the user and `<redacted>` for the
-  password. `q::ConnectOpts` is gone. Move each call:
+  that protocol's `ConnectOptions`.** `ipc::Connection::connect(rt, host,
+  port, &ipc::ConnectOptions)` and `q::Connection::connect(rt, host, port,
+  &q::ConnectOptions)` replace `TcpClient::connect(host, port, user,
+  password)`, `QConnection::connect`, `connect_with` and `connect_opts`. The
+  two options types have the same methods where the wires share a setting:
+  `.credentials(user, password)`, `.connect_timeout(Duration)` and
+  `.request_timeout(Duration)`; `q::ConnectOptions` adds
+  `.keepalive(Keepalive)`. The default is no credentials, the protocol's
+  default connect timeout, no request timeout and, on q, `Keepalive::Auto`.
+  A dropped result is a warning, the fields are private, and `{:?}` shows the
+  user and `<redacted>` for the password. `q::ConnectOpts` is gone. Move each
+  call:
 
   - `TcpClient::connect(host, port, "", "")` is
-    `ipc::Connection::connect(rt, host, port, &ConnectOptions::default())`,
+    `ipc::Connection::connect(rt, host, port, &ipc::ConnectOptions::default())`,
     and with a user and password
-    `&ConnectOptions::default().credentials(user, password)`;
+    `&ipc::ConnectOptions::default().credentials(user, password)`;
   - `QConnection::connect_with(host, port, user, password, ms)` and
-    `connect_opts` set the same through the builder.
+    `connect_opts` set the same through `q::ConnectOptions`, the `ms`
+    as `.connect_timeout` and `.request_timeout` both, which is what the
+    one timeout bounded.
 
   Without credentials none are offered, so a native IPC server that requires
   them answers `access: ... server requires authentication`, where empty
-  strings made it a rejected password. A native IPC connection takes a
-  timeout now, where the core's 5 s was fixed; it bounds the connect, and on
-  q the connect and every request. A zero timeout is refused with `range` on
-  both protocols, where q refused it with `error` and native IPC could not
-  take one, and so is a zero keepalive budget; a value under 1 ms rounds up
-  and one past `i32::MAX` ms is refused with `range`. A keepalive other than
-  `Auto` on native IPC is refused with `error`: the core's public API has no
-  keepalive for its own client. A password holding a NUL is refused with
+  strings made it a rejected password. The connect timeout bounds the connect
+  and the handshake on both protocols; a native IPC connection takes one now,
+  where the core's 5 s was fixed. The request timeout is the deadline of
+  every request on the connection: on native IPC each `execute` and `send`
+  without a `_timeout` of its own, where they waited as long as the server
+  took; on q every request, a `q::Subscription`'s included, which the one
+  q timeout bounded before. A zero timeout is refused with `range` on both
+  protocols, where q refused it with `error` and native IPC could not take
+  one, and so is a zero keepalive budget; a value under 1 ms rounds up and
+  one past `i32::MAX` ms is refused with `range`. Native IPC has no
+  keepalive setting: the core's public API has none for its own client
+  (RayforceDB/rayforce#2602). A password holding a NUL is refused with
   `domain` as before, but no longer carries the `NulError` as its source,
   whose `Debug` printed the whole password.
 
@@ -973,11 +987,11 @@ else, which the compiler will not point out.
   runs each case it showed as a doctest: a call on a number, on a vector
   and with two arguments, and `apply` in a query and inside `sum`.
 
-- **The crate wipes its copies of a connect password.** `ConnectOptions`,
-  its clones and the copy `connect` makes for the C call zero the password
-  before freeing it, where they left it in freed memory. The core's and
-  rayforce-q's own login buffers still keep it (RayforceDB/rayforce#2589,
-  RayforceDB/rayforce-q#79).
+- **The crate wipes its copies of a connect password.** `ipc::ConnectOptions`
+  and `q::ConnectOptions`, their clones and the copy `connect` makes for the
+  C call zero the password before freeing it, where they left it in freed
+  memory. The core's and rayforce-q's own login buffers still keep it
+  (RayforceDB/rayforce#2589, RayforceDB/rayforce-q#79).
 
 - **Breaking: a keepalive budget of 65,536 s or more is refused with
   `range`.** Linux refuses the idle time it implies and the core ignores
