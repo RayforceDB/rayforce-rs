@@ -9,6 +9,44 @@
 //! [`Select::execute`](crate::Select::execute),
 //! [`Update::execute`](crate::Update::execute) and [`Expr::execute`].
 //!
+//! ```
+//! use rayforce::{col, sym, Runtime, Table, Value};
+//!
+//! // Built before any runtime exists.
+//! let msft_notional = (col("price") * col("size")).filter(col("sym").eq(sym("MSFT"))).sum();
+//! Runtime::scope(move |rt| {
+//!     let t: Value<Table> = rt
+//!         .eval("(table [sym price size] (list ['MSFT 'AAPL 'MSFT] [10 20 30] [1 2 3]))")?
+//!         .try_into()?;
+//!     let r = t.select().agg("n", msft_notional).execute()?;
+//!     assert_eq!(r.column("n")?.expect("n").to_string(), "[100]");
+//!     Ok(())
+//! })
+//! # .unwrap();
+//! ```
+//!
+//! # Names, columns and globals
+//!
+//! A **Name** is code: the core resolves it when the query runs, and the
+//! expression holds only the text. Inside a [`Select`](crate::Select) or an
+//! [`Update`](crate::Update), [`col`] names a column of the table, else a
+//! **Global**, else a builtin; outside one, in [`Expr::execute`], a
+//! **Global** or a builtin. [`call`] names the function it calls the same
+//! way. A name taken from user input can therefore read any **Global** or
+//! call any builtin: pass user values as **Literals**, as [`col`] explains.
+//!
+//! # Literals
+//!
+//! A **Literal** is a value: `i64`, `f64`, `bool`, an element newtype such as
+//! [`I64`] or [`Date`] with its `NULL`, text written with [`sym`] or
+//! [`string`], or a `Vec`, array or slice of one of them, which becomes a
+//! typed vector. [`Expr`] lists the conversions. A **Symbol** literal is
+//! compared as a value, never looked up as a **Name**. A native value the
+//! core reads as a **Null** (`i64::MIN`, NaN, empty text) fails the query
+//! when it runs; the newtype's `NULL` writes one.
+//!
+//! # Operators and methods
+//!
 //! Comparisons are methods (`col("p").gt(100)`) because Rust's `==` and `<`
 //! must return `bool`; arithmetic uses the operators (`col("p") + 1`,
 //! `2 * col("p")`).
@@ -16,7 +54,13 @@
 //! The aggregates are methods (`col("x").sum()`) and, for the prefix form
 //! the core writes `(sum x)`, the free functions of this module:
 //! `expr::sum(col("x"))`. They are not at the crate root, so a glob import
-//! of the crate leaves `std::cmp::{min, max}` alone.
+//! of the crate leaves `std::cmp::{min, max}` alone. Builtins with no method
+//! are reached through [`Expr::op`] and [`Operation`].
+//!
+//! `{:?}` prints an expression in Rayfall, as the query will run it, and `==`
+//! compares two trees, so a test can assert on the query a function builds.
+//!
+//! # Engine values
 //!
 //! A **Literal** is copied into the engine each time its query runs, so a
 //! large literal list costs a copy per run. A value that already lives in
@@ -34,6 +78,18 @@
 //! })
 //! # .unwrap();
 //! ```
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::Result;
 use crate::kinds::Vector;
@@ -471,6 +527,28 @@ impl fmt::Debug for Expr {
 /// A **Name**: a column inside a query, falling back to a **Global** when the
 /// table has no such column, and a **Global** outside a query.
 ///
+/// The name is not checked until the query runs: one the table and the
+/// environment both lack fails then, with
+/// [`ErrorCode::Schema`](crate::ErrorCode::Schema) inside a
+/// [`Select`](crate::Select) and [`ErrorCode::Name`](crate::ErrorCode::Name)
+/// in [`Expr::execute`].
+///
+/// ```
+/// use rayforce::{col, Runtime, Table, Value};
+///
+/// Runtime::scope(|rt| {
+///     let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+///     let doubled = t.select().agg("y", col("x") * 2).execute()?;
+///     assert_eq!(doubled.column("y")?.expect("y").to_string(), "[2 4 6]");
+///
+///     rt.set_global("limit", 2)?;
+///     let small = t.select().filter(col("x").le(col("limit"))).execute()?;
+///     assert_eq!(small.nrows(), 2);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
 /// # Names are code
 ///
 /// The core resolves the name when the query runs: a column, else a
@@ -479,7 +557,7 @@ impl fmt::Debug for Expr {
 /// **Literal** (`lit`, [`sym`], [`string`]), and check a user-supplied
 /// column name against [`column_names`](crate::Value::column_names) first:
 ///
-/// ```no_run
+/// ```
 /// # use rayforce::{col, sym, Runtime, Table, Value};
 /// # Runtime::scope(|rt| {
 /// # let t: Value<Table> = rt.eval("(table [account x] (list ['A 'B] [1 2]))")?.try_into()?;
@@ -487,7 +565,7 @@ impl fmt::Debug for Expr {
 /// // `field` and `wanted` came from a request.
 /// if t.column_names().iter().any(|n| *n == field) {
 ///     let rows = t.select().filter(col(field).eq(sym(wanted))).execute()?;
-/// #   drop(rows);
+///     assert_eq!(rows.nrows(), 1);
 /// }
 /// # Ok(())
 /// # }).unwrap();
@@ -498,6 +576,23 @@ pub fn col(name: impl Into<String>) -> Expr {
 
 /// The **Literal** `v`, where the context does not make one explicit:
 /// `lit(100)`, `lit([1i64, 2, 3])`, `lit(sym("A"))`.
+///
+/// It is `v.into()`: where an `impl Into<Expr>` is taken, as on the right of
+/// an operator or in a method, `v` works without it. [`Expr`] lists what
+/// converts. The value stays Rust data until the query runs, and is copied
+/// into the engine each time it does.
+///
+/// ```
+/// use rayforce::{lit, Runtime};
+///
+/// let xs = lit([1i64, 2, 3]);
+/// assert_eq!(format!("{xs:?}"), "[1 2 3]");
+/// Runtime::scope(|rt| {
+///     assert_eq!(xs.execute(rt)?.to_string(), "[1 2 3]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 pub fn lit(v: impl Into<Expr>) -> Expr {
     v.into()
 }
@@ -505,6 +600,13 @@ pub fn lit(v: impl Into<Expr>) -> Expr {
 /// A call to the **Global** function `name`, such as a bound **Native
 /// handler** or a lambda bound with `set_global`, with `args`:
 /// `(name args...)`.
+///
+/// `args` is any iterator of values that convert into an [`Expr`]; `[]` for
+/// none needs its type, `expr::call("f", Vec::<Expr>::new())`. The name is
+/// resolved and the call made when the query runs, so a name bound to
+/// nothing fails then with [`ErrorCode::Name`](crate::ErrorCode::Name), and
+/// a wrong argument count with the core's
+/// [`ErrorCode::Domain`](crate::ErrorCode::Domain).
 ///
 /// # Names are code
 ///
@@ -543,6 +645,23 @@ impl Expr {
     }
 
     /// The builtin `op` applied to `operands`: `(op operands...)`.
+    ///
+    /// For a builtin with no method or operator here. Nothing checks the
+    /// operand count or types until the query runs, when the core refuses
+    /// what its builtin does not take.
+    ///
+    /// ```
+    /// use rayforce::{col, lit, Expr, Operation, Runtime};
+    ///
+    /// let e = Expr::op(Operation::Til, [lit(3)]);
+    /// assert_eq!(format!("{e:?}"), "(til 3)");
+    /// assert_eq!(Expr::op(Operation::Sum, [col("x")]), col("x").sum());
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(e.execute(rt)?.to_string(), "[0 1 2]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn op<I>(op: Operation, operands: I) -> Self
     where
         I: IntoIterator,
@@ -581,93 +700,480 @@ impl Expr {
     }
 
     // ---- comparisons (methods: `==`/`<` can't return Expr in Rust) ----
+
+    /// `(== self rhs)`: element-wise equality, a boolean per element.
+    ///
+    /// Either side may be an atom or a vector; two vectors must have the same
+    /// length, or the query fails with
+    /// [`ErrorCode::Length`](crate::ErrorCode::Length) when it runs. A null
+    /// equals a null of its type. A method, not `==`, because `PartialEq`
+    /// must answer a `bool`; `==` on two `Expr`s compares the trees.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime, I64};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1i64, 2, 3]).eq(2).execute(rt)?.to_string(), "[false true false]");
+    ///     let nulls = lit([I64::NULL, I64::try_from(4)?]).eq(I64::NULL);
+    ///     assert_eq!(nulls.execute(rt)?.to_string(), "[true false]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn eq(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::Equals, rhs)
     }
+
+    /// `(!= self rhs)`: element-wise inequality, as [`eq`](Self::eq) negated.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1i64, 2, 3]).ne(2).execute(rt)?.to_string(), "[true false true]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn ne(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::NotEquals, rhs)
     }
+
+    /// `(< self rhs)`: element-wise less than.
+    ///
+    /// The operands are compared as [`eq`](Self::eq) compares them; a null
+    /// ranks below every value of its type.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime, I64};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1i64, 2, 3]).lt(2).execute(rt)?.to_string(), "[true false false]");
+    ///     let null_first = lit([I64::NULL, I64::try_from(4)?]).lt(0);
+    ///     assert_eq!(null_first.execute(rt)?.to_string(), "[true false]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn lt(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::LessThan, rhs)
     }
+
+    /// `(<= self rhs)`: element-wise less than or equal, as [`lt`](Self::lt)
+    /// ranks.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1i64, 2, 3]).le(2).execute(rt)?.to_string(), "[true true false]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn le(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::LessEqual, rhs)
     }
+
+    /// `(> self rhs)`: element-wise greater than, as [`lt`](Self::lt) ranks.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1i64, 2, 3]).gt(2).execute(rt)?.to_string(), "[false false true]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn gt(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::GreaterThan, rhs)
     }
+
+    /// `(>= self rhs)`: element-wise greater than or equal, as
+    /// [`lt`](Self::lt) ranks.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1i64, 2, 3]).ge(2).execute(rt)?.to_string(), "[false true true]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn ge(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::GreaterEqual, rhs)
     }
+
+    /// `(like self pattern)`: a glob match of symbol or string text,
+    /// element-wise.
+    ///
+    /// In the pattern `*` matches any run of characters, `?` one character,
+    /// and `[abc]`, `[a-z]` or `[!abc]` one character of a class. The
+    /// pattern is a **String**, written with [`string`]; a [`sym`] pattern
+    /// fails with [`ErrorCode::Type`](crate::ErrorCode::Type) when the query
+    /// runs.
+    ///
+    /// ```
+    /// use rayforce::{lit, string, sym, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([sym("MSFT"), sym("AAPL")]).like(string("M*"));
+    ///     assert_eq!(e.execute(rt)?.to_string(), "[true false]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn like(self, pattern: impl Into<Self>) -> Self {
         self.binary(Operation::Like, pattern)
     }
+
+    /// `(in self set)`: for each element, whether `set` holds it.
+    ///
+    /// `set` is a vector or a list; an empty one holds nothing. Named `is_in`
+    /// because `in` is a Rust keyword.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([1i64, 2, 3]).is_in([2i64, 3]);
+    ///     assert_eq!(e.execute(rt)?.to_string(), "[false true true]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "a builder named for the core's `in`, a Rust keyword; it takes self as every builder here"
+    )]
     pub fn is_in(self, set: impl Into<Self>) -> Self {
         self.binary(Operation::In, set)
     }
+
+    /// `(within self range)`: for each element, whether it lies in the
+    /// inclusive `[lo, hi]` range, a two-element vector.
+    ///
+    /// It is `self >= lo and self <= hi`, ranked as [`lt`](Self::lt) ranks.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([1i64, 2, 3, 4]).within([2i64, 3]);
+    ///     assert_eq!(e.execute(rt)?.to_string(), "[false true true false]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn within(self, range: impl Into<Self>) -> Self {
         self.binary(Operation::Within, range)
     }
 
     // ---- logical ----
+
+    /// `(and self rhs)`: element-wise logical and, as `&` builds it.
+    ///
+    /// Each element counts by its truth: `false`, zero, a null and NaN are
+    /// false. Two vectors must have the same length, or the query fails with
+    /// [`ErrorCode::Length`](crate::ErrorCode::Length) when it runs.
+    ///
+    /// ```
+    /// use rayforce::{col, lit, Runtime};
+    ///
+    /// assert_eq!(col("a").and(col("b")), col("a") & col("b"));
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([true, true, false]).and([true, false, false]);
+    ///     assert_eq!(e.execute(rt)?.to_string(), "[true false false]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn and(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::And, rhs)
     }
+
+    /// `(or self rhs)`: element-wise logical or, as `|` builds it, each
+    /// element counted as [`and`](Self::and) counts it.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([true, false, false]).or([true, false, true]);
+    ///     assert_eq!(e.execute(rt)?.to_string(), "[true false true]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn or(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::Or, rhs)
     }
 
     // ---- aggregations / reductions ----
+
+    /// `(sum self)`: the sum of the elements, nulls skipped.
+    ///
+    /// An empty vector sums to 0, and an atom to itself. Text fails with
+    /// [`ErrorCode::Type`](crate::ErrorCode::Type) when the query runs.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime, I64};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1i64, 2, 3]).sum().execute(rt)?.to_string(), "6");
+    ///     let with_null = lit([I64::NULL, I64::try_from(4)?]).sum();
+    ///     assert_eq!(with_null.execute(rt)?.to_string(), "4");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn sum(self) -> Self {
         self.unary(Operation::Sum)
     }
+
+    /// `(avg self)`: the arithmetic mean, as `f64`, nulls skipped.
+    ///
+    /// The mean of an empty vector is the `f64` null.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1i64, 2]).avg().execute(rt)?.to_string(), "1.5");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn avg(self) -> Self {
         self.unary(Operation::Avg)
     }
+
+    /// `(count self)`: the number of elements, nulls included; an atom
+    /// counts 1.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime, I64};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([I64::NULL, I64::try_from(4)?]).count();
+    ///     assert_eq!(e.execute(rt)?.to_string(), "2");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn count(self) -> Self {
         self.unary(Operation::Count)
     }
+
+    /// `(min self)`: the smallest element, nulls skipped.
+    ///
+    /// The minimum of an empty vector is its type's null.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime, I64};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([I64::NULL, I64::try_from(4)?, I64::try_from(-1)?]).min();
+    ///     assert_eq!(e.execute(rt)?.to_string(), "-1");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn min(self) -> Self {
         self.unary(Operation::Min)
     }
+
+    /// `(max self)`: the largest element, nulls skipped, as
+    /// [`min`](Self::min) is.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([3i64, 1, 2]).max().execute(rt)?.to_string(), "3");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn max(self) -> Self {
         self.unary(Operation::Max)
     }
+
+    /// `(first self)`: the first element.
+    ///
+    /// Outside a query it is the element at position 0, a null included,
+    /// and the type's null for an empty vector. In a grouped
+    /// [`Select`](crate::Select), the core skips nulls.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([3i64, 1, 2]).first().execute(rt)?.to_string(), "3");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn first(self) -> Self {
         self.unary(Operation::First)
     }
+
+    /// `(last self)`: the last element, as [`first`](Self::first) takes the
+    /// first.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([3i64, 1, 2]).last().execute(rt)?.to_string(), "2");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn last(self) -> Self {
         self.unary(Operation::Last)
     }
-    /// The median, the core's `med`.
+
+    /// `(med self)`: the median, as `f64`; of an even count, the mean of the
+    /// middle two.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([3i64, 1, 2, 10]).med().execute(rt)?.to_string(), "2.5");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn med(self) -> Self {
         self.unary(Operation::Median)
     }
-    /// The deviation, the core's `dev`.
+
+    /// `(dev self)`: the population standard deviation, as `f64`.
+    ///
+    /// [`stddev`](Self::stddev) is the sample one; the two differ.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([2i64, 4, 4, 4, 5, 5, 7, 9]).dev();
+    ///     assert_eq!(f64::try_from(&e.execute(rt)?)?, 2.0);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn dev(self) -> Self {
         self.unary(Operation::Deviation)
     }
-    /// The standard deviation, the core's `stddev`.
+
+    /// `(stddev self)`: the sample standard deviation (Bessel-corrected), as
+    /// `f64`.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([1i64, 2, 3]).stddev();
+    ///     assert_eq!(f64::try_from(&e.execute(rt)?)?, 1.0);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn stddev(self) -> Self {
         self.unary(Operation::Stddev)
     }
+
+    /// `(distinct self)`: the elements without repeats, in the order each
+    /// first appears; a null is kept once.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([3i64, 1, 3, 2, 1]).distinct();
+    ///     assert_eq!(e.execute(rt)?.to_string(), "[3 1 2]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn distinct(self) -> Self {
         self.unary(Operation::Distinct)
     }
 
     // ---- math ----
+
+    /// `(ceil self)`: each element rounded up. A float stays a float, and an
+    /// integer is returned as it is.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1.2, -1.2]).ceil().execute(rt)?.to_string(), "[2.0 -1.0]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn ceil(self) -> Self {
         self.unary(Operation::Ceil)
     }
+
+    /// `(floor self)`: each element rounded down, as [`ceil`](Self::ceil)
+    /// rounds up.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1.2, -1.2]).floor().execute(rt)?.to_string(), "[1.0 -2.0]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn floor(self) -> Self {
         self.unary(Operation::Floor)
     }
+
+    /// `(round self)`: each element rounded to the nearest integer, a half
+    /// away from zero, as [`ceil`](Self::ceil) keeps the type.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(lit([1.5, 2.5, -1.5]).round().execute(rt)?.to_string(), "[2.0 3.0 -2.0]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn round(self) -> Self {
         self.unary(Operation::Round)
     }
 
     // ---- collection ----
-    /// Keep elements where `mask` is true.
+
+    /// `(filter self mask)`: the elements where `mask` is true.
+    ///
+    /// `mask` is a boolean vector as long as `self`, or the query fails with
+    /// [`ErrorCode::Length`](crate::ErrorCode::Length) when it runs. Inside
+    /// a [`Select`](crate::Select), `sum` and `count` over a filter become a
+    /// masked sum, so each group keeps its own rows:
+    /// `col("qty").filter(col("side").eq(sym("B"))).sum()`.
+    ///
+    /// ```
+    /// use rayforce::{lit, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let e = lit([1i64, 2, 3]).filter([true, false, true]);
+    ///     assert_eq!(e.execute(rt)?.to_string(), "[1 3]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn filter(self, mask: impl Into<Self>) -> Self {
         self.binary(Operation::Filter, mask)
     }
@@ -692,11 +1198,41 @@ impl Expr {
     /// # }).unwrap();
     /// ```
     ///
+    /// The expression lowers each time it runs, so one `Expr` can run many
+    /// times, and in a later scope. A [`col`] whose **Global** is unbound
+    /// when it runs fails, as does an
+    /// [`apply`](crate::Value::<crate::Lambda>::apply) whose
+    /// **Lambda** was freed.
+    ///
     /// # Errors
-    /// [`ErrorCode::Range`](crate::ErrorCode::Range) for a native
-    /// **Literal** the core would read as a **Null** (`i64::MIN`, NaN, empty
-    /// text), naming the value, and the core's error when it fails to
-    /// evaluate.
+    ///
+    /// - [`ErrorCode::Range`](crate::ErrorCode::Range) for a native
+    ///   **Literal** the core would read as a **Null** (`i64::MIN`, NaN,
+    ///   empty text), naming the value;
+    /// - [`ErrorCode::Name`](crate::ErrorCode::Name) for a name bound to
+    ///   nothing: `name: 'x' undefined`;
+    /// - the core's error when an operation refuses its operands, such as
+    ///   [`ErrorCode::Type`](crate::ErrorCode::Type) for the `sum` of text or
+    ///   [`ErrorCode::Length`](crate::ErrorCode::Length) for vectors of
+    ///   different lengths.
+    ///
+    /// ```
+    /// use rayforce::{col, lit, ErrorCode, Runtime};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(col("unbound").execute(rt).unwrap_err().code(), ErrorCode::Name);
+    ///     assert_eq!(lit(i64::MIN).execute(rt).unwrap_err().code(), ErrorCode::Range);
+    ///     let mismatch = lit([1i64, 2, 3]).eq([1i64, 2]).execute(rt).unwrap_err();
+    ///     assert_eq!(mismatch.code(), ErrorCode::Length);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the expression's lowered form (out of
+    /// memory).
     pub fn execute(&self, _rt: &Runtime) -> Result<Value> {
         eval_value(&self.lower()?)
     }
@@ -761,6 +1297,15 @@ impl std::ops::Not for Expr {
 macro_rules! free_agg {
     ($($name:ident, $op:expr, $doc:literal;)+) => {$(
         #[doc = $doc]
+        ///
+        /// The prefix form of the method: the same tree, for code that reads
+        /// as the core writes it. `e` is anything that converts into an
+        /// [`Expr`], a column or a literal alike.
+        ///
+        /// ```
+        /// use rayforce::{col, expr};
+        #[doc = concat!("assert_eq!(expr::", stringify!($name), "(col(\"x\")), col(\"x\").", stringify!($name), "());")]
+        /// ```
         pub fn $name(e: impl Into<Expr>) -> Expr {
             e.into().unary($op)
         }
