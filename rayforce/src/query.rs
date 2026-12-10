@@ -322,8 +322,12 @@ impl Value<Table> {
 
     /// Upsert rows column-wise, treating the first `key_columns` columns as the
     /// match key.
-    pub fn upsert_columns(&self, key_columns: i64, columns: &[Value]) -> Result<Self> {
-        let keys = Value::i64(key_columns);
+    ///
+    /// # Errors
+    /// [`ErrorCode::Range`] when `key_columns` exceeds `i64::MAX`, the core's
+    /// count, and the core's error when it refuses the upsert.
+    pub fn upsert_columns(&self, key_columns: usize, columns: &[Value]) -> Result<Self> {
+        let keys = Value::i64(count_i64(key_columns, "upsert_columns")?);
         let data = Value::list(columns);
         let mut args = [self.as_ptr(), keys.as_ptr(), data.as_ptr()];
         // SAFETY: on the runtime's thread (building `keys` asserted it). It is
@@ -336,16 +340,54 @@ impl Value<Table> {
     }
 
     /// First `n` rows.
-    pub fn head(&self, n: i64) -> Result<Self> {
-        take_rows(self, take_magnitude(n, "head")?)?.try_into()
+    ///
+    /// A count is a `usize`, so a negative one does not compile:
+    ///
+    /// ```compile_fail
+    /// # rayforce::Runtime::scope(|rt| {
+    /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// t.head(-1)?;
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    /// Control:
+    /// ```no_run
+    /// # rayforce::Runtime::scope(|rt| {
+    /// # let t: rayforce::Value<rayforce::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
+    /// t.head(1)?;
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count.
+    pub fn head(&self, n: usize) -> Result<Self> {
+        take_rows(self, count_i64(n, "head")?)?.try_into()
     }
 
     /// Last `n` rows.
-    pub fn tail(&self, n: i64) -> Result<Self> {
-        take_rows(self, -take_magnitude(n, "tail")?)?.try_into()
+    ///
+    /// # Errors
+    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count.
+    pub fn tail(&self, n: usize) -> Result<Self> {
+        take_rows(self, -count_i64(n, "tail")?)?.try_into()
     }
 
-    /// Take `n` rows (negative counts from the end).
+    /// `n` rows, by the core's `take`: a positive `n` takes the first `n`
+    /// rows, as [`head`](Self::head) does, and a negative `n` the last `|n|`,
+    /// as [`tail`](Self::tail) does.
+    ///
+    /// ```
+    /// # use rayforce::{Runtime, Table, Value, Vector, I64};
+    /// Runtime::scope(|rt| {
+    ///     let t = rt.eval("(table [x] (list [1 2 3 4 5]))")?;
+    ///     let t: Value<Table> = t.try_into()?;
+    ///     let last: Value<Vector<I64>> = t.take(-2)?.column("x")?.expect("x").try_into()?;
+    ///     assert_eq!(last.as_slice(), &[4, 5]);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn take(&self, n: i64) -> Result<Self> {
         take_rows(self, n)?.try_into()
     }
@@ -383,11 +425,8 @@ fn take_rows<K: Kind>(table: &Value<K>, n: i64) -> Result<Value> {
     eval_value(&ast)
 }
 
-fn take_magnitude(n: i64, op: &str) -> Result<i64> {
-    n.checked_abs().ok_or_else(|| {
-        Error::msg(
-            ErrorCode::Range,
-            format!("{op}: count magnitude overflows i64"),
-        )
-    })
+/// A count the caller gave `op`, as the core's `i64`.
+fn count_i64(n: usize, op: &str) -> Result<i64> {
+    i64::try_from(n)
+        .map_err(|_| Error::msg(ErrorCode::Range, format!("{op}: count {n} overflows i64")))
 }

@@ -151,6 +151,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `Value::read_csv` and so on. The query builders, joins, `head`, `tail`
   and `take` are on `Value<Table>` and return one.
 
+- **Breaking: counts are `usize`.** Move each call:
+
+  - `head(n)` and `tail(n)` take a `usize`, so `head(-2)` does not
+    compile where it silently meant `head(2)`. `take(n)` stays an `i64`:
+    a negative `n` takes the last `|n|` rows.
+  - `upsert_columns(key_columns, ..)` takes a `usize`.
+
 - **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
   where it was an error, and interns nothing to find out.
   `Value<Dict>::get` answers `Ok(None)` for a missing key too.

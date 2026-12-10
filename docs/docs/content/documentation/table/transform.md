@@ -83,9 +83,9 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-!!! note "`head`/`tail`/`take` all take `i64`"
-    All three accept an `i64`. `head(n)` and `tail(n)` use the magnitude of `n`;
-    `take(n)` additionally interprets the sign to pick the front or the back.
+!!! note "`head` and `tail` take a `usize`, `take` an `i64`"
+    A negative count to `head` or `tail` does not compile. `take(n)` alone is
+    signed, because its sign picks the front or the back.
 
 ## Beyond row slicing
 
