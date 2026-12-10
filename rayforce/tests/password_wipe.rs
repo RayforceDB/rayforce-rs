@@ -132,3 +132,38 @@ fn a_password_refused_for_a_nul_is_wiped() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_server_password_is_wiped_from_the_options_and_the_copies_serve_makes() {
+    let left = freed_with_password(|| {
+        let opts = ipc::ServeOptions::default().password(PASSWORD);
+        let replaced = opts.clone().password("another");
+        let q_opts = q::ServeOptions::default().password(PASSWORD);
+        let shown = format!("{opts:?} {replaced:?} {q_opts:?}");
+        assert!(
+            shown.contains("<redacted>") && !shown.contains(PASSWORD),
+            "{shown}"
+        );
+    });
+    assert_eq!(left, 0, "freed blocks still holding the password");
+
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let opts = ipc::ServeOptions::default().password(PASSWORD);
+        let q_opts = q::ServeOptions::default().password(PASSWORD);
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let left = freed_with_password(|| {
+            // The first sets the runtime's password, the second compares
+            // its own with it.
+            let _server = poll.ipc().serve("127.0.0.1:0", &opts).unwrap();
+            let _listener = poll.q().serve(("127.0.0.1", port), &q_opts).unwrap();
+        });
+        assert_eq!(left, 0, "freed blocks still holding the password");
+        Ok(())
+    })
+    .unwrap();
+}

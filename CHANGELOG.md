@@ -222,6 +222,10 @@ else, which the compiler will not point out.
   Native IPC serves port 0, and `local_addr` reports the port picked.
 - Still compiles, refused at run time: `poll.q().serve` on port 0, and
   either wire on an IPv6 address, with `nyi`.
+- `poll.set_restricted(true)?` → `.read_only(true)` on the first server's
+  `ServeOptions`, and a password, which needed the raw `ray_poll_auth_set`,
+  → `.password(p)`. The runtime keeps one of each for every server on both
+  wires, so a later server that asks for another is refused with `nyi`.
 - `QConnection` → `q::Connection`, `QListener` → `q::Listener`, and
   `Subscription`, `Keepalive` → `q::Subscription`, `q::Keepalive`.
 - `TcpClient::connect(host, port, "", "")` →
@@ -1038,6 +1042,23 @@ else, which the compiler will not point out.
   listener still refuses it, now with `nyi` (RayforceDB/rayforce-q#80),
   and both refuse IPv6 with `nyi` (RayforceDB/rayforce#2600). A port the q
   listener cannot bind is `io`, where it was `error`.
+
+- **Breaking: a server takes a password, and read-only moves onto it.**
+  `ServeOptions::password` and `ServeOptions::read_only`, on both wires,
+  replace `Poll::set_restricted` and the raw `ray_poll_auth_set` the docs
+  pointed to, which `serve` now calls. The core keeps one password and one
+  read-only flag per runtime, for every server on both wires, so the first
+  server sets them and a later one that asks for another password or
+  read-only setting is refused with `nyi` (RayforceDB/rayforce#2601), where
+  a second `ray_poll_auth_set` silently re-keyed the servers already
+  running. A password that is empty or holds a NUL is refused with
+  `domain`, and one past 253 bytes with `range`, before anything listens.
+  The options are plain data: `Clone`, and `{:?}` shows `<redacted>` for
+  the password, whose copies the crate wipes. `poll.set_restricted(true)?`
+  before `serve_q(port)` is
+  `poll.q().serve(addr, &q::ServeOptions::default().read_only(true))?`; a
+  runtime that restricted only its outbound connections serves read-only
+  first, as the flag reaches the connections made after the first server.
 
 ### Fixed
 

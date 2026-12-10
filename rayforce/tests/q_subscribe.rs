@@ -511,6 +511,13 @@ fn attaching_leaves_the_next_scope_startable() {
     Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)).unwrap();
 }
 
+/// Make the runtime read-only, as a server does, for the connections made
+/// after it: serve native IPC read-only on a port the kernel picks.
+fn serve_read_only(poll: &Poll) -> rayforce::Result<rayforce::ipc::Server> {
+    let opts = rayforce::ipc::ServeOptions::default().read_only(true);
+    poll.ipc().serve("127.0.0.1:0", &opts)
+}
+
 /// A q connection copies the poll's restricted flag when it is attached
 /// (rayforce-q's README, "Restricted connections": "call
 /// `ray_poll_set_restricted(poll, true)` before `q_serve` or `q_conn_attach`").
@@ -526,7 +533,7 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
         let port = spawn_publisher(&long_vec(&[]), vec![source, call], None);
 
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
+        let _server = serve_read_only(&poll)?;
         rt.bind_vary::<OnUpd>("upd")?;
         let sub = q::Connection::connect(
             rt,
@@ -596,7 +603,7 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
         let call = list(&[sym_atom("upd"), long_vec(&[1, 2, 3])]);
         let port = spawn_publisher(&long_vec(&[]), vec![call], None);
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
+        let _server = serve_read_only(&poll)?;
         let sub = q::Connection::connect(
             rt,
             &format!("127.0.0.1:{port}"),
@@ -633,7 +640,7 @@ fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
         let request = list(&[sym_atom("eod"), long_vec(&[7])]);
         let (port, reply) = spawn_sync_publisher(request, None, None);
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
+        let _server = serve_read_only(&poll)?;
         let sub = q::Connection::connect(
             rt,
             &format!("127.0.0.1:{port}"),
@@ -740,7 +747,7 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
         let (port, reply) = spawn_sync_publisher(bind, Some(cue_from_pump()), Some(landed()));
 
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
+        let _server = serve_read_only(&poll)?;
         rt.bind_vary::<OnLanded>("landed")?;
         rt.bind_unary::<Pump>("pump")?;
         let sub = q::Connection::connect(
@@ -779,10 +786,11 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
         let (port, reply) = spawn_sync_publisher(shadow, Some(cue_from_pump()), Some(landed()));
 
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let server = poll.ipc().serve(
             "127.0.0.1:0",
-            &rayforce::ipc::ServeOptions::default().budget(Duration::from_secs(10)),
+            &rayforce::ipc::ServeOptions::default()
+                .read_only(true)
+                .budget(Duration::from_secs(10)),
         )?;
         IPC_PORT.store(server.local_addr().port(), Ordering::SeqCst);
         rt.bind_vary::<OnLanded>("landed")?;

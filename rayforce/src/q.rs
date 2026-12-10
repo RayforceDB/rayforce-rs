@@ -53,17 +53,16 @@
 //! **Anyone who can reach the port can run code in the runtime.** The
 //! listener binds the address it is given, and `0.0.0.0` is every
 //! interface. With no password set, any client that connects can evaluate
-//! code in this runtime. Keep the port behind a firewall, or require a password: the core's
-//! `ray_poll_auth_set`, which `rayforce-sys` exports, sets one on the
-//! runtime's poll (`ray_runtime_get_poll`) for both wires; this crate has no
-//! safe call for it yet. [`Poll::set_restricted`] narrows what a client may
-//! run, but a restricted client still reads and queries.
+//! code in this runtime. Keep the port behind a firewall, or require a
+//! password with [`ServeOptions::password`].
+//! [`ServeOptions::read_only`] narrows what a client may run, but a
+//! read-only client still reads and queries.
 //!
 //! `poll.q().serve(addr, &opts)`, [`Wire::serve`], listens on an address of
 //! the same loop, as `rayforce -q` does: a string a peer sends sync is
 //! evaluated as Rayfall and answered, and a call it pushes,
 //! `(upd; payload)`, runs whatever `upd` names. A runtime that defines `upd`
-//! and serves a port is an RDB a q publisher can write into. [`Poll::set_restricted`] limits what such peers may do.
+//! and serves a port is an RDB a q publisher can write into.
 //!
 //! # Messages read elsewhere
 //!
@@ -103,7 +102,7 @@ use rayforce_sys as sys;
 use crate::connect::{millis, ClientOptions, HostPort};
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::kinds::{Kind, List, Table};
-use crate::poll::Poll;
+use crate::poll::{Access, Poll};
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 
@@ -781,15 +780,76 @@ pub struct Wire<'a> {
     poll: &'a Poll,
 }
 
-/// What [`Wire::serve`] takes beyond the address.
+/// What [`Wire::serve`] takes beyond the address. The default is no
+/// password and peers that may write; set what you need by chaining:
+///
+/// ```no_run
+/// use rayforce::{q, Runtime};
+/// Runtime::scope(|rt| {
+///     let opts = q::ServeOptions::default().password("secret").read_only(true);
+///     let listener = rt.poll()?.q().serve("127.0.0.1:5010", &opts)?;
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
 /// [`ipc::ServeOptions`](crate::ipc::ServeOptions) is its twin for
 /// Rayforce's own wire, with the same methods where the wires share a
-/// setting.
+/// setting; it has a budget this one lacks, as nothing guards a q request.
 ///
-/// The fields are private, so a later option is not a breaking change.
-#[derive(Debug, Clone, Default)]
-#[non_exhaustive]
-pub struct ServeOptions {}
+/// `{:?}` shows `<redacted>` for a password. The fields are private, so a
+/// later option is not a breaking change, and a builder method's result is
+/// `#[must_use]`.
+#[derive(Clone, Default)]
+pub struct ServeOptions {
+    access: Access,
+}
+
+impl std::fmt::Debug for ServeOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("ServeOptions");
+        self.access.debug_fields(&mut s);
+        s.finish()
+    }
+}
+
+impl ServeOptions {
+    /// Require `password` of every peer at login. A peer that sends another,
+    /// or none, is refused; the user it sends is not checked.
+    ///
+    /// The core keeps one password per runtime, for the servers of both
+    /// wires, so [`Wire::serve`] refuses a server whose password, or
+    /// [`read_only`](Self::read_only) setting, is not the one the runtime
+    /// already serves with, with [`ErrorCode::Nyi`]
+    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// [`ipc::ServeOptions::password`](crate::ipc::ServeOptions::password)
+    /// says how it is checked and wiped; it is the same here.
+    ///
+    /// ```
+    /// use rayforce::q::ServeOptions;
+    /// let opts = ServeOptions::default().password("secret");
+    /// let shown = format!("{opts:?}");
+    /// assert!(shown.contains("<redacted>") && !shown.contains("secret"), "{shown}");
+    /// ```
+    #[must_use]
+    pub fn password(mut self, password: impl Into<String>) -> Self {
+        self.access.set_password(password.into());
+        self
+    }
+
+    /// Serve peers read-only, or not: the core's restricted mode. A
+    /// read-only peer's bare string of source text is refused, and so is a
+    /// builtin that writes or reaches out; reads and queries run.
+    /// [`ipc::ServeOptions::read_only`](crate::ipc::ServeOptions::read_only)
+    /// has the table of what it does on each wire, and which connections of
+    /// the runtime it reaches: the flag is one per runtime, as the password
+    /// is.
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.access.set_read_only(read_only);
+        self
+    }
+}
 
 impl Wire<'_> {
     /// Serve the q wire on `addr`: accept peers, evaluate what they send
@@ -833,7 +893,12 @@ impl Wire<'_> {
     ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)),
     ///   or its port is 0, which rayforce-q refuses
     ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
-    ///   pick the port yourself.
+    ///   pick the port yourself; or the runtime already serves, on either
+    ///   wire, with another password or read-only setting, as the core
+    ///   keeps one of each per runtime
+    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
+    /// - [`ErrorCode::Range`]: the password is past 253 bytes.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
     ///   listen on it, such as a port already bound or an address that is
     ///   not this host's. rayforce-q also prints that reason to standard
@@ -852,34 +917,36 @@ impl Wire<'_> {
     /// ```
     pub fn serve(self, addr: impl ToSocketAddrs, opts: &ServeOptions) -> Result<Listener> {
         const API: &str = "q::Wire::serve";
-        let ServeOptions {} = opts;
         debug_assert_on_runtime_thread(API);
         let poll = self.poll.live_ptr(API)?;
-        let local_addr = self.poll.listen_on(API, addr, |addr| {
-            if addr.port() == 0 {
-                return Err(Error::msg(
-                    ErrorCode::Nyi,
-                    format!(
-                        "{API}: rayforce-q does not listen on port 0 \
+        let listen = || {
+            self.poll.listen_on(API, addr, |addr| {
+                if addr.port() == 0 {
+                    return Err(Error::msg(
+                        ErrorCode::Nyi,
+                        format!(
+                            "{API}: rayforce-q does not listen on port 0 \
                          (RayforceDB/rayforce-q#80): pick the port"
-                    ),
-                ));
-            }
-            let host = CString::new(addr.ip().to_string())
-                .map_err(|e| Error::nul("host contains NUL", e))?;
-            // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on
-            // this thread), which owns the listener the call registers;
-            // `host` is NUL-terminated and outlives the call, which only
-            // reads it.
-            let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
-            if id < 0 {
-                return Err(Error::msg(
-                    ErrorCode::Io,
-                    format!("{API}: could not listen on {addr}"),
-                ));
-            }
-            Ok(id)
-        })?;
+                        ),
+                    ));
+                }
+                let host = CString::new(addr.ip().to_string())
+                    .map_err(|e| Error::nul("host contains NUL", e))?;
+                // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on
+                // this thread), which owns the listener the call registers;
+                // `host` is NUL-terminated and outlives the call, which only
+                // reads it.
+                let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
+                if id < 0 {
+                    return Err(Error::msg(
+                        ErrorCode::Io,
+                        format!("{API}: could not listen on {addr}"),
+                    ));
+                }
+                Ok(id)
+            })
+        };
+        let local_addr = self.poll.serve_with(API, &opts.access, listen)?;
         Ok(Listener {
             local_addr,
             poll: self.poll.clone(),

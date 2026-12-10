@@ -110,6 +110,28 @@ pub(crate) fn reply(sock: &mut TcpStream) -> Reply {
     }
 }
 
+/// Connect and log in with `password`, or with none, to a server that may
+/// ask for one: `None` when it refused the login or asked for a password
+/// and got none.
+pub(crate) fn login(port: u16, password: Option<&str>) -> Option<TcpStream> {
+    let mut sock = TcpStream::connect(("127.0.0.1", port)).expect("the port is served");
+    sock.write_all(&[VERSION, 0]).unwrap();
+    let mut handshake = [0u8; 2];
+    sock.read_exact(&mut handshake).ok()?;
+    if handshake[1] & 0x0f == 0x01 {
+        let creds = format!(":{}\0", password?);
+        let len = u8::try_from(creds.len()).unwrap();
+        sock.write_all(&[len]).unwrap();
+        sock.write_all(creds.as_bytes()).unwrap();
+        let mut result = [0u8; 1];
+        sock.read_exact(&mut result).ok()?;
+        if result[0] != 0 {
+            return None;
+        }
+    }
+    Some(sock)
+}
+
 /// Connect, send one request and wait for its answer.
 pub(crate) fn ask(port: u16, text: &str) -> Reply {
     ask_bytes(port, text.as_bytes())

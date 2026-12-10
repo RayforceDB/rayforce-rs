@@ -36,12 +36,11 @@
 //! time.
 //!
 //! The hooks are globals a client can redefine. A server that has to hold its
-//! budget against its own clients serves them in restricted mode: call
-//! [`Poll::set_restricted`] before [`Wire::serve`], and a client's `set` or
-//! `del` of a hook is refused with `access`. The flag is the poll's, so it
-//! restricts the poll's other connections made later too, and
-//! [`Poll::set_restricted`] lists them and what a restricted client can still
-//! reach.
+//! budget against its own clients serves them read-only, with
+//! [`ServeOptions::read_only`], and a client's `set` or `del` of a hook is
+//! refused with `access`. The flag is the runtime's, so it restricts its
+//! other connections made later too, and [`ServeOptions::read_only`] lists
+//! them and what a read-only client can still reach.
 #![warn(
     missing_docs,
     clippy::missing_errors_doc,
@@ -67,7 +66,7 @@ use rayforce_sys as sys;
 
 use crate::env::{bind_unary, UnaryFn};
 use crate::error::{code_of, Error, ErrorCode, Result};
-use crate::poll::Poll;
+use crate::poll::{Access, Poll};
 use crate::raw;
 use crate::runtime::{debug_assert_on_runtime_thread, eval, on_runtime_thread, Runtime};
 use crate::text::Text;
@@ -239,19 +238,134 @@ pub struct Wire<'a> {
     poll: &'a Poll,
 }
 
-/// What [`Wire::serve`] takes beyond the address. The default is no budget;
-/// set one by chaining. [`q::ServeOptions`](crate::q::ServeOptions) is its
-/// twin for the q wire, with the same methods where the wires share a
-/// setting.
+/// What [`Wire::serve`] takes beyond the address. The default is no
+/// password, clients that may write, and no budget; set what you need by
+/// chaining:
 ///
-/// The fields are private, so a later option is not a breaking change, and
-/// a builder method's result is `#[must_use]`.
-#[derive(Debug, Clone, Default)]
+/// ```
+/// use std::time::Duration;
+/// use rayforce::{ipc, Runtime};
+/// Runtime::scope(|rt| {
+///     let opts = ipc::ServeOptions::default()
+///         .password("secret")
+///         .read_only(true)
+///         .budget(Duration::from_secs(10));
+///     let server = rt.poll()?.ipc().serve("127.0.0.1:0", &opts)?;
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// [`q::ServeOptions`](crate::q::ServeOptions) is its twin for the q wire,
+/// with the same methods where the wires share a setting; it has no budget.
+///
+/// `{:?}` shows `<redacted>` for a password. The fields are private, so a
+/// later option is not a breaking change, and a builder method's result is
+/// `#[must_use]`.
+#[derive(Clone, Default)]
 pub struct ServeOptions {
+    access: Access,
     budget: Option<Duration>,
 }
 
+impl std::fmt::Debug for ServeOptions {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("ServeOptions");
+        self.access.debug_fields(&mut s);
+        s.field("budget", &self.budget).finish()
+    }
+}
+
 impl ServeOptions {
+    /// Require `password` of every client. A client that sends another, or
+    /// none, is refused at login. The user it sends is not checked.
+    ///
+    /// The core keeps one password per runtime, for the servers of both
+    /// wires, so every server of a runtime has the same one: [`Wire::serve`]
+    /// refuses a server whose password, or [`read_only`](Self::read_only)
+    /// setting, is not the one the runtime already serves with, with
+    /// [`ErrorCode::Nyi`], until the core keeps them per server
+    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    ///
+    /// `serve` checks it as the core would, before anything listens: a NUL
+    /// byte, which would end it early, and an empty password, which the core
+    /// reads as none, are refused with [`Domain`](ErrorCode::Domain); one
+    /// past the 253 bytes a client can send is refused with
+    /// [`Range`](ErrorCode::Range). No refusal quotes it.
+    ///
+    /// `{:?}` prints `<redacted>` in place of it. The crate's copies of it
+    /// are overwritten with zeros before they are freed: the options' own, a
+    /// clone's, one a second `password` call replaces, and the copies
+    /// `serve` makes for the core. A `String` you pass in is moved in and
+    /// wiped with them; a `&str` is copied, and stays yours. Not wiped are
+    /// the core's copies, the runtime's own and each login it checks
+    /// ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
+    ///
+    /// ```
+    /// use rayforce::ipc::ServeOptions;
+    /// let opts = ServeOptions::default().password("secret");
+    /// let shown = format!("{opts:?}");
+    /// assert!(shown.contains("<redacted>") && !shown.contains("secret"), "{shown}");
+    /// ```
+    #[must_use]
+    pub fn password(mut self, password: impl Into<String>) -> Self {
+        self.access.set_password(password.into());
+        self
+    }
+
+    /// Serve clients read-only, or not: the core's restricted mode, which
+    /// `rayforce -U` turns on. A read-only client still reads and queries.
+    /// What it may not do depends on the wire it came in on:
+    ///
+    /// | A restricted request that | Rayforce IPC | q frames, through rayforce-q |
+    /// |---|---|---|
+    /// | calls a builtin registered `RAY_FN_RESTRICTED`, such as `set`, `del`, `.sys.exec`, `.ipc.open` or `.q.on` | is refused with `access` | is refused with `access` |
+    /// | runs `update`, `delete`, `insert` or `upsert` | gets a new table on a table value, `access` on a named target such as `(insert 't row)` | the same |
+    /// | is a bare string of source text | runs it | is refused with `access` |
+    /// | sends `(.q.dispatch_sync; x)` | is refused with `access` when `x` itself is a string, and otherwise hands `x`, a string nested in it included, to a q sync hook as data, or runs it restricted with no hook | sent sync with a q sync hook installed, hands the hook the whole request as data, a string `x` included; with none, is refused with `access` when `x` is a string and otherwise runs `x` restricted |
+    /// | binds a name with `let` | binds only in a frame it opened itself | the same |
+    /// | fails, sent sync | gets, if its client set capability `0x20`, the frames in its own text and a `{hidden: n}` for the server's | gets the error's code and message, and an uncaught `(raise x)` the raised value with an empty code |
+    ///
+    /// An IPC server that holds its budget against its own clients serves
+    /// them read-only: the guard's hooks are globals, and a read-only
+    /// client's `set` or `del` of one is refused with `access`. An
+    /// unrestricted IPC connection answers a client that set handshake
+    /// capability `0x20` (`RAY_IPC_CAP_ETRACE`), as the core's clients do,
+    /// with every frame of a failed request, file paths and lines of the
+    /// server's code included.
+    ///
+    /// A `.q.on` hook is the embedder's code, so it runs unrestricted, and
+    /// isolated from the frames of the request that reached it. A restricted
+    /// caller on either wire can still hand a q sync hook any call list, a
+    /// string of source text nested in it included. Only a string sent as
+    /// `.q.dispatch_sync`'s argument itself is refused, as a bare string
+    /// request is on the q wire, where a hook gets every other sync request
+    /// whole. So the hook checks the head and never `eval`s or `parse`s its
+    /// argument, which would run the peer's expression unrestricted
+    /// (rayforce-q's README, "Restricted connections"). In a hook,
+    /// `(.q.handle)` is -1 when no q connection is calling, as for a Rayforce
+    /// IPC client or a journal replay outside a q handler.
+    ///
+    /// The core keeps the flag once per runtime, as it does the
+    /// [`password`](Self::password), and every connection of the runtime
+    /// copies it when it is made, so the first server's setting holds for
+    /// all. Inbound, that is a connection either wire's server accepts.
+    /// Outbound, it is an [`ipc::Connection`](crate::ipc::Connection) or
+    /// `.ipc.open`, and a q connection from
+    /// [`q::Connection::attach`](crate::q::Connection::attach) or
+    /// `.q.connect`, made after the first server: there it restricts what
+    /// the server pushes back. A connection made before keeps the mode it
+    /// was made with.
+    ///
+    /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
+    /// restricted mode)" and "Errors with the server's frames". rayforce-q's
+    /// README has the q one, in "Restricted connections".
+    #[must_use]
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.access.set_read_only(read_only);
+        self
+    }
+
     /// The longest a request may evaluate before it is cancelled. Without
     /// one, a request runs until it ends, its client leaves, or its client
     /// cancels it.
@@ -324,7 +438,13 @@ impl Wire<'_> {
     ///
     /// - [`ErrorCode::Nyi`]: every address `addr` resolves to is IPv6, as
     ///   the core listens on IPv4 alone
-    ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
+    ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600));
+    ///   or the runtime already serves, on either wire, with another
+    ///   password or read-only setting, as the core keeps one of each per
+    ///   runtime
+    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
+    /// - [`ErrorCode::Range`]: the password is past 253 bytes.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or the core cannot
     ///   listen on it, such as a port another socket holds or an address
     ///   that is not this host's.
@@ -335,7 +455,9 @@ impl Wire<'_> {
     ///   watcher thread did not start.
     /// - The core's error when it refuses the hooks.
     ///
-    /// After an error this call's watcher is stopped. When the hooks or the
+    /// The runtime's password and read-only setting are set once the first
+    /// server listens; a refused server sets nothing. After an error this
+    /// call's watcher is stopped. When the hooks or the
     /// listener failed, the hooks are deleted too, but the native function
     /// they call, `.serve.guard`, stays bound. When this process already
     /// serves IPC, the running server's guard is left as it is.
@@ -371,6 +493,20 @@ impl Wire<'_> {
                 "IPC: a zero budget would cancel every request",
             ));
         }
+        self.poll.serve_with(API, &opts.access, || {
+            self.guard_and_listen(addr, opts, clock)
+        })
+    }
+
+    /// Install the guard and listen on `addr`: what `serve_on` does once the
+    /// options and the runtime's password are settled.
+    fn guard_and_listen(
+        self,
+        addr: impl ToSocketAddrs,
+        opts: &ServeOptions,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Server> {
+        const API: &str = "ipc::Wire::serve";
         let shared = Arc::new(Shared {
             budget: opts.budget,
             clock,

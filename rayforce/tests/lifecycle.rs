@@ -302,10 +302,6 @@ impl Drop for LateLoop {
                 ),
             ),
             (
-                "set_restricted fails, naming itself",
-                refused_by(&self.poll.set_restricted(true), "Poll::set_restricted"),
-            ),
-            (
                 "q serve fails, naming itself",
                 refused_by(
                     &self.poll.q().serve(
@@ -367,7 +363,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 8, "the kept handles were dropped: {seen:?}");
+            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
             let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
             assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(

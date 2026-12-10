@@ -33,7 +33,9 @@
               release; the release removes both"
 )]
 
-use std::ffi::c_void;
+use std::cell::Cell;
+use std::ffi::{c_void, CStr, CString};
+use std::fmt;
 use std::marker::PhantomData;
 use std::mem::ManuallyDrop;
 use std::net::{SocketAddr, SocketAddrV4, TcpListener, ToSocketAddrs};
@@ -42,8 +44,83 @@ use std::time::Duration;
 
 use rayforce_sys as sys;
 
-use crate::connect::millis;
+use zeroize::Zeroizing;
+
+use crate::connect::{c_password, millis, Redacted};
 use crate::error::{Error, ErrorCode, Result};
+
+thread_local! {
+    /// Whether a server has been served on this thread's poll, so the poll's
+    /// one password and read-only flag are that server's. A poll is the
+    /// runtime's, and the runtime's thread's; a new poll starts unserved.
+    static SERVED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// What a server asks of the poll: its password and whether its clients are
+/// read-only. The core keeps one of each per poll, for every listener on it,
+/// so the first server sets them and a later one must ask for the same
+/// (RayforceDB/rayforce#2601 asks for them per listener). Each wire's
+/// `ServeOptions` wraps one.
+#[derive(Clone, Default)]
+pub(crate) struct Access {
+    /// Wiped when dropped.
+    password: Option<Zeroizing<String>>,
+    read_only: bool,
+}
+
+impl Access {
+    pub(crate) fn set_password(&mut self, password: String) {
+        self.password = Some(Zeroizing::new(password));
+    }
+
+    pub(crate) fn set_read_only(&mut self, read_only: bool) {
+        self.read_only = read_only;
+    }
+
+    /// The fields of a `ServeOptions`' `{:?}`: whether a password is set,
+    /// as `<redacted>`, and the read-only flag.
+    pub(crate) fn debug_fields(&self, f: &mut fmt::DebugStruct<'_, '_>) {
+        f.field("password", &self.password.as_ref().map(|_| Redacted))
+            .field("read_only", &self.read_only);
+    }
+
+    /// The password as the core takes it, checked as the core would: a NUL
+    /// ends it early, so it is refused with [`ErrorCode::Domain`]; an empty
+    /// one is the core's "no password", so it is refused with `Domain` too
+    /// rather than serve unauthenticated; and one past
+    /// `RAY_POLL_PASSWORD_MAX` bytes no client can send, so it is refused
+    /// with [`ErrorCode::Range`]. No refusal quotes it.
+    fn c_password(&self, api: &str) -> Result<Option<Zeroizing<CString>>> {
+        let Some(password) = &self.password else {
+            return Ok(None);
+        };
+        if password.is_empty() {
+            return Err(Error::msg(
+                ErrorCode::Domain,
+                format!("{api}: an empty password would let anyone in; set none for no password"),
+            ));
+        }
+        let max = usize::try_from(sys::RAY_POLL_PASSWORD_MAX).unwrap_or(usize::MAX);
+        if password.len() > max {
+            return Err(Error::msg(
+                ErrorCode::Range,
+                format!(
+                    "{api}: a password of {} bytes is past the {max} a client can send",
+                    password.len()
+                ),
+            ));
+        }
+        c_password(password).map(Some)
+    }
+}
+
+impl fmt::Debug for Access {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut s = f.debug_struct("Access");
+        self.debug_fields(&mut s);
+        s.finish()
+    }
+}
 
 /// The runtime's event loop.
 ///
@@ -166,6 +243,7 @@ impl Poll {
         // without taking it; the binding's teardown detaches and destroys it
         // (`Runtime::close_loop`), so the runtime owns it from here on.
         unsafe { sys::ray_runtime_set_poll(ptr.cast()) };
+        SERVED.with(|served| served.set(false));
         Ok(Self {
             ptr,
             _not_send: PhantomData,
@@ -268,73 +346,76 @@ impl Poll {
         Ok(())
     }
 
-    /// Make every connection this poll creates from here on evaluate
-    /// restricted, or not.
-    ///
-    /// What a restricted request may do depends on the wire it came in on:
-    ///
-    /// | A restricted request that | Rayforce IPC | q frames, through rayforce-q |
-    /// |---|---|---|
-    /// | calls a builtin registered `RAY_FN_RESTRICTED`, such as `set`, `del`, `.sys.exec`, `.ipc.open` or `.q.on` | is refused with `access` | is refused with `access` |
-    /// | runs `update`, `delete`, `insert` or `upsert` | gets a new table on a table value, `access` on a named target such as `(insert 't row)` | the same |
-    /// | is a bare string of source text | runs it | is refused with `access` |
-    /// | sends `(.q.dispatch_sync; x)` | is refused with `access` when `x` itself is a string, and otherwise hands `x`, a string nested in it included, to a q sync hook as data, or runs it restricted with no hook | sent sync with a q sync hook installed, hands the hook the whole request as data, a string `x` included; with none, is refused with `access` when `x` is a string and otherwise runs `x` restricted |
-    /// | binds a name with `let` | binds only in a frame it opened itself | the same |
-    /// | fails, sent sync | gets, if its client set capability `0x20`, the frames in its own text and a `{hidden: n}` for the server's | gets the error's code and message, and an uncaught `(raise x)` the raised value with an empty code |
-    ///
-    /// Reads, queries and aggregations run on both wires. An unrestricted IPC
-    /// connection answers a client that set handshake capability `0x20`
-    /// (`RAY_IPC_CAP_ETRACE`), as the core's clients do, with every frame of a
-    /// failed request, file paths and lines of the server's code included.
-    ///
-    /// A `.q.on` hook is the embedder's code, so it runs unrestricted, and
-    /// isolated from the frames of the request that reached it. A restricted
-    /// caller on either wire can still hand a q sync hook any call list, a
-    /// string of source text nested in it included. Only a string sent as
-    /// `.q.dispatch_sync`'s argument itself is refused, as a bare string
-    /// request is on the q wire, where a hook gets every other sync request
-    /// whole. So the hook checks the head and never `eval`s or `parse`s its
-    /// argument, which would run the peer's expression unrestricted
-    /// (rayforce-q's README, "Restricted connections"). In a hook,
-    /// `(.q.handle)` is -1 when no q connection is calling, as for a Rayforce
-    /// IPC client or a journal replay outside a q handler.
-    ///
-    /// The flag is the poll's, one for all its listeners, and every connection
-    /// on the poll copies it when it is made. Inbound, that is a Rayforce IPC
-    /// connection the listener accepts and a q connection [`Poll::q`]`().serve`
-    /// accepts. Outbound, it is a [`crate::ipc::Connection`] or `.ipc.open`, and a q
-    /// connection from [`crate::q::Connection::attach`] or `.q.connect`. On
-    /// an outbound connection it restricts what the server pushes back. A
-    /// connection made before the call keeps the mode it was made with. So
-    /// call this before the listener's first accept and before the first
-    /// outbound connection. The core's `ray_poll_auth_set(poll, password,
-    /// restricted)` sets the same flag, and `rayforce-sys` exports it, so the
-    /// later of the two calls decides.
-    ///
-    /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
-    /// restricted mode)" and "Errors with the server's frames". rayforce-q's
-    /// README has the q one, in "Restricted connections".
-    ///
-    /// ```
-    /// use rayforce::Runtime;
-    /// Runtime::scope(|rt| {
-    ///     let poll = rt.poll()?;
-    ///     poll.set_restricted(true)?; // before the first listener accepts
-    ///     Ok(())
-    /// })?;
-    /// # Ok::<(), rayforce::Error>(())
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorCode::Other`], as [`Poll::run_for`] gives, when this handle
-    /// outlived its loop.
-    pub fn set_restricted(&self, restricted: bool) -> Result<()> {
-        self.check_current_for("Poll::set_restricted")?;
-        // SAFETY: the poll is live, since `check_current_for` holds on this
-        // thread, and the header asks for the owning thread, which this is.
-        unsafe { sys::ray_poll_set_restricted(self.ptr, restricted) };
-        Ok(())
+    /// Run `listen`, which starts a server, under `access`, naming `api` in
+    /// a refusal. The password is checked first. The poll's first server
+    /// sets the poll's password and read-only flag once it listens; a later
+    /// one, on either wire, is refused with [`ErrorCode::Nyi`] unless it
+    /// asks for what the poll has, as the core keeps one of each per poll
+    /// (RayforceDB/rayforce#2601). Nothing is set when `listen` fails.
+    pub(crate) fn serve_with<T>(
+        &self,
+        api: &str,
+        access: &Access,
+        listen: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        let password = access.c_password(api)?;
+        let ptr = self.live_ptr(api)?;
+        let first = !SERVED.with(Cell::get);
+        if !first {
+            self.check_access(
+                api,
+                password.as_ref().map(|p| p.as_c_str()),
+                access.read_only,
+            )?;
+        }
+        let served = listen()?;
+        if first {
+            let password = password.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
+            // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on
+            // this thread, the one the header asks for); `password` is null
+            // or NUL-terminated, and outlives the call, which copies it.
+            unsafe { sys::ray_poll_auth_set(ptr, password, access.read_only) };
+            SERVED.with(|served| served.set(true));
+        }
+        Ok(served)
+    }
+
+    /// `Ok` when the poll's password and read-only flag are `password` and
+    /// `read_only`, asked of the core, which keeps no copy here; else the
+    /// [`ErrorCode::Nyi`] refusal naming `api` and what differs.
+    fn check_access(&self, api: &str, password: Option<&CStr>, read_only: bool) -> Result<()> {
+        let ptr = self.live_ptr(api)?;
+        // SAFETY: `ptr` is the runtime's live poll; with no password set the
+        // core accepts any credentials, a null and empty one included, and
+        // with one set it refuses those.
+        let has_none = unsafe { sys::ray_poll_auth_check(ptr, std::ptr::null(), 0) };
+        let same_password = match password {
+            None => has_none,
+            Some(password) => {
+                // The core reads the password after the first ':'.
+                let mut login = Zeroizing::new(Vec::with_capacity(password.count_bytes() + 1));
+                login.push(b':');
+                login.extend_from_slice(password.to_bytes());
+                // SAFETY: as above; `login` is live for its length, which
+                // the core reads and keeps no copy of.
+                !has_none && unsafe { sys::ray_poll_auth_check(ptr, login.as_ptr(), login.len()) }
+            }
+        };
+        // SAFETY: `ptr` is the runtime's live poll, which the call reads.
+        let same_read_only = unsafe { sys::ray_poll_auth_restricted(ptr) } == read_only;
+        let differs = match (same_password, same_read_only) {
+            (true, true) => return Ok(()),
+            (false, true) => "password",
+            (true, false) => "read-only setting",
+            (false, false) => "password and read-only setting",
+        };
+        Err(Error::msg(
+            ErrorCode::Nyi,
+            format!(
+                "{api}: this runtime already serves with another {differs}, and the core \
+                 keeps one per runtime for every server (RayforceDB/rayforce#2601)"
+            ),
+        ))
     }
 
     /// Listen on the first address `addr` resolves to that `bind` takes,

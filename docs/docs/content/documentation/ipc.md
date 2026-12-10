@@ -379,17 +379,15 @@ refuses to let either leave the closure. What closes when, and what a
 !!! warning "Anyone who can reach the port can run code"
     A server listens on the address it is given, and `0.0.0.0` is every
     interface. With no password set, any client that connects can evaluate
-    code in your runtime. Keep the port behind a firewall, or
-    require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
-    exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
-    wires; this crate has no safe call for it yet. `Poll::set_restricted`
-    narrows what a client may run, but a restricted client still reads and
-    queries.
+    code in your runtime. Keep the port behind a firewall, or require a
+    password with `ServeOptions::password`. `ServeOptions::read_only` narrows
+    what a client may run, but a read-only client still reads and queries.
 
 `poll.q().serve(addr, &q::ServeOptions::default())` registers a Q-protocol
 listener on the runtime's event loop. The address is what std's
 `TcpListener::bind` takes, `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, tried
-the same way: each address it resolves to in turn. Each peer that connects is served for as long as the loop runs: a string
+the same way: each address it resolves to in turn. Each peer that connects is
+served for as long as the loop runs: a string
 sent synchronously is evaluated as Rayfall and answered, and a call pushed
 asynchronously, `(upd; payload)`, is dispatched to whatever `upd` names in the
 global environment, a function defined in Rayfall or one bound with
@@ -435,8 +433,8 @@ Runtime::scope(|rt| {
     rt.eval("(set seen (table [head n] (list ['none] [0])))")?;
     rt.eval("(.q.on 'async (fn [r] (insert 'seen (list (first r) (count r)))))")?;
     let poll = rt.poll()?;
-    poll.set_restricted(true)?;   // before the first accept or attach
-    let _listener = poll.q().serve("127.0.0.1:5010", &q::ServeOptions::default())?;
+    let opts = q::ServeOptions::default().password("secret").read_only(true);
+    let _listener = poll.q().serve("127.0.0.1:5010", &opts)?;
     loop {
         poll.run_for(Duration::from_millis(200))?;
     }
@@ -444,24 +442,41 @@ Runtime::scope(|rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-`Poll::set_restricted`'s documentation has a table of what a restricted peer
-may do on each wire, lists which connections copy the flag, and says what a
-hook has to check.
+`ipc::ServeOptions::read_only`'s documentation has a table of what a
+read-only peer may do on each wire, lists which connections copy the flag,
+and says what a hook has to check.
+
+/// note | One password and one read-only setting per runtime
+
+The core keeps one password and one read-only flag for every server of a
+runtime, on both wires. The first server sets them, and a later one whose
+password or `read_only` differs is refused with `ErrorCode::Nyi` until the
+core keeps them per server
+([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+A server that asks for the same is served. The flag also reaches the
+connections the runtime opens after the first server, an `ipc::Connection`
+or an attached q connection: there it restricts what the peer pushes back.
+
+`serve` checks the password as the core would, before anything listens: an
+empty one, which the core reads as none, and one holding a NUL are refused
+with `ErrorCode::Domain`, and one past the 253 bytes a client can send with
+`ErrorCode::Range`. The crate wipes its copies of it, as it does a connect
+password; the core's are not
+([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
+///
 
 ## :material-shield-check: Serving IPC
 
 !!! warning "Anyone who can reach the port can run code"
     A server listens on the address it is given, and `0.0.0.0` is every
     interface. With no password set, any client that connects can evaluate
-    code in your runtime. Keep the port behind a firewall, or
-    require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
-    exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
-    wires; this crate has no safe call for it yet. `Poll::set_restricted`
-    narrows what a client may run, but a restricted client still reads and
-    queries.
+    code in your runtime. Keep the port behind a firewall, or require a
+    password with `ServeOptions::password`. `ServeOptions::read_only` narrows
+    what a client may run, but a read-only client still reads and queries.
 
-`poll.ipc().serve(addr, &opts)` serves the native IPC, the wire `rayforce -p` serves and
-`ipc::Connection` speaks, from a runtime, with every request guarded. The server
+`poll.ipc().serve(addr, &opts)` serves the native IPC, the wire `rayforce -p`
+serves and `ipc::Connection` speaks, from a runtime, with every request
+guarded. The server
 evaluates one request at a time, so a request that runs for minutes holds every
 other client for minutes. The guard cancels a request that runs past the budget,
 or a sync one whose client has closed its connection. An async write, sent with
@@ -498,13 +513,13 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
 - The guard works through the core's `.ipc.on.sync` and `.ipc.on.async` hooks,
   which are one per process, so a second IPC server is refused. They are
   globals a client can redefine, so a server that holds the budget against its
-  clients serves them in restricted mode, with `poll.set_restricted(true)?`
-  before `serve`. The core then answers `access` to a client's `set` or `del`
-  of a hook, and to any other builtin it marks restricted, and `drain` hands
-  back such a request as `Failed(ErrorCode::Access)`. The flag belongs to
-  the poll, so it restricts the poll's other connections made after it too.
-  `Poll::set_restricted`'s documentation lists them, and has a table of what
-  restricted mode does on each wire.
+  clients serves them read-only, with `ServeOptions::default().read_only(true)`.
+  The core then answers `access` to a client's `set` or `del` of a hook, and
+  to any other builtin it marks restricted, and `drain` hands back such a
+  request as `Failed(ErrorCode::Access)`. The flag belongs to the runtime, so
+  it restricts its other connections made after it too.
+  `ipc::ServeOptions::read_only`'s documentation lists them, and has a table
+  of what read-only mode does on each wire.
 - As with the Q listener, the socket closes only with the runtime. Dropping the
   `ipc::Server` stops the guard, not the serving.
 - Only a client's request is guarded. A hook the embedding calls itself, from

@@ -88,7 +88,19 @@ fn assert_cancelled_by_budget(
     poll: &Poll,
     send: impl FnOnce(&mut TcpStream) + Send + 'static,
 ) -> rayforce::Result<()> {
-    let ipc = serve_spent(poll)?;
+    let opts = rayforce::ipc::ServeOptions::default().budget(SPENT);
+    assert_cancelled_by_budget_with(poll, &opts, send)
+}
+
+/// [`assert_cancelled_by_budget`], served with `opts`, whose budget is
+/// [`SPENT`].
+#[track_caller]
+fn assert_cancelled_by_budget_with(
+    poll: &Poll,
+    opts: &rayforce::ipc::ServeOptions,
+    send: impl FnOnce(&mut TcpStream) + Send + 'static,
+) -> rayforce::Result<()> {
+    let ipc = poll.ipc().serve("127.0.0.1:0", opts)?;
     let port = ipc.local_addr().port();
     let reply = with_client(poll, move || {
         let mut sock = ipc::connect(port);
@@ -720,7 +732,7 @@ fn ipv6_is_not_served_yet_and_the_next_address_is_tried() {
 // --- Restricted mode ----------------------------------------------------------
 //
 // The guard's hooks are globals, so a client that could rebind them would
-// escape its budget. `Poll::set_restricted` is what holds them: the core
+// escape its budget. Serving them read-only is what holds them: the core
 // evaluates a restricted connection's request without the builtins registered
 // `RAY_FN_RESTRICTED`, `set` and `del` among them, and lets it bind only in a
 // frame it opened itself (the core's docs/docs/storage/ipc.md, "-U (password +
@@ -734,10 +746,11 @@ fn on_a_restricted_poll_a_read_is_answered_and_a_write_refused() {
     Runtime::scope(|rt| {
         rt.eval(SMALL)?;
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let ipc = poll.ipc().serve(
             "127.0.0.1:0",
-            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+            &rayforce::ipc::ServeOptions::default()
+                .read_only(true)
+                .budget(BUDGET),
         )?;
         let port = ipc.local_addr().port();
         let (read, write) = with_client(&poll, move || {
@@ -760,10 +773,11 @@ fn on_a_restricted_poll_update_runs_on_a_table_value_and_not_on_a_name() {
     Runtime::scope(|rt| {
         rt.eval(SMALL)?;
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let ipc = poll.ipc().serve(
             "127.0.0.1:0",
-            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+            &rayforce::ipc::ServeOptions::default()
+                .read_only(true)
+                .budget(BUDGET),
         )?;
         let port = ipc.local_addr().port();
         let (value, named) = with_client(&poll, move || {
@@ -788,10 +802,11 @@ fn on_a_restricted_poll_update_runs_on_a_table_value_and_not_on_a_name() {
 fn a_restricted_client_cannot_replace_the_guards_hooks() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let ipc = poll.ipc().serve(
             "127.0.0.1:0",
-            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+            &rayforce::ipc::ServeOptions::default()
+                .read_only(true)
+                .budget(BUDGET),
         )?;
         let port = ipc.local_addr().port();
         let replies = with_client(&poll, move || {
@@ -829,35 +844,10 @@ fn a_request_past_its_budget_is_cancelled_on_a_restricted_poll() {
     Runtime::scope(|rt| {
         rt.eval(TABLE)?;
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
-        assert_cancelled_by_budget(&poll, |sock| ipc::send(sock, &slow()))
-    })
-    .unwrap();
-}
-
-/// The core copies the poll's flag into a connection when it accepts it
-/// (`src/core/ipc.c`, `cd->restricted = poll->restricted`), so restricting
-/// the poll later leaves a connection already made as it was.
-#[test]
-fn a_connection_accepted_before_restricting_keeps_its_mode() {
-    Runtime::scope(|rt| {
-        let poll = rt.poll()?;
-        let ipc = poll.ipc().serve(
-            "127.0.0.1:0",
-            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
-        )?;
-        let port = ipc.local_addr().port();
-        // The server answers the handshake after it accepted.
-        let mut early = with_client(&poll, move || ipc::connect(port));
-        poll.set_restricted(true)?;
-        let (early, late) = with_client(&poll, move || {
-            ipc::send(&mut early, "(set x 1)");
-            (ipc::reply(&mut early), ipc::ask(port, "(set y 1)"))
-        });
-        assert_eq!(early, Reply::Long(1), "accepted before, so unrestricted");
-        assert_eq!(late, Reply::Error("access".into()), "accepted after");
-        assert_eq!(i64::try_from(&rt.eval("x")?)?, 1);
-        Ok(())
+        let opts = rayforce::ipc::ServeOptions::default()
+            .read_only(true)
+            .budget(SPENT);
+        assert_cancelled_by_budget_with(&poll, &opts, |sock| ipc::send(sock, &slow()))
     })
     .unwrap();
 }
@@ -870,10 +860,11 @@ fn a_connection_accepted_before_restricting_keeps_its_mode() {
 fn a_restricted_client_cannot_install_a_q_hook() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let ipc = poll.ipc().serve(
             "127.0.0.1:0",
-            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+            &rayforce::ipc::ServeOptions::default()
+                .read_only(true)
+                .budget(BUDGET),
         )?;
         let port = ipc.local_addr().port();
         let reply = with_client(&poll, move || ipc::ask(port, "(.q.on 'async 0)"));
@@ -894,10 +885,11 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
         rt.eval(CREATE_SEEN)?;
         install_recording_sync_hook(rt)?;
         let poll = rt.poll()?;
-        poll.set_restricted(true)?;
         let ipc = poll.ipc().serve(
             "127.0.0.1:0",
-            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+            &rayforce::ipc::ServeOptions::default()
+                .read_only(true)
+                .budget(BUDGET),
         )?;
         let port = ipc.local_addr().port();
         let (direct, dispatched, source) = with_client(&poll, move || {
