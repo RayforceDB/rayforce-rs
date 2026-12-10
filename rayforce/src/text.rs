@@ -745,8 +745,8 @@ mod miri {
     fn new_casts_bytes_to_text_in_place() {
         // Bytes inside a larger block, at an odd offset, as a string's bytes
         // sit inside its atom or its vector's pool.
-        let block: Box<[u8]> = Box::from(&b"..AAPL.."[..]);
-        let bytes = &block[2..6];
+        let block: Box<[u8]> = Box::from(&b".AAPL..."[..]);
+        let bytes = &block[1..5];
         let text = Text::new(bytes);
         assert_eq!(text.as_bytes().as_ptr(), bytes.as_ptr());
         assert_eq!(text.as_bytes(), b"AAPL");
