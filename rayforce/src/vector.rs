@@ -1012,9 +1012,27 @@ mod miri {
         cells: [R; N],
     }
 
-    /// Reads `cells`, a block of type `t`, back through every element read,
-    /// and checks each gives `want`, borrowing the block's own cells.
-    fn reads_back<R: Copy, E: FixedElem + PartialEq + Debug, const N: usize>(
+    /// The bytes of `e`.
+    fn bytes<E>(e: &E) -> &[u8] {
+        // SAFETY: `e` is a live, initialised `E` of `size_of::<E>()` bytes,
+        // none of them padding: each element type is `repr(transparent)`
+        // over a number or a byte array.
+        unsafe { std::slice::from_raw_parts(std::ptr::from_ref(e).cast::<u8>(), size_of::<E>()) }
+    }
+
+    /// Asserts `got` holds the bits of `want`, which `==` does not tell for
+    /// -0.0, or for a NaN, which reads as the null.
+    #[track_caller]
+    fn same<E: Debug>(got: &E, want: &E) {
+        assert_eq!(bytes(got), bytes(want), "{got:?} is not {want:?}");
+    }
+
+    /// Reads `cells`, a block of type `t` whose cells are the core's own
+    /// numbers `R`, back through every element read, and checks each gives
+    /// the bits of `want`, borrowing the block's own cells. The reads go
+    /// through method calls and indexing, which see through a guard that
+    /// derefs to the slice as well as through the slice.
+    fn reads_back<R: Copy, E: FixedElem + Debug, const N: usize>(
         t: u32,
         cells: [R; N],
         want: [E; N],
@@ -1032,25 +1050,35 @@ mod miri {
         // no core call for a vector that is not a slice.
         let v = ManuallyDrop::new(unsafe { Value::<Vector<E>>::from_owned(p) });
         assert_eq!(v.len(), N);
-        assert_eq!(v.as_slice(), want.as_slice());
+        let slice = v.as_slice();
+        assert_eq!(slice.len(), N);
         if N > 0 {
             // SAFETY: `block` is live; `addr_of!` makes no reference.
             let cells = unsafe { std::ptr::addr_of!((*block).cells) };
-            assert_eq!(v.as_slice().as_ptr().cast::<R>(), cells.cast::<R>());
+            assert_eq!(slice.as_ptr().cast::<R>(), cells.cast::<R>());
         }
-        // SAFETY: `p` is a vector that is not a slice, what `raw::data` reads.
+        // SAFETY: `p` is a live vector; not a slice, so `raw::data` makes no
+        // core call.
         let base = unsafe { raw::data(p) }.cast_const();
-        for (i, &w) in want.iter().enumerate() {
-            assert_eq!(v[i], w);
-            assert_eq!(v.get(i), Some(w));
+        for (i, w) in want.iter().enumerate() {
+            same(&slice[i], w);
+            same(&v[i], w);
+            same(&v.get(i).expect("an element below the length"), w);
             // SAFETY: `base` is the payload of `p`, whose cells are `E`'s
             // width, and `i` is below its length.
-            assert_eq!(unsafe { cell::<E>(base, i) }, w);
+            same(&unsafe { cell::<E>(base, i) }, w);
         }
-        assert_eq!(v.get(N), None);
-        assert!(v.iter().eq(want));
-        assert!(v.iter().rev().eq(want.into_iter().rev()));
-        assert!((&*v).into_iter().eq(want));
+        assert!(v.get(N).is_none());
+        assert_eq!(v.iter().len(), N);
+        for (got, w) in v.iter().zip(&want) {
+            same(&got, w);
+        }
+        for (got, w) in v.iter().rev().zip(want.iter().rev()) {
+            same(&got, w);
+        }
+        for (got, w) in (&*v).into_iter().zip(&want) {
+            same(&got, w);
+        }
         // SAFETY: `block` came from `Box::into_raw`, and the handle, not used
         // again and never dropped, does not free it, so it is freed once.
         drop(unsafe { Box::from_raw(block) });
