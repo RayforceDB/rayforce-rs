@@ -652,6 +652,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
   only when the core cannot build the atom. No call could succeed before,
   so only the build breaks: add `?` or `.unwrap()` where you call it.
 
+- **Breaking: `head(n)` and `tail(n)` stop at the row count.** They answer
+  at most the table's rows, as `Iterator::take` does: `head(5)` of a 3-row
+  table has 3 rows, and `head(2)` of an empty table has none. They passed
+  `n` to the core's `take`, which cycles, so `head(5)` repeated rows 1 and
+  2, and an empty table answered `n` rows. A count past `i64::MAX` now
+  answers every row, where it was a `Range` error. `take(n)` is unchanged
+  and still cycles; code that relied on `head` or `tail` cycling calls
+  `take(n as i64)` or `take(-(n as i64))`.
+
 ### Fixed
 
 - **`set_global`, `get_global`, `bind_vary` and `bind_unary` fail with

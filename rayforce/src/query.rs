@@ -741,19 +741,17 @@ impl Value<Table> {
         unsafe { owned_materialized(r) }?.try_into()
     }
 
-    /// The first `n` rows, as a new table.
-    ///
-    /// Past the row count the core's `take` cycles: the rows repeat from the
-    /// first, so `head(5)` of a 3-row table has 5 rows, and an empty table
-    /// still answers `n`. Compare `n` with [`nrows`](Self::nrows) first to
-    /// cap it.
+    /// The first `n` rows, as a new table, or every row when the table has
+    /// fewer: `head(5)` of a 3-row table has 3 rows, and `head(2)` of an
+    /// empty table has none, as [`Iterator::take`] stops at the end.
+    /// [`take`](Self::take) is the one that cycles past the row count.
     ///
     /// ```
     /// # use rayforce::{Runtime, Table, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// assert_eq!(t.head(2)?.column("x")?.expect("x").to_string(), "[1 2]");
-    /// assert_eq!(t.head(5)?.column("x")?.expect("x").to_string(), "[1 2 3 1 2]");
+    /// assert_eq!(t.head(5)?.column("x")?.expect("x").to_string(), "[1 2 3]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -778,47 +776,52 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count,
-    /// and [`ErrorCode::Oom`] when the core cannot allocate `n` rows.
+    /// [`ErrorCode::Oom`] when the core cannot allocate the rows.
     ///
     /// # Panics
     ///
     /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn head(&self, n: usize) -> Result<Self> {
-        take_rows(self, count_i64(n, "head")?)?.try_into()
+        take_rows(self, self.rows_at_most(n))?.try_into()
     }
 
-    /// The last `n` rows, as a new table.
-    ///
-    /// Past the row count it cycles, as [`head`](Self::head) does, ending
-    /// with the last row.
+    /// The last `n` rows, as a new table, or every row when the table has
+    /// fewer, as [`head`](Self::head) stops at the row count.
     ///
     /// ```
     /// # use rayforce::{Runtime, Table, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// assert_eq!(t.tail(2)?.column("x")?.expect("x").to_string(), "[2 3]");
+    /// assert_eq!(t.tail(5)?.column("x")?.expect("x").to_string(), "[1 2 3]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count,
-    /// and [`ErrorCode::Oom`] when the core cannot allocate `n` rows.
+    /// [`ErrorCode::Oom`] when the core cannot allocate the rows.
     ///
     /// # Panics
     ///
     /// When the core cannot allocate the query it builds (out of memory).
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn tail(&self, n: usize) -> Result<Self> {
-        take_rows(self, -count_i64(n, "tail")?)?.try_into()
+        take_rows(self, -self.rows_at_most(n))?.try_into()
     }
 
-    /// `n` rows, by the core's `take`: a positive `n` takes the first `n`
-    /// rows, as [`head`](Self::head) does, and a negative `n` the last `|n|`,
-    /// as [`tail`](Self::tail) does, cycling past the row count as they do.
+    /// `n`, or the row count when that is smaller, as the core's count.
+    fn rows_at_most(&self, n: usize) -> i64 {
+        // The row count came from the core's i64, so the smaller one fits.
+        i64::try_from(n.min(self.nrows())).unwrap_or(i64::MAX)
+    }
+
+    /// `|n|` rows, by the core's `take`: a positive `n` takes from the
+    /// first row, a negative `n` ends with the last. Unlike
+    /// [`head`](Self::head) and [`tail`](Self::tail), it always answers `|n|`
+    /// rows: past the row count the rows repeat, so `take(5)` of a 3-row
+    /// table is rows 1, 2, 3, 1, 2 and `take(-5)` is rows 2, 3, 1, 2, 3.
     ///
     /// ```
     /// # use rayforce::{Runtime, Table, Value, Vector, I64};
@@ -827,6 +830,8 @@ impl Value<Table> {
     ///     let t: Value<Table> = t.try_into()?;
     ///     let last: Value<Vector<I64>> = t.take(-2)?.column("x")?.expect("x").try_into()?;
     ///     assert_eq!(last.iter().map(I64::get).collect::<Vec<_>>(), [Some(4), Some(5)]);
+    ///     let cycled = t.take(7)?.column("x")?.expect("x");
+    ///     assert_eq!(cycled.to_string(), "[1 2 3 4 5 1 2]");
     ///     Ok(())
     /// })
     /// # .unwrap();
