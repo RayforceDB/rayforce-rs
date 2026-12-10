@@ -26,8 +26,8 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::UnaryFn;
-use rayforce::{col, string, ErrorCode, Fn, Poll, QConnection, Runtime, Subscription, Vector, I64};
-use rayforce::{TcpClient, Value};
+use rayforce::q::Subscription;
+use rayforce::{col, q, string, ErrorCode, Fn, Poll, Runtime, Value, Vector, I64};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
@@ -85,9 +85,9 @@ impl UnaryFn for OnClose {
 const HOOK_ARG_SUM: i64 = 499_500;
 
 /// A client of `port` whose connection runs a close hook when it goes away.
-fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<TcpClient> {
+fn hooked_client(rt: &Runtime, port: u16) -> rayforce::Result<rayforce::ipc::Connection> {
     set_close_hook::<OnClose>(rt, "onclose", "(til 1000)")?;
-    TcpClient::connect("127.0.0.1", port, "", "")
+    rayforce::ipc::Connection::connect("127.0.0.1", port, "", "")
 }
 
 thread_local! {
@@ -266,7 +266,7 @@ fn refused_by<T>(result: &rayforce::Result<T>, api: &str) -> bool {
 /// Event-loop handles kept past the closure, in a `thread_local!`.
 struct LateLoop {
     poll: Poll,
-    client: Option<TcpClient>,
+    client: Option<rayforce::ipc::Connection>,
     peer: u16,
 }
 
@@ -291,27 +291,27 @@ impl Drop for LateLoop {
                 ),
             ),
             (
-                "ServeIpc::start fails, naming itself",
+                "ServerBuilder::start fails, naming itself",
                 refused_by(
                     &self.poll.serve_ipc(free_port(LIFECYCLE_PORTS)).start(),
-                    "ServeIpc::start",
+                    "ServerBuilder::start",
                 ),
             ),
             (
-                "TcpClient::connect fails, naming itself",
-                TcpClient::connect("127.0.0.1", self.peer, "", "")
-                    .is_err_and(|e| e.to_string().starts_with("error: TcpClient::connect")),
+                "ipc::Connection::connect fails, naming itself",
+                rayforce::ipc::Connection::connect("127.0.0.1", self.peer, "", "")
+                    .is_err_and(|e| e.to_string().starts_with("error: ipc::Connection::connect")),
             ),
             (
-                "TcpClient::connect checks its arguments first",
-                TcpClient::connect("127.0.0.1\0", self.peer, "", "")
+                "ipc::Connection::connect checks its arguments first",
+                rayforce::ipc::Connection::connect("127.0.0.1\0", self.peer, "", "")
                     .is_err_and(|e| e.code() == ErrorCode::Domain && e.to_string().contains("NUL")),
             ),
             (
                 "a send on the kept client fails, naming it",
                 refused_by(
                     &client.execute_timeout("1", Duration::from_secs(1)),
-                    "TcpClient",
+                    "ipc::Connection",
                 ),
             ),
             ("values still build", support::runtime_on_this_thread()),
@@ -335,7 +335,12 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
                 Runtime::scope(|rt| {
                     let late = LateLoop {
                         poll: rt.poll()?,
-                        client: Some(TcpClient::connect("127.0.0.1", peer, "", "")?),
+                        client: Some(rayforce::ipc::Connection::connect(
+                            "127.0.0.1",
+                            peer,
+                            "",
+                            "",
+                        )?),
                         peer,
                     };
                     LATE_LOOP.with(|l| *l.borrow_mut() = Some(late));
@@ -504,7 +509,7 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
                     // A `Subscription` borrows its poll, so a kept one needs a
                     // poll that lives forever.
                     let poll: &'static Poll = Box::leak(Box::new(rt.poll()?));
-                    let sub = QConnection::connect("127.0.0.1", peer)?.attach(poll)?;
+                    let sub = q::Connection::connect("127.0.0.1", peer)?.attach(poll)?;
                     assert!(sub.is_alive());
                     SUBSCRIPTION.with(|s| *s.borrow_mut() = Some(LateSub(sub)));
                     Ok(())
@@ -615,7 +620,12 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
                 set_close_hook::<ExitOnClose>(rt, "exitonclose", "h")?;
                 // Closed by teardown, so the hook runs while the loop is
                 // being destroyed.
-                std::mem::forget(TcpClient::connect("127.0.0.1", peer, "", "")?);
+                std::mem::forget(rayforce::ipc::Connection::connect(
+                    "127.0.0.1",
+                    peer,
+                    "",
+                    "",
+                )?);
                 Ok(())
             });
         },
@@ -881,7 +891,7 @@ fn rust_min_stack_set_after_a_thread_has_started_sizes_the_scope() {
 
 thread_local! {
     /// The client [`SendOnClose`] sends on, its own connection's.
-    static HOOK_CLIENT: RefCell<Option<TcpClient>> = const { RefCell::new(None) };
+    static HOOK_CLIENT: RefCell<Option<rayforce::ipc::Connection>> = const { RefCell::new(None) };
 }
 
 /// What the send from [`SendOnClose`] returned, once it ran.
@@ -911,7 +921,7 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
             let peer = silent_peer();
             Runtime::scope(|rt| {
                 set_close_hook::<SendOnClose>(rt, "sendonclose", "h")?;
-                let client = TcpClient::connect("127.0.0.1", peer, "", "")?;
+                let client = rayforce::ipc::Connection::connect("127.0.0.1", peer, "", "")?;
                 HOOK_CLIENT.with(|c| *c.borrow_mut() = Some(client));
                 Ok(())
             })

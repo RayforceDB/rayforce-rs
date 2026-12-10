@@ -1,5 +1,5 @@
 //! Rayforce's own IPC, served from an embedding with every request guarded:
-//! the wire `rayforce -p` serves and `.ipc.open` and [`crate::TcpClient`]
+//! the wire `rayforce -p` serves and `.ipc.open` and [`crate::ipc::Connection`]
 //! speak, as opposed to the Q wire [`Poll::serve_q`] serves.
 //!
 //! # Why a guard
@@ -37,7 +37,7 @@
 //!
 //! The hooks are globals a client can redefine. A server that has to hold its
 //! budget against its own clients serves them in restricted mode: call
-//! [`Poll::set_restricted`] before [`ServeIpc::start`], and a client's `set` or
+//! [`Poll::set_restricted`] before [`ServerBuilder::start`], and a client's `set` or
 //! `del` of a hook is refused with `access`. The flag is the poll's, so it
 //! restricts the poll's other connections made later too, and
 //! [`Poll::set_restricted`] lists them and what a restricted client can still
@@ -74,8 +74,8 @@ const TICK: Duration = Duration::from_millis(10);
 
 /// The guard serving IPC in this process, if any. One, because the core's hooks
 /// are globals and the native function they call cannot carry state of its own.
-/// Here rather than in [`IpcServer`], so the runtime's teardown can stop a
-/// guard whose `IpcServer` was forgotten.
+/// Here rather than in [`Server`], so the runtime's teardown can stop a
+/// guard whose `Server` was forgotten.
 static INSTALLED: Mutex<Option<Installed>> = Mutex::new(None);
 
 /// What [`INSTALLED`] holds: the guard, and its watcher.
@@ -93,7 +93,7 @@ impl Installed {
 }
 
 /// Stop the process's guard, if one is installed. The runtime's teardown
-/// calls it, so a forgotten [`IpcServer`] neither blocks the next runtime's
+/// calls it, so a forgotten [`Server`] neither blocks the next runtime's
 /// `serve_ipc` nor leaves a watcher that could interrupt its requests.
 pub(crate) fn stop_installed() {
     // Taken out first: the join must not hold the lock.
@@ -165,7 +165,7 @@ pub struct RequestEnd {
 
 impl Poll {
     /// Serve Rayforce's IPC on `port`, every request guarded. Nothing is
-    /// served until [`ServeIpc::start`].
+    /// served until [`ServerBuilder::start`].
     ///
     /// ```no_run
     /// # use std::time::Duration;
@@ -182,8 +182,8 @@ impl Poll {
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
-    pub fn serve_ipc(&self, port: u16) -> ServeIpc<'_> {
-        ServeIpc {
+    pub fn serve_ipc(&self, port: u16) -> ServerBuilder<'_> {
+        ServerBuilder {
             poll: self,
             port,
             budget: None,
@@ -194,23 +194,23 @@ impl Poll {
 
 /// What [`Poll::serve_ipc`] will serve, set up before it starts.
 #[must_use = "nothing is served until `start`"]
-pub struct ServeIpc<'p> {
+pub struct ServerBuilder<'p> {
     poll: &'p Poll,
     port: u16,
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
 }
 
-impl std::fmt::Debug for ServeIpc<'_> {
+impl std::fmt::Debug for ServerBuilder<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ServeIpc")
+        f.debug_struct("ServerBuilder")
             .field("port", &self.port)
             .field("budget", &self.budget)
             .finish_non_exhaustive()
     }
 }
 
-impl<'p> ServeIpc<'p> {
+impl<'p> ServerBuilder<'p> {
     /// The longest a request may evaluate before it is cancelled. Without
     /// one, a request runs until it ends, its client leaves, or its client
     /// cancels it.
@@ -231,9 +231,9 @@ impl<'p> ServeIpc<'p> {
     /// Refused when the budget is zero, which would cancel every request;
     /// when the port is 0 or cannot be bound; and when this process already
     /// serves IPC through here, because the core's hooks are one per process.
-    pub fn start(self) -> Result<IpcServer<'p>> {
-        debug_assert_on_runtime_thread("ServeIpc::start");
-        self.poll.check_current_for("ServeIpc::start")?;
+    pub fn start(self) -> Result<Server<'p>> {
+        debug_assert_on_runtime_thread("ServerBuilder::start");
+        self.poll.check_current_for("ServerBuilder::start")?;
         if self.budget == Some(Duration::ZERO) {
             return Err(Error::msg(
                 ErrorCode::Other,
@@ -278,7 +278,7 @@ impl<'p> ServeIpc<'p> {
             uninstall_hooks();
             return Err(error);
         }
-        Ok(IpcServer {
+        Ok(Server {
             port: self.port,
             shared,
             _poll: PhantomData,
@@ -321,26 +321,27 @@ fn uninstall_hooks() {
 /// Rayforce's IPC, served and guarded. See [`Poll::serve_ipc`].
 ///
 /// Dropping it stops the watcher and removes the hooks, but the port goes on
-/// serving, unguarded: as with [`crate::QListener`], the core offers no way to
+/// serving, unguarded: as with [`crate::q::Listener`], the core offers no way to
 /// stop listening. Keep it for as long as the loop runs.
 ///
 /// `!Send`, like every handle on the loop.
-pub struct IpcServer<'p> {
+#[must_use = "dropping the server removes its guard, and the port goes on serving unguarded"]
+pub struct Server<'p> {
     port: u16,
     shared: Arc<Shared>,
     _poll: PhantomData<&'p Poll>,
     _not_send: PhantomData<*mut ()>,
 }
 
-impl std::fmt::Debug for IpcServer<'_> {
+impl std::fmt::Debug for Server<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("IpcServer")
+        f.debug_struct("Server")
             .field("port", &self.port)
             .finish_non_exhaustive()
     }
 }
 
-impl IpcServer<'_> {
+impl Server<'_> {
     /// The port being served.
     pub fn port(&self) -> u16 {
         self.port
@@ -352,7 +353,7 @@ impl IpcServer<'_> {
     }
 }
 
-impl Drop for IpcServer<'_> {
+impl Drop for Server<'_> {
     fn drop(&mut self) {
         uninstall_hooks();
     }

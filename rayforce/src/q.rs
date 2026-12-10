@@ -5,16 +5,16 @@
 //! the copy it vendors, or from a checkout `RAYFORCE_Q_SRC` names. Requires a
 //! live [`crate::Runtime`].
 //!
-//! [`QConnection`] is sync request/reply. To *receive* — a tickerplant or a
+//! [`Connection`] is sync request/reply. To *receive* — a tickerplant or a
 //! dict-form publisher pushing at you — attach it to the event loop with
-//! [`QConnection::attach`] and drive a [`Subscription`]; see that type for why
+//! [`Connection::attach`] and drive a [`Subscription`]; see that type for why
 //! the plain client cannot do it. To *be* the server — accept q peers, answer
 //! their queries, take their pushes — see [`Poll::serve_q`].
 //!
 //! ```no_run
-//! use rayforce::{Runtime, q::QConnection};
+//! use rayforce::{Runtime, q::Connection};
 //! Runtime::scope(|_rt| {
-//!     let conn = QConnection::connect("localhost", 5010).unwrap();
+//!     let conn = Connection::connect("localhost", 5010).unwrap();
 //!     let fills = conn.execute("select from fixmsgs where i > 0").unwrap();
 //!     Ok(())
 //! })
@@ -37,7 +37,7 @@ use crate::poll::Poll;
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 
-/// How a [`QConnection`] notices a peer that vanished without closing, such as
+/// How a [`Connection`] notices a peer that vanished without closing, such as
 /// a suspended host or a VPN tunnel reaped with no FIN. Without keepalive
 /// nothing arrives and nothing fails, and a [`Subscription`] that only receives
 /// stays alive forever.
@@ -65,18 +65,18 @@ pub enum Keepalive {
     Budget(Duration),
 }
 
-/// What [`QConnection::connect_opts`] takes beyond the address. The default is
+/// What [`Connection::connect_opts`] takes beyond the address. The default is
 /// no credentials, no timeout and [`Keepalive::Auto`]:
 ///
 /// ```no_run
 /// use std::time::Duration;
-/// use rayforce::{q::{ConnectOpts, Keepalive, QConnection}, Runtime};
+/// use rayforce::{q::{ConnectOpts, Keepalive, Connection}, Runtime};
 /// Runtime::scope(|_rt| {
 ///     let opts = ConnectOpts {
 ///         keepalive: Keepalive::Budget(Duration::from_secs(25)),
 ///         ..ConnectOpts::default()
 ///     };
-///     let conn = QConnection::connect_opts("localhost", 5010, &opts)?;
+///     let conn = Connection::connect_opts("localhost", 5010, &opts)?;
 ///     Ok(())
 /// })
 /// # .unwrap();
@@ -139,31 +139,31 @@ fn positive_ms(what: &str, duration: Duration) -> Result<c_int> {
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::QConnection>();
+/// assert_send::<rayforce::q::Connection>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::QConnection>();
+/// assert_sync::<rayforce::q::Connection>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::QConnection>();
+/// assert_exists::<rayforce::q::Connection>();
 /// ```
-pub struct QConnection {
+pub struct Connection {
     fd: i32,
     _not_send: PhantomData<*mut ()>,
 }
 
-impl std::fmt::Debug for QConnection {
+impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("QConnection")
+        f.debug_struct("Connection")
             .field("fd", &self.fd)
             .finish_non_exhaustive()
     }
 }
 
-impl QConnection {
+impl Connection {
     /// Open a TCP connection and perform the Q login handshake (no auth).
     ///
     /// # Panics
@@ -176,7 +176,7 @@ impl QConnection {
     /// Open a TCP connection with optional credentials and a connect/op timeout
     /// (`timeout_ms <= 0` blocks). Empty `user`/`password` degrade to the
     /// no-auth handshake. Keepalive is [`Keepalive::Auto`]; see
-    /// [`QConnection::connect_opts`] to choose it.
+    /// [`Connection::connect_opts`] to choose it.
     ///
     /// # Panics
     ///
@@ -220,7 +220,7 @@ impl QConnection {
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect_opts(host: &str, port: u16, opts: &ConnectOpts<'_>) -> Result<Self> {
-        assert_on_runtime_thread("QConnection::connect");
+        assert_on_runtime_thread("q::Connection::connect");
         let timeout_ms = opts
             .timeout
             .map_or(Ok(0), |timeout| positive_ms("timeout", timeout))?;
@@ -378,15 +378,15 @@ fn release_selector(id: i64, token: u64) {
     });
 }
 
-impl QConnection {
+impl Connection {
     /// Hand this connection to the event loop and return a [`Subscription`].
     ///
-    /// Consumes the `QConnection`: from here the poll owns the fd and closing
+    /// Consumes the `Connection`: from here the poll owns the fd and closing
     /// it directly is illegal, so there is no way to hold both handles at once.
     pub fn attach(self, poll: &Poll) -> Result<Subscription<'_>> {
-        debug_assert_on_runtime_thread("QConnection::attach");
+        debug_assert_on_runtime_thread("q::Connection::attach");
         // Before the fd is handed over: refused here, `self` still closes it.
-        let poll_ptr = poll.live_ptr("QConnection::attach")?;
+        let poll_ptr = poll.live_ptr("q::Connection::attach")?;
         let fd = self.fd;
         // The poll takes the fd on success; suppress our `q_close`.
         std::mem::forget(self);
@@ -431,7 +431,7 @@ impl QConnection {
     }
 }
 
-impl Drop for QConnection {
+impl Drop for Connection {
     fn drop(&mut self) {
         // Closing releases engine objects held for the connection, so this has
         // to run while the heap is still mapped. It does: a connection cannot
@@ -465,7 +465,7 @@ impl Poll {
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
-    pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
+    pub fn serve_q(&self, port: u16) -> Result<Listener<'_>> {
         debug_assert_on_runtime_thread("Poll::serve_q");
         let poll = self.live_ptr("Poll::serve_q")?;
         // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
@@ -477,7 +477,7 @@ impl Poll {
                 format!("Q: could not listen on port {port}"),
             ));
         }
-        Ok(QListener {
+        Ok(Listener {
             id,
             port,
             _poll: PhantomData,
@@ -503,18 +503,18 @@ impl Poll {
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::QListener<'static>>();
+/// assert_send::<rayforce::q::Listener<'static>>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::QListener<'static>>();
+/// assert_sync::<rayforce::q::Listener<'static>>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::QListener<'static>>();
+/// assert_exists::<rayforce::q::Listener<'static>>();
 /// ```
-pub struct QListener<'p> {
+pub struct Listener<'p> {
     /// The poll selector the listening socket was registered under.
     id: i64,
     port: u16,
@@ -524,15 +524,15 @@ pub struct QListener<'p> {
     _not_send: PhantomData<*mut ()>,
 }
 
-impl std::fmt::Debug for QListener<'_> {
+impl std::fmt::Debug for Listener<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("QListener")
+        f.debug_struct("Listener")
             .field("port", &self.port)
             .finish_non_exhaustive()
     }
 }
 
-impl QListener<'_> {
+impl Listener<'_> {
     /// The port being served.
     pub fn port(&self) -> u16 {
         self.port
@@ -548,7 +548,7 @@ impl QListener<'_> {
 ///
 /// # Why this exists
 ///
-/// [`QConnection::execute`] is blocking request/response over a raw socket, so
+/// [`Connection::execute`] is blocking request/response over a raw socket, so
 /// a frame the peer pushes unsolicited would be read as the answer to the next
 /// call. That makes a subscription impossible with the client alone — you send
 /// `.u.sub` and then every batch that arrives corrupts the next round-trip.
@@ -560,7 +560,7 @@ impl QListener<'_> {
 /// lands in your code.
 ///
 /// ```no_run
-/// # use rayforce::{env, q::QConnection, Poll, Runtime, Value};
+/// # use rayforce::{env, q::Connection, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
 ///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
@@ -573,7 +573,7 @@ impl QListener<'_> {
 ///     let poll = rt.poll()?;
 ///     rt.bind_vary::<OnUpd>("upd")?;
 ///
-///     let sub = QConnection::connect("localhost", 5010)?.attach(&poll)?;
+///     let sub = Connection::connect("localhost", 5010)?.attach(&poll)?;
 ///     sub.execute(".u.sub[`trade;`]")?;
 ///     while sub.is_alive() {
 ///         poll.run_for(200)?;   // on_upd fires from in here
@@ -600,16 +600,16 @@ impl QListener<'_> {
 ///
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::Subscription<'static>>();
+/// assert_send::<rayforce::q::Subscription<'static>>();
 /// ```
 /// ```compile_fail
 /// fn assert_sync<T: Sync>() {}
-/// assert_sync::<rayforce::Subscription<'static>>();
+/// assert_sync::<rayforce::q::Subscription<'static>>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
-/// assert_exists::<rayforce::Subscription<'static>>();
+/// assert_exists::<rayforce::q::Subscription<'static>>();
 /// ```
 pub struct Subscription<'p> {
     poll: &'p Poll,
@@ -702,7 +702,7 @@ impl Subscription<'_> {
     }
 
     /// The poll, unless its event loop is closed (an `Other` refusal naming
-    /// `api`) or the connection is gone (`io`). `TcpClient::live_handle` in
+    /// `api`) or the connection is gone (`io`). `ipc::Connection::live_handle` in
     /// ipc.rs keeps the same order; change both together.
     ///
     /// The loop is asked first: off a closed loop `is_alive` reads false too,

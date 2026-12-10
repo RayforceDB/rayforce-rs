@@ -6,7 +6,7 @@ local) RayforceDB instance and exchange `Value`s with it.
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{Runtime, TcpClient, Value};
+use rayforce::{ipc, Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -37,14 +37,14 @@ The server now listens for IPC connections on port `5000`.
 
 ## :material-lan-connect: Connecting
 
-Create a client with `TcpClient::connect(host, port, user, password)`. Pass empty
+Create a client with `ipc::Connection::connect(host, port, user, password)`. Pass empty
 strings for `user` / `password` when the server requires no authentication. The
-call returns `Result<TcpClient>`, so a failed connection is an error you handle.
+call returns `Result<ipc::Connection>`, so a failed connection is an error you handle.
 
 ```rust no_run
-use rayforce::{Runtime, TcpClient};
+use rayforce::{ipc, Runtime};
 Runtime::scope(|_rt| {
-    let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
+    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -69,7 +69,7 @@ A q connection answers the same way: `Io` when its socket fails or the connect
 times out, and `Access` when the login fails, which rayforce-q also reports for
 a peer that hangs up during the login.
 
-The connection is **closed on drop** — when the `TcpClient` goes out of scope the
+The connection is **closed on drop** — when the `ipc::Connection` goes out of scope the
 socket is released. You can also close it explicitly with `client.close()`.
 
 ## :material-database-search: Executing queries
@@ -78,9 +78,9 @@ socket is released. You can also close it explicitly with `client.close()`.
 returns the result as a `Value`.
 
 ```rust no_run
-use rayforce::{Runtime, TcpClient, Value, Vector, I64};
+use rayforce::{ipc, Runtime, Value, Vector, I64};
 Runtime::scope(|_rt| {
-    let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
+    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
 
     // A scalar result.
     let sum = client.execute("(+ 1 2)")?;
@@ -97,9 +97,9 @@ Runtime::scope(|_rt| {
 Server-side errors come back as a `Result::Err`:
 
 ```rust no_run
-use rayforce::{Runtime, TcpClient};
+use rayforce::{ipc, Runtime};
 Runtime::scope(|_rt| {
-    let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
+    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
 
     assert!(client.execute("(undefined_symbol_xyz)").is_err());
     Ok(())
@@ -113,9 +113,9 @@ To send a `Value` (rather than a source string), use `send`. It transmits the
 value to the server, waits for the response, and returns it as a `Value`:
 
 ```rust no_run
-use rayforce::{Runtime, TcpClient, Value, Vector, I64};
+use rayforce::{ipc, Runtime, Value, Vector, I64};
 Runtime::scope(|_rt| {
-    let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
+    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
 
     let payload = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     let reply = client.send(&payload)?;
@@ -131,10 +131,10 @@ use `execute_timeout` or `send_timeout` with a `Duration`. The deadline covers
 the whole round trip, sending the request included:
 
 ```rust no_run
-use rayforce::{ErrorCode, Runtime, TcpClient};
+use rayforce::{ipc, ErrorCode, Runtime};
 use std::time::Duration;
 Runtime::scope(|_rt| {
-    let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
+    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
 
     match client.execute_timeout("(+ 1 2)", Duration::from_secs(2)) {
         Ok(v) => println!("{}", i64::try_from(&v)?),
@@ -164,9 +164,9 @@ For fire-and-forget messages where you do not need a reply, `send_async` sends a
 value and returns immediately:
 
 ```rust no_run
-use rayforce::{sym, Runtime, TcpClient, Value};
+use rayforce::{ipc, sym, Runtime, Value};
 Runtime::scope(|_rt| {
-    let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
+    let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
 
     client.send_async(&Value::try_from(sym("ping"))?)?;   // returns () on success
     Ok(())
@@ -177,12 +177,12 @@ Runtime::scope(|_rt| {
 ## :material-code-tags: A full example
 
 ```rust no_run
-use rayforce::{Runtime, TcpClient};
+use rayforce::{ipc, Runtime};
 
 fn main() -> rayforce::Result<()> {
     Runtime::scope(|_rt| {
         // Connect to a server started with: rayforce -p 5000
-        let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
+        let client = ipc::Connection::connect("127.0.0.1", 5000, "", "")?;
 
         // Run a query remotely.
         let result = client.execute("(+ 1 2)")?;
@@ -196,7 +196,7 @@ fn main() -> rayforce::Result<()> {
 
 ## :material-rss: Subscribing to a push feed
 
-`TcpClient` and `QConnection` are both request/response: you ask, the server
+`ipc::Connection` and `q::Connection` are both request/response: you ask, the server
 answers. A *subscription* inverts that — you ask once, and the peer pushes for
 the rest of the day. The blocking clients cannot express it, because a frame the
 peer pushes unsolicited would be read as the answer to your next call.
@@ -207,7 +207,7 @@ message type — a response wakes the call parked on it, and anything else is
 dispatched to the function the publisher named. You bind that name.
 
 ```rust no_run
-use rayforce::{env, q::QConnection, Poll, Runtime, Value};
+use rayforce::{env, q, Poll, Runtime, Value};
 
 // The push handler. A q tickerplant sends `(`upd;`trade;tbl)` — two
 // arguments — while a dict-form publisher sends `(`upd;dict)` — one. Binding
@@ -227,7 +227,7 @@ fn main() -> rayforce::Result<()> {
         let poll = rt.poll()?;
         rt.bind_vary::<OnUpd>("upd")?;
 
-        let sub = QConnection::connect("127.0.0.1", 5010)?.attach(&poll)?;
+        let sub = q::Connection::connect("127.0.0.1", 5010)?.attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
         // A disconnect is not an error and does not interrupt the loop: the
@@ -244,7 +244,7 @@ fn main() -> rayforce::Result<()> {
 ```
 
 Once the peer is gone, `send` and `execute` on the subscription fail with
-`ErrorCode::Io`, as a `TcpClient`'s calls do; connect and attach again to carry
+`ErrorCode::Io`, as an `ipc::Connection`'s calls do; connect and attach again to carry
 on. A send that outlives the `timeout` the connection was opened with closes
 it, and fails with `ErrorCode::Io` too.
 
@@ -257,13 +257,13 @@ core's 60 s default. To notice sooner, connect with a budget:
 
 ```rust no_run
 # use std::time::Duration;
-# use rayforce::{q::{ConnectOpts, Keepalive, QConnection}, Runtime};
+# use rayforce::{q::{self, ConnectOpts, Keepalive}, Runtime};
 # Runtime::scope(|_rt| {
 let opts = ConnectOpts {
     keepalive: Keepalive::Budget(Duration::from_secs(25)),
     ..ConnectOpts::default()
 };
-let conn = QConnection::connect_opts("127.0.0.1", 5010, &opts)?;
+let conn = q::Connection::connect_opts("127.0.0.1", 5010, &opts)?;
 # Ok(())
 # }).unwrap();
 ```
@@ -334,7 +334,7 @@ Runtime::scope(|rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-The `QListener` is a handle, not an owner: the socket belongs to the poll and
+The `q::Listener` is a handle, not an owner: the socket belongs to the poll and
 closes with the runtime, and dropping the handle does not stop serving. Port 0
 is refused, so pick the port yourself.
 
@@ -369,7 +369,7 @@ hook has to check.
 ## :material-shield-check: Serving IPC
 
 `Poll::serve_ipc(port)` serves the native IPC, the wire `rayforce -p` serves and
-`TcpClient` speaks, from a runtime, with every request guarded. The server
+`ipc::Connection` speaks, from a runtime, with every request guarded. The server
 evaluates one request at a time, so a request that runs for minutes holds every
 other client for minutes. The guard cancels a request that runs past the budget,
 or a sync one whose client has closed its connection. An async write, sent with

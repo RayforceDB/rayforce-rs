@@ -1,6 +1,6 @@
 //! Q wire-format builders and a frame reader, so a test can be either side of
 //! the protocol on a raw socket: the publisher a `Subscription` listens to, or
-//! the client a `QListener` serves. No `q` binary and no `rayforce -q` needed.
+//! the client a `q::Listener` serves. No `q` binary and no `rayforce -q` needed.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;

@@ -153,7 +153,7 @@ impl Phase {
 /// such a call from a thread spawned inside the scope does not compile. A few
 /// still take none and follow the panic rule below instead:
 /// [`crate::Fn::new`], [`crate::Fn::from_global`],
-/// [`crate::TcpClient::connect`] and [`crate::QConnection::connect`] with its
+/// [`crate::ipc::Connection::connect`] and [`crate::q::Connection::connect`] with its
 /// siblings.
 ///
 /// ```compile_fail
@@ -272,10 +272,10 @@ impl Runtime {
     /// 1. When `f` returns or unwinds, the event loop closes. That closes every
     ///    connection and runs its `.ipc.on.close` hook while everything is
     ///    alive, so a hook can evaluate, build values and keep them in a
-    ///    `thread_local!`. It cannot send through a [`crate::TcpClient`], which
+    ///    `thread_local!`. It cannot send through a [`crate::ipc::Connection`], which
     ///    refuses once the loop is closing.
     /// 2. The thread's thread-locals are dropped, your caches included, with
-    ///    the runtime still alive. A [`crate::Poll`] or [`crate::TcpClient`]
+    ///    the runtime still alive. A [`crate::Poll`] or [`crate::ipc::Connection`]
     ///    met here sees its loop closed.
     /// 3. The runtime is destroyed.
     ///
@@ -289,7 +289,7 @@ impl Runtime {
     ///
     /// Nothing engine-backed may leave the closure: the heap it points into is
     /// unmapped on the way out. Every such type — [`Value`], [`crate::Table`],
-    /// [`crate::Fn`], [`crate::TcpClient`], [`crate::QConnection`] — is already
+    /// [`crate::Fn`], [`crate::ipc::Connection`], [`crate::q::Connection`] — is already
     /// `!Send` and `!Sync` because the core's VM is thread-local, so requiring
     /// `Send` of the return type and of the closure rejects exactly them.
     ///
@@ -484,7 +484,7 @@ impl Runtime {
     /// The runtime's event loop, created on first use.
     ///
     /// Every call returns a handle to the same loop, so it composes with
-    /// [`crate::TcpClient`], whose `connect` creates it the same way. The
+    /// [`crate::ipc::Connection`], whose `connect` creates it the same way. The
     /// runtime owns the loop, and no handle destroys it. Refused from step 1
     /// of [teardown](Runtime::scope) on, once the loop is closed.
     pub fn poll(&self) -> Result<Poll> {

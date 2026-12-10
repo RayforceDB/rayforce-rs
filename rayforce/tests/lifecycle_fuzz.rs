@@ -35,7 +35,7 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::UnaryFn;
-use rayforce::{Runtime, TcpClient, Value, Vector, I64};
+use rayforce::{ipc, Runtime, Value, Vector, I64};
 use support::ipc::silent_peer;
 use support::{panic_message, run_child, set_close_hook};
 
@@ -162,7 +162,7 @@ thread_local! {
     /// The scope thread's cache of values.
     static CACHE: RefCell<Vec<Held>> = const { RefCell::new(Vec::new()) };
     /// The scope thread's cached clients.
-    static CLIENTS: RefCell<Vec<TcpClient>> = const { RefCell::new(Vec::new()) };
+    static CLIENTS: RefCell<Vec<ipc::Connection>> = const { RefCell::new(Vec::new()) };
     /// What the close hook was handed, first touched during teardown.
     static KEPT: RefCell<Kept> = const { RefCell::new(Kept(Vec::new())) };
 }
@@ -341,12 +341,14 @@ impl Scope {
                 Step::CloseHookSends => {
                     set_close_hook::<SendKept>(rt, "sendkept", "h")?;
                 }
-                Step::Connect => clients.push(TcpClient::connect("127.0.0.1", peer(), "", "")?),
+                Step::Connect => {
+                    clients.push(ipc::Connection::connect("127.0.0.1", peer(), "", "")?);
+                }
                 Step::ConnectAndForget => {
-                    std::mem::forget(TcpClient::connect("127.0.0.1", peer(), "", "")?);
+                    std::mem::forget(ipc::Connection::connect("127.0.0.1", peer(), "", "")?);
                 }
                 Step::ConnectAndCache => {
-                    let client = TcpClient::connect("127.0.0.1", peer(), "", "")?;
+                    let client = ipc::Connection::connect("127.0.0.1", peer(), "", "")?;
                     CLIENTS.with(|c| c.borrow_mut().push(client));
                 }
                 Step::Panic => panic::panic_any(DELIBERATE),

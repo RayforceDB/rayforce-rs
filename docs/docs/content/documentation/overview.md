@@ -46,7 +46,7 @@ The fluent query DSL: [expressions](query-guide/expressions.md) built with
 
 ### :material-network: [IPC](ipc.md)
 
-Connect to a running RayforceDB server with `TcpClient`, execute queries, and
+Connect to a running RayforceDB server with `ipc::Connection`, execute queries, and
 exchange `Value`s over RayforceDB's native protocol.
 
 ### :material-swap-horizontal: [Serialization](serialization.md)

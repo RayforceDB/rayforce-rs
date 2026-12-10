@@ -3,7 +3,7 @@
 //! the runtime's environment. This is what turns a runtime into an RDB that a q
 //! publisher can write into.
 //!
-//! Driven by raw TCP peers on helper threads. A `QConnection` on the runtime
+//! Driven by raw TCP peers on helper threads. A `q::Connection` on the runtime
 //! thread could not be the peer: its `execute` blocks for a response that only
 //! the poll can produce, and the poll runs on the same thread.
 #![allow(

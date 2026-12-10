@@ -7,7 +7,7 @@
 //! then:
 //!   `RAYFORCE_Q_ADDR=127.0.0.1:5010` cargo test -p rayforce --test `q_real` -- --nocapture
 
-use rayforce::{q::QConnection, Runtime, Sym, Table, Value, Vector, I64};
+use rayforce::{q, Runtime, Sym, Table, Value, Vector, I64};
 
 fn addr() -> Option<(String, u16)> {
     let a = std::env::var("RAYFORCE_Q_ADDR").ok()?;
@@ -22,7 +22,7 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
         return;
     };
     Runtime::scope(|_rt| {
-        let conn = QConnection::connect(&host, port).unwrap();
+        let conn = q::Connection::connect(&host, port).unwrap();
 
         // scalar
         let v = conn.execute("ping 41").unwrap();

@@ -1,8 +1,8 @@
 //! A raw client for Rayforce's own IPC, the wire `rdb-query` speaks: a 2-byte
 //! handshake, then each request a SYNC frame holding one serialized object, a
 //! string atom for source text. Raw sockets on helper threads, because a
-//! `TcpClient` needs a runtime on its thread and the one runtime a process may
-//! hold is the server's. Also raw peers for a `TcpClient` to connect to.
+//! `ipc::Connection` needs a runtime on its thread and the one runtime a process may
+//! hold is the server's. Also raw peers for an `ipc::Connection` to connect to.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;

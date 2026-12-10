@@ -104,8 +104,8 @@ fn refcount_overflow() -> ! {
 /// # The argument rule
 ///
 /// A function that takes any value, such as [`Runtime::set_global`](crate::Runtime::set_global),
-/// the sends of [`TcpClient`](crate::TcpClient) and
-/// [`Subscription`](crate::Subscription), `push` on a [`Value<List>`](crate::List)
+/// the sends of [`ipc::Connection`](crate::ipc::Connection) and
+/// [`q::Subscription`](crate::q::Subscription), `push` on a [`Value<List>`](crate::List)
 /// and [`Value::dict`], takes `impl TryInto<Value, Error: Into<Error>>`: a
 /// handle of any kind, by value or by reference, an element newtype, an
 /// `i64`, `f64` or `bool`, or a `Vec`, array, slice, `&Vec` or `&[T; N]` of

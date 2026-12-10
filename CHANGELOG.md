@@ -309,6 +309,22 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `upsert_columns`, `head`, `tail`, `take` and the joins): dropping one
   warns, except through `?`, where Rust does not fire the lint.
 
+- **Breaking: each wire protocol's types live in its own module,
+  `rayforce::ipc` or `rayforce::q`, and the crate root re-exports none of
+  them.** A type no longer repeats its module's name. Move each name:
+
+  - `TcpClient` is `ipc::Connection`;
+  - `IpcServer` is `ipc::Server` and `ServeIpc` is `ipc::ServerBuilder`;
+    `RequestEnd`, `Ended` and `By` are `ipc::RequestEnd`, `ipc::Ended` and
+    `ipc::By`;
+  - `QConnection` is `q::Connection` and `QListener` is `q::Listener`;
+    `Subscription` and `Keepalive` are `q::Subscription` and `q::Keepalive`.
+
+  An error that named `TcpClient`, `QConnection` or `ServeIpc` names
+  `ipc::Connection`, `q::Connection` or `ServerBuilder`. Dropping the
+  `ipc::Server` that `start` returns is a warning: it removes the guard,
+  and the port goes on serving unguarded.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.
