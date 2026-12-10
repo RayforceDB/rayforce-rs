@@ -347,9 +347,12 @@ fn an_empty_untyped_list_narrows_to_an_empty_vector_only_when_owned() {
         let err = <&Value<Vector<I64>>>::try_from(&empty).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");
         assert!(empty.downcast_ref::<Vector<I64>>().is_none());
+        let held = empty.clone();
         let v: Value<Vector<I64>> = empty.try_into()?;
         assert_eq!(v.ty(), Type::Vector(Elem::I64));
         assert!(v.is_empty());
+        // a new object, not the list another holder sees
+        assert!(!Value::ptr_eq(v.as_any(), &held));
         // a list that holds something is no vector
         let err = Value::<Vector<I64>>::try_from(rt.eval("(list 1)")?).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");

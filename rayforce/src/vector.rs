@@ -271,6 +271,21 @@ impl<E: VecElem> Value<Vector<E>> {
         unsafe { owned_kind_or_panic(p, "allocate vector") }
     }
 
+    /// An empty vector of `E`s, as `with_capacity(0)`, but `Err` with
+    /// [`ErrorCode::Oom`] where that panics: for a conversion, which answers a
+    /// `Result`.
+    pub(crate) fn try_empty() -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        // SAFETY: on the runtime's thread (asserted above); the core takes
+        // any vector type and capacity 0, and answers an owned vector or
+        // owned error, never NULL.
+        let p = unsafe { sys::ray_vec_new(E::ELEM.code(), 0) };
+        // SAFETY: the core's owned answer, just made on this thread.
+        let v = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the vector of `E`s the core made.
+        Ok(unsafe { v.into_kind() })
+    }
+
     /// Element count.
     pub fn len(&self) -> usize {
         self.count()

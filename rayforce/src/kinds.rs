@@ -326,12 +326,15 @@ narrowing!(Table, Dict, List, Lambda, crate::q::KeyedTable);
 /// Narrowing into a vector. The core answers an empty untyped list where a
 /// typed vector is expected, so an empty list narrows into an empty vector
 /// of `E`s, a new one; the borrowed form cannot, as no typed object exists,
-/// and refuses it.
+/// and refuses it. Unlike every other narrowing, which keeps the handle, this
+/// one answers a different object: `Value::ptr_eq` with the list is false,
+/// and a write to the vector does not reach another holder of the list.
+/// Failing to allocate it answers `Err` with [`ErrorCode::Oom`](crate::ErrorCode::Oom).
 impl<E: VecElem> TryFrom<Value> for Value<Vector<E>> {
     type Error = Error;
     fn try_from(v: Value) -> Result<Self> {
         if v.ty() == Type::List && v.len_raw() == 0 {
-            return Ok(Self::with_capacity(0));
+            return Self::try_empty();
         }
         v.narrow()
     }
