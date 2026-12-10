@@ -439,11 +439,15 @@ impl Value<Table> {
     /// when `dir` is a partition. Load with the same `sym_path`. It has the
     /// type of `dir`, so a bare `None` needs no annotation.
     ///
-    /// The core holds a path in 1024 bytes with its NUL, so `sym_path` takes
-    /// at most 1023 bytes, and `dir` 1023 less what the save writes after it:
-    /// `/.write.lock`, 12 bytes, or `/<column>.tmp` for the longest column
-    /// name if that is longer, so 1011 bytes for names of up to 7 bytes. A
-    /// trailing `/` is not counted, as the core drops it. Overwriting a saved
+    /// The core holds a path in 1024 bytes with its NUL, so a path takes
+    /// at most 1023 bytes less what the save writes after it. For `dir` that
+    /// is `/.write.lock`, 12 bytes, or `/<column>.tmp` for the longest column
+    /// name if that is longer, so 1011 bytes for names of up to 7 bytes; a
+    /// trailing `/` is not counted, as the core drops it. For `sym_path` it
+    /// is `.tmp`, so 1019 bytes. Both are counted as given, but the core
+    /// writes the symbol file at its real path, which a relative path or a
+    /// symlink (`/var` is one on macOS) makes longer: when that does not fit,
+    /// the core fails the save with its own [`ErrorCode::Io`]. Overwriting a saved
     /// table writes into a new generation directory under `dir`,
     /// `.generations/g-<time>-<pid>-<n>`, about 40 bytes more, which the
     /// core refuses with its own [`ErrorCode::Range`] when it does not fit.
@@ -487,7 +491,12 @@ impl Value<Table> {
         let room = "/".len() + ".write.lock".len().max(longest + ".tmp".len());
         check_splay_path("Value::save_splayed", "dir", dir.as_ref(), room)?;
         if let Some(p) = &sym_path {
-            check_splay_path("Value::save_splayed", "symbol file", p.as_ref(), 0)?;
+            check_splay_path(
+                "Value::save_splayed",
+                "symbol file",
+                p.as_ref(),
+                ".tmp".len(),
+            )?;
         }
         let dir_v = path_atom(dir.as_ref())?;
         let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;

@@ -453,7 +453,8 @@ fn an_empty_splayed_path_is_refused() {
 
 /// A symbol file path of 1024 bytes or more is refused on both ends: the
 /// core dropped it silently, and a load then said the table had no symbol
-/// file.
+/// file. A save also refuses one with no room for `.tmp`, which the core
+/// failed as `the save failed (io)`.
 #[test]
 fn an_over_long_symbol_file_path_is_refused() {
     Runtime::scope(|rt| {
@@ -463,7 +464,11 @@ fn an_over_long_symbol_file_path_is_refused() {
         let _ = std::fs::remove_dir_all(&base);
         let dir = base.join("t");
         let sym = path_of_len(&base, 1024);
-        assert_refused_for_length(&t.save_splayed(&dir, Some(&sym)).unwrap_err(), 1024, 1023);
+        assert_refused_for_length(&t.save_splayed(&dir, Some(&sym)).unwrap_err(), 1024, 1019);
+        assert!(!dir.exists(), "a refused save created its dir");
+        // A save writes `<sym>.tmp` beside it, so it takes 4 bytes less.
+        let near = path_of_len(&base, 1020);
+        assert_refused_for_length(&t.save_splayed(&dir, Some(&near)).unwrap_err(), 1020, 1019);
         assert!(!dir.exists(), "a refused save created its dir");
         t.save_splayed(&dir, Some(&base.join("sym"))).unwrap();
         let err = Value::load_splayed(rt, &dir, Some(&sym)).unwrap_err();
