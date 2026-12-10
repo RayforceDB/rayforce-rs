@@ -18,7 +18,7 @@ pub(crate) static ASKED: AtomicI64 = AtomicI64::new(-1);
 pub(crate) struct Ask;
 
 impl UnaryFn for Ask {
-    fn call(rt: &Runtime, port: Value) -> Value {
+    fn call(rt: &Runtime, port: Value) -> rayforce::Result<Value> {
         let port = u16::try_from(i64::try_from(&port).unwrap()).unwrap();
         let client = rayforce::ipc::Connection::connect(
             rt,
@@ -28,7 +28,7 @@ impl UnaryFn for Ask {
         .unwrap();
         let answer = client.execute("1").unwrap();
         ASKED.store(i64::try_from(&answer).unwrap(), Ordering::SeqCst);
-        answer
+        Ok(answer)
     }
 }
 
@@ -58,7 +58,7 @@ pub(crate) static NESTED_WAITS: AtomicBool = AtomicBool::new(false);
 pub(crate) struct AwaitCancel;
 
 impl UnaryFn for AwaitCancel {
-    fn call(_rt: &Runtime, ms: Value) -> Value {
+    fn call(_rt: &Runtime, ms: Value) -> rayforce::Result<Value> {
         NESTED_WAITS.store(true, Ordering::SeqCst);
         let deadline = Instant::now()
             + Duration::from_millis(u64::try_from(i64::try_from(&ms).unwrap()).unwrap());
@@ -66,7 +66,7 @@ impl UnaryFn for AwaitCancel {
         while !unsafe { rayforce_sys::ray_interrupted() } && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(1));
         }
-        Value::null()
+        Ok(Value::null())
     }
 }
 
@@ -102,10 +102,10 @@ pub(crate) fn assert_nested_cancelled(rt: &Runtime) {
 pub(crate) struct Sleep;
 
 impl UnaryFn for Sleep {
-    fn call(_rt: &Runtime, ms: Value) -> Value {
+    fn call(_rt: &Runtime, ms: Value) -> rayforce::Result<Value> {
         thread::sleep(Duration::from_millis(
             u64::try_from(i64::try_from(&ms).unwrap()).unwrap(),
         ));
-        Value::null()
+        Ok(Value::null())
     }
 }

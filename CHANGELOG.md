@@ -22,7 +22,8 @@ else, which the compiler will not point out.
 - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` →
   `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`.
 - `VaryFn::call(args: Args)` → `VaryFn::call(rt: &Runtime, args: &[Value])`,
-  and `UnaryFn::call(arg)` → `UnaryFn::call(rt: &Runtime, arg: Value)`.
+  and `UnaryFn::call(arg)` → `UnaryFn::call(rt: &Runtime, arg: Value)`,
+  each answering `Result<Value>`: wrap the old body in `Ok(…)`.
   `env::Args` is gone: match on the slice.
 - `Poll::install()` → `rt.poll()`.
 - `on_runtime_thread()` → gone, with nothing in its place.
@@ -853,8 +854,9 @@ else, which the compiler will not point out.
   The free functions are gone, and so is `on_runtime_thread()`, with
   nothing in its place. A Native handler receives the token and its
   arguments as a slice: `VaryFn::call(rt: &Runtime, args: &[Value])` and
-  `UnaryFn::call(rt: &Runtime, arg: Value)`. `env::Args` is gone; match on
-  the slice, and clone an argument to keep it.
+  `UnaryFn::call(rt: &Runtime, arg: Value)`, each answering
+  `Result<Value>`. `env::Args` is gone; match on the slice, and clone an
+  argument to keep it.
 
   A value constructor such as `Value::try_from(42)` takes no token and
   still panics on a thread with no live runtime, and so do
@@ -1171,6 +1173,15 @@ else, which the compiler will not point out.
   name has no literal to read it by. Keys are equal by the core's own rule,
   as `distinct` judges them, so two nulls are a repeat. The checks go once
   the core refuses them (RayforceDB/rayforce#2607).
+
+- **Breaking: a Native handler can fail.** `VaryFn::call` and
+  `UnaryFn::call` answer `Result<Value>`, and an `Err` is raised in the
+  core with its code and message: the Rayfall caller sees it, `try`
+  catches it, and `rt.eval` returns it. A handler had no way to fail but
+  to answer a value the caller could not tell from a reply. A panic in a
+  handler is still caught, and now fails the call with an error naming the
+  handler and the panic's message, where it answered the null with a line
+  on stderr. Wrap the old body in `Ok(…)`.
 
 ### Fixed
 

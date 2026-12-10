@@ -748,9 +748,8 @@ impl Runtime {
     ///
     /// struct Count;
     /// impl VaryFn for Count {
-    ///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
+    ///     fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
     ///         Value::try_from(i64::try_from(args.len()).unwrap_or(i64::MAX))
-    ///             .unwrap_or_else(|_| Value::null())
     ///     }
     /// }
     ///
@@ -799,8 +798,8 @@ impl Runtime {
     ///
     /// struct Echo;
     /// impl UnaryFn for Echo {
-    ///     fn call(_rt: &Runtime, arg: Value) -> Value {
-    ///         arg
+    ///     fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
+    ///         Ok(arg)
     ///     }
     /// }
     ///

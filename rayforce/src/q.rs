@@ -1075,9 +1075,9 @@ impl Listener {
 /// # use rayforce::{env, q::{self, Connection}, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
-///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
+///     fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
 ///         println!("batch: {} arg(s)", args.len());
-///         Value::null()
+///         Ok(Value::null())
 ///     }
 /// }
 ///

@@ -503,6 +503,33 @@ impl Error {
         }
     }
 
+    /// This error as an owned core `RAY_ERROR` object, for the core to raise:
+    /// its code's string and the text [`Display`](fmt::Display) prints after
+    /// it, which the core keeps to 255 bytes. A NUL in the text ends it.
+    pub(crate) fn into_core(self) -> Raw {
+        let text = self.to_string();
+        let code = self.code().as_str();
+        let message = text
+            .strip_prefix(code)
+            .and_then(|m| m.strip_prefix(": "))
+            .unwrap_or("");
+        // A code string holds no NUL: each is a fixed ASCII word.
+        let code = std::ffi::CString::new(code).unwrap_or_default();
+        let len = std::ffi::c_int::try_from(message.len()).unwrap_or(std::ffi::c_int::MAX);
+        // SAFETY: `code` and the format are NUL-terminated, and `%.*s` is
+        // given an `int` length and a pointer to at least that many bytes of
+        // `message`. The core copies both into the error it answers, owned
+        // (`RAY_OOM_OBJ` at worst).
+        unsafe {
+            sys::ray_error(
+                code.as_ptr(),
+                c"%.*s".as_ptr(),
+                len,
+                message.as_ptr().cast::<std::ffi::c_char>(),
+            )
+        }
+    }
+
     /// Build an [`Error`] from a core `RAY_ERROR` object and release it.
     ///
     /// # Safety

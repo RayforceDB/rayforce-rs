@@ -258,9 +258,9 @@ use rayforce::{env, q, Poll, Runtime, Value};
 struct OnUpd;
 
 impl env::VaryFn for OnUpd {
-    fn call(_rt: &Runtime, args: &[Value]) -> Value {
+    fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
         println!("batch with {} argument(s)", args.len());
-        Value::null()        // an async push expects no reply
+        Ok(Value::null())    // an async push expects no reply
     }
 }
 

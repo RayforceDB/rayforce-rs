@@ -88,15 +88,15 @@ fn set_global_reports_the_cores_code_for_a_reserved_name() {
 
 struct Id;
 impl rayforce::env::UnaryFn for Id {
-    fn call(_rt: &Runtime, arg: Value) -> Value {
-        arg
+    fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
+        Ok(arg)
     }
 }
 
 struct Ids;
 impl rayforce::env::VaryFn for Ids {
-    fn call(_rt: &Runtime, args: &[Value]) -> Value {
-        args.first().cloned().unwrap_or_else(Value::null)
+    fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
+        Ok(args.first().cloned().unwrap_or_else(Value::null))
     }
 }
 

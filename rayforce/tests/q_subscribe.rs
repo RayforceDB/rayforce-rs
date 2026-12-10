@@ -73,10 +73,10 @@ static UPD_LAST_ARITY: AtomicI64 = AtomicI64::new(-1);
 
 struct OnUpd;
 impl env::VaryFn for OnUpd {
-    fn call(_rt: &Runtime, args: &[Value]) -> Value {
+    fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
         UPD_CALLS.fetch_add(1, Ordering::SeqCst);
         UPD_LAST_ARITY.store(i64::try_from(args.len()).unwrap(), Ordering::SeqCst);
-        Value::null()
+        Ok(Value::null())
     }
 }
 
@@ -84,9 +84,9 @@ static UNARY_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 struct OnEod;
 impl env::UnaryFn for OnEod {
-    fn call(_rt: &Runtime, _arg: Value) -> Value {
+    fn call(_rt: &Runtime, _arg: Value) -> rayforce::Result<Value> {
         UNARY_CALLS.fetch_add(1, Ordering::SeqCst);
-        Value::null()
+        Ok(Value::null())
     }
 }
 
@@ -789,9 +789,9 @@ fn landed() -> Vec<u8> {
 /// dispatched in order, so the request before it has been answered too.
 struct OnLanded;
 impl env::VaryFn for OnLanded {
-    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+    fn call(_rt: &Runtime, _args: &[Value]) -> rayforce::Result<Value> {
         LANDED.store(true, Ordering::SeqCst);
-        Value::null()
+        Ok(Value::null())
     }
 }
 
@@ -808,7 +808,7 @@ static IPC_REPLY: Mutex<Option<Reply>> = Mutex::new(None);
 /// same frame as the q one.
 struct Pump;
 impl env::UnaryFn for Pump {
-    fn call(rt: &Runtime, _arg: Value) -> Value {
+    fn call(rt: &Runtime, _arg: Value) -> rayforce::Result<Value> {
         if let Some(cue) = CUE.lock().unwrap().take() {
             let _ = cue.send(());
         }
@@ -819,7 +819,7 @@ impl env::UnaryFn for Pump {
             let reply = with_client(&poll, move || ipc::ask(port, "(+ 1 2)"));
             *IPC_REPLY.lock().unwrap() = Some(reply);
         }
-        Value::null()
+        Ok(Value::null())
     }
 }
 
@@ -927,7 +927,7 @@ static NESTED: Mutex<Option<Result<i64, ErrorCode>>> = Mutex::new(None);
 /// A handler that sends sync on the subscription it was pushed on.
 struct SendsBack;
 impl env::VaryFn for SendsBack {
-    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+    fn call(_rt: &Runtime, _args: &[Value]) -> rayforce::Result<Value> {
         let sent = NESTING.with(|s| {
             s.borrow().as_ref().map(|sub| {
                 sub.send(1)
@@ -936,7 +936,7 @@ impl env::VaryFn for SendsBack {
             })
         });
         *NESTED.lock().unwrap() = sent;
-        Value::null()
+        Ok(Value::null())
     }
 }
 

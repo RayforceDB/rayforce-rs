@@ -16,9 +16,9 @@
 //!
 //! struct OnUpd;
 //! impl env::VaryFn for OnUpd {
-//!     fn call(_rt: &Runtime, args: &[Value]) -> Value {
+//!     fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
 //!         println!("pushed frame with {} argument(s)", args.len());
-//!         Value::null() // an async push expects no reply
+//!         Ok(Value::null()) // an async push expects no reply
 //!     }
 //! }
 //!
@@ -37,10 +37,16 @@
 //!   evaluate, read and set globals, and build values.
 //! - A [`VaryFn`]'s arguments are lent for the call: clone one to keep it. A
 //!   [`UnaryFn`] gets its argument as a handle of its own.
-//! - Its return value is the call's answer. [`Value::null`] is the usual one
+//! - Its `Ok` value is the call's answer. [`Value::null`] is the usual one
 //!   when there is nothing to answer, as for an async push.
-//! - A panic in it does not unwind into the core. The call answers the null,
-//!   and a line naming the handler's type goes to stderr.
+//! - Its `Err` is raised in the core as the call's error, with its code and
+//!   message: the Rayfall caller sees it, `try` catches it, and
+//!   [`Runtime::eval`] returns it. [`ErrorCode::Other`] travels as the
+//!   core's code `error`, which reads back as [`ErrorCode::Domain`], as any
+//!   code the core does not know does.
+//! - A panic in it does not unwind into the core. The call fails with an
+//!   [`ErrorCode::Other`] error naming the handler's type and the panic's
+//!   message, which `try` catches as any other.
 //! - A binding lasts until the name is bound again or the scope ends. The
 //!   next scope starts with no handlers bound.
 //!
@@ -95,26 +101,25 @@ use crate::value::Value;
 ///
 /// The handler gets the runtime token and the call's arguments, borrowed for
 /// the call: match on their count and shape with a slice pattern, and clone
-/// one to keep it. Return [`Value::null`] when there is nothing to reply with,
-/// which is the normal case for an async push.
+/// one to keep it. Answer `Ok(Value::null())` when there is nothing to reply
+/// with, which is the normal case for an async push, and an `Err` to fail
+/// the call: the core raises it with its code and message.
 ///
 /// ```
 /// use rayforce::{env::VaryFn, Runtime, Value};
 ///
 /// struct Upd;
 /// impl VaryFn for Upd {
-///     fn call(rt: &Runtime, args: &[Value]) -> Value {
+///     fn call(rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
 ///         // A dict-form publisher sends one argument, a tickerplant two.
 ///         let rows = match args {
 ///             [dict] => dict.clone(),
 ///             [_table_name, rows] => rows.clone(),
-///             _ => return Value::null(),
+///             _ => return Ok(Value::null()),
 ///         };
 ///         // Keep the latest rows in a global the next query can read.
-///         if let Err(e) = rt.set_global("last", rows) {
-///             eprintln!("upd: {e}");
-///         }
-///         Value::null()
+///         rt.set_global("last", rows)?;
+///         Ok(Value::null())
 ///     }
 /// }
 ///
@@ -155,7 +160,12 @@ pub trait VaryFn {
     /// Handle one call. `rt` is the runtime token, and `args` the call's
     /// arguments, lent for the call and empty for a call with none. The
     /// answer is the call's result.
-    fn call(rt: &Runtime, args: &[Value]) -> Value;
+    ///
+    /// # Errors
+    ///
+    /// Whatever the handler refuses the call with: the core raises it as
+    /// the call's error, with its code and message.
+    fn call(rt: &Runtime, args: &[Value]) -> Result<Value>;
 }
 
 /// A handler bound with [`Runtime::bind_unary`]: exactly one argument.
@@ -170,9 +180,9 @@ pub trait VaryFn {
 ///
 /// struct Eod;
 /// impl UnaryFn for Eod {
-///     fn call(_rt: &Runtime, date: Value) -> Value {
+///     fn call(_rt: &Runtime, date: Value) -> rayforce::Result<Value> {
 ///         println!("end of day {date}");
-///         Value::null()
+///         Ok(Value::null())
 ///     }
 /// }
 ///
@@ -212,20 +222,37 @@ pub trait UnaryFn {
     /// Handle one call. `rt` is the runtime token, and `arg` the call's one
     /// argument, a new handle the handler may keep. The answer is the call's
     /// result.
-    fn call(rt: &Runtime, arg: Value) -> Value;
+    ///
+    /// # Errors
+    ///
+    /// Whatever the handler refuses the call with: the core raises it as
+    /// the call's error, with its code and message.
+    fn call(rt: &Runtime, arg: Value) -> Result<Value>;
 }
 
-/// Turn a panic into a null reply.
+/// A handler's answer as the core's: the value, or its error raised as a
+/// core error, and a panic as an error naming the handler and the panic.
 ///
 /// A handler runs on the event loop with C frames on either side of it, and
-/// unwinding through those is undefined. Swallowing the panic keeps one
-/// malformed frame from taking the process down or wedging the stream.
-fn guard(name: &str, f: impl FnOnce() -> Value) -> *mut sys::ray_t {
-    if let Ok(v) = catch_unwind(AssertUnwindSafe(f)) {
-        v.into_raw()
-    } else {
-        eprintln!("rayforce: handler `{name}` panicked; replying null");
-        Value::null().into_raw()
+/// unwinding through those is undefined. Catching the panic keeps one
+/// malformed frame from taking the process down or wedging the stream, and
+/// answering an error lets the caller tell it from a reply.
+fn guard(name: &str, f: impl FnOnce() -> Result<Value>) -> *mut sys::ray_t {
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(Ok(v)) => v.into_raw(),
+        Ok(Err(e)) => e.into_core(),
+        Err(payload) => {
+            let what = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("a payload that is not text");
+            let e = Error::msg(
+                ErrorCode::Other,
+                format!("rayforce: handler `{name}` panicked: {what}"),
+            );
+            e.into_core()
+        }
     }
 }
 

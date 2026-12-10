@@ -428,9 +428,9 @@ thread_local! {
 /// Drops [`HELD`], so a handle drops while a local frame is live.
 struct DropHeld;
 impl VaryFn for DropHeld {
-    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+    fn call(_rt: &Runtime, _args: &[Value]) -> rayforce::Result<Value> {
         drop(HELD.with(|h| h.borrow_mut().take()));
-        Value::null()
+        Ok(Value::null())
     }
 }
 

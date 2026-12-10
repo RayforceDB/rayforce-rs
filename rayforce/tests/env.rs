@@ -10,14 +10,14 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use rayforce::env::{UnaryFn, VaryFn};
-use rayforce::{Runtime, Value, Vector, I64};
+use rayforce::{Error, ErrorCode, Runtime, Value, Vector, I64};
 
 /// Names its arity, matched with a slice pattern, as a symbol it evaluates
 /// through the token it was handed.
 struct Arity;
 
 impl VaryFn for Arity {
-    fn call(rt: &Runtime, args: &[Value]) -> Value {
+    fn call(rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
         let arity = match args {
             [] => "none",
             [_] => "one",
@@ -25,7 +25,6 @@ impl VaryFn for Arity {
             [_, _, ..] => "many",
         };
         rt.eval(&format!("'{arity}"))
-            .unwrap_or_else(|_| Value::null())
     }
 }
 
@@ -34,11 +33,71 @@ impl VaryFn for Arity {
 struct Twice;
 
 impl UnaryFn for Twice {
-    fn call(rt: &Runtime, arg: Value) -> Value {
-        rt.set_global("twice_arg", &arg)
-            .and_then(|()| rt.eval("(* twice_arg 2)"))
-            .unwrap_or_else(|_| Value::null())
+    fn call(rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
+        rt.set_global("twice_arg", &arg)?;
+        rt.eval("(* twice_arg 2)")
     }
+}
+
+/// Refuses a negative argument with `range`, as a handler's own error.
+struct NonNegative;
+
+impl UnaryFn for NonNegative {
+    fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
+        if i64::try_from(&arg)? < 0 {
+            return Err(Error::new(ErrorCode::Range, "negative input"));
+        }
+        Ok(arg)
+    }
+}
+
+/// Panics on every call.
+struct Boom;
+
+impl VaryFn for Boom {
+    #[expect(clippy::panic, reason = "the handler under test panics")]
+    fn call(_rt: &Runtime, _args: &[Value]) -> rayforce::Result<Value> {
+        panic!("bad input");
+    }
+}
+
+#[test]
+fn a_handlers_error_reaches_the_caller_with_its_code_and_message() {
+    Runtime::scope(|rt| {
+        rt.bind_unary::<NonNegative>("nonneg")?;
+        assert_eq!(i64::try_from(&rt.eval("(nonneg 3)")?)?, 3);
+        let err = rt.eval("(nonneg -3)").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        assert!(err.to_string().contains("negative input"), "{err}");
+        // An error of the argument's conversion, `type` for a symbol.
+        let err = rt.eval("(nonneg 'a)").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
+        // Rayfall catches it as any error.
+        let caught = rt.eval("(try (nonneg -3) (fn [e] 'caught))")?;
+        assert_eq!(String::try_from(&caught)?, "caught");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_panicking_handler_answers_an_error_naming_it_and_the_panic() {
+    Runtime::scope(|rt| {
+        rt.bind_vary::<Boom>("boom")?;
+        let err = rt.eval("(boom 1)").unwrap_err();
+        // Raised with the code `error`, `ErrorCode::Other`'s, which the core
+        // reads back as `domain`, as it does any code it does not know.
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        let text = err.to_string();
+        assert!(
+            text.contains("Boom") && text.contains("bad input"),
+            "{text}"
+        );
+        let caught = rt.eval("(try (boom 1) (fn [e] 'caught))")?;
+        assert_eq!(String::try_from(&caught)?, "caught");
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
@@ -75,9 +134,9 @@ fn slow_call(arg: &Value) {
 struct Slow;
 
 impl UnaryFn for Slow {
-    fn call(_rt: &Runtime, arg: Value) -> Value {
+    fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
         slow_call(&arg);
-        arg
+        Ok(arg)
     }
 }
 
@@ -85,10 +144,10 @@ impl UnaryFn for Slow {
 struct SlowVary;
 
 impl VaryFn for SlowVary {
-    fn call(_rt: &Runtime, args: &[Value]) -> Value {
+    fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
         let arg = args.first().cloned().unwrap_or_else(Value::null);
         slow_call(&arg);
-        arg
+        Ok(arg)
     }
 }
 

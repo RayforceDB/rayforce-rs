@@ -475,7 +475,7 @@ fn a_hook_called_outside_a_request_runs_unbudgeted() {
 struct SocketOf;
 
 impl UnaryFn for SocketOf {
-    fn call(_rt: &Runtime, handle: Value) -> Value {
+    fn call(_rt: &Runtime, handle: Value) -> rayforce::Result<Value> {
         // SAFETY: called by the engine on the runtime's thread, with the
         // runtime live; answers the poll it borrows.
         let poll = unsafe { rayforce_sys::ray_runtime_get_poll() };
@@ -487,7 +487,7 @@ impl UnaryFn for SocketOf {
         // SAFETY: the poll's selector for a connection that stays open while
         // the request runs, so not freed under this read.
         let fd = unsafe { (*selector).fd };
-        Value::try_from(fd).unwrap()
+        Value::try_from(fd)
     }
 }
 
@@ -505,7 +505,7 @@ static TAKEN: Mutex<Option<OwnedFd>> = Mutex::new(None);
 struct TakeNumber;
 
 impl UnaryFn for TakeNumber {
-    fn call(_rt: &Runtime, fd: Value) -> Value {
+    fn call(_rt: &Runtime, fd: Value) -> rayforce::Result<Value> {
         let fd = RawFd::try_from(i64::try_from(&fd).unwrap()).unwrap();
         let spare = SPARE.lock().unwrap().as_ref().unwrap().as_raw_fd();
         // SAFETY: F_GETFD only reads the descriptor's flags.
@@ -515,7 +515,7 @@ impl UnaryFn for TakeNumber {
         assert_eq!(unsafe { libc::dup2(spare, fd) }, fd);
         // SAFETY: dup2 opened `fd` for this call, and nothing else owns it.
         *TAKEN.lock().unwrap() = Some(unsafe { OwnedFd::from_raw_fd(fd) });
-        Value::null()
+        Ok(Value::null())
     }
 }
 
