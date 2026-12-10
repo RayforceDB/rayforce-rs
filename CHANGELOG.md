@@ -1320,6 +1320,14 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 ### Fixed
 
+- **A `select` whose every projection was a two-operand `min` or `max`
+  returned one row; it returns one per row.** The builder cut a select of
+  aggregates alone to its first row, and counted `min` and `max` among
+  them, though with two operands each is element-wise:
+  `Expr::op(Operation::Min, [col("a"), col("b")])` gave the minimum of the
+  first row only. The cut is gone; the core already answers one row for a
+  select of aggregates.
+
 - **`rayforce_sys::RAY_VERSION_MAJOR`, `_MINOR`, `_PATCH` and
   `RAY_VERSION_NUMBER` carry the core's version, where they read 0.** The
   core's header falls back to 0.0.0 unless the version is defined before

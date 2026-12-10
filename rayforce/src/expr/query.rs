@@ -15,21 +15,6 @@ use crate::types::{Dict, Kind, List, Table, Vector};
 use crate::value::Value;
 use rayforce_sys as sys;
 
-/// Aggregation operations that collapse a column to a single value.
-fn is_aggregation(op: Operation) -> bool {
-    matches!(
-        op,
-        Operation::Sum
-            | Operation::Avg
-            | Operation::Count
-            | Operation::Min
-            | Operation::Max
-            | Operation::First
-            | Operation::Last
-            | Operation::Median
-    )
-}
-
 /// Rewrite `(sum (filter c m))` → `(sum (if m c 0))` for the select/DAG path,
 /// where `filter` isn't DAG-lowerable but `if` lowers to an element-wise mask.
 /// Recurses through the tree.
@@ -410,15 +395,6 @@ impl Select {
         Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
     }
 
-    fn is_aggregation_only(&self) -> bool {
-        if !self.by.is_empty() || self.proj.is_empty() {
-            return false;
-        }
-        self.proj
-            .iter()
-            .all(|(_, e)| matches!(e, Expr(Node::Op(op, _)) if is_aggregation(*op)))
-    }
-
     /// Run the query and return the result, a new table; the source table is
     /// unchanged.
     ///
@@ -471,12 +447,6 @@ impl Select {
                 eval_value(&ast)?
             }
             None => eval_value(&select_ast)?,
-        };
-
-        let result = if self.is_aggregation_only() {
-            take_rows(&result, 1)?
-        } else {
-            result
         };
         result.try_into()
     }

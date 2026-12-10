@@ -119,6 +119,61 @@ fn select_aggregate_only_collapses_to_one_row() {
 }
 
 #[test]
+fn an_element_wise_min_or_max_keeps_every_row() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt
+            .eval("(table [a b] (list [1 5 3] [4 2 6]))")?
+            .try_into()?;
+        let low = t
+            .select()
+            .agg("m", Expr::op(Operation::Min, [col("a"), col("b")]))
+            .execute()?;
+        assert_eq!(low.column("m")?.expect("m").to_string(), "[1 2 3]");
+        let high = t
+            .select()
+            .agg("m", Expr::op(Operation::Max, [col("a"), col("b")]))
+            .execute()?;
+        assert_eq!(high.column("m")?.expect("m").to_string(), "[4 5 6]");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn each_single_operand_aggregate_gives_one_row() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        for op in [
+            Operation::Sum,
+            Operation::Avg,
+            Operation::Count,
+            Operation::Min,
+            Operation::Max,
+            Operation::First,
+            Operation::Last,
+            Operation::Median,
+        ] {
+            let all = t.select().agg("x", Expr::op(op, [col("size")])).execute()?;
+            assert_eq!(all.nrows(), 1, "{op:?} over every row");
+            let some = t
+                .select()
+                .agg("x", Expr::op(op, [col("size")]))
+                .filter(col("size").gt(25_i64))
+                .execute()?;
+            assert_eq!(some.nrows(), 1, "{op:?} over the filtered rows");
+            let two = t
+                .select()
+                .agg("x", Expr::op(op, [col("size")]))
+                .agg("y", Expr::op(op, [col("price")]))
+                .execute()?;
+            assert_eq!(two.nrows(), 1, "{op:?} in two projections");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn select_order_by() {
     Runtime::scope(|_rt| {
         let t = trades();
