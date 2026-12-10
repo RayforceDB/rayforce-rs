@@ -5,6 +5,7 @@ mod containers;
 mod elements;
 mod scalars;
 mod serde;
+mod table;
 
 use rayforce::text::sym;
 use rayforce::types::{
