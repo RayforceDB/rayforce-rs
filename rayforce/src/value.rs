@@ -20,11 +20,11 @@
 )]
 
 use crate::error::{self, Result};
-use crate::kinds::{Any, Kind, Vector};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::kinds::{Any, Kind, Vector};
+use crate::types::vector::U8;
 use crate::types::Type;
-use crate::vector::U8;
 use rayforce_sys as sys;
 use std::ffi::{CStr, CString};
 use std::fmt;
@@ -60,11 +60,11 @@ fn refcount_overflow() -> ! {
 ///
 /// # Kinds
 ///
-/// A handle carries its object's kind in its type: [`Value<Table>`](crate::Table),
-/// [`Value<Dict>`](crate::Dict), [`Value<List>`](crate::List),
-/// [`Value<Lambda>`](crate::Lambda), [`Value<Vector<E>>`](crate::Vector),
+/// A handle carries its object's kind in its type: [`Value<Table>`](crate::types::Table),
+/// [`Value<Dict>`](crate::types::Dict), [`Value<List>`](crate::types::List),
+/// [`Value<Lambda>`](crate::types::Lambda), [`Value<Vector<E>>`](crate::types::Vector),
 /// [`Value<q::KeyedTable>`](crate::q::KeyedTable), and `Value` alone,
-/// [`Value<Any>`](crate::Any), when the kind is not known. The kind costs nothing:
+/// [`Value<Any>`](crate::types::Any), when the kind is not known. The kind costs nothing:
 /// every handle is the same one pointer. Each kind's methods are on its own
 /// impl block below, so calling a table method on a dict does not compile.
 ///
@@ -82,8 +82,8 @@ fn refcount_overflow() -> ! {
 /// # Conversions
 ///
 /// Values are built from Rust data and read back through the std traits.
-/// The core's element types are newtypes ([`I64`](crate::I64),
-/// [`Date`](crate::Date), ...): each is the core's value, null included,
+/// The core's element types are newtypes ([`I64`](crate::types::I64),
+/// [`Date`](crate::types::Date), ...): each is the core's value, null included,
 /// with `get()` the only way out and `TryFrom` the only way in.
 ///
 /// - `Value::from(x)` builds an atom from any element newtype, its `NULL`
@@ -112,7 +112,7 @@ fn refcount_overflow() -> ! {
 ///
 /// No other native number converts into a value: an `i16`, `i32`, `u8` or
 /// `f32` atom goes through its newtype, `Value::from(I32::try_from(x)?)`, and
-/// text through [`sym`](crate::sym) or [`string`](crate::string).
+/// text through [`sym`](crate::text::sym) or [`string`](crate::text::string).
 ///
 /// ```
 /// use rayforce::{ErrorCode, Runtime, Value, Vector, F64, I32, I64};
@@ -143,7 +143,7 @@ fn refcount_overflow() -> ! {
 /// the sends of [`ipc::Connection`](crate::ipc::Connection),
 /// [`q::Connection`](crate::q::Connection) and
 /// [`q::Subscription`](crate::q::Subscription), the arguments of
-/// [`Value<Lambda>::call`](Value::call), `push` on a [`Value<List>`](crate::List)
+/// [`Value<Lambda>::call`](Value::call), `push` on a [`Value<List>`](crate::types::List)
 /// and [`Value::dict`], takes `impl TryInto<Value, Error: Into<Error>>`: a
 /// handle of any kind, by value or by reference, an element newtype, an
 /// `i64`, `f64` or `bool`, or a `Vec`, array, slice, `&Vec` or `&[T; N]` of

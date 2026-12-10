@@ -98,13 +98,15 @@
               release; the release removes both"
 )]
 
-pub use crate::serve::{By, Ended, RequestEnd, ServeOptions, Server, Wire};
+pub(crate) mod serve;
+
+pub use serve::{By, Ended, RequestEnd, ServeOptions, Server, Wire};
 
 use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, materialize, Error, ErrorCode, Result};
-use crate::kinds::Kind;
 use crate::poll::Poll;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
+use crate::types::kinds::Kind;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::Cell;

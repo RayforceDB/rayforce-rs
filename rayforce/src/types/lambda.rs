@@ -39,11 +39,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rayforce_sys as sys;
 
 use crate::error::{Error, ErrorCode, Result};
+use crate::expr::Operation;
 use crate::expr::{call, Expr};
-use crate::kinds::{Lambda, List};
-use crate::ops::Operation;
 use crate::raw::{self, Raw};
 use crate::runtime::{eval_value, Runtime};
+use crate::types::kinds::{Lambda, List};
 use crate::value::Value;
 
 pub(crate) mod sealed {
@@ -86,8 +86,8 @@ use sealed::{Arg, Args};
 /// # .unwrap();
 /// ```
 ///
-/// A bare `&str` is neither; text is [`sym`](crate::sym) or
-/// [`string`](crate::string):
+/// A bare `&str` is neither; text is [`sym`](crate::text::sym) or
+/// [`string`](crate::text::string):
 ///
 /// ```compile_fail
 /// # use rayforce::{Lambda, Runtime, Value};
@@ -241,8 +241,8 @@ impl Value<Lambda> {
     /// # .unwrap();
     /// ```
     ///
-    /// The arguments are expressions, so a [`col`](crate::col) names a column
-    /// and a [`sym`](crate::sym) is a **Symbol** value, as anywhere in a
+    /// The arguments are expressions, so a [`col`](crate::expr::col) names a column
+    /// and a [`sym`](crate::text::sym) is a **Symbol** value, as anywhere in a
     /// query. A wrong argument count fails when the query runs, with the
     /// core's [`ErrorCode::Domain`].
     ///

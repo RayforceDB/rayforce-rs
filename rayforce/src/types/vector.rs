@@ -22,12 +22,14 @@
               re-enables what lib.rs allows; the release removes both"
 )]
 
-pub use crate::elem::{Date, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8};
 use crate::error::{check, owned, owned_kind_or_panic, Error, ErrorCode, Result};
-use crate::kinds::{Kind, Vector};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
-use crate::text::{Str, Sym};
+use crate::text::{StrText, SymText};
+pub use crate::types::elem::{
+    Date, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8,
+};
+use crate::types::kinds::{Kind, Vector};
 use crate::types::Elem;
 use crate::value::{Value, WithCapacity};
 use core::ffi::c_void;
@@ -164,6 +166,28 @@ fixed_elem!(
     Timespan = Timespan, |x| sys::ray_timespan(x), |v| raw::as_i64(v);
     Guid = Guid, |x| sys::ray_guid(x.as_ptr()), |v| raw::guid_bytes(v).unwrap_or([0; 16]);
 );
+
+/// The element marker of a symbol vector: `Value<Vector<Sym>>`. Zero-sized,
+/// with a private field, so it appears in type position alone.
+#[derive(Debug)]
+pub struct Sym(());
+
+/// The element marker of a string vector: `Value<Vector<Str>>`. Zero-sized,
+/// with a private field, so it appears in type position alone.
+#[derive(Debug)]
+pub struct Str(());
+
+impl Sym {
+    /// The symbol null, the empty symbol: written into an atom or a vector,
+    /// it stores a null the core counts, where `sym("")` is refused.
+    pub const NULL: SymText<'static> = SymText::NULL;
+}
+
+impl Str {
+    /// The string null, the empty string: written into an atom or a vector,
+    /// it stores a null the core counts, where `string("")` is refused.
+    pub const NULL: StrText<'static> = StrText::NULL;
+}
 
 impl sealed::Sealed for Sym {
     const ELEM: Elem = Elem::Sym;
@@ -1088,7 +1112,7 @@ mod tests {
     #[test]
     fn a_failed_install_keeps_the_core_error_and_the_value() {
         Runtime::scope(|_rt| {
-            let mut out = Value::<Vector<Str>>::try_from([crate::string("kept")])?;
+            let mut out = Value::<Vector<Str>>::try_from([crate::text::string("kept")])?;
             // SAFETY: a NUL-terminated code and no format; answers an owned error.
             let r = unsafe { sys::ray_error(c"range".as_ptr(), std::ptr::null()) };
             // SAFETY: an owned error is one of the answers a growing write

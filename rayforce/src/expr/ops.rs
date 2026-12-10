@@ -16,8 +16,8 @@
 
 /// A builtin of the core, named as Rayfall names it.
 ///
-/// [`Expr::op`](crate::Expr::op) applies one to its operands, for the
-/// builtins [`Expr`](crate::Expr) has no method or operator for. Each
+/// [`Expr::op`](crate::expr::Expr::op) applies one to its operands, for the
+/// builtins [`Expr`](crate::expr::Expr) has no method or operator for. Each
 /// variant's doc gives the Rayfall name; the core checks the operands when
 /// the query runs, not when the expression is built.
 ///
@@ -145,9 +145,9 @@ pub enum Operation {
     /// `raze`, a list of vectors flattened into one vector.
     Raze,
     // Query
-    /// `select`, the query builtin behind [`Select`](crate::Select).
+    /// `select`, the query builtin behind [`Select`](crate::expr::Select).
     Select,
-    /// `update`, the query builtin behind [`Update`](crate::Update).
+    /// `update`, the query builtin behind [`Update`](crate::expr::Update).
     Update,
     /// `insert`, appending rows to a table.
     Insert,

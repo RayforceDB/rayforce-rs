@@ -6,8 +6,8 @@
 //! Building one touches no engine: it needs no [`Runtime`], never panics, and
 //! is `Send`, `Sync`, `Clone`, `Debug` and `PartialEq`. The binding lowers it
 //! to the engine's form only when a query runs it, in
-//! [`Select::execute`](crate::Select::execute),
-//! [`Update::execute`](crate::Update::execute) and [`Expr::execute`].
+//! [`Select::execute`](crate::expr::Select::execute),
+//! [`Update::execute`](crate::expr::Update::execute) and [`Expr::execute`].
 //!
 //! ```
 //! use rayforce::{col, sym, Runtime, Table, Value};
@@ -28,8 +28,8 @@
 //! # Names, columns and globals
 //!
 //! A **Name** is code: the core resolves it when the query runs, and the
-//! expression holds only the text. Inside a [`Select`](crate::Select) or an
-//! [`Update`](crate::Update), [`col`] names a column of the table, else a
+//! expression holds only the text. Inside a [`Select`] or an
+//! [`Update`], [`col`] names a column of the table, else a
 //! **Global**, else a builtin; outside one, in [`Expr::execute`], a
 //! **Global** or a builtin. [`call`] names the function it calls the same
 //! way. A name taken from user input can therefore read any **Global** or
@@ -91,13 +91,20 @@
               release; the release removes both"
 )]
 
+mod ops;
+mod query;
+
+pub use ops::Operation;
+pub use query::{Order, Select, Update};
+
 use crate::error::Result;
-use crate::kinds::Vector;
-use crate::ops::Operation;
 use crate::runtime::{eval_value, Runtime};
-use crate::text::{string, sym, Str, StrText, Sym, SymText, Text};
+use crate::text::{string, sym, StrText, SymText, Text};
+use crate::types::kinds::Vector;
+use crate::types::vector::{
+    Date, Guid, Str, Sym, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8,
+};
 use crate::value::Value;
-use crate::vector::{Date, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8};
 use std::fmt;
 
 /// An expression: a name, a **Literal**, or an operation over expressions.
@@ -530,7 +537,7 @@ impl fmt::Debug for Expr {
 /// The name is not checked until the query runs: one the table and the
 /// environment both lack fails then with the core's error, such as
 /// [`ErrorCode::Schema`](crate::ErrorCode::Schema) in a
-/// [`Select`](crate::Select) projection or filter, and
+/// [`Select`] projection or filter, and
 /// [`ErrorCode::Name`](crate::ErrorCode::Name) in [`Expr::execute`].
 ///
 /// ```
@@ -1005,7 +1012,7 @@ impl Expr {
     ///
     /// Outside a query it is the element at position 0, a null included,
     /// and the type's null for an empty vector. As an aggregate in a
-    /// [`Select`](crate::Select), grouped or not, the core skips nulls.
+    /// [`Select`], grouped or not, the core skips nulls.
     ///
     /// ```
     /// use rayforce::{lit, Runtime};
@@ -1160,7 +1167,7 @@ impl Expr {
     ///
     /// `mask` is a boolean vector as long as `self`, or the query fails with
     /// [`ErrorCode::Length`](crate::ErrorCode::Length) when it runs. Inside
-    /// a [`Select`](crate::Select), `sum` and `count` over a filter become a
+    /// a [`Select`], `sum` and `count` over a filter become a
     /// masked sum, so each group keeps its own rows:
     /// `col("qty").filter(col("side").eq(sym("B"))).sum()`.
     ///
@@ -1201,7 +1208,7 @@ impl Expr {
     /// The expression lowers each time it runs, so one `Expr` can run many
     /// times, and in a later scope. A [`col`] whose **Global** is unbound
     /// when it runs fails, as does an
-    /// [`apply`](crate::Value::<crate::Lambda>::apply) whose
+    /// [`apply`](crate::Value::<crate::types::Lambda>::apply) whose
     /// **Lambda** was freed.
     ///
     /// # Errors

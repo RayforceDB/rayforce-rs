@@ -1,5 +1,6 @@
-//! Text: the element markers [`Sym`] and [`Str`], the writers [`sym`] and
-//! [`string`], and [`Text`], the engine's text as a closure borrows it.
+//! Text: the writers [`sym`] and [`string`], and [`Text`], the engine's text
+//! as a closure borrows it. A text vector's element markers, [`Sym`] and
+//! [`Str`], are element types, in [`types`](crate::types).
 //!
 //! The core keeps a **Symbol** as an id into its intern table and a
 //! **String** as bytes, UTF-8 or not, and reads the empty value of either as
@@ -28,39 +29,27 @@
 )]
 
 use crate::error::{owned, Error, ErrorCode, Result};
-use crate::kinds::Vector;
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::kinds::Vector;
+use crate::types::vector::sealed::Sealed;
+use crate::types::vector::{Str, Sym, VecElem};
 use crate::types::{Elem, Type};
 use crate::value::Value;
-use crate::vector::sealed::Sealed;
-use crate::vector::VecElem;
 use core::ffi::c_void;
 use rayforce_sys as sys;
 use std::borrow::Cow;
 use std::fmt::{self, Write as _};
 use std::iter::FusedIterator;
 
-/// The element marker of a symbol vector: `Value<Vector<Sym>>`. Zero-sized,
-/// with a private field, so it appears in type position alone.
-#[derive(Debug)]
-pub struct Sym(());
-
-/// The element marker of a string vector: `Value<Vector<Str>>`. Zero-sized,
-/// with a private field, so it appears in type position alone.
-#[derive(Debug)]
-pub struct Str(());
-
-impl Sym {
-    /// The symbol null, the empty symbol: written into an atom or a vector,
-    /// it stores a null the core counts, where `sym("")` is refused.
-    pub const NULL: SymText<'static> = SymText(None);
+impl SymText<'static> {
+    /// [`Sym::NULL`]'s text: the null, which [`sym`] cannot make.
+    pub(crate) const NULL: Self = Self(None);
 }
 
-impl Str {
-    /// The string null, the empty string: written into an atom or a vector,
-    /// it stores a null the core counts, where `string("")` is refused.
-    pub const NULL: StrText<'static> = StrText(None);
+impl StrText<'static> {
+    /// [`Str::NULL`]'s text: the null, which [`string`] cannot make.
+    pub(crate) const NULL: Self = Self(None);
 }
 
 /// Text to write as a **Symbol**, made by [`sym`], or [`Sym::NULL`].
@@ -298,14 +287,14 @@ impl Value<Vector<Str>> {
     }
 }
 
-crate::convert::bulk!(@forms TryFrom SymText<'a> => Sym, Value::<Vector<Sym>>::try_from_syms;
+crate::types::convert::bulk!(@forms TryFrom SymText<'a> => Sym, Value::<Vector<Sym>>::try_from_syms;
     ['a] &[SymText<'a>], |x| x;
     ['a] Vec<SymText<'a>>, |x| &x;
     ['a] &Vec<SymText<'a>>, |x| x;
     ['a, const N: usize] [SymText<'a>; N], |x| &x;
     ['a, const N: usize] &[SymText<'a>; N], |x| x;
 );
-crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::try_from_strs;
+crate::types::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::try_from_strs;
     ['a] &[StrText<'a>], |x| x;
     ['a] Vec<StrText<'a>>, |x| &x;
     ['a] &Vec<StrText<'a>>, |x| x;
@@ -712,12 +701,12 @@ impl TryFrom<&Value> for String {
 
 pub(crate) mod sealed {
     use super::Text;
-    use crate::kinds::Vector;
+    use crate::types::kinds::Vector;
     use crate::value::Value;
     use crate::Result;
 
     /// A text element: how a vector of them reads element `idx`.
-    pub trait TextCell: crate::vector::VecElem + Sized {
+    pub trait TextCell: crate::types::vector::VecElem + Sized {
         /// Element `idx`, `None` for the empty value.
         ///
         /// # Errors

@@ -20,9 +20,9 @@
 )]
 
 use crate::error::{Error, ErrorCode, Result};
+use crate::types::vector::VecElem;
 use crate::types::Type;
 use crate::value::Value;
-use crate::vector::VecElem;
 use std::marker::PhantomData;
 
 pub(crate) mod sealed {
@@ -237,8 +237,8 @@ const _: () = {
     assert!(size_of::<Value<Dict>>() == one);
     assert!(size_of::<Value<List>>() == one);
     assert!(size_of::<Value<Lambda>>() == one);
-    assert!(size_of::<Value<Vector<crate::I64>>>() == one);
-    assert!(size_of::<Value<Vector<crate::Sym>>>() == one);
+    assert!(size_of::<Value<Vector<crate::types::I64>>>() == one);
+    assert!(size_of::<Value<Vector<crate::types::Sym>>>() == one);
     assert!(size_of::<Value<crate::q::KeyedTable>>() == one);
 };
 

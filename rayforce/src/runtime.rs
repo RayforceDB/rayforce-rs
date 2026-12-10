@@ -23,7 +23,7 @@
 //!   thread-locals are dropped before its runtime is destroyed. The teardown
 //!   order is on [`Runtime::scope`].
 //!
-//! So a `thread_local!` cache of a compiled [`crate::Lambda`] works for the
+//! So a `thread_local!` cache of a compiled [`crate::types::Lambda`] works for the
 //! whole scope, and the next scope starts with it empty.
 //!
 //! The last point holds on Linux and macOS only. It rests on a thread's
@@ -63,9 +63,9 @@
 
 use crate::env::{UnaryFn, VaryFn};
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
-use crate::kinds::Kind;
-use crate::lambda::Lambdas;
 use crate::poll::Poll;
+use crate::types::kinds::Kind;
+use crate::types::lambda::Lambdas;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::{Cell, OnceCell};
@@ -184,7 +184,7 @@ impl Phase {
 /// connection ([`crate::ipc::Connection::connect`],
 /// [`crate::q::Connection::connect`]), decoding a q response
 /// ([`crate::q::decode_response`]), loading a table from files
-/// ([`Value::read_csv`]) and running an expression ([`crate::Expr::execute`]).
+/// ([`Value::read_csv`]) and running an expression ([`crate::expr::Expr::execute`]).
 /// A `&Runtime` cannot reach another thread, so
 /// such a call from a thread spawned inside the scope does not compile.
 ///
@@ -870,7 +870,7 @@ impl Runtime {
         RUNTIME.try_with(|slot| slot.get().map(f)).ok().flatten()
     }
 
-    /// The **Globals** [`Value::<Lambda>::apply`](crate::Lambda) generated.
+    /// The **Globals** [`Value::<Lambda>::apply`](crate::types::Lambda) generated.
     pub(crate) fn lambdas(&self) -> &Lambdas {
         &self.lambdas
     }
@@ -944,7 +944,7 @@ impl Drop for Runtime {
         // `Value` is left, since the scope's closure has returned.
         unsafe { sys::ray_runtime_destroy(self.rt) };
         PHASE.set(Phase::Destroyed);
-        crate::serve::stop_installed();
+        crate::ipc::serve::stop_installed();
         // Last, so the next scope's create cannot overlap this teardown.
         LIVE.store(false, Ordering::SeqCst);
     }

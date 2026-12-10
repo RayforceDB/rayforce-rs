@@ -19,11 +19,11 @@
 use std::collections::HashSet;
 
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
+use crate::expr::Operation;
 use crate::expr::{col, Expr, Node};
-use crate::kinds::{Dict, Kind, List, Table, Vector};
-use crate::ops::Operation;
 use crate::runtime::eval_value;
-use crate::text::Sym;
+use crate::types::kinds::{Dict, Kind, List, Table, Vector};
+use crate::types::vector::Sym;
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -201,7 +201,7 @@ impl Select {
 
     /// Project the column `name` through unchanged.
     ///
-    /// The name resolves as [`col`](crate::col) resolves it: a name the
+    /// The name resolves as [`col`](crate::expr::col) resolves it: a name the
     /// table lacks is read as a **Global** or a builtin, and fails at
     /// [`execute`](Self::execute) when nothing has it.
     ///

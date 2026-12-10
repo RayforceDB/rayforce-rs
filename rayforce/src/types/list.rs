@@ -17,9 +17,9 @@
 )]
 
 use crate::error::{owned, Error, Result};
-use crate::kinds::List;
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::kinds::List;
 use crate::value::{Value, WithCapacity};
 use rayforce_sys as sys;
 use std::iter::FusedIterator;

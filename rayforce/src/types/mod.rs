@@ -1,4 +1,17 @@
-//! [`Type`] and [`Elem`]: the engine's types, by name rather than by code.
+//! What a [`Value`](crate::Value) holds: its kind, its element types, and
+//! the engine's types by name.
+//!
+//! - The kinds a handle names in its type: [`Any`], [`Table`], [`Dict`],
+//!   [`List`], [`Lambda`] and [`Vector<E>`](Vector), with the traits
+//!   [`Kind`] and [`Typed`].
+//! - The element types of a vector, the core's values with their null:
+//!   [`B8`], [`U8`], [`I16`], [`I32`], [`I64`], [`F32`], [`F64`], [`Date`],
+//!   [`Time`], [`Timestamp`], [`Timespan`] and [`Guid`], all [`FixedElem`],
+//!   and the text markers [`Sym`] and [`Str`]; [`VecElem`] covers the
+//!   fourteen. The text itself is in [`text`](crate::text).
+//! - [`Type`] and [`Elem`], the engine's types, by name rather than by code.
+//! - The iterators [`VectorIter`], [`ListIter`] and [`DictIter`], the
+//!   arguments of a lambda call, [`IntoArgs`], and [`WithCapacity`].
 #![warn(
     missing_docs,
     clippy::missing_errors_doc,
@@ -11,6 +24,26 @@
     reason = "S12 (documentation audit and 2.0 release): this module's audit \
               re-enables what lib.rs allows; the release removes both"
 )]
+
+pub(crate) mod convert;
+mod dict;
+mod elem;
+pub(crate) mod kinds;
+pub(crate) mod lambda;
+mod list;
+mod scalars;
+mod table;
+pub(crate) mod vector;
+
+pub use crate::value::WithCapacity;
+pub use dict::DictIter;
+pub use kinds::{Any, Dict, Kind, Lambda, List, Table, Typed, Vector};
+pub use lambda::IntoArgs;
+pub use list::ListIter;
+pub use vector::{
+    Date, FixedElem, Guid, Str, Sym, Time, Timespan, Timestamp, VecElem, VectorIter, B8, F32, F64,
+    I16, I32, I64, U8,
+};
 
 use crate::raw::type_id;
 use rayforce_sys as sys;

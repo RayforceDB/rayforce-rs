@@ -15,10 +15,11 @@
 )]
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
-use crate::kinds::{Table, Vector};
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
-use crate::text::{sym, Sym, Text, TextBuf};
+use crate::text::{sym, Text, TextBuf};
+use crate::types::kinds::{Table, Vector};
+use crate::types::vector::Sym;
 use crate::types::{Elem, Type};
 use crate::value::Value;
 use rayforce_sys as sys;
