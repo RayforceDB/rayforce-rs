@@ -54,20 +54,25 @@ jobs:
         # cargo call of a `make` run.
         core: [release, debug]
         os: [ubuntu-latest]
-        # macOS is a platform the crate documents and deny.toml counts, so it
-        # is built and tested too. One leg: the debug flavour's detector lives
-        # in the core and is not platform code.
+        # macOS and Linux on ARM are platforms the crate documents and
+        # deny.toml counts, so they are built and tested too. One leg each:
+        # the debug flavour's detector lives in the core and is not platform
+        # code. The ARM leg is where an `i8` spelled for `c_char`, or a cast
+        # that holds only on x86_64, fails.
         include:
           - core: release
             os: macos-latest
+          - core: release
+            os: ubuntu-24.04-arm
     env:
       # The core's `-march`, `native` when unset. Its Makefile names x86-64-v3
       # (AVX2, which every hosted x86 runner has) as the CI choice, as clang's
       # -march=native reports an invalid feature combination on an AVX10 host.
       # build.rs and the server build's `make` both read it, and the cache key
-      # names it. The macOS runners are arm64, where the level means nothing:
-      # empty is unset, so the core builds for the runner's own CPU.
-      RAY_MARCH: ${{ startsWith(matrix.os, 'ubuntu') && 'x86-64-v3' || '' }}
+      # names it. The macOS runners and the Linux ARM ones are arm64, where
+      # the level means nothing: empty is unset, so the core builds for the
+      # runner's own CPU.
+      RAY_MARCH: ${{ matrix.os == 'ubuntu-latest' && 'x86-64-v3' || '' }}
     steps:
       # The C core and the rayforce-q client are submodules under
       # rayforce-sys/vendor/, so this one checkout brings the whole build.
@@ -113,7 +118,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ env.RAY_MARCH }}-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ matrix.core }}-${{ env.RAY_MARCH }}-${{ hashFiles('Cargo.lock') }}
 
       # A restored target/ keeps the times of the job that saved it, which may
       # have built after this job's checkout. Its outputs would then look newer
@@ -148,11 +153,11 @@ jobs:
       # Once each is enough: a feature gates conversions, not anything the
       # core's flavour or the platform changes.
       - name: Test without default features
-        if: matrix.core == 'release' && runner.os == 'Linux'
+        if: matrix.core == 'release' && matrix.os == 'ubuntu-latest'
         run: make test ARGS=--no-default-features
 
       - name: Test with chrono alone
-        if: matrix.core == 'release' && runner.os == 'Linux'
+        if: matrix.core == 'release' && matrix.os == 'ubuntu-latest'
         run: make test ARGS="--no-default-features --features chrono"
 
       - name: Check the packaged crate carries the vendored core
