@@ -50,7 +50,8 @@ decodes to.
 
 ## Chrono conversions
 
-With the `chrono` feature, the temporal types convert to and from `chrono`'s,
+With the `chrono` feature, which is off by default (`features = ["chrono"]`),
+the temporal types convert to and from `chrono`'s,
 with the epoch shift handled for you: `NaiveDate` and `Date`, `NaiveTime` and
 `Time`, `DateTime<Utc>` and `Timestamp`, `chrono::Duration` and `Timespan`.
 Into a temporal type is `TryFrom`, which refuses a value outside the type's

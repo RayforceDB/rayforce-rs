@@ -1,8 +1,9 @@
 # :material-format-text: String
 
-A `String` value is a character vector — free-form text stored inline, byte for
-byte. Unlike a [symbol](symbol.md) it is *not* interned, so strings suit unique
-or high-cardinality text.
+A **String** is free-form text, stored as its bytes. Unlike a
+[symbol](symbol.md) it is *not* interned, so strings suit unique or
+high-cardinality text. A string atom is `Type::Atom(Elem::Str)`, and a vector
+of strings is a `Value<Vector<Str>>`.
 
 /// note | Assume a live runtime
 ```rust

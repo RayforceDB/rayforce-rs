@@ -53,7 +53,8 @@ assert!(i32::try_from(&Value::try_from(5)?).is_err());
 
 The null of each signed integer is its `MIN` value, named `I16::NULL`,
 `I32::NULL` and `I64::NULL`. `TryFrom` refuses the `MIN` value, so a number
-meant as data never turns into a null. `U8` has no null.
+meant as data never turns into a null. `U8` has no `NULL`, as a u8 vector
+holds no null.
 
 ```rust
 # use rayforce::{Runtime, Value, Vector, I16, I32, I64};

@@ -55,8 +55,8 @@ with column names, per-column types, and a row/column footer:
 
 ## `Clone`
 
-A `Value<Table>` is `Clone`. Cloning is cheap — it bumps a reference count on the shared
-backing buffers rather than copying the data, so you can freely keep a copy
+A `Value<Table>` is `Clone`. Cloning is cheap: it bumps the table's reference
+count rather than copying the data, so you can freely keep a copy
 before handing a table off to a transform or query.
 
 ```rust

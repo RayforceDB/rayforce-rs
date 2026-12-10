@@ -29,7 +29,7 @@ assert_eq!(v.ty(), Type::Atom(Elem::I64));
 assert_eq!(v.ty().to_string(), "i64"); // the engine's name for the type
 assert!(matches!(v.ty(), Type::Atom(_))); // an atom, not a vector
 v.is_null();   // false
-v.ref_count(); // current handle count
+v.ref_count(); // the core's count: handles, and holders such as a list
 println!("{v}"); // engine's textual form
 # Ok(())
 # }).unwrap();

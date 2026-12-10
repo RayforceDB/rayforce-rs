@@ -8,8 +8,9 @@ can touch only the columns they need.
 ## Save splayed — `save_splayed`
 
 `save_splayed(dir, sym_path)` writes the table into directory `dir`, one file
-per column. The second argument is an optional path to a **symbol file** that
-enumerated symbol columns are written against. Both paths are path-like (a
+per column. Symbol columns are written as positions in a **symbol file**. The
+second argument is its path; with `None` it is `dir/.sym`, or the parted
+root's `.sym` when `dir` is a partition. Both paths are path-like (a
 `&str`, a `Path` or a `PathBuf`) and of the same type, so a bare `None`
 needs no annotation.
 
@@ -26,23 +27,22 @@ Runtime::scope(|_rt| {
         ],
     )?;
 
-    // this table has a symbol column, so supply a symfile path
+    // a symbol file shared by every table under /tmp/db
     t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
 
-!!! warning "Symbol columns need a symfile"
-    If the table contains any **symbol** column, you must pass an explicit
-    `Some(path)` for the symbol file — symbols are stored as enumerations against
-    it. A table with only numeric columns can pass `None`. Use the **same**
-    symfile path when you load the table back.
+!!! warning "Load with the symbol file you saved with"
+    A table saved with `Some(path)` loads only with the **same** path. One
+    saved with `None` loads with `None`, which finds `dir/.sym` again. A table
+    with no symbol column needs no symbol file at all.
 
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    // numeric-only table: no symfile required
+    // no symbol file named: one goes to /tmp/db/nums/.sym if needed
     let nums = Value::table(
         &["a", "b"],
         &[Value::try_from([1i64, 2, 3])?, Value::try_from([1.0f64, 2.0, 3.0])?],
@@ -56,7 +56,7 @@ Runtime::scope(|_rt| {
 ## Load splayed — `Value::load_splayed`
 
 `Value::load_splayed(rt, dir, sym_path)` reads a splayed table back. Pass the
-same `sym_path` you saved with (or `None` for numeric-only tables).
+same `sym_path` you saved with, or `None` for a table saved with `None`.
 
 ```rust
 # use rayforce::{sym, Runtime, Sym, Table, Value, Vector, I64};
