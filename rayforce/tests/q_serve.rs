@@ -269,6 +269,29 @@ fn port_zero_and_ipv6_are_not_served_yet() {
     .unwrap();
 }
 
+/// A port another socket holds is refused with `io` on both wires, the
+/// code of the socket failing.
+#[test]
+fn a_port_in_use_is_io() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = held.local_addr().unwrap();
+        let q = poll
+            .q()
+            .serve(addr, &q::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(q.code(), ErrorCode::Io, "{q}");
+        let native = poll
+            .ipc()
+            .serve(addr, &rayforce::ipc::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(native.code(), ErrorCode::Io, "{native}");
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// The listener binds the address it is given, not every interface: a peer
 /// that reaches this host through another address finds nothing there.
 #[test]
