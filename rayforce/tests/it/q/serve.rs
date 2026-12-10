@@ -107,7 +107,7 @@ fn an_async_push_reaches_a_rayfall_function() {
         let keys: Value<Vector<rayforce::types::Sym>> = got.keys().try_into()?;
         assert_eq!(keys.get(0)?.flatten().unwrap(), "trade");
         let values: Value<List> = got.values().try_into()?;
-        let column: Value<Vector<I64>> = values.get(0)?.try_into()?;
+        let column: Value<Vector<I64>> = values.get(0).unwrap().try_into()?;
         assert_eq!(
             column.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(10), Some(11), Some(12)]

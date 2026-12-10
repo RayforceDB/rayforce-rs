@@ -133,6 +133,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   gone.
 - `Value<List>::iter()` yields `Value`, where it yielded `Result<Value>`:
   drop the `?`.
+- `v.get(i)?` on a list → `v.get(i)` on `Value<List>`, an `Option<Value>`,
+  `None` past the end, where it was an error: replace the `?`.
 - `table.column(name)?` answers an `Option<Value>`: `None` for a name the
   table lacks, where that was an error. `get(key)` on a `Value<Dict>` answers
   `None` for a missing key too.
@@ -605,6 +607,12 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - **Breaking: `Value<List>::iter()` yields `Value`**, where it yielded
   `Result<Value>`: drop the `?` on each item.
 
+- **Breaking: `Value<List>::get(i)` answers `Option<Value>`, `None` past the
+  end**, where it was a `Result` erring past the end. Past the end is the
+  only way it fails, and every other `get` answers `None` there, as
+  `slice::get` does: a vector's, a text vector's and a dict's for a missing
+  key.
+
 - **Breaking: text is written with `sym` and `string`, and read as its
   exact bytes.** `sym("A")` is a symbol and `string("A")` a
   string, so the kind of text shows at every call site; `string` also takes
@@ -938,7 +946,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
     `Type`. Its text names what was expected and what was found, and a
     failed check allocates nothing, so trying one kind after another is
     cheap;
-  - an index or count out of bounds (`get`, `set`, `column_at`, a chrono
+  - an index or count out of bounds (`set`, `column_at`, a chrono
     date, time or timestamp past chrono's range, a q timeout or keepalive
     past `i32::MAX` ms, more q column names than an `i32` counts) gives
     `Range`;
@@ -1183,7 +1191,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   function answers a `Result`.** A query's `execute`, `Expr::execute`,
   `insert_row`, `insert_columns`, `upsert_columns`, `head`, `tail`,
   `take`, the joins, `Lambda::call`, `execute` on a native or q
-  connection, the file functions and `List::get` panicked when the core
+  connection and the file functions panicked when the core
   could not allocate the form, the path or the atom they build; they
   answer `ErrorCode::Oom`. `column_names()` answers
   `Result<Vec<TextBuf>>` for the same reason. What still panics on it is

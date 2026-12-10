@@ -77,26 +77,24 @@ impl Value<List> {
     }
 
     /// Item `idx`, a new handle to it, of unknown kind: the list's own
-    /// object, not a copy.
+    /// object, not a copy. `None` past the end, like
+    /// [`slice::get`](prim@slice#method.get).
     ///
     /// ```
     /// use rayforce::types::List;
-    /// use rayforce::{ErrorCode, Runtime, Value};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let l: Value<List> = rt.eval("(list 1 'a)")?.try_into()?;
-    ///     assert_eq!(i64::try_from(&l.get(0)?)?, 1);
-    ///     assert_eq!(l.get(2).unwrap_err().code(), ErrorCode::Range);
+    ///     assert_eq!(i64::try_from(&l.get(0).unwrap())?, 1);
+    ///     assert!(l.get(2).is_none());
     ///     Ok(())
     /// })
     /// # .unwrap();
     /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorCode::Range`](crate::ErrorCode::Range) past the end.
-    pub fn get(&self, idx: usize) -> Result<Value> {
-        self.as_any().element(idx)
+    #[must_use]
+    pub fn get(&self, idx: usize) -> Option<Value> {
+        (idx < self.len()).then(|| self.item(idx))
     }
 
     /// Item `idx`, a new reference to it.

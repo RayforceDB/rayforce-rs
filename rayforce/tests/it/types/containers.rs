@@ -295,6 +295,19 @@ fn list_heterogeneous() {
     .unwrap();
 }
 
+// Past the end is `None`, as for `slice::get` and a vector's `get`.
+#[test]
+fn list_get_past_the_end_is_none() {
+    Runtime::scope(|_rt| {
+        let l = Value::<List>::try_from(&[Value::try_from(1)?, Value::try_from(2)?][..])?;
+        assert!(l.get(1).is_some());
+        assert!(l.get(2).is_none(), "past the end");
+        assert!(l.get(usize::MAX).is_none());
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn list_push() {
     Runtime::scope(|_rt| {
@@ -305,7 +318,7 @@ fn list_push() {
         l.push(Value::<Vector<I64>>::try_from([3i64])?).unwrap();
         assert_eq!(l.len(), 3);
         assert_eq!(String::try_from(&l.get(1).unwrap())?, "two");
-        let third: Value<Vector<I64>> = l.get(2)?.try_into()?;
+        let third: Value<Vector<I64>> = l.get(2).unwrap().try_into()?;
         assert_eq!(third.iter().map(I64::get).collect::<Vec<_>>(), [Some(3)]);
         Ok(())
     })

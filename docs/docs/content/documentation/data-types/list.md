@@ -54,8 +54,8 @@ assert_eq!(i64::try_from(&items[0])?, 42); // still usable
 
 ## Access
 
-Use `get` to pull element `i` back out as a `Value`, then read it with the
-appropriate typed reader:
+Use `get` to pull element `i` back out as a `Value`, `None` past the end as
+for a slice, then read it with the appropriate typed reader:
 
 ```rust
 # use rayforce::expr::{
@@ -66,9 +66,10 @@ appropriate typed reader:
 # use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let l = Value::<List>::try_from([Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?])?;
-assert_eq!(i64::try_from(&l.get(0)?)?, 42);
-assert_eq!(String::try_from(&l.get(1)?)?, "x");
-assert_eq!(f64::try_from(&l.get(2)?)?, 3.5);
+assert_eq!(i64::try_from(&l.get(0).unwrap())?, 42);
+assert_eq!(String::try_from(&l.get(1).unwrap())?, "x");
+assert_eq!(f64::try_from(&l.get(2).unwrap())?, 3.5);
+assert!(l.get(3).is_none());
 # Ok(())
 # }).unwrap();
 ```
@@ -91,7 +92,7 @@ let mut l = Value::<List>::with_capacity(2);
 l.push(&Value::try_from(1)?)?;
 l.push(&Value::try_from(sym("two"))?)?;
 assert_eq!(l.len(), 2);
-assert_eq!(String::try_from(&l.get(1)?)?, "two");
+assert_eq!(String::try_from(&l.get(1).unwrap())?, "two");
 # Ok(())
 # }).unwrap();
 ```
