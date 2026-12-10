@@ -126,7 +126,47 @@ impl Clock for Monotonic {
 }
 
 /// How a request ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// A later release may add an outcome, so a `match` from outside the crate
+/// needs a wildcard arm. Without one it does not compile:
+///
+/// ```compile_fail
+/// use rayforce::ipc::Ended;
+/// fn outcome(end: Ended) -> &'static str {
+///     match end {
+///         Ended::Answered => "answered",
+///         Ended::Failed(_) => "failed",
+///         Ended::Cancelled(_) => "cancelled",
+///     }
+/// }
+/// ```
+/// Control, with the wildcard arm:
+/// ```
+/// use rayforce::ipc::Ended;
+/// fn outcome(end: Ended) -> &'static str {
+///     match end {
+///         Ended::Answered => "answered",
+///         Ended::Failed(_) => "failed",
+///         Ended::Cancelled(_) => "cancelled",
+///         _ => "other",
+///     }
+/// }
+/// ```
+///
+/// It and [`By`] implement `Hash`, so outcomes count in a map:
+///
+/// ```
+/// use std::collections::HashMap;
+/// use rayforce::ipc::{By, Ended};
+/// let mut counts: HashMap<Ended, usize> = HashMap::new();
+/// for end in [Ended::Answered, Ended::Cancelled(By::Budget), Ended::Answered] {
+///     *counts.entry(end).or_default() += 1;
+/// }
+/// assert_eq!(counts[&Ended::Answered], 2);
+/// assert_eq!(counts[&Ended::Cancelled(By::Budget)], 1);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Ended {
     /// Evaluated, and its value sent back.
     Answered,
@@ -136,8 +176,10 @@ pub enum Ended {
     Cancelled(By),
 }
 
-/// Who stopped a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Who stopped a request. A later release may add a cause, so a `match` from
+/// outside the crate needs a wildcard arm, as on [`Ended`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum By {
     /// It ran past the server's budget.
     Budget,
@@ -152,7 +194,11 @@ pub enum By {
 ///
 /// A request its client cancelled while it was still queued never starts, so
 /// it has no end here. The core's query log records it.
+///
+/// The fields are public to read. A later release may add one, so only the
+/// server builds a `RequestEnd`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RequestEnd {
     /// The request as the client sent it, whole: verbatim when it was a
     /// string, formatted back to source otherwise.

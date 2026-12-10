@@ -392,6 +392,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   monotonic clock. The injectable clock was a test seam; it stays inside the
   crate until the core enforces a request budget itself, and then goes.
 
+  `ipc::Ended`, `ipc::By`, `ipc::RequestEnd` and `q::Keepalive` are
+  `#[non_exhaustive]`, so a later outcome, cause or keepalive mode is not a
+  breaking change: a `match` on one from outside the crate needs a `_` arm,
+  and only the server builds a `RequestEnd`, whose fields stay public to
+  read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.

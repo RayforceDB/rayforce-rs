@@ -46,7 +46,11 @@ use crate::value::Value;
 /// The same three choices as the core's own client (`ray_ipc_connect_opts`).
 /// The kernel does the probing, so a peer that is alive but slow to push is
 /// never affected: probes only go out while nothing is in flight.
+///
+/// A later release may add a mode, so a `match` from outside the crate needs
+/// a wildcard arm.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Keepalive {
     /// The core's default: a silent peer is dead after about 60 s, with no
     /// bound on how long sent data may stay unacknowledged.
