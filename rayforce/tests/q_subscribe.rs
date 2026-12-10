@@ -816,3 +816,87 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
     })
     .unwrap();
 }
+
+// --- A sync send from a handler ------------------------------------------------
+
+thread_local! {
+    /// The subscription a handler sends on, kept where the handler finds it.
+    static NESTING: RefCell<Option<q::Subscription>> = const { RefCell::new(None) };
+}
+
+/// What the handler's own send answered: `Ok` with the value, or the code.
+static NESTED: Mutex<Option<Result<i64, ErrorCode>>> = Mutex::new(None);
+
+/// A handler that sends sync on the subscription it was pushed on.
+struct SendsBack;
+impl env::VaryFn for SendsBack {
+    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
+        let sent = NESTING.with(|s| {
+            s.borrow().as_ref().map(|sub| {
+                sub.send(1)
+                    .and_then(|v| i64::try_from(&v))
+                    .map_err(|e| e.code())
+            })
+        });
+        *NESTED.lock().unwrap() = sent;
+        Value::null()
+    }
+}
+
+/// A peer that answers each sync request with 100 times its count, and
+/// pushes `(upd 1)` before it answers the first, so the push is dispatched
+/// while that send waits.
+fn spawn_pushing_while_answering() -> u16 {
+    one_client_peer(q_login, |mut sock| {
+        let mut n = 0i64;
+        while let Some((ty, _)) = read_frame(&mut sock) {
+            if ty != SYNC {
+                continue;
+            }
+            n += 1;
+            if n == 1 {
+                let push = frame(ASYNC, &list(&[sym_atom("upd"), long_atom(1)]));
+                if sock.write_all(&push).is_err() {
+                    return;
+                }
+            }
+            if sock
+                .write_all(&frame(RESPONSE, &long_atom(100 * n)))
+                .is_err()
+            {
+                return;
+            }
+        }
+    })
+}
+
+/// A handler's sync send on the connection a send is waiting on cannot be
+/// answered, as both would claim the next response: it is refused with
+/// `domain`, the connection stays open, and the waiting send gets its answer.
+#[test]
+fn a_sync_send_while_a_send_on_the_connection_waits_is_domain() {
+    Runtime::scope(|rt| {
+        *NESTED.lock().unwrap() = None;
+        let poll = rt.poll()?;
+        rt.bind_vary::<SendsBack>("upd")?;
+        let port = spawn_pushing_while_answering();
+        let sub = q::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &q::ConnectOptions::default(),
+        )?
+        .attach(&poll)?;
+        NESTING.with(|s| *s.borrow_mut() = Some(sub));
+        let outer = NESTING.with(|s| s.borrow().as_ref().map(|sub| sub.send(0)));
+        let outer = i64::try_from(&outer.expect("kept")?)?;
+        assert_eq!(outer, 100, "the waiting send gets its answer");
+        let nested = NESTED.lock().unwrap().take();
+        assert_eq!(nested, Some(Err(ErrorCode::Domain)));
+        NESTING.with(|s| {
+            let sub = s.borrow_mut().take().expect("kept");
+            assert!(sub.is_alive(), "the connection stays open");
+        });
+        Ok(())
+    })
+    .unwrap();
+}

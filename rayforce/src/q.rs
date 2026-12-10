@@ -748,6 +748,7 @@ impl Connection {
             id,
             data,
             token,
+            waiting: Cell::new(false),
         })
     }
 }
@@ -1086,6 +1087,10 @@ pub struct Subscription {
     /// The other part. `data` alone is not enough — it is a freed-and-reused
     /// allocation, so a successor can land on the same address.
     token: u64,
+    /// A sync send on this connection is waiting for its response. A
+    /// handler it dispatches cannot send sync on it: both would claim the
+    /// next response.
+    waiting: Cell<bool>,
 }
 
 /// The address and [`is_alive`](Subscription::is_alive), as `open`.
@@ -1108,9 +1113,11 @@ impl Subscription {
     /// call returns. A subscribe whose first batch overtakes
     /// its own acknowledgement is normal, not a race.
     ///
-    /// Do not call this from inside a handler: the C layer refuses a nested
-    /// sync send on a busy handle, and you will get an error rather than a
-    /// deadlock.
+    /// A handler that this call dispatches cannot send sync on the same
+    /// subscription: while a send on this connection is waiting, both would
+    /// claim the next response, so the inner send is refused with
+    /// [`ErrorCode::Domain`] and the waiting one gets its answer. A handler
+    /// the poll dispatches outside any send can.
     ///
     /// The send waits as long as the
     /// [`request_timeout`](ConnectOptions::request_timeout) the connection
@@ -1140,10 +1147,11 @@ impl Subscription {
     /// - [`ErrorCode::Domain`]: a value the encoder refuses, such as a
     ///   lambda. Nothing is sent, and the connection stays open.
     ///   [`Connection::send`] and [`encode`] give the same.
+    /// - [`ErrorCode::Domain`]: a send on this connection is waiting, as
+    ///   above. Nothing is sent, and the connection stays open.
     /// - [`ErrorCode::Io`]: the connection is gone, its peer having hung up
     ///   or this send having timed out; the code the core gives a send on a
-    ///   closed connection. Also a sync send from inside a handler, as
-    ///   above, with the connection still open.
+    ///   closed connection.
     /// - [`ErrorCode::Other`]: the event loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, and the error names
     ///   this function; or the bridge failed the send without an answer.
@@ -1185,6 +1193,13 @@ impl Subscription {
     /// function the caller called.
     fn send_as<K: Kind>(&self, msg: &Value<K>, api: &str) -> Result<Value> {
         let poll = self.live_poll(api)?;
+        if self.waiting.get() {
+            return Err(Error::msg(
+                ErrorCode::Domain,
+                format!("{api}: a send on this connection is waiting for its response"),
+            ));
+        }
+        let _waiting = Waiting::set(&self.waiting);
         // SAFETY: `poll` is the runtime's live poll and `self.id` still this
         // subscription's connection (`live_poll`); `msg` is live on this thread
         // (a `Value`'s invariant), and the send borrows it. The answer is owned.
@@ -1285,6 +1300,23 @@ impl Subscription {
     )]
     pub fn close(self) {
         // Consuming `self` runs `Drop`, which is where the close lives.
+    }
+}
+
+/// Marks a [`Subscription`]'s sync send as waiting until it returns, or
+/// unwinds.
+struct Waiting<'a>(&'a Cell<bool>);
+
+impl<'a> Waiting<'a> {
+    fn set(flag: &'a Cell<bool>) -> Self {
+        flag.set(true);
+        Waiting(flag)
+    }
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
     }
 }
 

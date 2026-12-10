@@ -292,6 +292,8 @@ else, which the compiler will not point out.
   for a rejected password.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `Io` now.
+- Still compiles: a handler's sync send on a `q::Subscription` whose own
+  send is waiting fails with `Domain`, where it was `Io`.
 
 #### Build and minimum Rust
 
@@ -1080,6 +1082,12 @@ else, which the compiler will not point out.
   over, and a column named twice with `domain`, as they did a body the
   decoder cannot read and a column the table lacks, where those gave
   `error`. More column names than an `i32` counts stays `range`.
+
+- **Breaking: a handler's sync send on a subscription whose send is
+  waiting is refused with `domain`.** It failed with `io` while the
+  connection stayed open, which read as a connection gone. Nothing is sent,
+  and the waiting send still gets its answer. A handler the poll dispatches
+  outside any send can send sync, as before.
 
 - **An IPC server that fails to start leaves nothing bound.** When the
   listener or the hooks failed, `.serve.guard`, the native function the
