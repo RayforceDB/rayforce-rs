@@ -103,7 +103,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   - narrow with `TryFrom`: `let t: Value<Table> = rt.eval(src)?.try_into()?;`,
     or `<&Value<Table>>::try_from(&v)` for a borrow. A miss is a `Type`
     error, `expected TABLE, found DICT`. An empty untyped list narrows into
-    an empty typed vector by value, not by reference;
+    an empty typed vector by value, not by reference. Generic code narrows
+    too: `fn f<K: Typed>(v: Value) -> Result<Value<K>> { v.try_into() }`;
   - try one kind with `v.downcast_ref::<Table>()`, an `Option`;
   - widen with `into_any()`, `Value::from(&t)` (a clone), or `as_any()` for
     a borrow. A function that took `&Value` and only reads it, such as

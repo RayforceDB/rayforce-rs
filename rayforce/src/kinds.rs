@@ -47,9 +47,9 @@ pub(crate) mod sealed {
             Error::mismatch(Self::NAME, v.ty())
         }
 
-        /// What an empty list narrows into when it is not of this kind:
-        /// `None`, a refusal, but for a vector, whose empty value the core
-        /// answers as an empty list.
+        /// What an empty list of another kind narrows into: `None` refuses
+        /// it; a vector answers its own empty value, which the core gives as
+        /// an empty list.
         fn from_empty_list() -> Option<Result<Value<Self>>>
         where
             Self: super::Kind + Sized,
