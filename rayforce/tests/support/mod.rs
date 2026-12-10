@@ -10,6 +10,7 @@
 )]
 
 pub(crate) mod ipc;
+pub(crate) mod serve;
 pub(crate) mod wire;
 
 use std::any::Any;

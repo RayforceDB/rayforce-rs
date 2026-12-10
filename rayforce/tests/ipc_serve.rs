@@ -14,15 +14,19 @@ mod support;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{mpsc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
 use rayforce::ipc::{By, Ended, RequestEnd};
-use rayforce::{Clock, ConnectOptions, ErrorCode, Poll, Runtime, Text, Value};
+use rayforce::{ErrorCode, Poll, Runtime, Text, Value};
 use support::ipc::{self, Reply};
+use support::serve::{
+    assert_nested_cancelled, request_in_a_sync_send, request_nesting,
+    until_the_nested_request_waits, Sleep, ASKED,
+};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{
     free_port, install_recording_sync_hook, pump_until, with_client, CREATE_SEEN, IPC_SERVE_PORTS,
@@ -60,39 +64,19 @@ fn lazy() -> String {
 /// How long a test lets a slow request get going before it acts on it.
 const SETTLE: Duration = Duration::from_millis(200);
 
-/// A clock that moves one budget on every read. The server reads it when a
-/// request begins and on each watcher tick while the request runs, so a
-/// request is past its budget at the first tick, however fast the host.
-struct Lapsing {
-    base: Instant,
-    reads: AtomicU32,
-}
-
-impl Lapsing {
-    fn new() -> Self {
-        Self {
-            base: Instant::now(),
-            reads: AtomicU32::new(0),
-        }
-    }
-}
-
-impl Clock for Lapsing {
-    fn now(&self) -> Instant {
-        self.base + BUDGET * (self.reads.fetch_add(1, Ordering::SeqCst) + 1)
-    }
-}
+/// A budget every request stopped by one here runs far past: the watcher
+/// finds it spent at its first or second tick, 10 ms apart, however fast the
+/// host.
+const SPENT: Duration = Duration::from_millis(1);
 
 fn ended(ends: &[RequestEnd]) -> Vec<Ended> {
     ends.iter().map(|e| e.ended).collect()
 }
 
-/// Serve IPC on `poll` with a budget every request is past at the watcher's
-/// first tick.
-fn serve_lapsing(poll: &Poll) -> rayforce::Result<rayforce::ipc::Server> {
+/// Serve IPC on `poll` with the [`SPENT`] budget.
+fn serve_spent(poll: &Poll) -> rayforce::Result<rayforce::ipc::Server> {
     poll.serve_ipc(free_port(IPC_SERVE_PORTS))
-        .budget(BUDGET)
-        .clock(Lapsing::new())
+        .budget(SPENT)
         .start()
 }
 
@@ -103,7 +87,7 @@ fn assert_cancelled_by_budget(
     poll: &Poll,
     send: impl FnOnce(&mut TcpStream) + Send + 'static,
 ) -> rayforce::Result<()> {
-    let ipc = serve_lapsing(poll)?;
+    let ipc = serve_spent(poll)?;
     let port = ipc.port();
     let reply = with_client(poll, move || {
         let mut sock = ipc::connect(port);
@@ -114,7 +98,7 @@ fn assert_cancelled_by_budget(
 
     let ends = ipc.drain();
     assert_eq!(ended(&ends), [Ended::Cancelled(By::Budget)]);
-    assert!(ends[0].duration >= BUDGET, "measured on the server's clock");
+    assert!(ends[0].duration >= SPENT, "{:?}", ends[0].duration);
     Ok(())
 }
 
@@ -206,106 +190,6 @@ fn an_expression_whose_value_is_lazy_is_cancelled_past_its_budget() {
     .unwrap();
 }
 
-/// What the last `(.test.ask port)` was answered, -1 before one is.
-static ASKED: AtomicI64 = AtomicI64::new(-1);
-
-/// `(.test.ask port)`: send `1` to the peer on `port` through an `ipc::Connection`,
-/// and answer what it answers.
-struct Ask;
-
-impl UnaryFn for Ask {
-    fn call(rt: &Runtime, port: Value) -> Value {
-        let port = u16::try_from(i64::try_from(&port).unwrap()).unwrap();
-        let client =
-            rayforce::ipc::Connection::connect(rt, "127.0.0.1", port, &ConnectOptions::default())
-                .unwrap();
-        let answer = client.execute("1").unwrap();
-        ASKED.store(i64::try_from(&answer).unwrap(), Ordering::SeqCst);
-        answer
-    }
-}
-
-/// A request that waits in a sync send: `(.test.ask peer)`, to an
-/// [`ipc::late_peer`], which answers 300 ms later, or an
-/// [`ipc::pushing_peer`], which answers once the cancel comes; then 100 ms
-/// more of the loop's time, then 5. Binds the two functions it calls.
-fn request_in_a_sync_send(rt: &Runtime, peer: u16) -> rayforce::Result<String> {
-    rt.bind_unary::<Ask>(".test.ask")?;
-    rt.bind_unary::<Sleep>(".test.sleep")?;
-    Ok(format!("(do (.test.ask {peer}) (.test.sleep 100) 5)"))
-}
-
-/// What an [`ipc::pushing_peer`] pushes in the nesting tests: it marks its
-/// start and its end, and between them waits for its cancel. Needs
-/// `.test.await_cancel` bound.
-const NESTED: &str = "(do (set nestedBegan 1) (.test.await_cancel 10000) (set nestedEnded 1))";
-
-/// Whether a `(.test.await_cancel ms)` waits, so the nested request has
-/// begun. Each nesting test clears it first.
-static NESTED_WAITS: AtomicBool = AtomicBool::new(false);
-
-/// `(.test.await_cancel ms)`: raise [`NESTED_WAITS`], then hold the loop's
-/// thread until the request being evaluated is cancelled, or for `ms`
-/// milliseconds. Its end is then the cancel's, not a timer's.
-struct AwaitCancel;
-
-impl UnaryFn for AwaitCancel {
-    fn call(_rt: &Runtime, ms: Value) -> Value {
-        NESTED_WAITS.store(true, Ordering::SeqCst);
-        let deadline = Instant::now()
-            + Duration::from_millis(u64::try_from(i64::try_from(&ms).unwrap()).unwrap());
-        // SAFETY: reads the core's cancel word, on the runtime's thread.
-        while !unsafe { rayforce_sys::ray_interrupted() } && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(1));
-        }
-        Value::null()
-    }
-}
-
-/// Block until the nested request waits for its cancel, for at most
-/// [`ipc::CANCEL_WAIT`].
-fn until_the_nested_request_waits() {
-    let deadline = Instant::now() + ipc::CANCEL_WAIT;
-    while !NESTED_WAITS.load(Ordering::SeqCst) && Instant::now() < deadline {
-        thread::sleep(Duration::from_millis(1));
-    }
-}
-
-/// A clock that stands still until the nested request waits, then reads one
-/// [`BUDGET`] on. The budget's cancel lands in the nested request however
-/// late the host runs either of them.
-struct UntilNested(Instant);
-
-impl Clock for UntilNested {
-    fn now(&self) -> Instant {
-        self.0
-            + if NESTED_WAITS.load(Ordering::SeqCst) {
-                BUDGET
-            } else {
-                Duration::ZERO
-            }
-    }
-}
-
-/// [`request_in_a_sync_send`] to an [`ipc::pushing_peer`] of [`NESTED`],
-/// with what it calls bound and [`NESTED_WAITS`] cleared.
-fn request_nesting(rt: &Runtime) -> rayforce::Result<String> {
-    NESTED_WAITS.store(false, Ordering::SeqCst);
-    rt.bind_unary::<AwaitCancel>(".test.await_cancel")?;
-    request_in_a_sync_send(rt, ipc::pushing_peer(NESTED))
-}
-
-/// The [`NESTED`] request began, and was cancelled before its end.
-#[track_caller]
-fn assert_nested_cancelled(rt: &Runtime) {
-    let began = rt.eval("nestedBegan").and_then(|v| i64::try_from(&v));
-    assert_eq!(began.ok(), Some(1), "the nested request began");
-    assert!(
-        rt.eval("nestedEnded").is_err(),
-        "the nested request was stopped"
-    );
-}
-
 /// A [`request_in_a_sync_send`] runs past its budget while it waits for the
 /// answer, and is cancelled by that budget.
 fn ask_past_the_budget() {
@@ -339,41 +223,6 @@ fn a_sync_send_forwards_the_budgets_cancel_once() {
     );
 }
 
-/// The peer of a sync send may push a request back while it holds the
-/// answer, and the core evaluates it nested in the request that waits. The
-/// nested request starts with no cancel of its own and, when it ends, puts
-/// back the one the waiting request had when it began. A budget's cancel that
-/// lands meanwhile must not end with it, and stops the nested request too.
-#[test]
-fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
-    ASKED.store(-1, Ordering::SeqCst);
-    Runtime::scope(|rt| {
-        let request = request_nesting(rt)?;
-        let poll = rt.poll()?;
-        let ipc = poll
-            .serve_ipc(free_port(IPC_SERVE_PORTS))
-            .budget(BUDGET)
-            .clock(UntilNested(Instant::now()))
-            .start()?;
-        let port = ipc.port();
-        let reply = with_client(&poll, move || {
-            let mut sock = ipc::connect(port);
-            ipc::send(&mut sock, &request);
-            ipc::reply(&mut sock)
-        });
-        assert_eq!(reply, Reply::Error("cancel".into()));
-        assert_eq!(ended(&ipc.drain()), [Ended::Cancelled(By::Budget)]);
-        assert_nested_cancelled(rt);
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(
-        ASKED.load(Ordering::SeqCst),
-        1,
-        "urgent bytes the server got"
-    );
-}
-
 /// A hang-up cancels the request as the budget does, so it outlasts a sync
 /// send the request waits in: the send forwards it to its server, and a
 /// server that answers anyway must not leave the request running for a client
@@ -388,8 +237,9 @@ fn a_request_whose_client_hangs_up_during_a_sync_send_is_cancelled() {
     .unwrap();
 }
 
-/// As [`a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send`], for
-/// the cancel a hang-up raises.
+/// As the server module's unit test of a budget's cancel and a nested request
+/// (it injects a clock, which `ServerBuilder` keeps crate-private), for the
+/// cancel a hang-up raises.
 #[test]
 fn a_hang_ups_cancel_outlasts_a_request_nested_in_the_sync_send() {
     Runtime::scope(|rt| {
@@ -537,7 +387,7 @@ fn an_async_write_past_its_budget_is_cancelled() {
     Runtime::scope(|rt| {
         rt.bind_unary::<Sleep>(".test.sleep")?;
         let poll = rt.poll()?;
-        let ipc = serve_lapsing(&poll)?;
+        let ipc = serve_spent(&poll)?;
         let port = ipc.port();
         with_client(&poll, move || {
             let mut sock = ipc::connect(port);
@@ -566,25 +416,13 @@ fn a_hook_called_outside_a_request_runs_unbudgeted() {
     Runtime::scope(|rt| {
         rt.bind_unary::<Sleep>(".test.sleep")?;
         let poll = rt.poll()?;
-        let ipc = serve_lapsing(&poll)?;
+        let ipc = serve_spent(&poll)?;
         let value = rt.eval("(.ipc.on.sync \"(do (.test.sleep 100) (.test.sleep 100) 5)\")")?;
         assert_eq!(i64::try_from(&value)?, 5);
         assert!(ipc.drain().is_empty(), "no request ended");
         Ok(())
     })
     .unwrap();
-}
-
-/// `(.test.sleep ms)`: hold the loop's thread for `ms` milliseconds.
-struct Sleep;
-
-impl UnaryFn for Sleep {
-    fn call(_rt: &Runtime, ms: Value) -> Value {
-        thread::sleep(Duration::from_millis(
-            u64::try_from(i64::try_from(&ms).unwrap()).unwrap(),
-        ));
-        Value::null()
-    }
 }
 
 /// `(.test.socket h)`: the socket number of the connection behind IPC handle

@@ -108,15 +108,16 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The time a request's evaluation is measured in. Injected so that a test
-/// can move it, rather than wait out a budget.
-pub trait Clock: Send + Sync + 'static {
+/// The time a request's evaluation is measured in. Injected so that a unit
+/// test can move it, rather than wait out a budget. Crate-private: once the
+/// core enforces a request budget itself (#89), the watcher and this go, with
+/// no public change.
+pub(crate) trait Clock: Send + Sync + 'static {
     fn now(&self) -> Instant;
 }
 
-/// The monotonic clock, which a server uses unless it is given another.
-#[derive(Debug)]
-pub struct Monotonic;
+/// The monotonic clock, which a server uses unless a test gives it another.
+struct Monotonic;
 
 impl Clock for Monotonic {
     fn now(&self) -> Instant {
@@ -156,7 +157,7 @@ pub struct RequestEnd {
     /// The request as the client sent it, whole: verbatim when it was a
     /// string, formatted back to source otherwise.
     pub text: String,
-    /// How long it was evaluated for, on the server's [`Clock`]. The time it
+    /// How long it was evaluated for, on the monotonic clock. The time it
     /// waited behind other requests is not in it.
     pub duration: Duration,
     pub ended: Ended,
@@ -221,8 +222,9 @@ impl ServerBuilder {
     }
 
     /// The clock the budget and each [`RequestEnd::duration`] are measured
-    /// on. The monotonic clock by default.
-    pub fn clock(mut self, clock: impl Clock) -> Self {
+    /// on, in place of the monotonic one.
+    #[cfg(test)]
+    fn clock(mut self, clock: impl Clock) -> Self {
         self.clock = Arc::new(clock);
         self
     }
@@ -585,4 +587,69 @@ fn client_socket() -> Option<OwnedFd> {
     // loop is inside this request, borrowed for the copy alone.
     let core = unsafe { BorrowedFd::borrow_raw(fd) };
     core.try_clone_to_owned().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::ipc::{self, Reply};
+    use crate::test_support::serve::{
+        assert_nested_cancelled, request_nesting, ASKED, NESTED_WAITS,
+    };
+    use crate::test_support::{free_port, with_client, IPC_SERVE_PORTS};
+
+    const BUDGET: Duration = Duration::from_secs(10);
+
+    /// A clock that stands still until the nested request waits, then reads
+    /// one [`BUDGET`] on. The budget's cancel lands in the nested request
+    /// however late the host runs either of them.
+    struct UntilNested(Instant);
+
+    impl Clock for UntilNested {
+        fn now(&self) -> Instant {
+            self.0
+                + if NESTED_WAITS.load(Ordering::SeqCst) {
+                    BUDGET
+                } else {
+                    Duration::ZERO
+                }
+        }
+    }
+
+    /// The peer of a sync send may push a request back while it holds the
+    /// answer, and the core evaluates it nested in the request that waits.
+    /// The nested request starts with no cancel of its own and, when it ends,
+    /// puts back the one the waiting request had when it began. A budget's
+    /// cancel that lands meanwhile must not end with it, and stops the nested
+    /// request too.
+    #[test]
+    fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
+        ASKED.store(-1, Ordering::SeqCst);
+        Runtime::scope(|rt| {
+            let request = request_nesting(rt)?;
+            let poll = rt.poll()?;
+            let server = poll
+                .serve_ipc(free_port(IPC_SERVE_PORTS))
+                .budget(BUDGET)
+                .clock(UntilNested(Instant::now()))
+                .start()?;
+            let port = server.port();
+            let reply = with_client(&poll, move || {
+                let mut sock = ipc::connect(port);
+                ipc::send(&mut sock, &request);
+                ipc::reply(&mut sock)
+            });
+            assert_eq!(reply, Reply::Error("cancel".into()));
+            let ends: Vec<Ended> = server.drain().iter().map(|end| end.ended).collect();
+            assert_eq!(ends, [Ended::Cancelled(By::Budget)]);
+            assert_nested_cancelled(rt);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            ASKED.load(Ordering::SeqCst),
+            1,
+            "urgent bytes the server got"
+        );
+    }
 }
