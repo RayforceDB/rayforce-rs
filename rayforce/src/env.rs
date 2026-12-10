@@ -82,6 +82,7 @@
               release; the release removes both"
 )]
 
+use std::any::Any;
 use std::ffi::{c_int, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -252,8 +253,18 @@ fn guard(name: &str, f: impl FnOnce() -> Result<Value>) -> *mut sys::ray_t {
                 ErrorCode::Other,
                 format!("rayforce: handler `{name}` panicked: {what}"),
             );
+            drop_payload(payload);
             e.into_core()
         }
+    }
+}
+
+/// Drop a caught panic's payload, whose own `Drop` may panic: that second
+/// panic is caught too, and its payload leaked rather than dropped, so
+/// nothing unwinds into the core's frames.
+fn drop_payload(payload: Box<dyn Any + Send>) {
+    if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        std::mem::forget(again);
     }
 }
 

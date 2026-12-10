@@ -1195,7 +1195,9 @@ else, which the compiler will not point out.
   to answer a value the caller could not tell from a reply. A panic in a
   handler is still caught, and now fails the call with an error naming the
   handler and the panic's message, where it answered the null with a line
-  on stderr. Wrap the old body in `Ok(…)`.
+  on stderr. A panic payload whose own `Drop` panics is caught as it drops,
+  where that second panic aborted the process at the C boundary. Wrap the
+  old body in `Ok(…)`.
 
 - **`collect` and `extend` of a fixed-width vector append 256 elements at a
   time.** They gather the elements in a chunk on the stack and hand each

@@ -100,6 +100,43 @@ fn a_panicking_handler_answers_an_error_naming_it_and_the_panic() {
     .unwrap();
 }
 
+/// A panic payload whose own `Drop` panics.
+struct PanicsOnDrop;
+
+impl Drop for PanicsOnDrop {
+    #[expect(clippy::panic, reason = "the payload under test panics as it drops")]
+    fn drop(&mut self) {
+        panic!("the payload's drop");
+    }
+}
+
+struct BoomTwice;
+
+impl VaryFn for BoomTwice {
+    #[expect(clippy::panic, reason = "the handler under test panics")]
+    fn call(_rt: &Runtime, _args: &[Value]) -> rayforce::Result<Value> {
+        std::panic::panic_any(PanicsOnDrop);
+    }
+}
+
+/// Dropping the caught payload runs its `Drop`, and a panic there must not
+/// unwind into the core's frames either.
+#[test]
+fn a_panic_payload_that_panics_as_it_drops_stays_in_the_handler() {
+    Runtime::scope(|rt| {
+        rt.bind_vary::<BoomTwice>("boomtwice")?;
+        let err = rt.eval("(boomtwice 1)").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        let text = err.to_string();
+        assert!(
+            text.contains("BoomTwice") && text.contains("a payload that is not text"),
+            "{text}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_handler_sees_its_arguments_as_a_slice_and_evaluates_through_its_token() {
     Runtime::scope(|rt| {
