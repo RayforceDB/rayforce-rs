@@ -5,6 +5,8 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
+mod serve;
+
 use crate::support;
 
 use std::io::{Read, Write};
