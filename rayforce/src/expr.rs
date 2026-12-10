@@ -470,6 +470,28 @@ impl fmt::Debug for Expr {
 
 /// A **Name**: a column inside a query, falling back to a **Global** when the
 /// table has no such column, and a **Global** outside a query.
+///
+/// # Names are code
+///
+/// The core resolves the name when the query runs: a column, else a
+/// **Global**, else a builtin. A name taken from user input is not data, so
+/// `col(user_field)` can read any **Global**. Pass a user-supplied value as a
+/// **Literal** (`lit`, [`sym`], [`string`]), and check a user-supplied
+/// column name against [`column_names`](crate::Value::column_names) first:
+///
+/// ```no_run
+/// # use rayforce::{col, sym, Runtime, Table, Value};
+/// # Runtime::scope(|rt| {
+/// # let t: Value<Table> = rt.eval("(table [account x] (list ['A 'B] [1 2]))")?.try_into()?;
+/// # let (field, wanted) = ("account", "A");
+/// // `field` and `wanted` came from a request.
+/// if t.column_names().iter().any(|n| *n == field) {
+///     let rows = t.select().filter(col(field).eq(sym(wanted))).execute()?;
+/// #   drop(rows);
+/// }
+/// # Ok(())
+/// # }).unwrap();
+/// ```
 pub fn col(name: impl Into<String>) -> Expr {
     Expr(Node::Col(name.into()))
 }
@@ -483,6 +505,14 @@ pub fn lit(v: impl Into<Expr>) -> Expr {
 /// A call to the **Global** function `name`, such as a bound **Native
 /// handler** or a lambda bound with `set_global`, with `args`:
 /// `(name args...)`.
+///
+/// # Names are code
+///
+/// The core resolves `name` when the query runs, as it resolves a [`col`]:
+/// a column, else a **Global**, else a builtin. A name taken from user input
+/// can therefore invoke any builtin, file and IPC builtins included. Call
+/// only names your code chooses, and pass user-supplied values as arguments
+/// through `lit`, [`sym`] or [`string`].
 ///
 /// ```
 /// use rayforce::{col, expr, Runtime};

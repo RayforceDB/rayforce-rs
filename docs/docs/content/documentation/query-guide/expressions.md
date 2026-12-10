@@ -31,6 +31,12 @@ There are two leaves in every expression tree:
   when the table has no such column; evaluated standalone, a global binding.
 - `lit(value)`: a literal, kept as Rust data until the query runs.
 
+A name is code, not data: the core resolves it when the query runs, as a
+column, else a global, else a builtin, so a name taken from user input can
+read any global (`col`) or call any builtin (`expr::call`). Pass a
+user-supplied value through `lit`, `sym` or `string`, and check a
+user-supplied column name against `column_names()` first.
+
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
 # use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
