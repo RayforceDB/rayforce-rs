@@ -118,9 +118,9 @@ pub(crate) fn intern(s: &str) -> Result<i64> {
     // reads the `s.len()` bytes at `s` during the call and copies them.
     let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
     if id < 0 {
-        return Err(Error::msg(
+        return Err(Error::fixed(
             ErrorCode::Oom,
-            "the core could not intern a symbol",
+            &"the core could not intern a symbol",
         ));
     }
     Ok(id)
@@ -619,7 +619,7 @@ impl Value {
             // SAFETY: a live string atom, which `self` holds for the borrow;
             // nothing writes an atom.
             Type::Atom(Elem::Str) => unsafe { Text::of_str_atom(self.as_ptr()) },
-            other => return Err(Error::mismatch("sym or str", other)),
+            other => return Err(Error::mismatch(&"sym or str", other)),
         };
         Ok(text.non_null())
     }
@@ -698,7 +698,7 @@ impl TryFrom<&Value> for Option<String> {
 impl TryFrom<&Value> for String {
     type Error = Error;
     fn try_from(v: &Value) -> Result<Self> {
-        Option::<Self>::try_from(v)?.ok_or_else(|| Error::mismatch("sym or str", Type::Null))
+        Option::<Self>::try_from(v)?.ok_or_else(|| Error::mismatch(&"sym or str", Type::Null))
     }
 }
 

@@ -925,7 +925,7 @@ impl Value {
     /// Box element `idx` of a vector or a list as a [`Value`]. Bounds-checked.
     pub(crate) fn element(&self, idx: usize) -> Result<Self> {
         if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
-            return Err(Error::mismatch("vector or LIST", self.ty()));
+            return Err(Error::mismatch(&"vector or LIST", self.ty()));
         }
         let n = self.count();
         if idx >= n {

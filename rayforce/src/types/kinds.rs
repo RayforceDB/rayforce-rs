@@ -32,7 +32,7 @@ pub(crate) mod sealed {
 
         /// The error for a `v` that is not of this kind.
         fn refusal(v: &Value) -> Error {
-            Error::mismatch(Self::NAME, v.ty())
+            Error::mismatch(const { &Self::NAME }, v.ty())
         }
 
         /// What an empty list of another kind narrows into: `None` refuses
@@ -198,7 +198,7 @@ impl sealed::Sealed for List {
             // nothing (tests/mismatch_alloc.rs).
             return Error::msg(ErrorCode::Type, "expected LIST, found keyed table");
         }
-        Error::mismatch(Self::NAME, v.ty())
+        Error::mismatch(const { &Self::NAME }, v.ty())
     }
 }
 impl Kind for List {}

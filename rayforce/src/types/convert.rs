@@ -304,7 +304,10 @@ impl Value {
     fn atom<E: FixedElem>(&self) -> Result<E> {
         let want = Type::Atom(E::ELEM);
         if self.ty() != want {
-            return Err(Error::mismatch(want.name(), self.ty()));
+            return Err(Error::mismatch(
+                const { &Type::Atom(E::ELEM).name() },
+                self.ty(),
+            ));
         }
         // SAFETY: a `Value` is live on the runtime's thread, and is an atom
         // of `E` (checked above).
@@ -369,7 +372,7 @@ macro_rules! native_reads {
             type Error = Error;
             fn try_from(v: &Value) -> Result<Self> {
                 Option::<$t>::try_from(v)?
-                    .ok_or_else(|| Error::mismatch(Type::Atom(Elem::$e).name(), Type::Null))
+                    .ok_or_else(|| Error::mismatch(const { &Type::Atom(Elem::$e).name() }, Type::Null))
             }
         }
     )+};

@@ -17,6 +17,7 @@ use rayforce_sys as sys;
 use std::ffi::{CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
+use std::ptr::NonNull;
 
 /// The highest reference count a retain from this crate leaves. A clone, or a
 /// read of a borrowed object, that finds the count at or above it aborts
@@ -247,9 +248,20 @@ fn refcount_overflow() -> ! {
 /// ```
 #[repr(transparent)]
 pub struct Value<K: Kind = Any> {
-    ptr: Raw,
+    /// Never null: a C NULL becomes the null singleton on the way in, which
+    /// leaves `Option<Value>` one word wide.
+    ptr: NonNull<sys::ray_t>,
     /// The kind, and `*mut ()` makes every handle `!Send` + `!Sync`.
     _kind: PhantomData<(K, *mut ())>,
+}
+
+/// `p` as a handle's pointer: a C NULL becomes the null singleton, whose
+/// retain and release are no-ops, so a stray NULL never reaches the core.
+fn non_null(p: Raw) -> NonNull<sys::ray_t> {
+    NonNull::new(p).unwrap_or_else(|| {
+        // SAFETY: the address of a static, never null.
+        unsafe { NonNull::new_unchecked(raw::null_obj()) }
+    })
 }
 
 impl<K: Kind> Value<K> {
@@ -262,10 +274,8 @@ impl<K: Kind> Value<K> {
     pub(crate) unsafe fn from_owned(ptr: Raw) -> Self {
         debug_assert!(!ptr.is_null(), "from_owned: null pointer");
         // Defensive: value-null must be RAY_NULL_OBJ, never a bare C NULL.
-        // Normalize so a stray NULL can never reach `ray_release` on Drop.
-        let ptr = if ptr.is_null() { raw::null_obj() } else { ptr };
         Self {
-            ptr,
+            ptr: non_null(ptr),
             _kind: PhantomData,
         }
     }
@@ -295,7 +305,7 @@ impl<K: Kind> Value<K> {
         // count; the reference it takes is the one the returned `Value` owns.
         unsafe { sys::ray_retain(ptr) };
         Self {
-            ptr,
+            ptr: non_null(ptr),
             _kind: PhantomData,
         }
     }
@@ -306,7 +316,7 @@ impl<K: Kind> Value<K> {
     /// The object is of kind `K2`: `K2::holds` is true of it.
     pub(crate) unsafe fn into_kind<K2: Kind>(self) -> Value<K2> {
         Value {
-            ptr: self.into_raw(),
+            ptr: non_null(self.into_raw()),
             _kind: PhantomData,
         }
     }
@@ -358,13 +368,13 @@ impl<K: Kind> Value<K> {
     /// belongs to, so the pointer is mapped for as long as `self` exists.
     #[inline]
     pub(crate) fn as_ptr(&self) -> Raw {
-        self.ptr
+        self.ptr.as_ptr()
     }
 
     /// Consume `self`, returning the raw pointer and its reference (no release).
     #[inline]
     pub(crate) fn into_raw(self) -> Raw {
-        let p = self.ptr;
+        let p = self.as_ptr();
         std::mem::forget(self);
         p
     }
@@ -374,7 +384,7 @@ impl<K: Kind> Value<K> {
     /// reference. The old pointer is not released here.
     #[inline]
     pub(crate) unsafe fn replace_ptr_consumed(&mut self, new: Raw) {
-        self.ptr = new;
+        self.ptr = non_null(new);
     }
 
     /// The core's signed type code (negative = atom, positive = vector, 0 =
@@ -678,9 +688,9 @@ impl<K: Kind> Value<K> {
         // what `owned` takes.
         let v = unsafe { error::owned(ser) }?;
         // SAFETY: `v` is a live U8 vector, which `raw::data` reads.
-        let p = unsafe { raw::data(v.ptr) }.cast_const();
+        let p = unsafe { raw::data(v.as_ptr()) }.cast_const();
         // SAFETY: `v` is live; a vector's `len` arm is its element count.
-        let n = raw::to_usize(unsafe { raw::len(v.ptr) });
+        let n = raw::to_usize(unsafe { raw::len(v.as_ptr()) });
         // SAFETY: `p` points at `v`'s `n` one-byte elements, and `v` lives until
         // the copy is made.
         Ok(unsafe { std::slice::from_raw_parts(p, n) }.to_vec())
@@ -701,12 +711,14 @@ impl Value {
     /// until `f` returns, and the call made on the runtime's thread.
     pub(crate) unsafe fn lend_slice<R>(raw: &[Raw], f: impl FnOnce(&[Self]) -> R) -> R {
         if raw.iter().all(|p| !p.is_null()) {
-            // SAFETY: `Value` is `repr(transparent)` over `Raw`, its one
-            // non-zero-sized field, so a slice of one is laid out as a slice
-            // of the other; `raw` is valid for its length, and `f`, which the
-            // borrow cannot outlive, ends before the owner lets go of any
-            // pointer. A shared borrow of a `Value` never drops it, so no
-            // count changes.
+            // SAFETY: `Value` is `repr(transparent)` over `NonNull<ray_t>`,
+            // its one non-zero-sized field, which has the layout of `Raw`, so
+            // a slice of one is laid out as a slice of the other. The check
+            // above is what makes each element a valid `Value`: `NonNull`
+            // may not hold a null, and none of these is one. `raw` is valid
+            // for its length, and `f`, which the borrow cannot outlive, ends
+            // before the owner lets go of any pointer. A shared borrow of a
+            // `Value` never drops it, so no count changes.
             let lent =
                 unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<Self>(), raw.len()) };
             return f(lent);
@@ -747,7 +759,7 @@ impl Value {
     #[must_use]
     pub fn null() -> Self {
         Self {
-            ptr: raw::null_obj(),
+            ptr: non_null(raw::null_obj()),
             _kind: PhantomData,
         }
     }
@@ -803,7 +815,7 @@ impl Value {
         let buf = Value::<Vector<U8>>::try_from_elems(elems)?;
         // SAFETY: `buf` is a live U8 vector on the runtime's thread (asserted
         // above); `ray_de` borrows it and answers an owned value or error.
-        let de = unsafe { sys::unstable::ray_de(buf.ptr) };
+        let de = unsafe { sys::unstable::ray_de(buf.as_ptr()) };
         if de.is_null() {
             return Err(crate::error::Error::msg(
                 error::ErrorCode::Other,
@@ -859,7 +871,7 @@ impl<K: Kind> Clone for Value<K> {
     fn clone(&self) -> Self {
         // SAFETY: `self` is live and on the runtime's thread (a `Value`'s
         // invariant), what `from_borrowed` takes.
-        unsafe { Self::from_borrowed(self.ptr) }
+        unsafe { Self::from_borrowed(self.as_ptr()) }
     }
 }
 
@@ -873,7 +885,7 @@ impl<K: Kind> Drop for Value<K> {
         }
         // SAFETY: ends the reference this `Value` owns, while its heap is still
         // mapped (a `Value` never outlives its scope); the pointer is not used after.
-        unsafe { sys::ray_release(self.ptr) }
+        unsafe { sys::ray_release(self.as_ptr()) }
     }
 }
 
@@ -1020,5 +1032,32 @@ mod tests {
         );
         assert_eq!(out.status.signal(), Some(libc::SIGABRT), "{report}");
         assert!(!stdout.contains("past the limit"), "{report}");
+    }
+}
+
+// Miri cannot run the core, so the lent cast runs over object headers boxed
+// here. A lent handle is borrowed, never dropped, so no retain or release
+// reaches the core; the test frees the boxes itself.
+#[cfg(all(test, miri))]
+mod miri {
+    use super::*;
+
+    #[test]
+    fn lend_slice_lends_the_pointers_in_place() {
+        let raw: Vec<Raw> = (0..3)
+            // SAFETY: `ray_t` is a union of integers and pointers, for which
+            // all zero bytes are valid.
+            .map(|_| Box::into_raw(Box::new(unsafe { std::mem::zeroed::<sys::ray_t>() })))
+            .collect();
+        // SAFETY: no pointer is null, each a live allocation the test holds
+        // until after the call; with no null, the slice is lent as it is,
+        // and `f` reads only the pointers.
+        let seen: Vec<Raw> =
+            unsafe { Value::lend_slice(&raw, |args| args.iter().map(Value::as_ptr).collect()) };
+        assert_eq!(seen, raw);
+        for p in raw {
+            // SAFETY: from `Box::into_raw`, freed once; no handle owns it.
+            drop(unsafe { Box::from_raw(p) });
+        }
     }
 }

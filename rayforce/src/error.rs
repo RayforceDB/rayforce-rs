@@ -235,17 +235,42 @@ pub struct Error {
     repr: Repr,
 }
 
-/// What an [`Error`] holds. Only a message made at run time is owned, and a
-/// mismatch allocates nothing until it is printed.
+/// What an [`Error`] holds, two words wide. A code with a fixed message and a
+/// mismatch are held inline and allocate nothing: a failed type check and an
+/// out-of-memory error must not. The rest is boxed, so a `Result` of a
+/// [`Value`] is no wider than the error.
 enum Repr {
-    /// A code and its message: the core's text, one the bindings formatted,
-    /// or a fixed one. Empty for none.
+    /// Held inline; what `text` says depends on `of`. Behind a second
+    /// reference, `text` is one word wide.
+    Inline {
+        text: &'static &'static str,
+        of: Inline,
+    },
+    /// A message made at run time, or a wrapped cause.
+    Custom(Box<Custom>),
+}
+
+/// What an inline error is. Both kinds keep their text in [`Repr::Inline`]'s
+/// one field: two variants with a word of data each would need a tag of
+/// their own, a third word.
+#[derive(Clone, Copy)]
+enum Inline {
+    /// The code, and `text` its message fixed at compile time, empty for
+    /// none.
+    Code(ErrorCode),
+    /// A value of this type where a value of the kind `text` names was asked
+    /// for: [`ErrorCode::Type`].
+    Mismatch(Type),
+}
+
+/// An [`Error`]'s boxed contents.
+enum Custom {
+    /// A code and its message: the core's text, or one the bindings
+    /// formatted.
     Message {
         code: ErrorCode,
         message: Cow<'static, str>,
     },
-    /// A value of another type than the one asked for: [`ErrorCode::Type`].
-    Mismatch(Mismatch),
     /// A cause, with what the bindings were doing when they met it, if they
     /// have that to say.
     Wrapped {
@@ -255,23 +280,22 @@ enum Repr {
     },
 }
 
-/// `expected` names the kind asked for, `found` is the type met. Its
-/// `Display` is the message after the code.
-struct Mismatch {
-    expected: &'static str,
-    found: Type,
-}
-
-impl fmt::Display for Mismatch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "expected {}, found {}", self.expected, self.found)
-    }
-}
-
 // `Runtime::scope` hands an error back across threads.
 const _: () = {
     const fn send_sync<T: Send + Sync>() {}
     send_sync::<Error>();
+};
+
+// The widths `Repr` is laid out for: an error of two words, and a result of
+// a value, or of an absent one, no wider than the error.
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    use std::mem::size_of;
+    assert!(size_of::<Error>() == 16);
+    assert!(size_of::<Result<()>>() == 16);
+    assert!(size_of::<Result<Value>>() == 16);
+    assert!(size_of::<Result<Option<Value>>>() == 16);
+    assert!(size_of::<Option<Value>>() == 8);
 };
 
 impl Error {
@@ -350,8 +374,17 @@ impl Error {
     #[must_use]
     pub fn code(&self) -> ErrorCode {
         match &self.repr {
-            Repr::Message { code, .. } | Repr::Wrapped { code, .. } => *code,
-            Repr::Mismatch(_) => ErrorCode::Type,
+            Repr::Inline {
+                of: Inline::Code(code),
+                ..
+            } => *code,
+            Repr::Inline {
+                of: Inline::Mismatch(_),
+                ..
+            } => ErrorCode::Type,
+            Repr::Custom(custom) => match **custom {
+                Custom::Message { code, .. } | Custom::Wrapped { code, .. } => code,
+            },
         }
     }
 
@@ -372,8 +405,11 @@ impl Error {
     #[must_use]
     pub fn get_ref(&self) -> Option<&(dyn StdError + Send + Sync + 'static)> {
         match &self.repr {
-            Repr::Wrapped { cause, .. } => Some(&**cause),
-            Repr::Message { .. } | Repr::Mismatch(_) => None,
+            Repr::Custom(custom) => match &**custom {
+                Custom::Wrapped { cause, .. } => Some(&**cause),
+                Custom::Message { .. } => None,
+            },
+            Repr::Inline { .. } => None,
         }
     }
 
@@ -388,8 +424,11 @@ impl Error {
     #[must_use]
     pub fn get_mut(&mut self) -> Option<&mut (dyn StdError + Send + Sync + 'static)> {
         match &mut self.repr {
-            Repr::Wrapped { cause, .. } => Some(&mut **cause),
-            Repr::Message { .. } | Repr::Mismatch(_) => None,
+            Repr::Custom(custom) => match &mut **custom {
+                Custom::Wrapped { cause, .. } => Some(&mut **cause),
+                Custom::Message { .. } => None,
+            },
+            Repr::Inline { .. } => None,
         }
     }
 
@@ -406,26 +445,45 @@ impl Error {
     #[must_use]
     pub fn into_inner(self) -> Option<Box<dyn StdError + Send + Sync>> {
         match self.repr {
-            Repr::Wrapped { cause, .. } => Some(cause),
-            Repr::Message { .. } | Repr::Mismatch(_) => None,
+            Repr::Custom(custom) => match *custom {
+                Custom::Wrapped { cause, .. } => Some(cause),
+                Custom::Message { .. } => None,
+            },
+            Repr::Inline { .. } => None,
         }
     }
 
-    /// An error with `code` and `message`.
+    /// An error with `code` and `message`. A message made at run time is
+    /// boxed; [`fixed`](Self::fixed) takes one that allocates nothing.
     pub(crate) fn msg(code: ErrorCode, message: impl Into<Cow<'static, str>>) -> Self {
+        let message = message.into();
+        if message.is_empty() {
+            return Self::fixed(code, &"");
+        }
         Self {
-            repr: Repr::Message {
-                code,
-                message: message.into(),
+            repr: Repr::Custom(Box::new(Custom::Message { code, message })),
+        }
+    }
+
+    /// An error with `code` and a message fixed at compile time, `&"…"`, held
+    /// inline: it allocates nothing, as an out-of-memory error must not.
+    pub(crate) const fn fixed(code: ErrorCode, message: &'static &'static str) -> Self {
+        Self {
+            repr: Repr::Inline {
+                text: message,
+                of: Inline::Code(code),
             },
         }
     }
 
     /// A value of type `found` where a value of the kind `expected` names was
-    /// asked for.
-    pub(crate) fn mismatch(expected: &'static str, found: Type) -> Self {
+    /// asked for: `&"…"`, or `const { &K::NAME }` for a generic name.
+    pub(crate) fn mismatch(expected: &'static &'static str, found: Type) -> Self {
         Self {
-            repr: Repr::Mismatch(Mismatch { expected, found }),
+            repr: Repr::Inline {
+                text: expected,
+                of: Inline::Mismatch(found),
+            },
         }
     }
 
@@ -444,11 +502,11 @@ impl Error {
         cause: Box<dyn StdError + Send + Sync>,
     ) -> Self {
         Self {
-            repr: Repr::Wrapped {
+            repr: Repr::Custom(Box::new(Custom::Wrapped {
                 code,
                 context,
                 cause,
-            },
+            })),
         }
     }
 
@@ -471,22 +529,43 @@ impl Error {
     /// about than its code says.
     pub(crate) fn with_code(self, new: ErrorCode) -> Self {
         match self.repr {
-            Repr::Message { message, .. } => Self::msg(new, message),
-            Repr::Wrapped { context, cause, .. } => Self::wrapped(new, context, cause),
-            Repr::Mismatch(mismatch) => Self::msg(new, mismatch.to_string()),
+            Repr::Inline {
+                text,
+                of: Inline::Code(_),
+            } => Self::fixed(new, text),
+            Repr::Inline {
+                text,
+                of: Inline::Mismatch(found),
+            } => Self::msg(new, format!("expected {text}, found {found}")),
+            Repr::Custom(custom) => match *custom {
+                Custom::Message { message, .. } => Self::msg(new, message),
+                Custom::Wrapped { context, cause, .. } => Self::wrapped(new, context, cause),
+            },
         }
     }
 
     /// Name the operation that failed, keeping the code.
     pub(crate) fn context(self, op: &str) -> Self {
         match self.repr {
-            Repr::Message { code, message } => Self::msg(code, prefixed(op, &message)),
-            Repr::Wrapped {
-                code,
-                context,
-                cause,
-            } => Self::caused(code, prefixed(op, context.as_deref().unwrap_or("")), cause),
-            Repr::Mismatch(mismatch) => Self::msg(ErrorCode::Type, format!("{op}: {mismatch}")),
+            Repr::Inline {
+                text,
+                of: Inline::Code(code),
+            } => Self::msg(code, prefixed(op, text)),
+            Repr::Inline {
+                text,
+                of: Inline::Mismatch(found),
+            } => Self::msg(
+                ErrorCode::Type,
+                format!("{op}: expected {text}, found {found}"),
+            ),
+            Repr::Custom(custom) => match *custom {
+                Custom::Message { code, message } => Self::msg(code, prefixed(op, &message)),
+                Custom::Wrapped {
+                    code,
+                    context,
+                    cause,
+                } => Self::caused(code, prefixed(op, context.as_deref().unwrap_or("")), cause),
+            },
         }
     }
 
@@ -581,19 +660,32 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.code().as_str())?;
         match &self.repr {
-            Repr::Message { message, .. } if message.is_empty() => Ok(()),
-            Repr::Message { message, .. } => write!(f, ": {message}"),
-            Repr::Mismatch(mismatch) => write!(f, ": {mismatch}"),
-            Repr::Wrapped {
-                context: None,
-                cause,
-                ..
-            } => write!(f, ": {cause}"),
-            Repr::Wrapped {
-                context: Some(context),
-                cause,
-                ..
-            } => write!(f, ": {context}: {cause}"),
+            Repr::Inline {
+                text: &"",
+                of: Inline::Code(_),
+            } => Ok(()),
+            Repr::Inline {
+                text,
+                of: Inline::Code(_),
+            } => write!(f, ": {text}"),
+            Repr::Inline {
+                text,
+                of: Inline::Mismatch(found),
+            } => write!(f, ": expected {text}, found {found}"),
+            Repr::Custom(custom) => match &**custom {
+                Custom::Message { message, .. } if message.is_empty() => Ok(()),
+                Custom::Message { message, .. } => write!(f, ": {message}"),
+                Custom::Wrapped {
+                    context: None,
+                    cause,
+                    ..
+                } => write!(f, ": {cause}"),
+                Custom::Wrapped {
+                    context: Some(context),
+                    cause,
+                    ..
+                } => write!(f, ": {context}: {cause}"),
+            },
         }
     }
 }
@@ -603,13 +695,20 @@ impl fmt::Debug for Error {
         let mut d = f.debug_struct("Error");
         d.field("code", &self.code());
         match &self.repr {
-            Repr::Message { message, .. } => d.field("message", message),
-            Repr::Mismatch(Mismatch { expected, found }) => {
-                d.field("expected", expected).field("found", found)
-            }
-            Repr::Wrapped { context, cause, .. } => {
-                d.field("context", context).field("error", cause)
-            }
+            Repr::Inline {
+                text,
+                of: Inline::Code(_),
+            } => d.field("message", text),
+            Repr::Inline {
+                text,
+                of: Inline::Mismatch(found),
+            } => d.field("expected", text).field("found", found),
+            Repr::Custom(custom) => match &**custom {
+                Custom::Message { message, .. } => d.field("message", message),
+                Custom::Wrapped { context, cause, .. } => {
+                    d.field("context", context).field("error", cause)
+                }
+            },
         };
         d.finish()
     }
@@ -790,10 +889,10 @@ mod tests {
         );
         let err = Error::msg(ErrorCode::Oom, "").context("push");
         assert_eq!(err.to_string(), "oom: push");
-        let err = Error::mismatch("i64", Type::Vector(Elem::Sym)).context("get");
+        let err = Error::mismatch(&"i64", Type::Vector(Elem::Sym)).context("get");
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: get: expected i64, found SYM");
-        let err = Error::mismatch("i64", Type::Vector(Elem::Sym)).with_code(ErrorCode::Domain);
+        let err = Error::mismatch(&"i64", Type::Vector(Elem::Sym)).with_code(ErrorCode::Domain);
         assert_eq!(err.to_string(), "domain: expected i64, found SYM");
     }
 
@@ -838,9 +937,23 @@ mod tests {
             let oom = unsafe { Error::from_obj(&raw mut sys::__ray_oom) };
             assert_eq!(oom.code(), ErrorCode::Oom);
             assert_eq!(oom.to_string(), "oom");
+            // Held inline, so making it allocated nothing.
+            assert!(matches!(oom.repr, Repr::Inline { .. }));
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_fixed_message_and_a_mismatch_are_held_inline() {
+        let oom = Error::fixed(ErrorCode::Oom, &"out of memory");
+        assert!(matches!(oom.repr, Repr::Inline { .. }));
+        assert_eq!(oom.to_string(), "oom: out of memory");
+        let mismatch = Error::mismatch(&"i64", Type::Vector(Elem::Sym));
+        assert!(matches!(mismatch.repr, Repr::Inline { .. }));
+        let made = Error::msg(ErrorCode::Domain, format!("bad {}", 1));
+        assert!(matches!(made.repr, Repr::Custom(_)));
+        assert_eq!(made.with_code(ErrorCode::Range).to_string(), "range: bad 1");
     }
 
     #[test]
