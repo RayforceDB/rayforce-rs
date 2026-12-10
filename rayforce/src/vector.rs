@@ -1,10 +1,10 @@
 //! Typed homogeneous vectors: `Value<Vector<E>>`.
 //!
-//! The performance-critical path: [`Value::as_slice`] exposes a fixed-width
-//! vector's storage as a zero-copy slice of its elements, the core's own
-//! values ([`I64`], [`F64`], ...), and `From<&[E]>` builds one from a slice in
-//! a single `memcpy` (`ray_vec_from_raw`); both avoid the element-by-element
-//! FFI loop the Python bindings pay.
+//! The performance-critical path: [`Value::with_slice`] lends a fixed-width
+//! vector's storage to a closure as a zero-copy slice of its elements, the
+//! core's own values ([`I64`], [`F64`], ...), and `From<&[E]>` builds one from
+//! a slice in a single `memcpy` (`ray_vec_from_raw`); both avoid the
+//! element-by-element FFI loop the Python bindings pay.
 //!
 //! Mutators (`set`/`push`) follow the core's copy-on-write move semantics: they
 //! consume the current buffer and install the (possibly relocated) result. A
@@ -31,8 +31,10 @@ use crate::text::{Str, Sym};
 use crate::types::Elem;
 use crate::value::Value;
 use core::ffi::c_void;
-use core::ops::{Bound, Index, Range, RangeBounds};
+use core::ops::{Bound, Range, RangeBounds};
 use rayforce_sys as sys;
+use std::iter::FusedIterator;
+use std::marker::PhantomData;
 
 pub(crate) mod sealed {
     use crate::raw::Raw;
@@ -96,7 +98,7 @@ pub trait VecElem: sealed::Sealed {}
 /// # rayforce::Runtime::scope(|_rt| {
 /// # use rayforce::{sym, Sym, Value, Vector};
 /// let s = Value::<Vector<Sym>>::try_from([sym("a")])?;
-/// let cells = s.as_slice();
+/// let n = s.with_slice(<[_]>::len);
 /// # Ok(())
 /// # }).unwrap();
 /// ```
@@ -105,7 +107,7 @@ pub trait VecElem: sealed::Sealed {}
 /// # use rayforce::{Value, Vector, I64};
 /// # rayforce::Runtime::scope(|_rt| {
 /// let v = Value::<Vector<I64>>::try_from([1i64, 2])?;
-/// let cells = v.as_slice();
+/// let n = v.with_slice(<[_]>::len);
 /// # Ok(())
 /// # }).unwrap();
 /// ```
@@ -466,27 +468,50 @@ impl<E: FixedElem> Value<Vector<E>> {
             .unwrap_or_else(|e| panic!("rayforce: failed to build vector: {e}"))
     }
 
-    /// Zero-copy view of the vector's storage as its elements: `&[I64]` for a
-    /// `Value<Vector<I64>>`. No scan, no copy, no `Result`: a null is
-    /// [`I64::NULL`], whose `get()` is `None`. The slice borrows `self`, so it
-    /// cannot outlive the vector, nor see a write: every write takes
-    /// `&mut self`. A vector leaked with `Box::leak` is the exception, whose
-    /// `'static` slice can outlive the runtime, an open bug
-    /// ([#113](https://github.com/RayforceDB/rayforce-rs/issues/113)).
+    /// Lends the vector's storage to `f` as its elements, `&[I64]` for a
+    /// `Value<Vector<I64>>`, and answers what `f` answers. No scan, no copy,
+    /// no `Result`: a null is [`I64::NULL`], whose `get()` is `None`.
+    ///
+    /// The slice lives only for the call, as `LocalKey::with` lends its
+    /// value: `f` cannot return it, keep it or send it anywhere, so it
+    /// cannot outlive the runtime that owns the memory, even when the vector
+    /// was leaked. A helper therefore cannot answer a view, and a struct
+    /// cannot hold one: pass the work in as a closure, or copy the elements
+    /// out with [`iter`](Self::iter) or `with_slice(<[_]>::to_vec)`.
     ///
     /// ```
     /// use rayforce::{Runtime, Value, Vector, F64};
     ///
     /// Runtime::scope(|_rt| {
     ///     let px = Value::<Vector<F64>>::from([F64::try_from(1.5)?, F64::NULL, F64::try_from(2.5)?]);
-    ///     let sum: f64 = px.as_slice().iter().filter_map(|x| x.get()).sum();
+    ///     let sum: f64 = px.with_slice(|cells| cells.iter().filter_map(|x| x.get()).sum());
     ///     assert_eq!(sum, 4.0);
+    ///     let last = px.with_slice(|cells| cells.last().copied());
+    ///     assert_eq!(last.and_then(F64::get), Some(2.5));
     ///     Ok(())
     /// })
     /// # .unwrap();
     /// ```
-    #[must_use]
-    pub fn as_slice(&self) -> &[E] {
+    ///
+    /// The slice cannot leave the closure:
+    ///
+    /// ```compile_fail
+    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # Runtime::scope(|_rt| {
+    /// let v = Value::<Vector<I64>>::try_from([1i64, 2])?;
+    /// let cells: &[I64] = v.with_slice(|cells| cells);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    pub fn with_slice<R>(&self, f: impl FnOnce(&[E]) -> R) -> R {
+        f(self.as_slice())
+    }
+
+    /// The vector's storage as its elements, borrowed from `self`: for the
+    /// crate, which never lets the borrow outlive the call that took it. The
+    /// public read is [`with_slice`](Self::with_slice), as a leaked `self`
+    /// would make this borrow `'static`.
+    pub(crate) fn as_slice(&self) -> &[E] {
         let n = self.len();
         if n == 0 {
             return &[];
@@ -535,8 +560,12 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// })
     /// # .unwrap();
     /// ```
-    pub fn iter(&self) -> std::iter::Copied<std::slice::Iter<'_, E>> {
-        self.as_slice().iter().copied()
+    #[must_use]
+    pub fn iter(&self) -> VectorIter<'_, E> {
+        VectorIter {
+            cells: self.as_slice().iter().copied(),
+            _vec: PhantomData,
+        }
     }
 
     /// Overwrite element `idx` with `elem`. A null, such as `I64::NULL`, is
@@ -630,36 +659,57 @@ impl<E: FixedElem> Value<Vector<E>> {
     }
 }
 
-/// Element `idx`: `v[0]`.
-///
-/// ```
-/// use rayforce::{Runtime, Value, Vector, I64};
-///
-/// Runtime::scope(|_rt| {
-///     let v = Value::<Vector<I64>>::try_from([4i64, 5])?;
-///     assert_eq!(v[1].get(), Some(5));
-///     Ok(())
-/// })
-/// # .unwrap();
-/// ```
-///
-/// # Panics
-///
-/// Past the end, as a slice does. [`get`](Value::get) answers `None` there.
-impl<E: FixedElem> Index<usize> for Value<Vector<E>> {
-    type Output = E;
-    fn index(&self, idx: usize) -> &E {
-        &self.as_slice()[idx]
-    }
-}
-
 impl<'a, E: FixedElem> IntoIterator for &'a Value<Vector<E>> {
     type Item = E;
-    type IntoIter = std::iter::Copied<std::slice::Iter<'a, E>>;
-    fn into_iter(self) -> Self::IntoIter {
+    type IntoIter = VectorIter<'a, E>;
+    fn into_iter(self) -> VectorIter<'a, E> {
         self.iter()
     }
 }
+
+/// The elements of a fixed-width vector, copied out one by one, nulls
+/// included: `for x in &v`. Like the vector, it stays on the runtime's
+/// thread and inside the scope, so no element is read after the runtime
+/// is gone.
+///
+/// ```compile_fail
+/// # use rayforce::{Runtime, Value, Vector, I64};
+/// let it = Runtime::scope(|_rt| {
+///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
+///     Ok(v.iter())
+/// })
+/// .unwrap();
+/// ```
+#[derive(Debug, Clone)]
+pub struct VectorIter<'a, E: FixedElem> {
+    cells: std::iter::Copied<std::slice::Iter<'a, E>>,
+    /// Borrows the vector, whose handle is neither `Send` nor `Sync`, so
+    /// the iterator is neither: a `'static` one from a leaked vector cannot
+    /// leave the scope.
+    _vec: PhantomData<&'a Value<Vector<E>>>,
+}
+
+impl<E: FixedElem> Iterator for VectorIter<'_, E> {
+    type Item = E;
+    fn next(&mut self) -> Option<E> {
+        self.cells.next()
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.cells.size_hint()
+    }
+    fn fold<B, F: FnMut(B, E) -> B>(self, init: B, f: F) -> B {
+        self.cells.fold(init, f)
+    }
+}
+
+impl<E: FixedElem> DoubleEndedIterator for VectorIter<'_, E> {
+    fn next_back(&mut self) -> Option<E> {
+        self.cells.next_back()
+    }
+}
+
+impl<E: FixedElem> ExactSizeIterator for VectorIter<'_, E> {}
+impl<E: FixedElem> FusedIterator for VectorIter<'_, E> {}
 
 /// A vector of the elements, nulls included: `iter.collect()`.
 ///
@@ -928,10 +978,7 @@ mod tests {
             assert_eq!(err.code(), ErrorCode::Range, "{err}");
             assert_eq!(err.to_string(), "range: str_vector");
             assert_eq!(out.len(), 1, "the failed append changed the value");
-            assert_eq!(
-                out.get(0).flatten().map(crate::Text::as_bytes),
-                Some(&b"kept"[..])
-            );
+            assert_eq!(out.get(0).flatten().as_deref(), Some("kept"));
             Ok(())
         })
         .unwrap();
@@ -954,7 +1001,7 @@ mod tests {
             let r = unsafe { sys::ray_vec_append(v.as_ptr(), (&raw const min).cast::<c_void>()) };
             // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
             unsafe { v.install_mutation(r, "append") }?;
-            assert_eq!(v[1].get(), None);
+            assert_eq!(v.get(1).and_then(I64::get), None);
             // SAFETY: `v` is a live vector and 1 is below its length.
             let core_null = unsafe { sys::ray_vec_is_null(v.as_ptr(), 1) };
             assert!(!core_null, "the core now counts it as null: revisit #2520");
@@ -993,7 +1040,7 @@ mod tests {
 
 // The element cast under Miri, which cannot run the core: a vector block made
 // in Rust, its cells typed as the core's own numbers, read back as the element
-// types through `as_slice`, `Index`, `get`, `iter` and `cell`. A slice view
+// types through `as_slice`, `with_slice`, `get`, `iter` and `cell`. A slice view
 // reaches its payload through the core (`ray_data_slice_path`), so only a
 // vector that owns its cells is read here. The handle is never dropped, so no
 // release reaches the core; the test frees the block itself. These run under
@@ -1029,9 +1076,7 @@ mod miri {
 
     /// Reads `cells`, a block of type `t` whose cells are the core's own
     /// numbers `R`, back through every element read, and checks each gives
-    /// the bits of `want`, borrowing the block's own cells. The reads go
-    /// through method calls and indexing, which see through a guard that
-    /// derefs to the slice as well as through the slice.
+    /// the bits of `want`, borrowing the block's own cells.
     fn reads_back<R: Copy, E: FixedElem + Debug, const N: usize>(
         t: u32,
         cells: [R; N],
@@ -1062,7 +1107,7 @@ mod miri {
         let base = unsafe { raw::data(p) }.cast_const();
         for (i, w) in want.iter().enumerate() {
             same(&slice[i], w);
-            same(&v[i], w);
+            v.with_slice(|cells| same(&cells[i], w));
             same(&v.get(i).expect("an element below the length"), w);
             // SAFETY: `base` is the payload of `p`, whose cells are `E`'s
             // width, and `i` is below its length.

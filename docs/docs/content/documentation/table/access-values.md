@@ -28,7 +28,7 @@ Runtime::scope(|_rt| {
 | `nrows()` | `usize` | number of rows |
 | `shape()` | `(usize, usize)` | `(rows, cols)` |
 | `len()` | `usize` | number of rows, as `nrows()` |
-| `column_names()` | `Vec<&Text>` | column names, in order, borrowed as they are |
+| `column_names()` | `Vec<String>` | column names, in order, copied; bytes that are not UTF-8 read as U+FFFD |
 
 The API reference for each method is on docs.rs, under
 [`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html)'s
@@ -78,17 +78,17 @@ Runtime::scope(|_rt| {
 
 A column comes back as a plain `Value`; narrow it to its vector kind with
 `try_into`, which fails if the column holds another type. A fixed-width column's
-`as_slice()` then borrows its storage directly — no allocation, no copy — as a
-slice of the element type, `&[F64]` for an `F64` column. Each element's `get()`
-reads it, `None` for a null.
+`with_slice(f)` then lends its storage to `f` directly — no allocation, no copy —
+as a slice of the element type, `&[F64]` for an `F64` column, for the call
+only. Each element's `get()` reads it, `None` for a null.
 
 ```rust
 # use rayforce::{sym, Runtime, Sym, Table, Value, Vector, F64, I64};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let price_col: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;
-    let price: &[F64] = price_col.as_slice();
-    assert_eq!(price.iter().map(|x| x.get()).collect::<Vec<_>>(), [Some(101.5), Some(202.0), Some(303.25)]);
+    let price = price_col.with_slice(|price: &[F64]| price.iter().map(|x| x.get()).collect::<Vec<_>>());
+    assert_eq!(price, [Some(101.5), Some(202.0), Some(303.25)]);
 
     let size_col: Value<Vector<I64>> = t.column_at(2)?.try_into()?;
     let total: i64 = size_col.iter().filter_map(I64::get).sum();
@@ -99,16 +99,16 @@ Runtime::scope(|_rt| {
 ```
 
 !!! tip "Symbol and other columns"
-    `as_slice()` applies to the fixed-width types: the numeric, boolean,
+    `with_slice` applies to the fixed-width types: the numeric, boolean,
     temporal and GUID vectors. A symbol or string column has no slice; read
     each element with `get`, below, or walk them with `iter`.
 
 ## A single element
 
 On a narrowed fixed-width column, `get(i)` returns the element at row `i`, or
-`None` past the last row, and `column[i]` returns it or panics. On a symbol or
-string column, `get(i)` returns `Option<Option<&Text>>`: `None` past the last
-row, `Some(None)` for the null, the empty value.
+`None` past the last row. On a symbol or string column, `get(i)` returns
+`Option<Option<String>>`, a copy: `None` past the last row, `Some(None)` for the
+null, the empty value.
 
 ```rust
 # use rayforce::{sym, Runtime, Sym, Table, Value, Vector, F64};
@@ -120,7 +120,6 @@ Runtime::scope(|_rt| {
 
     let price: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;
     assert_eq!(price.get(1).and_then(F64::get), Some(202.0));
-    assert_eq!(price[1].get(), Some(202.0));
     assert_eq!(price.get(9), None); // past the last row
     Ok(())
 })?;

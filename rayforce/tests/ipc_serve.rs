@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
 use rayforce::ipc::{By, Ended, RequestEnd};
-use rayforce::{ErrorCode, Poll, Runtime, Text, Value};
+use rayforce::{ErrorCode, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::serve::{
     assert_nested_cancelled, request_in_a_sync_send, request_nesting,
@@ -838,7 +838,7 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
         assert_eq!(source, Reply::Error("access".into()), "string refused");
         assert_eq!(i64::try_from(&rt.eval("(count seen)")?)?, 2);
         assert_eq!(
-            <&Text>::try_from(&rt.eval("(last (at seen 'head))")?)?,
+            String::try_from(&rt.eval("(last (at seen 'head))")?)?,
             "eod"
         );
         Ok(())

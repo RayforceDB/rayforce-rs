@@ -64,8 +64,8 @@ Runtime::scope(|_rt| {
     }
 
     assert_eq!(f64::try_from(&roundtrip(&Value::try_from(123.456)?)?)?, 123.456);
-    assert_eq!(<&Text>::try_from(&roundtrip(&Value::try_from(sym("hello"))?)?)?, "hello");
-    assert_eq!(<&Text>::try_from(&roundtrip(&Value::try_from(string("a string"))?)?)?, "a string");
+    assert_eq!(String::try_from(&roundtrip(&Value::try_from(sym("hello"))?)?)?, "hello");
+    assert_eq!(String::try_from(&roundtrip(&Value::try_from(string("a string"))?)?)?, "a string");
     assert!(bool::try_from(&roundtrip(&Value::from(true))?)?);
     Ok(())
 })?;

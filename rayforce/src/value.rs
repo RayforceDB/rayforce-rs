@@ -106,8 +106,9 @@ fn refcount_overflow() -> ! {
 ///   null with "expected i64, found null"; `Option::<i64>::try_from(&value)`
 ///   reads [`Value::null`] or a null `i64` atom as `None`. A null atom of
 ///   another type is a type mismatch, as a value of it is. Likewise `bool`,
-///   `u8`, `i16`, `i32`, `f32` and `f64`; `&Text` reads a symbol or a string
-///   atom, borrowing its bytes.
+///   `u8`, `i16`, `i32`, `f32` and `f64`; `String` reads a symbol or a string
+///   atom, copying its text, and [`Value::with_text`] lends its bytes to a
+///   closure.
 ///
 /// No other native number converts into a value: an `i16`, `i32`, `u8` or
 /// `f32` atom goes through its newtype, `Value::from(I32::try_from(x)?)`, and
@@ -211,11 +212,12 @@ fn refcount_overflow() -> ! {
 /// [`crate::Runtime::scope`] is what never produces one: every `Value` is
 /// dropped while its heap is alive, so reads and drops need no check.
 ///
-/// One hole is open, [#113](https://github.com/RayforceDB/rayforce-rs/issues/113):
-/// a `Value` leaked with `Box::leak` lends `'static` borrows, such as the
-/// slice [`as_slice`](Value::as_slice) answers or a `&Text`, which are
-/// `Send` and can leave the scope. Reading one after its runtime ends reads
-/// unmapped or reused memory. Do not leak a `Value`.
+/// A read that borrows the engine's memory, [`with_slice`](Value::with_slice)
+/// or [`with_text`](Value::with_text), lends it to a closure for that call
+/// alone, and every other read copies, so even a `Value` leaked with
+/// `Box::leak` lends nothing that outlives its runtime
+/// ([#113](https://github.com/RayforceDB/rayforce-rs/issues/113), fixed in
+/// 2.0).
 ///
 /// A `Value` is one pointer wide, and stays so: it carries no runtime tag. It is
 /// `repr(transparent)` over that pointer, so the core's argument array lends

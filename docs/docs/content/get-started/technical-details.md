@@ -110,12 +110,14 @@ an unrelated `!Send` capture, an `Rc` or a `RefCell` borrow, is refused too,
 since the closure runs on another thread; construct such values inside the
 closure, or move them in.
 
-One hole is open,
-[#113](https://github.com/RayforceDB/rayforce-rs/issues/113). A `Value` leaked
-with `Box::leak` lends `'static` borrows of engine memory, such as the slice
-`as_slice()` returns. Those are `Send`, so they leave the closure, and reading
-one after the scope reads memory the runtime no longer owns. Do not leak a
-`Value`.
+A borrow of engine memory cannot leave the closure either. The zero-copy reads,
+`with_slice` on a vector and `with_text` on text, lend the memory to a closure
+for that call alone, as `LocalKey::with` does, and every other read copies. So
+not even a `Value` leaked with `Box::leak` lends a borrow past the scope: until
+2.0, `as_slice()` returned one that was `'static` and `Send`, which left the
+closure and read memory the runtime no longer owned
+([#113](https://github.com/RayforceDB/rayforce-rs/issues/113), fixed in
+2.0).
 
 A `thread_local!` cache inside the closure, a compiled `Value<Lambda>` for
 instance, works for the whole scope and starts empty in the next one. The thread
@@ -152,8 +154,8 @@ You never observe an unmaterialized result.
 ## :material-content-copy: Zero-copy reads
 
 Reading a numeric vector back into Rust is zero-copy. On a
-`Value<Vector<I64>>` (or any fixed-width element type), `as_slice()` returns a
-`&[I64]` that borrows directly from engine-owned memory — no per-element
+`Value<Vector<I64>>` (or any fixed-width element type), `with_slice(f)` lends
+`f` a `&[I64]` that borrows directly from engine-owned memory — no per-element
 conversion, no intermediate `Vec`. `I64` is the core's i64 as it is stored,
 null included, and its `get()` answers `None` for the null:
 
@@ -161,17 +163,22 @@ null included, and its `get()` answers `None` for the null:
 use rayforce::{Runtime, Value, Vector, F64};
 Runtime::scope(|_rt| {
     let prices = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0])?;
-    let slice: &[F64] = prices.as_slice();   // borrows engine memory, no copy
-    let total: f64 = slice.iter().filter_map(|x| x.get()).sum();
+    // borrows engine memory, no copy
+    let total: f64 = prices.with_slice(|xs: &[F64]| xs.iter().filter_map(|x| x.get()).sum());
     assert_eq!(total, 410.0);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
 
-The same applies to temporal, boolean and GUID vectors: `as_slice()` on a
-`Value<Vector<Date>>` is a `&[Date]`, on a `Value<Vector<B8>>` a `&[B8]`, one
+The same applies to temporal, boolean and GUID vectors: `with_slice` on a
+`Value<Vector<Date>>` lends a `&[Date]`, on a `Value<Vector<B8>>` a `&[B8]`, one
 byte per element.
+
+The slice lives for the closure's call only, so it cannot outlive the runtime
+that owns the memory. That is the trade: a helper cannot return a view and a
+struct cannot hold one. Pass the work in as a closure, or copy the elements out
+with `iter()`, `get(i)` or `with_slice(<[_]>::to_vec)`.
 
 ## :material-arrow-right: Next steps
 

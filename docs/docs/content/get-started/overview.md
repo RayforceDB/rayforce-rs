@@ -44,8 +44,8 @@ between your Rust code and the engine for in-process work.
     A `Value` is a thin, reference-counted handle onto memory owned by the
     engine. Building a numeric column is a single `memcpy`
     (`Value::<Vector<I64>>::try_from([T])?`), and reading it back is zero-copy: a numeric column is
-    exposed as a `&[T]` slice via `as_slice()` on its `Value<Vector<..>>` rather than copied
-    element-by-element. Cloning a `Value` only bumps a refcount.
+    lent to a closure as a `&[T]` slice via `with_slice` on its `Value<Vector<..>>` rather than
+    copied element-by-element. Cloning a `Value` only bumps a refcount.
 
 The result is a thin, ergonomic safe layer over a fast vectorized engine —
 without the cost of crossing a process boundary.

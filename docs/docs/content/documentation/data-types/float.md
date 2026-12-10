@@ -80,8 +80,8 @@ assert_eq!(g.iter().map(F32::get).collect::<Vec<_>>(), [Some(1.5), None]);
 # }).unwrap();
 ```
 
-`as_slice()` is zero-copy and its element type comes from the vector's kind:
-`f` is a `Value<Vector<F64>>` and reads as `&[F64]`, so an `F64` vector cannot
-be read as `F32`.
+`with_slice` is zero-copy and its element type comes from the vector's kind:
+`f` is a `Value<Vector<F64>>` and lends `&[F64]`, so an `F64` vector cannot be
+read as `F32`.
 
 See [Vectors](vector.md) for the full set of vector operations.

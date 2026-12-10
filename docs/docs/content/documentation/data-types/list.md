@@ -58,7 +58,7 @@ appropriate typed reader:
 # Runtime::scope(|rt| {
 let l = Value::<List>::try_from([Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?])?;
 assert_eq!(i64::try_from(&l.get(0)?)?, 42);
-assert_eq!(<&Text>::try_from(&l.get(1)?)?, "x");
+assert_eq!(String::try_from(&l.get(1)?)?, "x");
 assert_eq!(f64::try_from(&l.get(2)?)?, 3.5);
 # Ok(())
 # }).unwrap();
@@ -77,7 +77,7 @@ let mut l = Value::<List>::with_capacity(2);
 l.push(&Value::try_from(1)?)?;
 l.push(&Value::try_from(sym("two"))?)?;
 assert_eq!(l.len(), 2);
-assert_eq!(<&Text>::try_from(&l.get(1)?)?, "two");
+assert_eq!(String::try_from(&l.get(1)?)?, "two");
 # Ok(())
 # }).unwrap();
 ```

@@ -8,7 +8,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use rayforce::{ErrorCode, Runtime, Table, Text, Value, Vector, I64};
+use rayforce::{ErrorCode, Runtime, Table, Value, Vector, I64};
 
 struct Counting;
 
@@ -61,7 +61,7 @@ fn a_failed_type_check_allocates_nothing() {
         let atom = Value::try_from(7)?;
         let vector: Value = Value::try_from([1.5f64])?;
         let n = allocations_in(|| {
-            let sym = <&Text>::try_from(&atom);
+            let sym = String::try_from(&atom);
             let narrowed = <&Value<Vector<I64>>>::try_from(&vector);
             assert_eq!(sym.map_err(|e| e.code()), Err(ErrorCode::Type));
             assert_eq!(narrowed.map_err(|e| e.code()).err(), Some(ErrorCode::Type));

@@ -2,8 +2,8 @@
 //! value of unknown kind to a typed handle, and widening it back.
 
 use rayforce::{
-    sym, Any, Date, Dict, Elem, ErrorCode, Guid, Lambda, List, Runtime, Str, Sym, Table, Text,
-    Time, Timespan, Timestamp, Type, Value, Vector, B8, F32, F64, I16, I32, I64, U8,
+    sym, Any, Date, Dict, Elem, ErrorCode, Guid, Lambda, List, Runtime, Str, Sym, Table, Time,
+    Timespan, Timestamp, Type, Value, Vector, B8, F32, F64, I16, I32, I64, U8,
 };
 
 /// Every element type, with the core's spelling of its atom and its vector.
@@ -52,9 +52,7 @@ fn empty_vec(elem: Elem) -> Option<Value> {
 /// What the core's `type` builtin reports for `v`.
 fn core_type(rt: &Runtime, v: &Value) -> rayforce::Result<String> {
     rt.set_global("tyv", v)?;
-    Ok(<&Text>::try_from(&rt.eval("(type tyv)")?)?
-        .as_str()?
-        .to_owned())
+    String::try_from(&rt.eval("(type tyv)")?)
 }
 
 #[test]
@@ -125,7 +123,7 @@ fn is_null_is_false_for_a_value_and_for_every_container() {
         assert!(!Value::try_from(0)?.is_null());
         // A vector holding a null is not itself one.
         let holes = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL]);
-        assert_eq!(holes[1].get(), None);
+        assert_eq!(holes.get(1).unwrap().get(), None);
         assert!(!holes.is_null());
         for src in [
             "(list)",

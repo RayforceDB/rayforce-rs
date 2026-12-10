@@ -439,7 +439,7 @@ fn decode_response_decodes_a_timespan_column() {
             span.iter().map(Timespan::get).collect::<Vec<_>>(),
             [Some(1_500), None, Some(-7)]
         );
-        assert_eq!(span[1], Timespan::NULL);
+        assert_eq!(span.get(1).unwrap(), Timespan::NULL);
         #[cfg(feature = "chrono")]
         assert_eq!(
             span.iter()

@@ -20,25 +20,25 @@ Runtime::scope(|rt| {
 ## Atoms
 
 `sym("hello")` is text to write as a symbol, and `Value::try_from` builds the
-atom. A read borrows the text from the engine's symbol table as a `&Text`,
-without copying it:
+atom. `String::try_from` copies its text out of the engine's symbol table,
+and `with_text` lends it to a closure as `&Text`, without copying:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
 # use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let s = Value::try_from(sym("hello"))?;
-let text = <&Text>::try_from(&s)?;
-assert_eq!(text, "hello");
-assert_eq!(text.as_str()?, "hello"); // fails on bytes that are not UTF-8
+assert_eq!(String::try_from(&s)?, "hello"); // fails on bytes that are not UTF-8
+assert!(s.with_text(|t| t.is_some_and(|t| t == "hello"))?);
 # Ok(())
 # }).unwrap();
 ```
 
 `Text` decodes as the caller chooses: `as_str()` refuses bytes that are not
 UTF-8, `as_bytes()` gives them as they are, and `to_string_lossy()` replaces
-them, as `OsStr` does. The same read takes a symbol or a
-[string](string.md) atom; `ty()` tells which it was.
+them, as `OsStr` does. It lives for the closure's call only, so it cannot
+outlive the runtime. The same reads take a symbol or a [string](string.md)
+atom; `ty()` tells which it was.
 
 ## The empty symbol is the null
 
@@ -56,7 +56,7 @@ assert_eq!(
     "range: an empty symbol is the core's Sym null; write Sym::NULL to store a null"
 );
 let null = Value::try_from(Sym::NULL)?;
-assert_eq!(Option::<&Text>::try_from(&null)?, None);
+assert_eq!(Option::<String>::try_from(&null)?, None);
 # Ok(())
 # }).unwrap();
 ```
@@ -78,16 +78,17 @@ assert_eq!(syms.get(3), None); // past the end
 # }).unwrap();
 ```
 
-`get(i)` is `None` past the end only, and `Some(None)` for the null. Reading is
-lossless and cheap: it borrows the symbol's text from its id with no copy.
-Iterating yields `Option<&Text>`:
+`get(i)` is `None` past the end only, and `Some(None)` for the null. It copies
+the symbol's text out as a `String`, with U+FFFD for bytes that are not UTF-8;
+`with_text(i, f)` lends the text to `f` with no copy. Iterating yields
+`Option<String>`:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
 # use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let syms = Value::<Vector<Sym>>::try_from([sym("alpha"), Sym::NULL, sym("beta")])?;
-let names: Vec<_> = syms.iter().map(|t| t.map(Text::to_string_lossy)).collect();
+let names: Vec<_> = syms.iter().collect();
 assert_eq!(names, [Some("alpha".into()), None, Some("beta".into())]);
 # Ok(())
 # }).unwrap();
@@ -103,7 +104,7 @@ Symbols and [strings](string.md) are different types with different trade-offs:
 | Best for | repeated labels, keys | free-form, unique text |
 | Written as | `sym("x")` | `string("x")`, or `string(bytes)` |
 | Null | `Sym::NULL` | `Str::NULL` |
-| Read as | `&Text` | `&Text` |
+| Read as | `String`, or `&Text` in `with_text` | `String`, or `&Text` in `with_text` |
 
 !!! tip "A bare `&str` is no value"
     No bare `&str` converts into a value: write a symbol with `sym("x")`, or a

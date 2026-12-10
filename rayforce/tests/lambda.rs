@@ -8,9 +8,7 @@
 use std::cell::RefCell;
 
 use rayforce::env::VaryFn;
-use rayforce::{
-    col, sym, ErrorCode, Expr, Lambda, List, Runtime, Sym, Table, Text, Value, Vector, I64,
-};
+use rayforce::{col, sym, ErrorCode, Expr, Lambda, List, Runtime, Sym, Table, Value, Vector, I64};
 
 /// A **Lambda** compiled from `src`.
 fn lambda(rt: &Runtime, src: &str) -> rayforce::Result<Value<Lambda>> {
@@ -85,7 +83,7 @@ fn a_symbol_argument_is_never_looked_up() {
         assert!(rt.get_global("A")?.is_none());
         let id = lambda(rt, "(fn [x] x)")?;
         let out = id.call((sym("A"),))?;
-        assert_eq!(<&Text>::try_from(&out)?, "A");
+        assert_eq!(String::try_from(&out)?, "A");
         Ok(())
     })
     .unwrap();

@@ -1,8 +1,8 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
 use rayforce::{
-    string, sym, Date, Elem, ErrorCode, Guid, Runtime, Str, Sym, Text, Time, Timespan, Timestamp,
-    Type, Value, Vector, F32, I16, I32, U8,
+    string, sym, Date, Elem, ErrorCode, Guid, Runtime, Str, Sym, Time, Timespan, Timestamp, Type,
+    Value, Vector, F32, I16, I32, U8,
 };
 
 #[test]
@@ -45,15 +45,15 @@ fn float_roundtrips() {
 #[test]
 fn symbol_and_string() {
     Runtime::scope(|_rt| {
-        assert_eq!(<&Text>::try_from(&Value::try_from(sym("hello"))?)?, "hello");
+        assert_eq!(String::try_from(&Value::try_from(sym("hello"))?)?, "hello");
         assert_eq!(
-            <&Text>::try_from(&Value::try_from(string("a longer string value"))?)?,
+            String::try_from(&Value::try_from(string("a longer string value"))?)?,
             "a longer string value"
         );
         // short (SSO) and the null, the empty string
-        assert_eq!(<&Text>::try_from(&Value::try_from(string("hi"))?)?, "hi");
+        assert_eq!(String::try_from(&Value::try_from(string("hi"))?)?, "hi");
         let null = Value::try_from(Str::NULL)?;
-        assert_eq!(Option::<&Text>::try_from(&null)?, None);
+        assert_eq!(Option::<String>::try_from(&null)?, None);
         assert!(null.is_null());
         Ok(())
     })
@@ -168,7 +168,7 @@ fn subtracting_timestamps_yields_a_timespan() {
             v.iter().map(Timespan::get).collect::<Vec<_>>(),
             [Some(1), Some(4)]
         );
-        assert_eq!(v[1].get(), Some(4));
+        assert_eq!(v.get(1).unwrap().get(), Some(4));
         Ok(())
     })
     .unwrap();
@@ -188,10 +188,10 @@ fn type_mismatch_errors() {
 fn text_and_guid_convert_through_the_std_traits() {
     Runtime::scope(|_rt| {
         // sym(..) and string(..) -> atoms; either reads as text
-        assert_eq!(<&Text>::try_from(&Value::try_from(sym("sym"))?)?, "sym");
-        assert_eq!(<&Text>::try_from(&Value::try_from(string("str"))?)?, "str");
+        assert_eq!(String::try_from(&Value::try_from(sym("sym"))?)?, "sym");
+        assert_eq!(String::try_from(&Value::try_from(string("str"))?)?, "str");
         assert_eq!(
-            Option::<&Text>::try_from(&Value::try_from(Sym::NULL)?)?,
+            Option::<String>::try_from(&Value::try_from(Sym::NULL)?)?,
             None
         );
         // Guid, its null included

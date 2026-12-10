@@ -173,8 +173,8 @@ Rust's comparison operators cannot return a custom type, so comparisons are
 // A comparison produces a bool mask.
 let mask = lit([1i64, 2, 3, 4]).gt(2);
 let r: Value<Vector<B8>> = mask.execute(rt)?.try_into()?;
-assert_eq!(r[0].get(), Some(false)); // 1 > 2
-assert_eq!(r[3].get(), Some(true));  // 4 > 2
+assert_eq!(r.get(0).unwrap().get(), Some(false)); // 1 > 2
+assert_eq!(r.get(3).unwrap().get(), Some(true));  // 4 > 2
 # Ok(())
 # }).unwrap();
 ```
@@ -369,7 +369,7 @@ rt.eval("(set twice (fn [x] (* x 2)))")?;
 let e = rayforce::expr::call("twice", [col("size")]);
 let r = t.select().agg("double", e).execute()?;
 let double: Value<Vector<I64>> = r.column("double")?.unwrap().try_into()?;
-assert_eq!(double[0].get(), Some(20));
+assert_eq!(double.get(0).unwrap().get(), Some(20));
 # Ok(())
 # }).unwrap();
 ```
@@ -397,7 +397,7 @@ let r = t
     .agg("sector", Expr::op(Operation::At, [col("sector"), col("sym")]))
     .execute()?;
 let sector: Value<Vector<I64>> = r.column("sector")?.unwrap().try_into()?;
-assert_eq!(sector[0].get(), Some(1));
+assert_eq!(sector.get(0).unwrap().get(), Some(1));
 # Ok(())
 # }).unwrap();
 ```

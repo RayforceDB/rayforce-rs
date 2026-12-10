@@ -1,8 +1,8 @@
 //! Phase 3: vectors (zero-copy), lists, dicts.
 
 use rayforce::{
-    string, sym, Date, Dict, ErrorCode, Guid, List, Runtime, Str, Sym, Text, Timestamp, Value,
-    Vector, B8, F32, F64, I16, I32, I64, U8,
+    string, sym, Date, Dict, ErrorCode, Guid, List, Runtime, Str, Sym, Timestamp, Value, Vector,
+    B8, F32, F64, I16, I32, I64, U8,
 };
 
 #[test]
@@ -11,7 +11,7 @@ fn vector_zero_copy_slice() {
         let data = [1i64, 2, 3, 4, 5].map(|x| I64::try_from(x).unwrap());
         let v = Value::<Vector<I64>>::from(&data);
         assert_eq!(v.len(), 5);
-        assert_eq!(v.as_slice(), &data);
+        v.with_slice(|cells| assert_eq!(cells, &data));
         // a vector of another element type is refused
         let err = Value::<Vector<I32>>::try_from(v.into_any()).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");
@@ -70,7 +70,7 @@ fn vector_get_and_iter() {
     Runtime::scope(|_rt| {
         let v = Value::<Vector<I64>>::try_from([10i64, 20, 30])?;
         assert_eq!(v.get(0).and_then(I64::get), Some(10));
-        assert_eq!(v[2].get(), Some(30));
+        assert_eq!(v.get(2).unwrap().get(), Some(30));
         assert_eq!(v.get(3), None, "past the end");
         let via_iter: Vec<Option<i64>> = (&v).into_iter().map(I64::get).collect();
         assert_eq!(via_iter, [Some(10), Some(20), Some(30)]);
@@ -209,13 +209,13 @@ fn vector_nulls() {
             raw.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), None, Some(3)]
         );
-        assert_eq!(raw[1], I64::NULL);
+        assert_eq!(raw.get(1).unwrap(), I64::NULL);
         rt.set_global("vector_nulls_raw", &raw)?;
         assert_eq!(i64::try_from(&rt.eval("(sum vector_nulls_raw)")?)?, 4);
 
         // Marking an element null through set_null.
         let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
-        assert_eq!(v[1].get(), Some(2));
+        assert_eq!(v.get(1).unwrap().get(), Some(2));
         v.set_null(1, true).unwrap();
         assert_eq!(
             v.iter().map(I64::get).collect::<Vec<_>>(),
@@ -224,9 +224,9 @@ fn vector_nulls() {
 
         // Clearing is a no-op in the core; overwriting the element un-nulls it.
         v.set_null(1, false).unwrap();
-        assert_eq!(v[1].get(), None);
+        assert_eq!(v.get(1).unwrap().get(), None);
         v.set(1, I64::try_from(2)?).unwrap();
-        assert_eq!(v[1].get(), Some(2));
+        assert_eq!(v.get(1).unwrap().get(), Some(2));
 
         // set and push of the null go through the core's set-null call too.
         v.set(0, I64::NULL).unwrap();
@@ -262,10 +262,8 @@ fn symbol_and_string_vectors() {
         // 2.6.0): it reads as `None`.
         let syms = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL])?;
         assert_eq!(
-            syms.iter()
-                .map(|t| t.map(Text::as_bytes))
-                .collect::<Vec<_>>(),
-            [Some(&b"a"[..]), None]
+            syms.iter().collect::<Vec<_>>(),
+            [Some("a".to_owned()), None]
         );
         assert_eq!(strs.get(2), Some(None));
         Ok(())
@@ -284,7 +282,7 @@ fn list_heterogeneous() {
         let l = Value::<List>::try_from(&items[..])?;
         assert_eq!(l.len(), 3);
         assert_eq!(i64::try_from(&l.get(0).unwrap()).unwrap(), 42);
-        assert_eq!(<&Text>::try_from(&l.get(1).unwrap())?, "x");
+        assert_eq!(String::try_from(&l.get(1).unwrap())?, "x");
         assert_eq!(f64::try_from(&l.get(2).unwrap()).unwrap(), 3.5);
 
         // source values keep their own reference (list retained them)
@@ -303,7 +301,7 @@ fn list_push() {
         // a typed handle goes in as it is
         l.push(Value::<Vector<I64>>::try_from([3i64])?).unwrap();
         assert_eq!(l.len(), 3);
-        assert_eq!(<&Text>::try_from(&l.get(1).unwrap())?, "two");
+        assert_eq!(String::try_from(&l.get(1).unwrap())?, "two");
         let third: Value<Vector<I64>> = l.get(2)?.try_into()?;
         assert_eq!(third.iter().map(I64::get).collect::<Vec<_>>(), [Some(3)]);
         Ok(())
@@ -371,7 +369,7 @@ fn bool_and_temporal_slices() {
         );
 
         let dates = Value::<Vector<Date>>::with_capacity(0);
-        assert_eq!(dates.as_slice(), &[] as &[Date]);
+        dates.with_slice(|cells| assert_eq!(cells, &[] as &[Date]));
         // a plain i64 vector is no date or timestamp vector
         let v = Value::try_from([1i64, 2, 3])?;
         assert!(v.downcast_ref::<Vector<Date>>().is_none());
@@ -439,7 +437,7 @@ fn guid_vector_construction_and_zero_copy_slice() {
         let data = [guid(G1), Guid::NULL, guid(G2)];
         let v = Value::<Vector<Guid>>::from(&data);
         assert_eq!(v.len(), 3);
-        assert_eq!(v.as_slice(), &data);
+        v.with_slice(|cells| assert_eq!(cells, &data));
         // a GUID vector is not an i64 one, nor the other way round
         assert!(v.as_any().downcast_ref::<Vector<I64>>().is_none());
         assert!(Value::<Vector<I64>>::try_from([1i64, 2])?
@@ -449,7 +447,7 @@ fn guid_vector_construction_and_zero_copy_slice() {
         // the empty vector
         let empty = Value::<Vector<Guid>>::from(Vec::new());
         assert_eq!(empty.len(), 0);
-        assert_eq!(empty.as_slice(), &[] as &[Guid]);
+        empty.with_slice(|cells| assert_eq!(cells, &[] as &[Guid]));
         Ok(())
     })
     .unwrap();
@@ -481,7 +479,7 @@ fn guid_vector_mutation() {
         );
         assert!(v.set(2, guid(G1)).is_err(), "out of range");
         v.set_null(1, true).unwrap();
-        assert_eq!(v[1], Guid::NULL);
+        assert_eq!(v.get(1).unwrap(), Guid::NULL);
         Ok(())
     })
     .unwrap();
@@ -537,8 +535,12 @@ fn set_null_on_a_clone_leaves_the_original() {
         let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let mut b = a.clone();
         b.set_null(0, true)?;
-        assert_eq!(b[0].get(), None);
-        assert_eq!(a[0].get(), Some(1), "the original changed with its clone");
+        assert_eq!(b.get(0).unwrap().get(), None);
+        assert_eq!(
+            a.get(0).unwrap().get(),
+            Some(1),
+            "the original changed with its clone"
+        );
         assert_eq!(
             a.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3)]
@@ -584,9 +586,13 @@ fn set_null_on_a_global_leaves_the_environment() {
             .expect("bound")
             .try_into()?;
         g.set_null(1, true)?;
-        assert_eq!(g[1].get(), None);
+        assert_eq!(g.get(1).unwrap().get(), None);
         let bound: Value<Vector<I64>> = rt.eval("set_null_cow_gx")?.try_into()?;
-        assert_eq!(bound[1].get(), Some(2), "the global changed with its copy");
+        assert_eq!(
+            bound.get(1).unwrap().get(),
+            Some(2),
+            "the global changed with its copy"
+        );
         assert_eq!(
             bound.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3)]

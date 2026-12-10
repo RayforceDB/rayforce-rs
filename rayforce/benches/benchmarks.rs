@@ -42,12 +42,9 @@ fn bench_vector(c: &mut Criterion) {
 
     let v = Value::<Vector<I64>>::from(&data);
 
-    // Zero-copy read: borrow the storage as &[I64] and reduce it.
+    // Zero-copy read: lend the storage as &[I64] and reduce it.
     g.bench_function("read_zero_copy_slice", |b| {
-        b.iter(|| {
-            let s = v.as_slice();
-            black_box(s.iter().filter_map(|x| x.get()).sum::<i64>())
-        });
+        b.iter(|| black_box(v.with_slice(|s| s.iter().filter_map(|x| x.get()).sum::<i64>())));
     });
     g.finish();
 }

@@ -212,9 +212,10 @@ impl Value<Table> {
         self.len() == 0
     }
 
-    /// Column names in order, borrowed from the runtime's symbol table as
-    /// they are: a name that is not UTF-8 is read, not rewritten, and the
-    /// empty name is empty text. `&Text` compares with `&str`.
+    /// Column names in order, copied out of the runtime's symbol table. A
+    /// name that is not UTF-8 has each such sequence replaced with U+FFFD, as
+    /// [`Text::to_string_lossy`] does, and the empty name is the empty
+    /// string.
     ///
     /// ```
     /// use rayforce::{Runtime, Table, Value};
@@ -236,7 +237,7 @@ impl Value<Table> {
         reason = "a read with no Result: the core failing to make a symbol's text is an allocation failure"
     )]
     #[must_use]
-    pub fn column_names(&self) -> Vec<&Text> {
+    pub fn column_names(&self) -> Vec<String> {
         (0..self.ncols())
             .map(|i| {
                 // SAFETY: `self` is live, and the core borrows it; an index
@@ -244,7 +245,10 @@ impl Value<Table> {
                 let id = unsafe { sys::ray_table_col_name(self.as_ptr(), raw::to_i64(i)) };
                 // SAFETY: on the runtime's thread, where `self` lives; the
                 // borrow is `self`'s, which ends before the runtime.
-                unsafe { Text::of_sym(id) }.unwrap_or_else(|e| panic!("rayforce: {e}"))
+                unsafe { Text::of_sym(id) }
+                    .unwrap_or_else(|e| panic!("rayforce: {e}"))
+                    .to_string_lossy()
+                    .into_owned()
             })
             .collect()
     }

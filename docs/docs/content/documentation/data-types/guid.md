@@ -59,8 +59,8 @@ assert!(Guid::try_from([0u8; 16]).is_err());
 
 A GUID vector, a `Value<Vector<Guid>>`, is contiguous 16-byte cells. It builds
 from a `Vec`, array or slice of `Guid`s with a single `memcpy`, and its
-`as_slice()` borrows the engine buffer as `&[Guid]` without copying — the way to
-move a column of keys in and out in bulk. A `Guid::NULL` in it is a null.
+`with_slice` lends the engine buffer to a closure as `&[Guid]` without copying —
+the way to move a column of keys in and out in bulk. A `Guid::NULL` in it is a null.
 
 ```rust
 # use rayforce::{Guid, Runtime, Value, Vector};
@@ -69,7 +69,7 @@ let a = Guid::try_from([0x11u8; 16])?;
 let b = Guid::try_from([0x22u8; 16])?;
 let mut v = Value::<Vector<Guid>>::from([a, Guid::NULL]);
 v.push(b)?;
-assert_eq!(v.as_slice(), &[a, Guid::NULL, b]);
+v.with_slice(|ids| assert_eq!(ids, &[a, Guid::NULL, b]));
 assert_eq!(
     v.iter().map(Guid::get).collect::<Vec<_>>(),
     [Some([0x11; 16]), None, Some([0x22; 16])]

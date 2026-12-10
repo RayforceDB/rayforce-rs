@@ -21,7 +21,7 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::q::{self, MsgType};
-use rayforce::{sym, Dict, List, Runtime, Text, Value, Vector, I64};
+use rayforce::{sym, Dict, List, Runtime, Value, Vector, I64};
 use support::wire::{
     char_vec, dict, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec, ASYNC,
     RESPONSE, SYNC,
@@ -225,7 +225,7 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
         assert_eq!(body, long_atom(42), "the hook answered");
         let head = rt.eval("(last (at seen 'head))")?;
         assert_eq!(
-            <&Text>::try_from(&head)?,
+            String::try_from(&head)?,
             ".q.dispatch_sync",
             "the whole request"
         );

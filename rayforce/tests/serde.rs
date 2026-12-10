@@ -8,8 +8,8 @@ use std::cell::RefCell;
 
 use rayforce::env::UnaryFn;
 use rayforce::{
-    string, sym, Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Text, Type, Value, Vector,
-    F64, I64,
+    string, sym, Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Type, Value, Vector, F64,
+    I64,
 };
 use rayforce_sys as sys;
 
@@ -31,11 +31,11 @@ fn scalar_roundtrips() {
             123.456
         );
         assert_eq!(
-            <&Text>::try_from(&roundtrip(&Value::try_from(sym("hello"))?))?,
+            String::try_from(&roundtrip(&Value::try_from(sym("hello"))?))?,
             "hello"
         );
         assert_eq!(
-            <&Text>::try_from(&roundtrip(&Value::try_from(string("a string value"))?))?,
+            String::try_from(&roundtrip(&Value::try_from(string("a string value"))?))?,
             "a string value"
         );
         assert!(bool::try_from(&roundtrip(&Value::from(true))).unwrap());
@@ -93,8 +93,8 @@ fn a_string_element_keeps_bytes_that_are_not_utf8() {
     Runtime::scope(|_rt| {
         let frame = break_utf8_in_ab(Value::<Vector<Str>>::try_from([string("ab")])?.serialize()?);
         let back: Value<Vector<Str>> = Value::deserialize(&frame)?.try_into()?;
-        let element = back.get(0).flatten().map(Text::as_bytes);
-        assert_eq!(element, Some(&b"a\xff"[..]));
+        let element = back.with_text(0, |t| t.map(|t| t.as_bytes().to_vec()));
+        assert_eq!(element, Some(Some(b"a\xff".to_vec())));
         Ok(())
     })
     .unwrap();
@@ -111,7 +111,7 @@ fn list_roundtrip() {
         let back: Value<List> = roundtrip(&l).try_into().unwrap();
         assert_eq!(back.len(), 3);
         assert_eq!(i64::try_from(&back.get(0).unwrap()).unwrap(), 1);
-        assert_eq!(<&Text>::try_from(&back.get(1).unwrap())?, "two");
+        assert_eq!(String::try_from(&back.get(1).unwrap())?, "two");
         Ok(())
     })
     .unwrap();

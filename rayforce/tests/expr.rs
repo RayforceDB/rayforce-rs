@@ -2,8 +2,8 @@
 
 use rayforce::expr::{self, sum};
 use rayforce::{
-    col, lit, string, sym, Date, Elem, ErrorCode, Expr, Guid, Operation, Runtime, Str, Sym, Text,
-    Type, Value, Vector, B8, F64, I32, I64,
+    col, lit, string, sym, Date, Elem, ErrorCode, Expr, Guid, Operation, Runtime, Str, Sym, Type,
+    Value, Vector, B8, F64, I32, I64,
 };
 
 #[test]
@@ -165,8 +165,8 @@ fn comparison_produces_mask() {
         let e = lit([1i64, 2, 3, 4]).gt(2);
         let r: Value<Vector<B8>> = e.execute(rt)?.try_into()?;
         assert_eq!(r.len(), 4);
-        assert_eq!(r[0].get(), Some(false));
-        assert_eq!(r[3].get(), Some(true));
+        assert_eq!(r.get(0).unwrap().get(), Some(false));
+        assert_eq!(r.get(3).unwrap().get(), Some(true));
         Ok(())
     })
     .unwrap();
@@ -207,8 +207,8 @@ fn operator_overload_bitand() {
         rt.set_global("w", [1, 5, 10, 15])?;
         let e = col("w").gt(2) & col("w").lt(12);
         let r: Value<Vector<B8>> = e.execute(rt)?.try_into()?;
-        assert_eq!(r[0].get(), Some(false));
-        assert_eq!(r[1].get(), Some(true));
+        assert_eq!(r.get(0).unwrap().get(), Some(false));
+        assert_eq!(r.get(1).unwrap().get(), Some(true));
         Ok(())
     })
     .unwrap();
@@ -287,7 +287,7 @@ fn a_symbol_literal_lowers_to_a_symbol_value() {
         rt.set_global("A", 1)?;
         let v = lit(sym("A")).execute(rt)?;
         assert_eq!(v.ty(), Type::Atom(Elem::Sym));
-        assert_eq!(<&Text>::try_from(&v)?, "A");
+        assert_eq!(String::try_from(&v)?, "A");
         Ok(())
     })
     .unwrap();
@@ -298,7 +298,7 @@ fn a_string_literal_lowers_to_a_string_atom() {
     Runtime::scope(|rt| {
         let v = lit(string("A")).execute(rt)?;
         assert_eq!(v.ty(), Type::Atom(Elem::Str));
-        assert_eq!(<&Text>::try_from(&v)?, "A");
+        assert_eq!(String::try_from(&v)?, "A");
         Ok(())
     })
     .unwrap();
@@ -315,10 +315,10 @@ fn a_vector_literal_lowers_to_a_typed_vector() {
         assert_eq!(lit([true, false]).execute(rt)?.ty(), Type::Vector(Elem::B8));
         let days = [Date::try_from(1)?, Date::try_from(2)?];
         let v: Value<Vector<Date>> = lit(days).execute(rt)?.try_into()?;
-        assert_eq!(v.as_slice(), days);
+        v.with_slice(|cells| assert_eq!(cells, days));
         let ids = [Guid::try_from([1u8; 16])?, Guid::NULL];
         let v: Value<Vector<Guid>> = lit(&ids[..]).execute(rt)?.try_into()?;
-        assert_eq!(v.as_slice(), ids);
+        v.with_slice(|cells| assert_eq!(cells, ids));
         Ok(())
     })
     .unwrap();
@@ -329,7 +329,7 @@ fn a_null_among_newtypes_is_a_null_the_core_counts() {
     Runtime::scope(|rt| {
         let xs = [I64::try_from(1)?, I64::NULL, I64::try_from(3)?];
         let v: Value<Vector<I64>> = lit(xs).execute(rt)?.try_into()?;
-        assert_eq!(v.as_slice(), xs);
+        v.with_slice(|cells| assert_eq!(cells, xs));
         let nulls: Value<Vector<B8>> = Expr::op(Operation::NilQ, [lit(xs)])
             .execute(rt)?
             .try_into()?;
@@ -349,10 +349,7 @@ fn a_symbol_vector_literal_lowers_to_a_symbol_vector() {
     Runtime::scope(|rt| {
         rt.set_global("A", 1)?;
         let v: Value<Vector<Sym>> = lit([sym("A"), Sym::NULL]).execute(rt)?.try_into()?;
-        let got: Vec<_> = v
-            .iter()
-            .map(|t| t.map(|t| t.to_string_lossy().into_owned()))
-            .collect();
+        let got: Vec<_> = v.iter().collect();
         assert_eq!(got, [Some("A".to_owned()), None]);
         Ok(())
     })
@@ -379,10 +376,10 @@ fn a_text_null_literal_lowers_to_the_empty_text() {
     Runtime::scope(|rt| {
         let s = lit(Sym::NULL).execute(rt)?;
         assert_eq!(s.ty(), Type::Atom(Elem::Sym));
-        assert_eq!(Option::<&Text>::try_from(&s)?, None);
+        assert_eq!(Option::<String>::try_from(&s)?, None);
         let s = lit(Str::NULL).execute(rt)?;
         assert_eq!(s.ty(), Type::Atom(Elem::Str));
-        assert_eq!(Option::<&Text>::try_from(&s)?, None);
+        assert_eq!(Option::<String>::try_from(&s)?, None);
         Ok(())
     })
     .unwrap();

@@ -110,7 +110,10 @@ fn select_aggregate_only_collapses_to_one_row() {
         let t = trades();
         let r = t.select().agg("total", sum(col("size"))).execute().unwrap();
         assert_eq!(r.nrows(), 1);
-        assert_eq!(column::<I64>(&r, "total")[0].get().unwrap(), 150);
+        assert_eq!(
+            column::<I64>(&r, "total").get(0).unwrap().get().unwrap(),
+            150
+        );
         Ok(())
     })
     .unwrap();
@@ -157,7 +160,7 @@ fn count_of_filter_in_select_counts_matching_rows() {
             .execute()
             .unwrap();
         assert_eq!(r.nrows(), 1);
-        assert_eq!(column::<I64>(&r, "large")[0].get().unwrap(), 3);
+        assert_eq!(column::<I64>(&r, "large").get(0).unwrap().get().unwrap(), 3);
         Ok(())
     })
     .unwrap();
@@ -174,7 +177,7 @@ fn update_adds_column() {
             .execute()
             .unwrap();
         assert!(r.column_names().iter().any(|n| *n == "notional"));
-        let n0 = column::<F64>(&r, "notional")[0].get().unwrap();
+        let n0 = column::<F64>(&r, "notional").get(0).unwrap().get().unwrap();
         assert_eq!(n0, 1000.0);
         Ok(())
     })
@@ -225,10 +228,13 @@ fn head_tail_take() {
         assert_eq!(t.tail(3).unwrap().nrows(), 3);
         // head keeps first rows
         let h = t.head(1).unwrap();
-        assert_eq!(column::<I64>(&h, "size")[0].get().unwrap(), 10);
+        assert_eq!(column::<I64>(&h, "size").get(0).unwrap().get().unwrap(), 10);
         // tail keeps last rows
         let tl = t.tail(1).unwrap();
-        assert_eq!(column::<I64>(&tl, "size")[0].get().unwrap(), 50);
+        assert_eq!(
+            column::<I64>(&tl, "size").get(0).unwrap().get().unwrap(),
+            50
+        );
         let all = t.nrows();
         assert_eq!(t.head(all).unwrap().nrows(), all, "a count is a usize");
         let take_neg = t.take(-2).unwrap();
@@ -312,7 +318,7 @@ fn a_symbol_literal_compares_as_a_value_not_a_column() {
         let t = accounts();
         let r = t.select().filter(col("account").eq(sym("A"))).execute()?;
         assert_eq!(r.nrows(), 1);
-        assert_eq!(column::<I64>(&r, "x")[0].get(), Some(1));
+        assert_eq!(column::<I64>(&r, "x").get(0).unwrap().get(), Some(1));
         Ok(())
     })
     .unwrap();
@@ -325,7 +331,7 @@ fn a_symbol_literal_is_not_a_global() {
         let t = accounts();
         let r = t.select().filter(col("account").eq(sym("A"))).execute()?;
         assert_eq!(r.nrows(), 1);
-        assert_eq!(column::<I64>(&r, "x")[0].get(), Some(1));
+        assert_eq!(column::<I64>(&r, "x").get(0).unwrap().get(), Some(1));
         let r = t
             .update()
             .set("x", 9)
@@ -428,8 +434,11 @@ fn a_number_on_the_left_gives_the_same_column() {
             .set("r", col("size") * 2)
             .execute()?;
         let l = column::<I64>(&r, "l");
-        assert_eq!(l.as_slice(), column::<I64>(&r, "r").as_slice());
-        assert_eq!(l[0].get(), Some(20));
+        assert_eq!(
+            l.iter().collect::<Vec<_>>(),
+            column::<I64>(&r, "r").iter().collect::<Vec<_>>()
+        );
+        assert_eq!(l.get(0).unwrap().get(), Some(20));
         Ok(())
     })
     .unwrap();

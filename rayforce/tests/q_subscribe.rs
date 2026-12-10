@@ -19,7 +19,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q;
-use rayforce::{env, ConnectOptions, Dict, ErrorCode, Poll, Runtime, Text, Value, Vector, I64};
+use rayforce::{env, ConnectOptions, Dict, ErrorCode, Poll, Runtime, Value, Vector, I64};
 use support::ipc::{self, Reply};
 use support::wire::{
     answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,
@@ -571,7 +571,7 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
             "the hook should have inserted the push"
         );
         assert_eq!(
-            <&Text>::try_from(&rt.eval("(at (at seen 'head) 1)")?)?,
+            String::try_from(&rt.eval("(at (at seen 'head) 1)")?)?,
             "upd"
         );
         assert_eq!(i64::try_from(&rt.eval("(at (at seen 'n) 1)")?)?, 2);
@@ -604,7 +604,7 @@ fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
             "the hook's value"
         );
         assert_eq!(
-            <&Text>::try_from(&rt.eval("(at (at seen 'head) 1)")?)?,
+            String::try_from(&rt.eval("(at (at seen 'head) 1)")?)?,
             "eod"
         );
         Ok(())

@@ -65,22 +65,24 @@ more of them: `let v: Value<Vector<I64>> = xs.into_iter().collect();`.
     the array. Write the kind, `Value::<Vector<I64>>::try_from(..)`, or
     annotate the binding.
 
-## Reads — `as_slice`, indexing, `get`, `iter`
+## Reads — `with_slice`, `get`, `iter`
 
-`as_slice()` borrows the engine buffer directly as `&[I64]` for a
+`with_slice(f)` lends the engine buffer to `f` directly as `&[I64]` for a
 `Vector<I64>`; nothing is copied, nothing is scanned, and the read cannot fail.
-`v[i]` is element `i`, panicking past the end as a slice does, and `v.get(i)`
-answers `None` past the end only. `iter()` and `for x in &v` yield the
-elements, and run from either end.
+The slice lives for the call only, as `LocalKey::with` lends its value, so it
+cannot outlive the runtime: a helper cannot return a view and a struct cannot
+hold one. Pass the work in as a closure, or copy. `v.get(i)` copies element
+`i`, `None` past the end only. `iter()` and `for x in &v` copy the elements
+out, and run from either end.
 
 ```rust
 # use rayforce::{Runtime, Value, Vector, I32, I64};
 # Runtime::scope(|rt| {
 let v = Value::<Vector<I64>>::try_from([10i64, 20, 30])?;
 
-let total: i64 = v.as_slice().iter().filter_map(|x| x.get()).sum();
+let total: i64 = v.with_slice(|xs| xs.iter().filter_map(|x| x.get()).sum());
 assert_eq!(total, 60);
-assert_eq!(v[0].get(), Some(10));
+assert_eq!(v.get(0).unwrap().get(), Some(10));
 assert_eq!(v.get(3), None); // past the end
 assert_eq!(v.iter().rev().map(I64::get).collect::<Vec<_>>(), [Some(30), Some(20), Some(10)]);
 
@@ -176,13 +178,14 @@ assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [None, None, Some(3), Non
 ```
 
 An empty symbol or string element is the null of its type. A text vector has
-no slice, as its elements vary in width: `get(i)` answers `Option<Option<&Text>>`,
+no slice, as its elements vary in width: `get(i)` answers `Option<Option<String>>`,
 `None` past the end and `Some(None)` for the null, and iteration yields
-`Option<&Text>`. `Str::NULL` and `Sym::NULL` write the null, where `string("")`
-is refused:
+`Option<String>`, each a copy; `with_text(i, f)` lends element `i` to `f` as
+`&Text`. `Str::NULL` and `Sym::NULL` write the null, where `string("")` is
+refused:
 
 ```rust
-# use rayforce::{string, Runtime, Str, Text, Value, Vector};
+# use rayforce::{string, Runtime, Str, Value, Vector};
 # Runtime::scope(|rt| {
 let strs = Value::<Vector<Str>>::try_from([string("hello"), Str::NULL])?;
 assert_eq!(strs.get(0).flatten().unwrap(), "hello");

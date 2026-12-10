@@ -33,7 +33,8 @@
 //! matters because the core unmaps its heap when the runtime ends, whatever
 //! the reference counts say. Return plain Rust data instead.
 //! [`Runtime::scope`] has the details, under *What the thread changes* and
-//! *Teardown*, and [#113] the one known hole, a leaked `Value`.
+//! *Teardown*, and how a borrow of the engine's memory stays inside its
+//! closure, [#113] fixed, under *Borrows of the engine's memory*.
 //!
 //! # The runtime token
 //!
@@ -97,8 +98,8 @@
 //! is the `i64` null, NaN the `f64` one, and 16 zero bytes the GUID one. The
 //! element types, [`I64`], [`F64`], [`Date`], [`Guid`] and the rest, are the
 //! core's values, null included, laid out as the core stores them, so
-//! [`as_slice`](Value::as_slice) borrows a vector's storage as `&[I64]` with
-//! no copy.
+//! [`with_slice`](Value::with_slice) lends a closure a vector's storage as
+//! `&[I64]` with no copy.
 //!
 //! `get()` is the only way out to Rust, and answers `None` for the null.
 //! `TryFrom` is the only way in, and refuses the reserved value with
@@ -127,9 +128,10 @@
 //! UTF-8 or not. The writer says which: [`sym`]`("AAPL")` is a symbol and
 //! [`string`]`("AAPL")` a string, and no bare `&str` converts into a value.
 //!
-//! A read borrows the engine's bytes as a [`&Text`](Text) and leaves the
-//! decoding to you: [`Text::as_str`] refuses bytes that are not UTF-8, and
-//! [`Text::as_bytes`] gives them as they are. The empty text is the core's
+//! A read copies the text out as a `String`, or lends the engine's bytes to
+//! a closure as [`&Text`](Text) and leaves the decoding to you:
+//! [`Text::as_str`] refuses bytes that are not UTF-8, and [`Text::as_bytes`]
+//! gives them as they are. The empty text is the core's
 //! null for both types, so writing `sym("")` fails; [`Sym::NULL`] and
 //! [`Str::NULL`] write it.
 //!
@@ -138,8 +140,7 @@
 //!
 //! let first = Runtime::scope(|_rt| {
 //!     let v = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
-//!     let text = v.get(0).flatten().expect("element 0 is a symbol");
-//!     Ok(text.as_str()?.to_owned())
+//!     Ok(v.get(0).flatten().expect("element 0 is a symbol"))
 //! })?;
 //! assert_eq!(first, "AAPL");
 //! # Ok::<(), rayforce::Error>(())
@@ -347,5 +348,6 @@ pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextIter};
 pub use types::{Elem, Type};
 pub use value::Value;
 pub use vector::{
-    Date, FixedElem, Guid, Time, Timespan, Timestamp, VecElem, B8, F32, F64, I16, I32, I64, U8,
+    Date, FixedElem, Guid, Time, Timespan, Timestamp, VecElem, VectorIter, B8, F32, F64, I16, I32,
+    I64, U8,
 };
