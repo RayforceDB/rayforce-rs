@@ -10,12 +10,12 @@ practical overhead.
 use rayforce::{col, sum, Runtime, Table, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
+    let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG"]),
-            Value::vec(&[100.0f64, 200.0, 110.0, 300.0]),
-            Value::vec(&[10i64, 20, 30, 40]),
+            Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG"]).into_any(),
+            Value::vec(&[100.0f64, 200.0, 110.0, 300.0]).into_any(),
+            Value::vec(&[10i64, 20, 30, 40]).into_any(),
         ],
     )?;
 
@@ -43,7 +43,7 @@ between your Rust code and the engine for in-process work.
     A `Value` is a thin, reference-counted handle onto memory owned by the
     engine. Building a numeric column is a single `memcpy`
     (`Value::vec(&[T])`), and reading it back is zero-copy: a numeric column is
-    exposed as a `&[T]` slice via `value.as_slice::<T>()` rather than copied
+    exposed as a `&[T]` slice via `as_slice()` on its `Value<Vector<..>>` rather than copied
     element-by-element. Cloning a `Value` only bumps a refcount.
 
 The result is a thin, ergonomic safe layer over a fast vectorized engine —
@@ -59,12 +59,12 @@ use rayforce::{col, Runtime, Table, Value};
 
 Runtime::scope(|_rt| {
     // Build a table from typed columns.
-    let trades = Table::new(
+    let trades = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "AAPL"]),
-            Value::vec(&[100.0f64, 200.0, 110.0]),
-            Value::vec(&[10i64, 20, 30]),
+            Value::sym_vec(&["AAPL", "MSFT", "AAPL"]).into_any(),
+            Value::vec(&[100.0f64, 200.0, 110.0]).into_any(),
+            Value::vec(&[10i64, 20, 30]).into_any(),
         ],
     )?;
 

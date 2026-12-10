@@ -1,17 +1,17 @@
 # :octicons-plus-24: Joins
 
-`Table` provides three joins, each taking the right-hand table and a slice of
+A `Value<Table>` provides three joins, each taking the right-hand table and a slice of
 key column names: `inner_join(&other, &[on])`, `left_join(&other, &[on])`, and
-`asof_join(&other, &[on])`. Each returns a new `Result<Table>`.
+`asof_join(&other, &[on])`. Each returns a new `Result<Value<Table>>`.
 
 /// note | Assume a live runtime and the trades table
 ```rust
 use rayforce::{Runtime, Table, Value};
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 Runtime::scope(|_rt| {
     let t = trades(); // sym / price / size — see the Overview
@@ -31,16 +31,16 @@ appends the right table's non-key columns. Here we enrich each trade with its
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let rsym   = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]);
 let sector = Value::sym_vec(&["Tech", "Tech", "Search"]);
-let reference = Table::new(&["sym", "sector"], &[rsym, sector])?;
+let reference = Value::table(&["sym", "sector"], &[rsym.into_any(), sector.into_any()])?;
 
 let joined = t.inner_join(&reference, &["sym"])?;
 println!("{joined}");
@@ -76,16 +76,16 @@ so its `sector` is null:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let rsym   = Value::sym_vec(&["AAPL", "MSFT"]);
 let sector = Value::sym_vec(&["Tech", "Tech"]);
-let reference = Table::new(&["sym", "sector"], &[rsym, sector])?;
+let reference = Value::table(&["sym", "sector"], &[rsym.into_any(), sector.into_any()])?;
 
 let joined = t.left_join(&reference, &["sym"])?;
 println!("{joined}");
@@ -119,22 +119,22 @@ exactly. Each left trade picks up the latest quote for its symbol:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let tsym   = Value::sym_vec(&["AAPL", "AAPL", "GOOG"]);
 let ttime  = Value::vec(&[100i64, 200, 150]);
 let tprice = Value::vec(&[10.0f64, 20.0, 30.0]);
-let trades = Table::new(&["sym", "time", "price"], &[tsym, ttime, tprice])?;
+let trades = Value::table(&["sym", "time", "price"], &[tsym.into_any(), ttime.into_any(), tprice.into_any()])?;
 
 let qsym  = Value::sym_vec(&["AAPL", "AAPL", "GOOG"]);
 let qtime = Value::vec(&[50i64, 150, 100]);
 let qbid  = Value::vec(&[9.0f64, 11.0, 29.0]);
-let quotes = Table::new(&["sym", "time", "bid"], &[qsym, qtime, qbid])?;
+let quotes = Value::table(&["sym", "time", "bid"], &[qsym.into_any(), qtime.into_any(), qbid.into_any()])?;
 
 let joined = trades.asof_join(&quotes, &["sym", "time"])?;
 println!("{joined}");

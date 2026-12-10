@@ -44,6 +44,7 @@
 
 use crate::env::{UnaryFn, VaryFn};
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
+use crate::kinds::Kind;
 use crate::poll::Poll;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -147,7 +148,7 @@ impl Phase {
 /// method here or as an `rt` argument: evaluating, reading or setting a global,
 /// binding a handler ([`crate::env`]), fetching the event loop, decoding a q
 /// response ([`crate::q::decode_response`]) and loading a table from files
-/// ([`crate::Table::read_csv`]). A `&Runtime` cannot reach another thread, so
+/// ([`Value::read_csv`]). A `&Runtime` cannot reach another thread, so
 /// such a call from a thread spawned inside the scope does not compile. A few
 /// still take none and follow the panic rule below instead:
 /// [`crate::Fn::new`], [`crate::Fn::from_global`], [`crate::Expr::execute`],
@@ -428,7 +429,7 @@ impl Runtime {
 
     /// Evaluate an already-built expression [`Value`], a parsed or compiled
     /// query for one, as [`Runtime::eval`] evaluates source.
-    pub fn eval_value(&self, ast: &Value) -> Result<Value> {
+    pub fn eval_value<K: Kind>(&self, ast: &Value<K>) -> Result<Value> {
         eval_value(ast)
     }
 
@@ -442,7 +443,7 @@ impl Runtime {
 
     /// Bind `value` to the global name `name` (the core retains it). The value
     /// then resolves in evaluated expressions and queries.
-    pub fn set_global(&self, name: &str, value: &Value) -> Result<()> {
+    pub fn set_global<K: Kind>(&self, name: &str, value: &Value<K>) -> Result<()> {
         set_global(name, value)
     }
 
@@ -649,7 +650,7 @@ pub(crate) fn debug_assert_on_runtime_thread(what: &str) {
 
 /// [`Runtime::set_global`], for the crate's own callers. Requires a live
 /// [`Runtime`] on this thread.
-pub(crate) fn set_global(name: &str, value: &Value) -> Result<()> {
+pub(crate) fn set_global<K: Kind>(name: &str, value: &Value<K>) -> Result<()> {
     assert_on_runtime_thread("set_global");
     // SAFETY: on the runtime's thread (asserted above); the core reads
     // `name.len()` bytes at `name`, during the call.
@@ -703,7 +704,7 @@ pub(crate) fn eval(source: &str) -> Result<Value> {
 
 /// [`Runtime::eval_value`], for the crate's own callers. Requires a live
 /// [`Runtime`] on this thread.
-pub(crate) fn eval_value(obj: &Value) -> Result<Value> {
+pub(crate) fn eval_value<K: Kind>(obj: &Value<K>) -> Result<Value> {
     assert_on_runtime_thread("eval_value");
     // SAFETY: on the runtime's thread (asserted above); `obj` is live and
     // borrowed. The answer is owned.

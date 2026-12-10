@@ -1,23 +1,16 @@
-//! Tables (`RAY_TABLE`) — a schema (column-name symbols) paired with a list of
-//! equal-length column vectors.
-//!
-//! [`Table`] is a thin newtype over [`Value`] carrying table-specific
-//! construction, accessors, and on-disk / CSV I/O. Richer query operations
-//! (select / where / by / joins) build on the expression layer (later phases).
+//! Tables (`RAY_TABLE`): `Value<Table>`, a schema (column-name symbols)
+//! paired with a list of equal-length column vectors, with its construction,
+//! accessors, and on-disk / CSV I/O. Queries are in `query.rs`.
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
+use crate::kinds::Table;
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
+use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;
 
-/// A RayforceDB table.
-#[derive(Clone)]
-pub struct Table {
-    value: Value,
-}
-
-impl Table {
+impl Value<Table> {
     // ---- construction ----
 
     /// Build a table from column names and their column vectors.
@@ -28,8 +21,8 @@ impl Table {
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn new<S: AsRef<str>>(names: &[S], columns: &[Value]) -> Result<Self> {
-        assert_on_runtime_thread("Table::new");
+    pub fn table<S: AsRef<str>>(names: &[S], columns: &[Value]) -> Result<Self> {
+        assert_on_runtime_thread("Value::table");
         if names.len() != columns.len() {
             return Err(Error::msg(
                 ErrorCode::Other,
@@ -37,7 +30,7 @@ impl Table {
             ));
         }
         for (i, c) in columns.iter().enumerate() {
-            if !c.is_vec() && !c.is_list() {
+            if !c.is_vec() && c.ty() != Type::List {
                 return Err(Error::msg(
                     ErrorCode::Type,
                     format!(
@@ -49,11 +42,11 @@ impl Table {
         }
         // All columns must share a row count.
         if let Some(first) = columns.first() {
-            let nrows = first.len();
-            if let Some((i, c)) = columns.iter().enumerate().find(|(_, c)| c.len() != nrows) {
+            let nrows = first.count();
+            if let Some((i, c)) = columns.iter().enumerate().find(|(_, c)| c.count() != nrows) {
                 return Err(Error::msg(
                     ErrorCode::Other,
-                    format!("table: column {i} has {} rows, expected {nrows}", c.len()),
+                    format!("table: column {i} has {} rows, expected {nrows}", c.count()),
                 ));
             }
         }
@@ -79,45 +72,25 @@ impl Table {
             }
             tbl = res;
         }
-        Ok(Self {
-            // SAFETY: `tbl` is an owned, non-error table; its reference passes
-            // to the `Value`.
-            value: unsafe { Value::from_owned(tbl) },
-        })
-    }
-
-    /// Wrap a [`Value`] that is a table (errors otherwise).
-    pub fn from_value(value: Value) -> Result<Self> {
-        if value.type_code() != raw::type_id(sys::RAY_TABLE) {
-            return Err(Error::mismatch("TABLE", value.type_code()));
-        }
-        Ok(Self { value })
-    }
-
-    /// Borrow the underlying [`Value`].
-    pub fn as_value(&self) -> &Value {
-        &self.value
-    }
-
-    /// Consume into the underlying [`Value`].
-    pub fn into_value(self) -> Value {
-        self.value
+        // SAFETY: `tbl` is an owned, non-error table; its reference passes
+        // to the `Value`.
+        Ok(unsafe { Self::from_owned(tbl) })
     }
 
     // ---- accessors ----
 
     /// Number of columns.
     pub fn ncols(&self) -> usize {
-        // SAFETY: `self.value` is live (a `Value`'s invariant), and the core
+        // SAFETY: `self` is live (a `Value`'s invariant), and the core
         // borrows it; it is total over any `ray_t`.
-        raw::to_usize(unsafe { sys::ray_table_ncols(self.value.as_ptr()) })
+        raw::to_usize(unsafe { sys::ray_table_ncols(self.as_ptr()) })
     }
 
     /// Number of rows.
     pub fn nrows(&self) -> usize {
-        // SAFETY: `self.value` is live (a `Value`'s invariant), and the core
+        // SAFETY: `self` is live (a `Value`'s invariant), and the core
         // borrows it; it is total over any `ray_t`.
-        raw::to_usize(unsafe { sys::ray_table_nrows(self.value.as_ptr()) })
+        raw::to_usize(unsafe { sys::ray_table_nrows(self.as_ptr()) })
     }
 
     /// `(rows, cols)`.
@@ -125,64 +98,68 @@ impl Table {
         (self.nrows(), self.ncols())
     }
 
+    /// Row count, as [`nrows`](Self::nrows).
+    pub fn len(&self) -> usize {
+        self.nrows()
+    }
+
+    /// True if the table has no rows.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     /// Column names in order.
     pub fn column_names(&self) -> Vec<String> {
         let n = self.ncols();
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
-            // SAFETY: `self.value` is live, and the core borrows it; an index
+            // SAFETY: `self` is live, and the core borrows it; an index
             // past the columns answers -1, not a read.
-            let id = unsafe { sys::ray_table_col_name(self.value.as_ptr(), raw::to_i64(i)) };
-            // SAFETY: on the runtime's thread, where `self.value` lives.
+            let id = unsafe { sys::ray_table_col_name(self.as_ptr(), raw::to_i64(i)) };
+            // SAFETY: on the runtime's thread, where `self` lives.
             out.push(unsafe { sym_id_to_string(id) });
         }
         out
     }
 
-    /// Borrowed view of a column by name.
-    pub fn column(&self, name: &str) -> Result<Value> {
-        // SAFETY: the core reads the `name.len()` bytes at `name` during the call.
-        let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
-        // SAFETY: `self.value` is live, and the core borrows it; the answer is
-        // borrowed from the table, or NULL.
-        let col = unsafe { sys::ray_table_get_col(self.value.as_ptr(), id) };
-        // SAFETY: `col` is not NULL past the first test, and live while the
-        // table holds it.
-        if col.is_null() || unsafe { raw::is_err(col) } {
-            return Err(Error::msg(
-                ErrorCode::Other,
-                format!("column not found: {name}"),
-            ));
+    /// The column named `name`, a new reference to it: `Ok(None)` when the
+    /// table has no such column, and an error when the core fails to produce
+    /// it (an encoded column that fails to decode, out of memory, a cancel).
+    ///
+    /// A name the engine has never seen is not interned by the lookup, so a
+    /// typo leaves the symbol table as it was.
+    pub fn column(&self, name: &str) -> Result<Option<Value>> {
+        // SAFETY: the core reads the `name.len()` bytes at `name` during the
+        // call, and interns nothing.
+        let id = unsafe { sys::ray_sym_find(name.as_ptr().cast(), name.len()) };
+        if id < 0 {
+            return Ok(None);
         }
-        // SAFETY: the table's own reference to a live column, valid while
-        // `self` holds it; the `Value` takes one of its own, on the runtime's
-        // thread (`self` holds a `Value`).
-        Ok(unsafe { Value::from_borrowed(col) })
+        // SAFETY: `self` is a live table, which the core borrows.
+        let col = unsafe { sys::ray_table_col(self.as_ptr(), id) };
+        // SAFETY: `col` is the column `self` holds, NULL, or an owned error.
+        unsafe { column_answer(col) }
     }
 
-    /// Borrowed view of a column by position.
+    /// The column at position `idx`, a new reference to it.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Range`] past the last column, and the core's error when
+    /// it fails to produce the column.
     pub fn column_at(&self, idx: usize) -> Result<Value> {
-        if idx >= self.ncols() {
+        let n = self.ncols();
+        if idx >= n {
             return Err(Error::msg(
                 ErrorCode::Range,
-                format!("column index {idx} out of range ({} columns)", self.ncols()),
+                format!("column index {idx} out of range ({n} columns)"),
             ));
         }
-        // SAFETY: `self.value` is live, and the core borrows it; the answer is
-        // borrowed from the table, or NULL.
-        let col = unsafe { sys::ray_table_get_col_idx(self.value.as_ptr(), raw::to_i64(idx)) };
-        // SAFETY: `col` is not NULL past the first test, and live while the
-        // table holds it.
-        if col.is_null() || unsafe { raw::is_err(col) } {
-            return Err(Error::msg(
-                ErrorCode::Other,
-                format!("column at {idx} is unavailable"),
-            ));
-        }
-        // SAFETY: the table's own reference to a live column, valid while
-        // `self` holds it; the `Value` takes one of its own, on the runtime's
-        // thread (`self` holds a `Value`).
-        Ok(unsafe { Value::from_borrowed(col) })
+        // SAFETY: `self` is a live table, which the core borrows; `idx` is
+        // below its column count.
+        let col = unsafe { sys::ray_table_col_idx(self.as_ptr(), raw::to_i64(idx)) };
+        // SAFETY: `col` is the column `self` holds, NULL, or an owned error.
+        unsafe { column_answer(col) }?
+            .ok_or_else(|| Error::msg(ErrorCode::Other, format!("column at {idx} is unavailable")))
     }
 
     /// All column vectors in order.
@@ -196,7 +173,7 @@ impl Table {
     /// `"I64"`, `"F64"`, `"SYMBOL"`, `"STR"`, `"DATE"`, `"TIME"`,
     /// `"TIMESTAMP"`, `"B8"`, `"GUID"`, `"I32"`, `"I16"`, `"U8"`).
     pub fn read_csv<S: AsRef<str>>(_rt: &Runtime, column_types: &[S], path: &str) -> Result<Self> {
-        assert_on_runtime_thread("Table::read_csv");
+        assert_on_runtime_thread("Value::read_csv");
         let upper: Vec<String> = column_types
             .iter()
             .map(|t| normalize_type_token(t.as_ref()))
@@ -210,13 +187,13 @@ impl Table {
         let r = unsafe { sys::ray_read_csv_fn(args.as_mut_ptr(), 2) };
         // SAFETY: the builtin answers an owned table or error, not yet used, on
         // this thread: what `owned` takes.
-        Self::from_value(unsafe { owned(r) }?)
+        unsafe { owned(r) }?.try_into()
     }
 
     /// Write this table to a CSV file.
     pub fn write_csv(&self, path: &str) -> Result<()> {
         let path_v = Value::string(path);
-        let mut args = [self.value.as_ptr(), path_v.as_ptr()];
+        let mut args = [self.as_ptr(), path_v.as_ptr()];
         // SAFETY: on the runtime's thread (`Value::string` asserted it). The
         // builtin only reads its `n` arguments and keeps none
         // (`ray_write_csv_fn`, src/ops/builtins.c); both are live until the
@@ -235,14 +212,14 @@ impl Table {
         let dir_v = Value::string(dir);
         let sym_v = sym_path.map(Value::string);
         let r = if let Some(s) = &sym_v {
-            let mut args = [dir_v.as_ptr(), self.value.as_ptr(), s.as_ptr()];
+            let mut args = [dir_v.as_ptr(), self.as_ptr(), s.as_ptr()];
             // SAFETY: on the runtime's thread (`Value::string` asserted it). The
             // builtin only reads its `n` arguments, and keeps the table only by
             // a reference it takes (`ray_set_splayed_fn`, src/ops/system.c);
             // all are live until it returns.
             unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 3) }
         } else {
-            let mut args = [dir_v.as_ptr(), self.value.as_ptr()];
+            let mut args = [dir_v.as_ptr(), self.as_ptr()];
             // SAFETY: on the runtime's thread; the builtin only reads its two
             // arguments and keeps the table only by a reference it takes.
             unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 2) }
@@ -256,7 +233,7 @@ impl Table {
 
     /// Load a splayed table from `dir`.
     pub fn load_splayed(_rt: &Runtime, dir: &str, sym_path: Option<&str>) -> Result<Self> {
-        assert_on_runtime_thread("Table::load_splayed");
+        assert_on_runtime_thread("Value::load_splayed");
         let dir_v = Value::string(dir);
         let sym_v = sym_path.map(Value::string);
         let r = if let Some(s) = &sym_v {
@@ -273,12 +250,12 @@ impl Table {
         };
         // SAFETY: the builtin answers an owned table or error, not yet used, on
         // this thread: what `owned` takes.
-        Self::from_value(unsafe { owned(r) }?)
+        unsafe { owned(r) }?.try_into()
     }
 
     /// Load a partitioned table named `name` rooted at `root`.
     pub fn load_parted(_rt: &Runtime, root: &str, name: &str) -> Result<Self> {
-        assert_on_runtime_thread("Table::load_parted");
+        assert_on_runtime_thread("Value::load_parted");
         let root_v = Value::string(root);
         let name_v = Value::sym(name);
         let mut args = [root_v.as_ptr(), name_v.as_ptr()];
@@ -288,32 +265,29 @@ impl Table {
         let r = unsafe { sys::ray_get_parted_fn(args.as_mut_ptr(), 2) };
         // SAFETY: the builtin answers an owned table or error, not yet used, on
         // this thread: what `owned` takes.
-        Self::from_value(unsafe { owned(r) }?)
+        unsafe { owned(r) }?.try_into()
     }
 }
 
-impl std::fmt::Display for Table {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.value, f)
+/// A column lookup's answer as a value: `None` for NULL, the error for an
+/// error.
+///
+/// # Safety
+/// `col` is NULL, an owned error, or a column a live table holds, on the
+/// runtime's thread.
+unsafe fn column_answer(col: raw::Raw) -> Result<Option<Value>> {
+    if col.is_null() {
+        return Ok(None);
     }
-}
-
-impl std::fmt::Debug for Table {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Table{:?}\n{}", self.column_names(), self.value)
+    // SAFETY: a non-null `col` is live (this function's contract).
+    if unsafe { raw::is_err(col) } {
+        // SAFETY: an owned error (this function's contract), which `from_obj`
+        // takes over and frees.
+        return Err(unsafe { Error::from_obj(col) });
     }
-}
-
-impl Value {
-    /// True if this value is a table.
-    pub fn is_table(&self) -> bool {
-        self.type_code() == raw::type_id(sys::RAY_TABLE)
-    }
-
-    /// Interpret this value as a [`Table`] (cloning the handle).
-    pub fn as_table(&self) -> Result<Table> {
-        Table::from_value(self.clone())
-    }
+    // SAFETY: a column the table holds, live while it does; the `Value` takes
+    // a reference of its own, on the runtime's thread.
+    Ok(Some(unsafe { Value::from_borrowed(col) }))
 }
 
 /// Normalize a user-supplied CSV column-type token to the engine's canonical

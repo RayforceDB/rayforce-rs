@@ -26,7 +26,7 @@ fn values_built_in_a_scope_are_dropped_with_it() {
         )]
         let cloned = vec.clone();
         assert_eq!(list.len(), 64);
-        assert_eq!(cloned.as_slice::<i64>().unwrap(), &[1, 2, 3]);
+        assert_eq!(cloned.as_slice(), &[1, 2, 3]);
         Ok(())
     })
     .unwrap();

@@ -10,7 +10,7 @@
 
 mod support;
 
-use rayforce::{ErrorCode, Runtime, TcpClient};
+use rayforce::{ErrorCode, Runtime, TcpClient, Value, Vector, I64};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -112,8 +112,8 @@ fn client_roundtrips_vector() {
         let _server = spawn_server(&bin, port);
 
         let client = TcpClient::connect("127.0.0.1", port, "", "").unwrap();
-        let r = client.execute("(til 5)").unwrap();
-        assert_eq!(r.as_slice::<i64>().unwrap(), &[0, 1, 2, 3, 4]);
+        let r: Value<Vector<I64>> = client.execute("(til 5)").unwrap().try_into().unwrap();
+        assert_eq!(r.as_slice(), &[0, 1, 2, 3, 4]);
         Ok(())
     })
     .unwrap();
@@ -290,7 +290,8 @@ fn spawn_hangup_peer() -> u16 {
 /// that the next connection does not reach a stale client compares these
 /// before and after, to know the next one took the stale client's slot.
 fn open_handles(rt: &Runtime) -> rayforce::Result<Vec<i64>> {
-    rt.eval("(at (.ipc.handles) 'handle)")?.to_vec()
+    let handles: Value<Vector<I64>> = rt.eval("(at (.ipc.handles) 'handle)")?.try_into()?;
+    handles.to_vec()
 }
 
 /// The message for a next connection that landed in another slot than the

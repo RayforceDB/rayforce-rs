@@ -1,56 +1,126 @@
-//! Typed homogeneous vectors.
+//! Typed homogeneous vectors: `Value<Vector<E>>`.
 //!
 //! The performance-critical path: [`Value::as_slice`] exposes a fixed-width
-//! vector's storage as a zero-copy `&[T]`, and [`Value::vec`] builds one from a
-//! `&[T]` in a single `memcpy` (`ray_vec_from_raw`) — both avoiding the
-//! element-by-element FFI loop the Python bindings pay. A GUID is a fixed-width
-//! element too: 16 raw bytes, `[u8; 16]` ([`Value::guid_vec`],
-//! [`Value::guid_slice`]).
+//! vector's storage as a zero-copy slice of its cells, and [`Value::vec`]
+//! builds one from a slice in a single `memcpy` (`ray_vec_from_raw`) — both
+//! avoiding the element-by-element FFI loop the Python bindings pay. A GUID is
+//! a fixed-width element too: 16 raw bytes, `[u8; 16]` ([`Value::guid_vec`]).
 //!
 //! Mutators (`set`/`push`) follow the core's copy-on-write move semantics: they
 //! consume the current buffer and install the (possibly relocated) result. A
 //! write that fails leaves the value as it was.
 
-use crate::error::{check, owned, owned_or_panic, Error, ErrorCode, Result};
+use crate::error::{check, owned, owned_kind_or_panic, Error, ErrorCode, Result};
+use crate::kinds::{Kind, Vector};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
-use crate::types::{Elem, Type};
+use crate::types::Elem;
 use crate::value::Value;
+use crate::{Guid, Str};
 use core::ffi::c_void;
 use rayforce_sys as sys;
 
-mod sealed {
+pub(crate) mod sealed {
     use crate::types::Elem;
 
     pub trait Sealed {
-        /// The element type of a vector of these cells.
+        /// The element type of a vector of these.
         const ELEM: Elem;
+        /// The marker's name, for `Debug`.
+        const MARKER: &'static str;
+    }
+
+    /// A Rust type laid out as a vector's cell, and the element marker of
+    /// the vector whose cells it is.
+    pub trait Native: Copy {
+        type Elem: super::FixedElem<Cell = Self>;
     }
 }
 
-/// A fixed-width vector element type, mapping a Rust scalar to a core vector
-/// type for zero-copy slicing and bulk construction.
-///
-/// `[u8; 16]` is the GUID element ([`Elem::Guid`]): the core stores a GUID
-/// vector as contiguous 16-byte cells, so a slice of byte arrays is its exact
-/// layout.
-pub trait VecElem: Copy + sealed::Sealed {}
+/// An element type of a vector, `E` in [`Vector<E>`]: the markers [`B8`],
+/// [`U8`], [`I16`], [`I32`], [`I64`], [`F32`], [`F64`], [`Date`], [`Time`],
+/// [`Timestamp`], [`Timespan`], [`Guid`], [`Sym`] and [`Str`], named after
+/// the core's types. Sealed.
+pub trait VecElem: sealed::Sealed {}
 
-macro_rules! vec_elem {
-    ($t:ty, $elem:expr) => {
-        impl sealed::Sealed for $t {
-            const ELEM: Elem = $elem;
-        }
-        impl VecElem for $t {}
-    };
+/// A fixed-width element type: every [`VecElem`] but [`Sym`] and [`Str`].
+/// Its vector's storage is a slice of [`Cell`](FixedElem::Cell)s.
+pub trait FixedElem: VecElem {
+    /// The Rust type of one cell of the vector's storage: `i64` for [`I64`],
+    /// `i32` days for [`Date`], `u8` for [`B8`], `[u8; 16]` for [`Guid`].
+    type Cell: Copy;
 }
-vec_elem!(u8, Elem::U8);
-vec_elem!(i16, Elem::I16);
-vec_elem!(i32, Elem::I32);
-vec_elem!(i64, Elem::I64);
-vec_elem!(f32, Elem::F32);
-vec_elem!(f64, Elem::F64);
-vec_elem!([u8; 16], Elem::Guid);
+
+/// Element markers, one per core type. Zero-sized, with a private field, so
+/// only the crate makes one; they appear in type position alone.
+macro_rules! elem_marker {
+    ($($name:ident: $what:literal),+ $(,)?) => {$(
+        #[doc = concat!("The element marker of ", $what, ": `Value<Vector<", stringify!($name), ">>`.")]
+        #[derive(Debug)]
+        pub struct $name(());
+    )+};
+}
+elem_marker!(
+    B8: "a boolean vector, one byte per element",
+    U8: "a byte vector",
+    I16: "an i16 vector",
+    I32: "an i32 vector",
+    I64: "an i64 vector",
+    F32: "an f32 vector",
+    F64: "an f64 vector",
+    Date: "a date vector, `i32` days since 2000-01-01",
+    Time: "a time vector, `i32` milliseconds since midnight",
+    Timestamp: "a timestamp vector, `i64` nanoseconds since 2000-01-01",
+    Timespan: "a timespan vector, signed `i64` nanoseconds",
+    Sym: "a symbol vector",
+);
+
+macro_rules! fixed_elem {
+    ($($marker:ty: $cell:ty = $elem:expr),+ $(,)?) => {$(
+        impl sealed::Sealed for $marker {
+            const ELEM: Elem = $elem;
+            const MARKER: &'static str = stringify!($marker);
+        }
+        impl VecElem for $marker {}
+        impl FixedElem for $marker {
+            type Cell = $cell;
+        }
+    )+};
+}
+fixed_elem!(
+    B8: u8 = Elem::B8,
+    U8: u8 = Elem::U8,
+    I16: i16 = Elem::I16,
+    I32: i32 = Elem::I32,
+    I64: i64 = Elem::I64,
+    F32: f32 = Elem::F32,
+    F64: f64 = Elem::F64,
+    Date: i32 = Elem::Date,
+    Time: i32 = Elem::Time,
+    Timestamp: i64 = Elem::Timestamp,
+    Timespan: i64 = Elem::Timespan,
+    Guid: [u8; 16] = Elem::Guid,
+);
+
+impl sealed::Sealed for Sym {
+    const ELEM: Elem = Elem::Sym;
+    const MARKER: &'static str = "Sym";
+}
+impl VecElem for Sym {}
+impl sealed::Sealed for Str {
+    const ELEM: Elem = Elem::Str;
+    const MARKER: &'static str = "Str";
+}
+impl VecElem for Str {}
+
+macro_rules! native {
+    ($($cell:ty => $marker:ty),+ $(,)?) => {$(
+        impl sealed::Native for $cell {
+            type Elem = $marker;
+        }
+    )+};
+}
+native!(u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F32, f64 => F64, [u8; 16] => Guid);
 
 /// Cell `idx` of a vector payload whose cells are `T`.
 ///
@@ -78,32 +148,32 @@ impl Value {
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn vec<T: VecElem>(data: &[T]) -> Self {
+    pub fn vec<T: sealed::Native>(data: &[T]) -> Value<Vector<T::Elem>> {
         assert_on_runtime_thread("Value::vec");
         // SAFETY: on the runtime's thread (asserted above). The core copies
-        // `data.len()` cells of `T::ELEM`'s width out of `data`, and each
-        // sealed `VecElem` tag's cell width is `size_of::<T>()`
-        // (`ray_type_sizes`).
+        // `data.len()` cells of `T::Elem`'s width out of `data`, and each
+        // sealed `Native` cell is that width (`ray_type_sizes`).
         let p = unsafe {
             sys::ray_vec_from_raw(
-                T::ELEM.code(),
+                <T::Elem as sealed::Sealed>::ELEM.code(),
                 data.as_ptr().cast::<c_void>(),
                 raw::to_i64(data.len()),
             )
         };
-        // SAFETY: the constructor's owned answer, just made on this thread.
-        unsafe { owned_or_panic(p, "build vector") }
+        // SAFETY: the constructor's owned answer, just made on this thread,
+        // a vector of `T::Elem`s.
+        unsafe { owned_kind_or_panic(p, "build vector") }
     }
 
     /// Build a GUID vector (`RAY_GUID`) from 16-byte cells: one `memcpy` of
     /// the whole slice, as [`Value::vec`] does — `Value::vec(data)` is the same
     /// call. An all-zero cell is the GUID null and raises `HAS_NULLS` at
-    /// construction, so [`Value::is_null_at`] reports it.
+    /// construction, so `is_null_at` reports it.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn guid_vec(data: &[[u8; 16]]) -> Self {
+    pub fn guid_vec(data: &[[u8; 16]]) -> Value<Vector<Guid>> {
         Self::vec(data)
     }
 
@@ -112,7 +182,7 @@ impl Value {
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn bool_vec(data: &[bool]) -> Self {
+    pub fn bool_vec(data: &[bool]) -> Value<Vector<B8>> {
         assert_on_runtime_thread("Value::bool_vec");
         // bool is a 1-byte 0/1 value — reinterpret as the byte buffer.
         // SAFETY: on the runtime's thread (asserted above). The core copies
@@ -125,8 +195,9 @@ impl Value {
                 raw::to_i64(data.len()),
             )
         };
-        // SAFETY: the constructor's owned answer, just made on this thread.
-        unsafe { owned_or_panic(p, "build bool vector") }
+        // SAFETY: the constructor's owned answer, just made on this thread, a
+        // vector of `B8`s.
+        unsafe { owned_kind_or_panic(p, "build bool vector") }
     }
 
     /// Build a symbol vector, interning each string.
@@ -134,14 +205,15 @@ impl Value {
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn sym_vec<S: AsRef<str>>(items: &[S]) -> Self {
+    pub fn sym_vec<S: AsRef<str>>(items: &[S]) -> Value<Vector<Sym>> {
         assert_on_runtime_thread("Value::sym_vec");
         // SAFETY: on the runtime's thread (asserted above); answers an owned
         // symbol vector of 8-byte cells, or an owned error.
         let p =
             unsafe { sys::ray_sym_vec_new(raw::flag(sys::RAY_SYM_W64), raw::to_i64(items.len())) };
-        // SAFETY: the constructor's owned answer, just made on this thread.
-        let mut v = unsafe { owned_or_panic(p, "build symbol vector") };
+        // SAFETY: the constructor's owned answer, just made on this thread, a
+        // vector of `Sym`s.
+        let mut v: Value<Vector<Sym>> = unsafe { owned_kind_or_panic(p, "build symbol vector") };
         for it in items {
             let s = it.as_ref();
             // SAFETY: the core reads the `s.len()` bytes at `s` during the call.
@@ -160,13 +232,14 @@ impl Value {
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn str_vec<S: AsRef<str>>(items: &[S]) -> Self {
+    pub fn str_vec<S: AsRef<str>>(items: &[S]) -> Value<Vector<Str>> {
         assert_on_runtime_thread("Value::str_vec");
         // SAFETY: on the runtime's thread (asserted above); answers an owned,
         // empty string vector or an owned error.
         let p = unsafe { sys::ray_vec_new(raw::type_id(sys::RAY_STR), raw::to_i64(items.len())) };
-        // SAFETY: the constructor's owned answer, just made on this thread.
-        let mut v = unsafe { owned_or_panic(p, "build string vector") };
+        // SAFETY: the constructor's owned answer, just made on this thread, a
+        // vector of `Str`s.
+        let mut v: Value<Vector<Str>> = unsafe { owned_kind_or_panic(p, "build string vector") };
         for it in items {
             let s = it.as_ref();
             // SAFETY: `v` is a live string vector whose reference is the one a
@@ -177,102 +250,50 @@ impl Value {
         }
         v
     }
+}
 
-    /// Allocate an empty vector of `elem`s with room for `capacity` of them.
+impl<E: VecElem> Value<Vector<E>> {
+    /// An empty vector of `E`s with room for `capacity` of them.
     ///
     /// # Panics
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn empty_vec(elem: Elem, capacity: i64) -> Self {
-        assert_on_runtime_thread("Value::empty_vec");
-        // SAFETY: on the runtime's thread (asserted above); the core checks
-        // the type and capacity, and answers an owned vector or owned error.
-        let p = unsafe { sys::ray_vec_new(elem.code(), capacity) };
-        // SAFETY: the constructor's owned answer, just made on this thread.
-        unsafe { owned_or_panic(p, "allocate vector") }
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+    /// and when the core cannot allocate the room, as `Vec::with_capacity`
+    /// panics.
+    pub fn with_capacity(capacity: usize) -> Self {
+        assert_on_runtime_thread("Value::with_capacity");
+        // SAFETY: on the runtime's thread (asserted above); the core takes
+        // any vector type and a capacity it checks, and answers an owned
+        // vector or owned error.
+        let p = unsafe { sys::ray_vec_new(E::ELEM.code(), crate::raw::capacity_i64(capacity)) };
+        // SAFETY: the constructor's owned answer, just made on this thread, a
+        // vector of `E`s.
+        unsafe { owned_kind_or_panic(p, "allocate vector") }
     }
 
-    // ---- inspection / reads ----
+    /// An empty vector of `E`s, as `with_capacity(0)`, but `Err` with
+    /// [`ErrorCode::Oom`] where that panics: for a conversion, which answers a
+    /// `Result`.
+    pub(crate) fn try_empty() -> Result<Self> {
+        assert_on_runtime_thread("Value::try_from");
+        // SAFETY: on the runtime's thread (asserted above); the core takes
+        // any vector type and capacity 0, and answers an owned vector or
+        // owned error, never NULL.
+        let p = unsafe { sys::ray_vec_new(E::ELEM.code(), 0) };
+        // SAFETY: the core's owned answer, just made on this thread.
+        let v = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the vector of `E`s the core made.
+        Ok(unsafe { v.into_kind() })
+    }
 
-    /// Element count, for vectors / lists / dicts.
+    /// Element count.
     pub fn len(&self) -> usize {
-        if self.is_vec() || self.is_list() {
-            // SAFETY: `self` is live (a `Value`'s invariant); a vector's or
-            // list's `len` arm is its element count.
-            raw::to_usize(unsafe { raw::len(self.as_ptr()) })
-        } else if self.is_dict() {
-            // SAFETY: `self` is a live dict, which the core borrows.
-            raw::to_usize(unsafe { sys::ray_dict_len(self.as_ptr()) })
-        } else {
-            0
-        }
+        self.count()
     }
 
-    /// True if the collection has zero elements.
+    /// True if the vector has no elements.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
-    }
-
-    /// Zero-copy view of a fixed-width vector's storage as `&[T]`.
-    ///
-    /// Errors if the vector's element type doesn't match `T`. The slice borrows
-    /// `self`, so it cannot outlive the vector.
-    pub fn as_slice<T: VecElem>(&self) -> Result<&[T]> {
-        self.raw_slice::<T>(T::ELEM.code())
-    }
-
-    /// Zero-copy view of a GUID vector's storage as 16-byte cells —
-    /// `as_slice::<[u8; 16]>()`. A null cell reads as sixteen zero bytes.
-    pub fn guid_slice(&self) -> Result<&[[u8; 16]]> {
-        self.as_slice::<[u8; 16]>()
-    }
-
-    /// Zero-copy view of a boolean vector's storage (each byte is 0 or 1).
-    pub fn bool_slice(&self) -> Result<&[u8]> {
-        self.raw_slice::<u8>(raw::type_id(sys::RAY_BOOL))
-    }
-
-    /// Zero-copy view of a date vector as raw days since 2000-01-01.
-    pub fn date_days_slice(&self) -> Result<&[i32]> {
-        self.raw_slice::<i32>(raw::type_id(sys::RAY_DATE))
-    }
-
-    /// Zero-copy view of a time vector as raw milliseconds since midnight.
-    pub fn time_millis_slice(&self) -> Result<&[i32]> {
-        self.raw_slice::<i32>(raw::type_id(sys::RAY_TIME))
-    }
-
-    /// Zero-copy view of a timestamp vector as raw nanoseconds since
-    /// 2000-01-01 UTC.
-    pub fn timestamp_nanos_slice(&self) -> Result<&[i64]> {
-        self.raw_slice::<i64>(raw::type_id(sys::RAY_TIMESTAMP))
-    }
-
-    /// Zero-copy view of a timespan vector as raw nanoseconds.
-    pub fn timespan_nanos_slice(&self) -> Result<&[i64]> {
-        self.raw_slice::<i64>(raw::type_id(sys::RAY_TIMESPAN))
-    }
-
-    /// Zero-copy slice of a vector whose element type tag equals `expected` and
-    /// whose element width equals `size_of::<T>()`.
-    fn raw_slice<T: Copy>(&self, expected: i8) -> Result<&[T]> {
-        if !self.is_vec() || self.abs_type() != expected {
-            let name = crate::types::type_name(expected).unwrap_or("vector");
-            return Err(Error::mismatch(name, self.type_code()));
-        }
-        let n = self.len();
-        if n == 0 {
-            return Ok(&[]);
-        }
-        // SAFETY: `self` is a live vector (checked above), which `raw::data` reads.
-        let ptr = unsafe { raw::data(self.as_ptr()) }.cast_const().cast::<T>();
-        // SAFETY: the payload holds `n` initialised cells of `expected`, whose
-        // width each caller pairs with `T` (`ray_type_sizes`), aligned to that
-        // width by the allocator, and every bit pattern is a valid `T` for the
-        // types the callers pass. The slice borrows `self`, which keeps the
-        // vector alive, and every write through this crate takes `&mut self`
-        // or copies a shared vector first, so nothing changes it meanwhile.
-        Ok(unsafe { std::slice::from_raw_parts(ptr, n) })
     }
 
     /// True if element `idx` is null.
@@ -280,19 +301,19 @@ impl Value {
     /// Nulls are in-band. For the sentinel-encoded types (`i16`/`i32`/`i64`,
     /// `f32`/`f64`, date/time/timestamp/timespan, GUID) the core first consults the
     /// vector's `HAS_NULLS` attribute — raised by [`Value::vec`] when the raw
-    /// payload already holds a sentinel, and by [`Value::set_null`] — and only
+    /// payload already holds a sentinel, and by `set_null` — and only
     /// then compares the element against its sentinel (`i64::MIN`, `NaN`, the
     /// all-zero GUID, ...). Symbol and string vectors skip the gate: the empty
     /// symbol and the empty string *are* their nulls. `bool`/`u8` vectors are
     /// never null.
     ///
     /// Because of the gate, a numeric sentinel written later through
-    /// [`Value::set`] or [`Value::push`] is not reported here; the boxed atom
+    /// `set` or `push` is not reported here; the boxed atom
     /// still answers [`Value::is_null`], which is why
     /// `to_vec::<Option<T>>()` maps it to `None` either way. Use `set_null` to
     /// null an element.
     pub fn is_null_at(&self, idx: usize) -> bool {
-        if !self.is_vec() || idx >= self.len() {
+        if idx >= self.len() {
             return false;
         }
         // SAFETY: `self` is a live vector, which the core borrows; `idx` is
@@ -308,11 +329,153 @@ impl Value {
     /// in-band, so an empty element comes back as the empty atom:
     /// [`Value::is_null`] is true for it and `Option<String>` extraction
     /// yields `None`, while plain `String` extraction still succeeds.
-    pub fn get(&self, idx: usize) -> Result<Self> {
-        if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
-            return Err(Error::mismatch("vector or LIST", self.type_code()));
-        }
+    pub fn get(&self, idx: usize) -> Result<Value> {
+        self.as_any().element(idx)
+    }
+
+    /// Collect all elements, converting each via [`crate::FromValue`].
+    pub fn to_vec<T: crate::FromValue>(&self) -> Result<Vec<T>> {
         let n = self.len();
+        let mut out = Vec::with_capacity(n);
+        for i in 0..n {
+            out.push(T::from_value(&self.get(i)?)?);
+        }
+        Ok(out)
+    }
+
+    /// Iterate over boxed elements.
+    pub fn iter(&self) -> VecIter<'_> {
+        VecIter::new(self.as_any(), self.len())
+    }
+
+    /// Mark element `idx` as null: writes the type's sentinel into the payload
+    /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
+    /// and raises `HAS_NULLS` so `is_null_at` reports it. Rejected with `type`
+    /// for `bool`/`u8` vectors and for slices, and with `range` for an index
+    /// past the end.
+    ///
+    /// `is_null = false` is a no-op in the core — it cannot know the prior real
+    /// value — so the sentinel stays and the element remains null until the
+    /// caller overwrites it with `set`.
+    ///
+    /// A vector this value shares (a clone, a global from `get_global`) is
+    /// copied first, so the write reaches this value alone. A call refused for
+    /// a slice or an index past the end copies nothing; a
+    /// `bool`/`u8` vector is copied before the core refuses it.
+    pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
+        let op = || format!("set_null({idx})");
+        // The core's refusals up to its range check, in its order, so these
+        // calls copy nothing; bool/u8 stay the core's.
+        // SAFETY: `self` is live on the runtime's thread (a `Value`'s invariant).
+        let attrs = unsafe { raw::attrs(self.as_ptr()) };
+        let refused = if attrs & raw::flag(sys::RAY_ATTR_SLICE) != 0 {
+            sys::ray_err_t_RAY_ERR_TYPE
+        } else if idx >= self.len() {
+            sys::ray_err_t_RAY_ERR_RANGE
+        } else {
+            sys::ray_err_t_RAY_OK
+        };
+        Error::check_code(refused, op)?;
+        // The core's setter writes in place and leaves the copy to us.
+        // SAFETY: `self` is live and holds the reference `ray_cow` releases
+        // when it copies; it answers `self`, a copy, NULL or an error.
+        let r = unsafe { sys::ray_cow(self.as_ptr()) };
+        // SAFETY: `r` is what `ray_cow` answered for `self.as_ptr()`.
+        unsafe { self.install_mutation(r, "set_null") }?;
+        // SAFETY: after `ray_cow`, `self` holds the vector's only reference,
+        // which the in-place setter asks for; it is a vector, not a slice,
+        // and `idx` is in range (all checked above).
+        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), is_null) };
+        Error::check_code(e, op)
+    }
+
+    /// A zero-copy sub-range view `[offset, offset+len)`.
+    pub fn slice(&self, offset: i64, len: i64) -> Result<Self> {
+        // SAFETY: `self` is live, and the core borrows it; it checks the range
+        // and answers an owned view (retaining the vector) or an owned error.
+        let r = unsafe { sys::ray_vec_slice(self.as_ptr(), offset, len) };
+        // SAFETY: `ray_vec_slice`'s answer, owned and not yet used, on this thread
+        // (`self` is a `Value`): what `owned` takes.
+        unsafe { owned(r) }?.try_into()
+    }
+
+    /// Concatenate two vectors of `E`s into a new one.
+    pub fn concat(&self, other: &Self) -> Result<Self> {
+        // SAFETY: both are live, and the core borrows both; it answers an owned
+        // new vector or an owned error.
+        let r = unsafe { sys::ray_vec_concat(self.as_ptr(), other.as_ptr()) };
+        // SAFETY: `ray_vec_concat`'s answer, owned and not yet used, on this thread
+        // (`self` is a `Value`): what `owned` takes.
+        unsafe { owned(r) }?.try_into()
+    }
+}
+
+impl<E: FixedElem> Value<Vector<E>> {
+    /// Zero-copy view of the vector's storage as its cells: `&[i64]` for a
+    /// `Value<Vector<I64>>`, `&[i32]` days for a `Value<Vector<Date>>`, `&[u8]`
+    /// for a `Value<Vector<B8>>`. The slice borrows `self`, so it cannot
+    /// outlive the vector. A null reads as its sentinel (`i64::MIN`, `NaN`,
+    /// sixteen zero bytes).
+    pub fn as_slice(&self) -> &[E::Cell] {
+        let n = self.len();
+        if n == 0 {
+            return &[];
+        }
+        // SAFETY: `self` is a live vector, which `raw::data` reads.
+        let ptr = unsafe { raw::data(self.as_ptr()) }
+            .cast_const()
+            .cast::<E::Cell>();
+        // SAFETY: the payload holds `n` initialised cells of `E`, which
+        // `E::Cell` is laid out as (`ray_type_sizes`), aligned to that width by
+        // the allocator, and every bit pattern is a valid `E::Cell`. The slice
+        // borrows `self`, which keeps the vector alive, and every write through
+        // this crate takes `&mut self` or copies a shared vector first, so
+        // nothing changes it meanwhile.
+        unsafe { std::slice::from_raw_parts(ptr, n) }
+    }
+
+    /// Overwrite element `idx` with `elem`.
+    pub fn set(&mut self, idx: usize, elem: E::Cell) -> Result<()> {
+        // Bounds-check here, so the error names the index and the length.
+        let n = self.len();
+        if idx >= n {
+            return Err(Error::msg(
+                ErrorCode::Range,
+                format!("set: index {idx} out of range for length {n}"),
+            ));
+        }
+        // SAFETY: `self` is a live vector of `E::Cell` cells whose reference is
+        // the one a growing write takes; the core copies one cell of
+        // `size_of::<E::Cell>()` bytes from `elem`, and `idx` is in range.
+        let r = unsafe {
+            sys::ray_vec_set(
+                self.as_ptr(),
+                raw::to_i64(idx),
+                (&raw const elem).cast::<c_void>(),
+            )
+        };
+        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+        unsafe { self.install_mutation(r, "set") }
+    }
+
+    /// Append `elem`.
+    pub fn push(&mut self, elem: E::Cell) -> Result<()> {
+        // SAFETY: `self` is a live vector of `E::Cell` cells whose reference is
+        // the one a growing write takes; the core copies
+        // `size_of::<E::Cell>()` bytes from `elem`.
+        let r = unsafe { sys::ray_vec_append(self.as_ptr(), (&raw const elem).cast::<c_void>()) };
+        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+        unsafe { self.install_mutation(r, "push") }
+    }
+}
+
+impl Value {
+    /// Box element `idx` of a vector or a list as a [`Value`]. Bounds-checked.
+    pub(crate) fn element(&self, idx: usize) -> Result<Self> {
+        if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
+            return Err(Error::mismatch("vector or LIST", self.ty()));
+        }
+        let n = self.count();
         if idx >= n {
             return Err(Error::msg(
                 ErrorCode::Range,
@@ -335,7 +498,10 @@ impl Value {
         // recognises. Every other nullable type has a sentinel that would
         // otherwise box as an ordinary value, so those collapse to the
         // untyped null singleton.
-        if !matches!(t, sys::RAY_SYM | sys::RAY_STR) && self.is_null_at(idx) {
+        // SAFETY: `self` is a live vector, which the core borrows; `idx` is
+        // below its length (checked above).
+        let null = unsafe { sys::ray_vec_is_null(self.as_ptr(), raw::to_i64(idx)) };
+        if !matches!(t, sys::RAY_SYM | sys::RAY_STR) && null {
             return Ok(Self::null());
         }
         // SAFETY: `self` is a live vector (checked above), which `raw::data` reads.
@@ -449,130 +615,12 @@ impl Value {
         // (`self` is a `Value`): what `owned` takes.
         unsafe { owned(atom) }
     }
+}
 
-    /// Collect all elements, converting each via [`crate::FromValue`].
-    pub fn to_vec<T: crate::FromValue>(&self) -> Result<Vec<T>> {
-        let n = self.len();
-        let mut out = Vec::with_capacity(n);
-        for i in 0..n {
-            out.push(T::from_value(&self.get(i)?)?);
-        }
-        Ok(out)
-    }
-
-    /// Iterate over boxed elements.
-    pub fn iter(&self) -> VecIter<'_> {
-        VecIter {
-            value: self,
-            idx: 0,
-            len: self.len(),
-        }
-    }
-
-    // ---- mutation (copy-on-write move semantics) ----
-
-    /// Overwrite element `idx` with a fixed-width value.
-    pub fn set<T: VecElem>(&mut self, idx: usize, elem: T) -> Result<()> {
-        if self.abs_type() != T::ELEM.code() {
-            let name = Type::Vector(T::ELEM).name();
-            return Err(Error::mismatch(name, self.type_code()));
-        }
-        // Bounds-check here, so the error names the index and the length.
-        let n = self.len();
-        if idx >= n {
-            return Err(Error::msg(
-                ErrorCode::Range,
-                format!("set: index {idx} out of range for length {n}"),
-            ));
-        }
-        // SAFETY: `self` is a live vector of `T` cells (checked above) whose
-        // reference is the one a growing write takes; the core copies one cell
-        // of `size_of::<T>()` bytes from `elem`, and `idx` is in range.
-        let r = unsafe {
-            sys::ray_vec_set(
-                self.as_ptr(),
-                raw::to_i64(idx),
-                (&raw const elem).cast::<c_void>(),
-            )
-        };
-        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "set") }
-    }
-
-    /// Append a fixed-width value.
-    pub fn push<T: VecElem>(&mut self, elem: T) -> Result<()> {
-        if self.abs_type() != T::ELEM.code() {
-            let name = Type::Vector(T::ELEM).name();
-            return Err(Error::mismatch(name, self.type_code()));
-        }
-        // SAFETY: `self` is live and its reference is the one a growing write
-        // takes. The core refuses anything but a vector, and for a vector of
-        // `T` cells (checked above) copies `size_of::<T>()` bytes from `elem`.
-        let r = unsafe { sys::ray_vec_append(self.as_ptr(), (&raw const elem).cast::<c_void>()) };
-        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "push") }
-    }
-
-    /// Mark element `idx` as null: writes the type's sentinel into the payload
-    /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
-    /// and raises `HAS_NULLS` so [`Value::is_null_at`] reports it. Rejected with
-    /// `type` for an atom, a list or anything else that is not a vector, for
-    /// `bool`/`u8` vectors and for slices, and with `range` for an index past
-    /// the end.
-    ///
-    /// `is_null = false` is a no-op in the core — it cannot know the prior real
-    /// value — so the sentinel stays and the element remains null until the
-    /// caller overwrites it with [`Value::set`].
-    ///
-    /// A vector this value shares (a clone, a global from `get_global`) is
-    /// copied first, so the write reaches this value alone. A call refused for
-    /// a non-vector, a slice or an index past the end copies nothing; a
-    /// `bool`/`u8` vector is copied before the core refuses it.
-    pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
-        let op = || format!("set_null({idx})");
-        // The core's refusals up to its range check, in its order, so these
-        // calls copy nothing; bool/u8 stay the core's. The core would also
-        // read an atom's value as a length, and clear a quoted symbol's
-        // attribute before its own type check.
-        let refused = if !self.is_vec() || self.attrs() & raw::flag(sys::RAY_ATTR_SLICE) != 0 {
-            sys::ray_err_t_RAY_ERR_TYPE
-        } else if idx >= self.len() {
-            sys::ray_err_t_RAY_ERR_RANGE
-        } else {
-            sys::ray_err_t_RAY_OK
-        };
-        Error::check_code(refused, op)?;
-        // The core's setter writes in place and leaves the copy to us.
-        // SAFETY: `self` is live and holds the reference `ray_cow` releases
-        // when it copies; it answers `self`, a copy, NULL or an error.
-        let r = unsafe { sys::ray_cow(self.as_ptr()) };
-        // SAFETY: `r` is what `ray_cow` answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "set_null") }?;
-        // SAFETY: after `ray_cow`, `self` holds the vector's only reference,
-        // which the in-place setter asks for; it is a vector, not a slice,
-        // and `idx` is in range (all checked above).
-        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), is_null) };
-        Error::check_code(e, op)
-    }
-
-    /// A zero-copy sub-range view `[offset, offset+len)`.
-    pub fn slice(&self, offset: i64, len: i64) -> Result<Self> {
-        // SAFETY: `self` is live, and the core borrows it; it checks the range
-        // and answers an owned view (retaining the vector) or an owned error.
-        let r = unsafe { sys::ray_vec_slice(self.as_ptr(), offset, len) };
-        // SAFETY: `ray_vec_slice`'s answer, owned and not yet used, on this thread
-        // (`self` is a `Value`): what `owned` takes.
-        unsafe { owned(r) }
-    }
-
-    /// Concatenate two vectors into a new one.
-    pub fn concat(&self, other: &Self) -> Result<Self> {
-        // SAFETY: both are live, and the core borrows both; it answers an owned
-        // new vector or an owned error.
-        let r = unsafe { sys::ray_vec_concat(self.as_ptr(), other.as_ptr()) };
-        // SAFETY: `ray_vec_concat`'s answer, owned and not yet used, on this thread
-        // (`self` is a `Value`): what `owned` takes.
-        unsafe { owned(r) }
+impl<K: Kind> Value<K> {
+    /// Element count of a vector or a list: its `len` arm.
+    pub(crate) fn count(&self) -> usize {
+        raw::to_usize(self.len_raw())
     }
 
     /// Install the answer of a growing write on `self`, or answer its error as
@@ -625,12 +673,19 @@ impl Value {
     }
 }
 
-/// Iterator over a vector's boxed elements.
+/// Iterator over a vector's or a list's boxed elements.
 #[derive(Debug)]
 pub struct VecIter<'a> {
     value: &'a Value,
     idx: usize,
     len: usize,
+}
+
+impl<'a> VecIter<'a> {
+    /// The `len` elements of the vector or list `value`.
+    pub(crate) fn new(value: &'a Value, len: usize) -> Self {
+        VecIter { value, idx: 0, len }
+    }
 }
 
 impl Iterator for VecIter<'_> {
@@ -639,7 +694,7 @@ impl Iterator for VecIter<'_> {
         if self.idx >= self.len {
             return None;
         }
-        let r = self.value.get(self.idx);
+        let r = self.value.element(self.idx);
         self.idx += 1;
         Some(r)
     }
@@ -692,7 +747,7 @@ mod tests {
             assert!(kept, "try_install(NULL) replaced the value");
             assert_eq!(err.code(), ErrorCode::Oom, "{err}");
             assert_eq!(err.to_string(), "oom");
-            assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]);
+            assert_eq!(v.as_slice(), &[1, 2, 3]);
             Ok(())
         })
         .unwrap();

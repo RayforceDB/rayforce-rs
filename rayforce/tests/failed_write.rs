@@ -3,11 +3,13 @@
 //! The core's growing writes (`ray_vec_append`, `ray_vec_set`,
 //! `ray_list_append`) answer an error and leave their input untouched on a
 //! failure: still the caller's, with its reference (core #1862). So a failed
-//! `push`, `set` or `list_push` must keep `self`, and release nothing and leak
-//! nothing. A builder that panics on a failed append releases what it built.
-//! Two failures need no memory pressure, `push` on an atom and a string past
-//! `u32::MAX` bytes, so they are the ones these tests drive; the others are an
-//! `oom`.
+//! `push`, `set` or a list's `push` must keep `self`, and release nothing and
+//! leak nothing. A builder that panics on a failed append releases what it
+//! built. A string past `u32::MAX` bytes is the one failure that needs no
+//! memory pressure, so it is the one this test drives; the others are an `oom`.
+//! (`push` on an atom, which the core refused with `type`, no longer compiles;
+//! the install path a failed write takes is unit-tested in `vector.rs`.) A
+//! capacity the core cannot allocate panics, as `Vec::with_capacity` does.
 #![allow(
     clippy::unwrap_used,
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
@@ -15,38 +17,8 @@
 
 mod support;
 
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::{List, Runtime, Value, Vector, I64};
 use support::panic_message;
-
-#[test]
-fn a_failed_push_keeps_the_value() {
-    Runtime::scope(|_rt| {
-        let mut v = Value::i64(5);
-        let err = v.push(1i64).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Type, "{err}");
-        assert_eq!(err.code().as_str(), "type");
-        assert!(err.to_string().starts_with("type: push"), "{err}");
-        assert!(!v.is_null(), "the failed push emptied the value");
-        assert_eq!(v.as_i64().unwrap(), 5);
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn a_failed_push_releases_its_reference() {
-    Runtime::scope(|_rt| {
-        let a = Value::i64(123_456_789);
-        let before = a.ref_count();
-        for _ in 0..1000 {
-            let mut b = a.clone();
-            assert!(b.push(1i64).is_err());
-        }
-        assert_eq!(a.ref_count(), before, "each failed push kept a reference");
-        Ok(())
-    })
-    .unwrap();
-}
 
 /// The bytes the core's heap holds, as `.sys.mem` reports them.
 fn bytes_allocated(rt: &Runtime) -> i64 {
@@ -75,6 +47,31 @@ fn a_builder_that_panics_releases_what_it_built() {
         let msg = panic_message(&*panic);
         assert!(msg.starts_with("rayforce: Value::str_vec: range"), "{msg}");
         assert_eq!(bytes_allocated(rt), before, "the half-built vector leaked");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A capacity past what the core can allocate panics as `Vec::with_capacity`
+/// does, with the constructor's message, in a debug build as in a release
+/// one; it took a negative `i64` capacity before, which also panicked.
+#[test]
+fn a_capacity_past_the_core_panics_naming_the_allocation() {
+    Runtime::scope(|_rt| {
+        let vec = std::panic::catch_unwind(|| Value::<Vector<I64>>::with_capacity(usize::MAX));
+        let vec = vec.expect_err("usize::MAX of room was allocated");
+        let msg = panic_message(&*vec);
+        assert!(
+            msg.starts_with("rayforce: failed to allocate vector"),
+            "{msg}"
+        );
+        let list = std::panic::catch_unwind(|| Value::<List>::with_capacity(usize::MAX));
+        let list = list.expect_err("usize::MAX of room was allocated");
+        let msg = panic_message(&*list);
+        assert!(
+            msg.starts_with("rayforce: failed to allocate list"),
+            "{msg}"
+        );
         Ok(())
     })
     .unwrap();

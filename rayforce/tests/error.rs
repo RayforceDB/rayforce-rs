@@ -4,7 +4,7 @@ use std::error::Error as _;
 use std::ffi::NulError;
 use std::fmt;
 
-use rayforce::{env, Error, ErrorCode, Runtime, Value};
+use rayforce::{env, Error, ErrorCode, Runtime, Value, Vector, F64};
 
 /// An error of the caller's own, with a cause of its own.
 #[derive(Debug)]
@@ -57,8 +57,10 @@ fn a_type_mismatch_names_what_was_expected_and_what_was_found() {
         let err = Value::i64(7).as_sym().unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: expected sym, found i64");
-        let err = Value::sym("x").as_slice::<f64>().unwrap_err();
+        let err = Value::<Vector<F64>>::try_from(Value::sym("x")).unwrap_err();
         assert_eq!(err.to_string(), "type: expected F64, found sym");
+        let err = Value::null().as_i64().unwrap_err();
+        assert_eq!(err.to_string(), "type: expected i64, found null");
         Ok(())
     })
     .unwrap();

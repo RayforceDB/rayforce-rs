@@ -19,7 +19,7 @@ use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use rayforce::Runtime;
+use rayforce::{Dict, List, Runtime, Value, Vector, I64};
 use support::wire::{
     char_vec, dict, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec, ASYNC,
     RESPONSE, SYNC,
@@ -94,9 +94,12 @@ fn an_async_push_reaches_a_rayfall_function() {
             .unwrap();
 
         let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
-        assert!(got.is_dict(), "got {got}");
-        assert_eq!(got.dict_keys()?.get(0)?.as_sym()?, "trade");
-        assert_eq!(got.dict_values()?.get(0)?.as_slice::<i64>()?, &[10, 11, 12]);
+        let got: Value<Dict> = got.try_into()?;
+        let keys: Value<Vector<rayforce::Sym>> = got.keys().try_into()?;
+        assert_eq!(keys.get(0)?.as_sym()?, "trade");
+        let values: Value<List> = got.values().try_into()?;
+        let column: Value<Vector<I64>> = values.get(0)?.try_into()?;
+        assert_eq!(column.as_slice(), &[10, 11, 12]);
         Ok(())
     })
     .unwrap();

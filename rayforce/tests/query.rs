@@ -5,14 +5,22 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{col, sum, Runtime, Table, Value};
+use rayforce::{col, sum, Runtime, Sym, Table, Value, VecElem, Vector, F64, I64};
 
-fn trades() -> Table {
+fn trades() -> Value<Table> {
     // 5 rows
-    let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-    let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-    let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-    Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+    let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]).into_any();
+    let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]).into_any();
+    let size = Value::vec(&[10i64, 20, 30, 40, 50]).into_any();
+    Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+}
+
+/// Column `name` of `t`, as a vector of `E`s.
+fn column<E: VecElem>(t: &Value<Table>, name: &str) -> Value<Vector<E>>
+where
+    Value<Vector<E>>: TryFrom<Value, Error = rayforce::Error>,
+{
+    t.column(name).unwrap().unwrap().try_into().unwrap()
 }
 
 #[test]
@@ -40,12 +48,7 @@ fn select_where() {
             .unwrap();
         // prices > 150 -> 200, 300, 210
         assert_eq!(r.nrows(), 3);
-        let prices = r
-            .column("price")
-            .unwrap()
-            .as_slice::<f64>()
-            .unwrap()
-            .to_vec();
+        let prices = column::<F64>(&r, "price").as_slice().to_vec();
         assert_eq!(prices, vec![200.0, 300.0, 210.0]);
         Ok(())
     })
@@ -94,7 +97,7 @@ fn select_aggregate_only_collapses_to_one_row() {
         let r = t.select().agg("total", sum(col("size"))).execute().unwrap();
         assert_eq!(r.nrows(), 1);
         assert_eq!(
-            r.column("total").unwrap().get(0).unwrap().as_i64().unwrap(),
+            column::<I64>(&r, "total").get(0).unwrap().as_i64().unwrap(),
             150
         );
         Ok(())
@@ -112,12 +115,7 @@ fn select_order_by() {
             .order_by(["price"], true) // descending
             .execute()
             .unwrap();
-        let prices = r
-            .column("price")
-            .unwrap()
-            .as_slice::<f64>()
-            .unwrap()
-            .to_vec();
+        let prices = column::<F64>(&r, "price").as_slice().to_vec();
         assert_eq!(prices, vec![300.0, 210.0, 200.0, 110.0, 100.0]);
         Ok(())
     })
@@ -135,7 +133,7 @@ fn count_of_filter_in_select_counts_matching_rows() {
             .unwrap();
         assert_eq!(r.nrows(), 1);
         assert_eq!(
-            r.column("large").unwrap().get(0).unwrap().as_i64().unwrap(),
+            column::<I64>(&r, "large").get(0).unwrap().as_i64().unwrap(),
             3
         );
         Ok(())
@@ -154,9 +152,7 @@ fn update_adds_column() {
             .execute()
             .unwrap();
         assert!(r.column_names().contains(&"notional".to_string()));
-        let n0 = r
-            .column("notional")
-            .unwrap()
+        let n0 = column::<F64>(&r, "notional")
             .get(0)
             .unwrap()
             .as_f64()
@@ -176,7 +172,7 @@ fn insert_row() {
             .unwrap();
         assert_eq!(r.nrows(), 6);
         assert_eq!(
-            r.column("sym").unwrap().get(5).unwrap().as_sym().unwrap(),
+            column::<Sym>(&r, "sym").get(5).unwrap().as_sym().unwrap(),
             "TSLA"
         );
         Ok(())
@@ -189,9 +185,9 @@ fn join_tables() {
     Runtime::scope(|_rt| {
         let t = trades();
         // reference table: sym -> sector
-        let sym = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]);
-        let sector = Value::sym_vec(&["Tech", "Tech", "Search"]);
-        let ref_tbl = Table::new(&["sym", "sector"], &[sym, sector]).unwrap();
+        let sym = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any();
+        let sector = Value::sym_vec(&["Tech", "Tech", "Search"]).into_any();
+        let ref_tbl = Value::table(&["sym", "sector"], &[sym, sector]).unwrap();
 
         let joined = t.inner_join(&ref_tbl, &["sym"]).unwrap();
         assert!(joined.column_names().contains(&"sector".to_string()));
@@ -210,43 +206,28 @@ fn head_tail_take() {
         // head keeps first rows
         let h = t.head(1).unwrap();
         assert_eq!(
-            h.column("size").unwrap().get(0).unwrap().as_i64().unwrap(),
+            column::<I64>(&h, "size").get(0).unwrap().as_i64().unwrap(),
             10
         );
         // tail keeps last rows
         let tl = t.tail(1).unwrap();
         assert_eq!(
-            tl.column("size").unwrap().get(0).unwrap().as_i64().unwrap(),
+            column::<I64>(&tl, "size").get(0).unwrap().as_i64().unwrap(),
             50
         );
         let h_neg = t.head(-2).unwrap();
         assert_eq!(
-            h_neg
-                .column("size")
-                .unwrap()
-                .as_slice::<i64>()
-                .unwrap()
-                .to_vec(),
+            column::<I64>(&h_neg, "size").as_slice().to_vec(),
             vec![10, 20]
         );
         let tl_neg = t.tail(-2).unwrap();
         assert_eq!(
-            tl_neg
-                .column("size")
-                .unwrap()
-                .as_slice::<i64>()
-                .unwrap()
-                .to_vec(),
+            column::<I64>(&tl_neg, "size").as_slice().to_vec(),
             vec![40, 50]
         );
         let take_neg = t.take(-2).unwrap();
         assert_eq!(
-            take_neg
-                .column("size")
-                .unwrap()
-                .as_slice::<i64>()
-                .unwrap()
-                .to_vec(),
+            column::<I64>(&take_neg, "size").as_slice().to_vec(),
             vec![40, 50]
         );
         assert!(t.head(i64::MIN).is_err());

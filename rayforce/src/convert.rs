@@ -11,6 +11,7 @@
 use crate::error::Result;
 #[cfg(feature = "chrono")]
 use crate::error::{Error, ErrorCode};
+use crate::kinds::Kind;
 use crate::value::Value;
 
 /// Build a [`Value`] from a Rust value.
@@ -29,8 +30,11 @@ pub trait FromValue: Sized {
 
 /// Wrapper that maps a string to a **string atom** (`-RAY_STR`) rather than the
 /// default symbol mapping of bare `&str`.
+///
+/// `Str` alone, `Str<String>`, is also the element marker of a string
+/// vector: `Value<Vector<Str>>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Str<S: AsRef<str>>(pub S);
+pub struct Str<S: AsRef<str> = String>(pub S);
 
 /// Wrapper carrying 16 raw GUID bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,9 +42,9 @@ pub struct Guid(pub [u8; 16]);
 
 // ---- ToValue ----
 
-impl ToValue for Value {
+impl<K: Kind> ToValue for Value<K> {
     fn to_value(&self) -> Value {
-        self.clone()
+        self.into()
     }
 }
 impl ToValue for bool {

@@ -41,15 +41,15 @@ assert_eq!(b.len(), 3);
 
 ### Reading the buffer
 
-Booleans are stored one per byte. `bool_slice()` returns the raw `&[u8]`
-backing store, where `1` is `true` and `0` is `false` — zero-copy, no allocation.
+Booleans are stored one per byte. `Value::bool_vec` returns a
+`Value<Vector<B8>>`, whose `as_slice()` is the raw `&[u8]` backing store, where `1` is `true` and `0` is `false` — zero-copy, no allocation.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let b = Value::bool_vec(&[true, false, true]);
-assert_eq!(b.bool_slice()?, &[1u8, 0, 1]);
+assert_eq!(b.as_slice(), &[1u8, 0, 1]);
 # Ok(())
 # }).unwrap();
 ```
@@ -67,9 +67,10 @@ assert!(!b.get(1)?.as_bool()?);
 # }).unwrap();
 ```
 
-!!! tip "`bool_slice` is for `B8` vectors only"
-    `bool_slice()` returns `&[u8]` because that is the on-wire layout; it is not
-    the same as `as_slice::<u8>()` on a `U8` vector. Use it when you want to scan
+!!! tip "A `B8` slice is bytes, not `bool`s"
+    `as_slice()` on a `Vector<B8>` returns `&[u8]` because that is the on-wire
+    layout. A `Vector<U8>` reads as `&[u8]` too, but the two are different
+    kinds: neither narrows into the other. Use it when you want to scan
     or memcpy a boolean column without boxing each element.
 
 See [Vectors](vector.md) for indexing, slicing, and mutation that apply to every

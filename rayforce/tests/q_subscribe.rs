@@ -19,7 +19,7 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::q::{ConnectOpts, QConnection};
-use rayforce::{env, ErrorCode, Poll, Runtime, Value};
+use rayforce::{env, Dict, ErrorCode, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
     answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,
@@ -197,7 +197,10 @@ fn subscription_receives_pushed_frames() {
 
         // The ack comes back as a dict in the same shape as a push.
         let reply = sub.execute(".net.sub[0]").unwrap();
-        assert!(reply.is_dict(), "ack should be a dict, got {reply}");
+        assert!(
+            reply.downcast_ref::<Dict>().is_some(),
+            "ack should be a dict, got {reply}"
+        );
 
         // Pushes may already have been dispatched from inside `execute`, which
         // pumps the connection while it waits rather than swallowing frames.

@@ -13,7 +13,7 @@
 )]
 
 use criterion::{criterion_group, Criterion, Throughput};
-use rayforce::{col, lit, sum, Runtime, Table, Value};
+use rayforce::{col, lit, sum, Runtime, Value, Vector, I64};
 use std::hint::black_box;
 
 const N: usize = 100_000;
@@ -41,7 +41,7 @@ fn bench_vector(c: &mut Criterion) {
     // Zero-copy read: borrow the storage as &[i64] and reduce it.
     g.bench_function("read_zero_copy_slice", |b| {
         b.iter(|| {
-            let s = v.as_slice::<i64>().unwrap();
+            let s = v.as_slice();
             black_box(s.iter().copied().sum::<i64>())
         });
     });
@@ -84,10 +84,10 @@ fn bench_query(c: &mut Criterion) {
     // 100k rows over 10 symbol groups.
     let groups = ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9"];
     let syms: Vec<&str> = (0..N).map(|i| groups[i % groups.len()]).collect();
-    let sym = Value::sym_vec(&syms);
-    let price = Value::vec(&(0u32..).take(N).map(f64::from).collect::<Vec<_>>());
-    let size = Value::vec(&i64_data());
-    let t = Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap();
+    let sym = Value::sym_vec(&syms).into_any();
+    let price = Value::vec(&(0u32..).take(N).map(f64::from).collect::<Vec<_>>()).into_any();
+    let size = Value::vec(&i64_data()).into_any();
+    let t = Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap();
 
     let mut g = c.benchmark_group("query");
     g.throughput(Throughput::Elements(N as u64));
@@ -132,7 +132,7 @@ fn bench_serde(c: &mut Criterion) {
     g.bench_function("deserialize", |b| {
         b.iter(|| {
             let d = Value::deserialize(black_box(&bytes)).unwrap();
-            black_box(d.len())
+            black_box(d.downcast_ref::<Vector<I64>>().unwrap().len())
         });
     });
     g.finish();

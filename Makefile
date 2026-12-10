@@ -2,7 +2,7 @@
 # .github/workflows/ call these targets, so a local `make ci` is the same
 # check. `make` alone lists them.
 .DEFAULT_GOAL := help
-.PHONY: help setup tools tool-spec check test fuzz coverage msrv deny semver \
+.PHONY: help setup tools tool-spec check test fuzz coverage msrv miri deny semver \
 	vendored-pin packaged-crate ci docs docs-build bump-core release ship
 
 # Pins. A tool's version is written once: in the tool's own file if it reads
@@ -10,16 +10,17 @@
 #
 #   Rust compiler and components    rust-toolchain.toml
 #   Minimum supported Rust          rust-version in Cargo.toml
+#   Miri's nightly                  MIRI_TOOLCHAIN below
 #   cargo tools                     below; CI installs them via `make tool-spec`
 #   Docs Python packages            docs/requirements.txt, the full frozen set
 #   Docs Python                     docs/.python-version
 #   GitHub Actions                  their commit SHAs
 #
 # Dependabot bumps rust-toolchain.toml, docs/requirements.txt and the action
-# SHAs. The cargo tools and docs/.python-version are bumped by hand, and the
-# minimum supported Rust moves only by decision. The weekly run builds with the
-# newest stable, so a compiler release that breaks the build shows there;
-# nothing signals a new release of a cargo tool.
+# SHAs. The cargo tools, Miri's nightly and docs/.python-version are bumped by
+# hand, and the minimum supported Rust moves only by decision. The weekly run
+# builds with the newest stable, so a compiler release that breaks the build
+# shows there; nothing signals a new release of a cargo tool.
 #
 # Not pinned, on purpose: the runner labels (GitHub cannot share one label
 # across jobs, and a versioned image still changes weekly), and clang and
@@ -29,6 +30,10 @@ PIN_cargo-deny          := 0.22.2
 PIN_cargo-llvm-cov      := 0.9.3
 PIN_cargo-semver-checks := 0.52.0
 TOOLS := $(sort $(patsubst PIN_%,%,$(filter PIN_%,$(.VARIABLES))))
+
+# The nightly `make miri` runs, dated so a Miri change does not fail a pull
+# request that changed nothing. Not a PIN_ variable: those are cargo tools.
+MIRI_TOOLCHAIN := nightly-2026-12-01
 
 # The minimum supported Rust, as the manifest states it.
 MSRV := $(shell sed -n 's/^rust-version = "\(.*\)"$$/\1/p' Cargo.toml)
@@ -106,6 +111,14 @@ msrv: ## Check the library with the minimum supported Rust (rust-version in Carg
 	  rustup toolchain install $(MSRV) --profile minimal
 	cargo +$(MSRV) check --workspace --all-features --locked
 
+# Miri cannot run the core, so it runs the one test that needs none: the
+# reference casts behind downcast_ref and as_any, over a header made in Rust.
+miri: ## The kind casts under Miri, on the nightly MIRI_TOOLCHAIN names
+	rustup component list --installed --toolchain $(MIRI_TOOLCHAIN) 2>/dev/null | \
+	  grep -q '^rust-src' && rustup run $(MIRI_TOOLCHAIN) cargo miri --version >/dev/null 2>&1 || \
+	  rustup toolchain install $(MIRI_TOOLCHAIN) --profile minimal --component miri,rust-src
+	cargo +$(MIRI_TOOLCHAIN) miri test -p rayforce --lib --locked kinds::miri
+
 # CI's deny job runs the groups as separate legs. --workspace without
 # --all-features, so deny.toml's [graph] decides the features.
 DENY_CHECKS ?= advisories bans licenses sources
@@ -126,7 +139,7 @@ packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; AL
 # The second `test` is CI's leg without default features, which nothing
 # else compiles the crate in (chrono is the one feature).
 ci: ALLOW_DIRTY = 1
-ci: check test msrv vendored-pin packaged-crate deny ## Everything CI requires of a pull request
+ci: check test msrv miri vendored-pin packaged-crate deny ## Everything CI requires of a pull request
 	$(MAKE) test ARGS=--no-default-features
 
 docs: ## Serve the docs site locally (pip install -r docs/requirements.txt)

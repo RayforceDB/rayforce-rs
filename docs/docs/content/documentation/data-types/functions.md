@@ -61,11 +61,12 @@ assert_eq!(square.call(&[Value::i64(5)])?.as_i64()?, 25);
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Vector, I64};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
-let out = square.call(&[Value::vec(&[2i64, 3, 4])])?;
-assert_eq!(out.as_slice::<i64>()?, &[4, 9, 16]);
+let out: Value<Vector<I64>> = square.call(&[Value::vec(&[2i64, 3, 4]).into_any()])?.try_into()?;
+assert_eq!(out.as_slice(), &[4, 9, 16]);
 # Ok(())
 # }).unwrap();
 ```
@@ -91,13 +92,14 @@ compiler resolves it by name):
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Vector, I64};
 # Runtime::scope(|rt| {
 use rayforce::{col, Fn, Table, Value};
 
-let t = Table::new(
+let t = Value::table(
     &["id", "value"],
-    &[Value::sym_vec(&["a", "b", "c"]), Value::vec(&[2i64, 3, 4])],
+    &[Value::sym_vec(&["a", "b", "c"]).into_any(), Value::vec(&[2i64, 3, 4]).into_any()],
 )?;
 
 let square = Fn::new("(fn [x] (* x x))")?;
@@ -107,7 +109,8 @@ let out = t
     .agg("squared", square.apply([col("value")])?)
     .execute()?;
 
-assert_eq!(out.column("squared")?.as_slice::<i64>()?, &[4, 9, 16]);
+let squared: Value<Vector<I64>> = out.column("squared")?.expect("a squared column").try_into()?;
+assert_eq!(squared.as_slice(), &[4, 9, 16]);
 # Ok(())
 # }).unwrap();
 ```
@@ -117,18 +120,20 @@ expression — for instance in an aggregate:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Vector, I64};
 # Runtime::scope(|rt| {
 use rayforce::{col, sum, Fn, Table, Value};
 
-let t = Table::new(&["value"], &[Value::vec(&[2i64, 3, 4])])?;
+let t = Value::table(&["value"], &[Value::vec(&[2i64, 3, 4]).into_any()])?;
 let square = Fn::new("(fn [x] (* x x))")?;
 let out = t
     .select()
     .agg("sum_sq", sum(square.apply([col("value")])?))
     .execute()?;
 
-assert_eq!(out.column("sum_sq")?.get(0)?.as_i64()?, 29); // 4 + 9 + 16
+let sum_sq: Value<Vector<I64>> = out.column("sum_sq")?.expect("a sum_sq column").try_into()?;
+assert_eq!(sum_sq.as_slice(), &[29]); // 4 + 9 + 16
 # Ok(())
 # }).unwrap();
 ```

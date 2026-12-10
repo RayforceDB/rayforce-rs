@@ -8,7 +8,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::{ErrorCode, Runtime, Table, Value, Vector, I64};
 
 struct Counting;
 
@@ -59,12 +59,13 @@ fn allocations_in(f: impl FnOnce()) -> usize {
 fn a_failed_type_check_allocates_nothing() {
     Runtime::scope(|_rt| {
         let atom = Value::i64(7);
-        let vector = Value::vec(&[1.5f64]);
+        let vector = Value::vec(&[1.5f64]).into_any();
         let n = allocations_in(|| {
             let sym = atom.as_sym();
-            let slice = vector.as_slice::<i64>();
+            let narrowed = <&Value<Vector<I64>>>::try_from(&vector);
             assert_eq!(sym.map_err(|e| e.code()), Err(ErrorCode::Type));
-            assert_eq!(slice.map_err(|e| e.code()), Err(ErrorCode::Type));
+            assert_eq!(narrowed.map_err(|e| e.code()).err(), Some(ErrorCode::Type));
+            assert!(vector.downcast_ref::<Table>().is_none());
         });
         assert_eq!(n, 0, "a failed type check allocated");
         Ok(())

@@ -7,7 +7,7 @@
 //! then:
 //!   `RAYFORCE_Q_ADDR=127.0.0.1:5010` cargo test -p rayforce --test `q_real` -- --nocapture
 
-use rayforce::{q::QConnection, Runtime, Table};
+use rayforce::{q::QConnection, Runtime, Sym, Table, Value, Vector, I64};
 
 fn addr() -> Option<(String, u16)> {
     let a = std::env::var("RAYFORCE_Q_ADDR").ok()?;
@@ -29,25 +29,35 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
         assert_eq!(v.to_string(), "42");
 
         // vector
-        let v = conn.execute("exec seq from fixmsgs").unwrap();
-        assert_eq!(v.as_slice::<i64>().unwrap(), &[1, 2, 3, 4, 5]);
+        let v: Value<Vector<I64>> = conn
+            .execute("exec seq from fixmsgs")
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(v.as_slice(), &[1, 2, 3, 4, 5]);
 
         // full table
-        let t = Table::from_value(conn.execute("select from fixmsgs").unwrap()).unwrap();
+        let t: Value<Table> = conn
+            .execute("select from fixmsgs")
+            .unwrap()
+            .try_into()
+            .unwrap();
         assert_eq!(t.shape(), (5, 4));
-        assert_eq!(
-            t.column("seq").unwrap().as_slice::<i64>().unwrap(),
-            &[1, 2, 3, 4, 5]
-        );
-        let sym = t.column("sym").unwrap();
+        let seq: Value<Vector<I64>> = t.column("seq").unwrap().unwrap().try_into().unwrap();
+        assert_eq!(seq.as_slice(), &[1, 2, 3, 4, 5]);
+        let sym: Value<Vector<Sym>> = t.column("sym").unwrap().unwrap().try_into().unwrap();
         assert_eq!(sym.get(0).unwrap().as_sym().unwrap(), "AAPL");
         assert_eq!(sym.get(4).unwrap().as_sym().unwrap(), "TSLA");
 
         // RevoLT-style pull-by-sequence: only rows past a cursor
-        let t =
-            Table::from_value(conn.execute("select from fixmsgs where seq > 3").unwrap()).unwrap();
+        let t: Value<Table> = conn
+            .execute("select from fixmsgs where seq > 3")
+            .unwrap()
+            .try_into()
+            .unwrap();
         assert_eq!(t.shape(), (2, 4));
-        assert_eq!(t.column("seq").unwrap().as_slice::<i64>().unwrap(), &[4, 5]);
+        let seq: Value<Vector<I64>> = t.column("seq").unwrap().unwrap().try_into().unwrap();
+        assert_eq!(seq.as_slice(), &[4, 5]);
 
         // server-side error surfaces as Err
         assert!(conn.execute("1+`a").is_err());

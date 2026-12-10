@@ -27,7 +27,7 @@ use std::time::Duration;
 
 use rayforce::env::UnaryFn;
 use rayforce::{col, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
-use rayforce::{TcpClient, Value};
+use rayforce::{TcpClient, Value, Vector, I64};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
@@ -51,7 +51,10 @@ impl Drop for Kept {
         let sum = self
             .0
             .iter()
-            .map(|v| v.as_slice::<i64>().unwrap().iter().sum::<i64>())
+            .map(|v| {
+                let v = v.downcast_ref::<Vector<I64>>().unwrap();
+                v.as_slice().iter().sum::<i64>()
+            })
             .sum();
         KEPT_SUM.store(sum, Ordering::SeqCst);
         KEPT_ON_RUNTIME_THREAD.store(support::runtime_on_this_thread(), Ordering::SeqCst);
@@ -107,7 +110,7 @@ fn a_fn_cached_in_a_thread_local_is_built_again_in_the_next_scope() {
 }
 
 thread_local! {
-    static CACHED: RefCell<Option<Value>> = const { RefCell::new(None) };
+    static CACHED: RefCell<Option<Value<Vector<I64>>>> = const { RefCell::new(None) };
 }
 
 #[test]
@@ -118,10 +121,10 @@ fn a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends() {
             thread::spawn(|| {
                 Runtime::scope(|_| {
                     CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
-                    let others: Vec<Value> = (0..64).map(|i| Value::vec(&[i; 3])).collect();
+                    let others: Vec<_> = (0..64i64).map(|i| Value::vec(&[i; 3])).collect();
                     CACHED.with(|c| {
                         let c = c.borrow();
-                        assert_eq!(c.as_ref().unwrap().as_slice::<i64>().unwrap(), &[1, 2, 3]);
+                        assert_eq!(c.as_ref().unwrap().as_slice(), &[1, 2, 3]);
                     });
                     drop(others);
                     Ok(())
@@ -133,7 +136,7 @@ fn a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends() {
             .unwrap();
             let next = Runtime::scope(|_| {
                 let mine = Value::vec(&[7i64, 8, 9]);
-                Ok((mine.ref_count(), mine.as_slice::<i64>()?.to_vec()))
+                Ok((mine.ref_count(), mine.as_slice().to_vec()))
             });
             assert_eq!(next.unwrap(), (1, vec![7, 8, 9]));
         },
@@ -157,7 +160,7 @@ fn a_value_cached_in_one_scope_is_gone_in_the_next() {
             );
             drop(stale);
             assert_eq!(mine.ref_count(), 1);
-            assert_eq!(mine.as_slice::<i64>()?, &[7, 8, 9]);
+            assert_eq!(mine.as_slice(), &[7, 8, 9]);
             Ok(())
         })
         .unwrap();
@@ -374,7 +377,7 @@ fn the_null_singleton_prints_with_no_runtime() {
         .expect("printing the null singleton does not panic");
     assert_eq!(
         printed,
-        ("null".to_owned(), "Value(type=null, null)".to_owned())
+        ("null".to_owned(), "Value(null, \"null\")".to_owned())
     );
 }
 

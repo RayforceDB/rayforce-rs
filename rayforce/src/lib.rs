@@ -36,6 +36,7 @@ pub mod env;
 mod error;
 mod expr;
 mod ipc;
+mod kinds;
 mod lambda;
 mod list;
 mod ops;
@@ -57,6 +58,7 @@ pub use expr::{
     avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, IntoExpr,
 };
 pub use ipc::TcpClient;
+pub use kinds::{Any, Dict, Kind, Lambda, List, Table, Typed, Vector};
 pub use lambda::Fn;
 pub use ops::Operation;
 pub use poll::Poll;
@@ -64,7 +66,9 @@ pub use q::{ConnectOpts, Keepalive, QConnection, QListener, Subscription};
 pub use query::{Select, Update};
 pub use runtime::Runtime;
 pub use serve::{By, Clock, Ended, IpcServer, Monotonic, RequestEnd, ServeIpc};
-pub use table::Table;
 pub use types::{Elem, Type};
 pub use value::Value;
-pub use vector::{VecElem, VecIter};
+pub use vector::{
+    Date, FixedElem, Sym, Time, Timespan, Timestamp, VecElem, VecIter, B8, F32, F64, I16, I32, I64,
+    U8,
+};

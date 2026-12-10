@@ -7,10 +7,12 @@
 use std::cell::RefCell;
 
 use rayforce::env::UnaryFn;
-use rayforce::{ErrorCode, Runtime, Table, Type, Value};
+use rayforce::{
+    Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Type, Value, Vector, F64, I64,
+};
 use rayforce_sys as sys;
 
-fn roundtrip(v: &Value) -> Value {
+fn roundtrip<K: Kind>(v: &Value<K>) -> Value {
     let bytes = v.serialize().unwrap();
     assert_ne!(bytes, [] as [u8; 0]);
     Value::deserialize(&bytes).unwrap()
@@ -41,13 +43,15 @@ fn scalar_roundtrips() {
 fn vector_roundtrips() {
     Runtime::scope(|_rt| {
         let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-        assert_eq!(roundtrip(&v).as_slice::<i64>().unwrap(), &[1, 2, 3, 4, 5]);
+        let back: Value<Vector<I64>> = roundtrip(&v).try_into().unwrap();
+        assert_eq!(back.as_slice(), &[1, 2, 3, 4, 5]);
 
         let f = Value::vec(&[1.5f64, 2.5, 3.5]);
-        assert_eq!(roundtrip(&f).as_slice::<f64>().unwrap(), &[1.5, 2.5, 3.5]);
+        let back: Value<Vector<F64>> = roundtrip(&f).try_into().unwrap();
+        assert_eq!(back.as_slice(), &[1.5, 2.5, 3.5]);
 
         let syms = Value::sym_vec(&["a", "bb", "ccc"]);
-        let back = roundtrip(&syms);
+        let back: Value<Vector<Sym>> = roundtrip(&syms).try_into().unwrap();
         assert_eq!(back.len(), 3);
         assert_eq!(back.get(1).unwrap().as_sym().unwrap(), "bb");
         Ok(())
@@ -76,7 +80,8 @@ fn break_utf8_in_ab(mut bytes: Vec<u8>) -> Vec<u8> {
 fn a_string_element_keeps_bytes_that_are_not_utf8() {
     Runtime::scope(|_rt| {
         let frame = break_utf8_in_ab(Value::str_vec(&["ab"]).serialize()?);
-        let element = Value::deserialize(&frame)?.get(0)?;
+        let back: Value<Vector<Str>> = Value::deserialize(&frame)?.try_into()?;
+        let element = back.get(0)?;
         let expected = break_utf8_in_ab(Value::string("ab").serialize()?);
         assert_eq!(element.serialize()?, expected);
         Ok(())
@@ -88,7 +93,7 @@ fn a_string_element_keeps_bytes_that_are_not_utf8() {
 fn list_roundtrip() {
     Runtime::scope(|_rt| {
         let l = Value::list(&[Value::i64(1), Value::sym("two"), Value::f64(3.0)]);
-        let back = roundtrip(&l);
+        let back: Value<List> = roundtrip(&l).try_into().unwrap();
         assert_eq!(back.len(), 3);
         assert_eq!(back.get(0).unwrap().as_i64().unwrap(), 1);
         assert_eq!(back.get(1).unwrap().as_sym().unwrap(), "two");
@@ -101,11 +106,10 @@ fn list_roundtrip() {
 fn dict_roundtrip() {
     Runtime::scope(|_rt| {
         let d = Value::dict(Value::sym_vec(&["x", "y"]), Value::vec(&[10i64, 20])).unwrap();
-        let back = roundtrip(&d);
-        assert!(back.is_dict());
-        assert_eq!(back.dict_len().unwrap(), 2);
+        let back: Value<Dict> = roundtrip(&d).try_into().unwrap();
+        assert_eq!(back.len(), 2);
         assert_eq!(
-            back.dict_get(&Value::sym("y"))
+            back.get(&Value::sym("y"))
                 .unwrap()
                 .unwrap()
                 .as_i64()
@@ -120,22 +124,18 @@ fn dict_roundtrip() {
 #[test]
 fn table_roundtrip() {
     Runtime::scope(|_rt| {
-        let t = Table::new(
+        let t = Value::table(
             &["sym", "px"],
             &[
-                Value::sym_vec(&["AAPL", "MSFT"]),
-                Value::vec(&[100.0f64, 200.0]),
+                Value::sym_vec(&["AAPL", "MSFT"]).into_any(),
+                Value::vec(&[100.0f64, 200.0]).into_any(),
             ],
         )
         .unwrap();
-        let back = roundtrip(t.as_value());
-        assert!(back.is_table());
-        let bt = back.as_table().unwrap();
+        let bt: Value<Table> = roundtrip(&t).try_into().unwrap();
         assert_eq!(bt.shape(), (2, 2));
-        assert_eq!(
-            bt.column("px").unwrap().as_slice::<f64>().unwrap(),
-            &[100.0, 200.0]
-        );
+        let px: Value<Vector<F64>> = bt.column("px").unwrap().unwrap().try_into().unwrap();
+        assert_eq!(px.as_slice(), &[100.0, 200.0]);
         Ok(())
     })
     .unwrap();
@@ -175,11 +175,11 @@ fn frame_len_matches_serialize() {
             Value::string(""),
             Value::string("a string value"),
             Value::string(&"x".repeat(1 << 16)),
-            Value::vec(&[1i64, 2, 3]),
-            Value::vec::<i64>(&[]),
-            Value::vec(&[1.5f64, 2.5]),
-            Value::list(&[Value::i64(1), Value::string("two"), Value::sym("three")]),
-            Value::list(&[]),
+            Value::vec(&[1i64, 2, 3]).into_any(),
+            Value::vec::<i64>(&[]).into_any(),
+            Value::vec(&[1.5f64, 2.5]).into_any(),
+            Value::list(&[Value::i64(1), Value::string("two"), Value::sym("three")]).into_any(),
+            Value::list(&[]).into_any(),
         ];
         values.push(rt.eval("(dict [a b] (list 1 \"x\"))").unwrap());
         values.push(

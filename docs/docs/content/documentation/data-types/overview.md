@@ -37,32 +37,40 @@ Values fall into a few shapes:
 - **Function** — a user-defined lambda (`Type::Lambda`). See
   [Functions](functions.md).
 
+A `Value` can carry its shape in its Rust type: `Value<Vector<I64>>`,
+`Value<List>`, `Value<Dict>`, `Value<Table>`, `Value<Lambda>`. The constructors
+return the typed handle, so `Value::vec(&[1i64, 2, 3])` is a
+`Value<Vector<I64>>` and its methods (`as_slice`, `push`, …) need no runtime
+check. Plain `Value` is `Value<Any>`, a value whose shape is not known yet, such
+as what `eval` returns. `into_any()` (or `Value::from`) widens a typed handle to
+`Value`; `try_into()` narrows a `Value` back and fails on a different shape;
+`downcast_ref::<K>()` borrows it as `&Value<K>` when it is one.
+
 `.ty()` answers a value's `Type`, which prints as the engine's `type` builtin
 names it: `i64` for an `I64` atom, `I64` for an `I64` vector. Classify with
-`.ty()`, or with `.is_atom()`, `.is_vec()`, `.is_list()`, `.is_dict()`,
-`.is_table()`.
+`.ty()`, or test a shape with `downcast_ref`.
 
 ## Type summary
 
 | Type | `Elem` | Atom constructor | Vector constructor | Reader |
 |------|--------|------------------|--------------------|--------|
-| [B8 (bool)](boolean.md) | `B8` | `Value::bool(b)` | `Value::bool_vec(&[..])` | `as_bool` / `bool_slice` |
-| [U8](integers.md) | `U8` | `Value::u8(x)` | `Value::vec(&[..u8])` | `as_u8` / `as_slice::<u8>` |
-| [I16](integers.md) | `I16` | `Value::i16(x)` | `Value::vec(&[..i16])` | `as_i16` / `as_slice::<i16>` |
-| [I32](integers.md) | `I32` | `Value::i32(x)` | `Value::vec(&[..i32])` | `as_i32` / `as_slice::<i32>` |
-| [I64](integers.md) | `I64` | `Value::i64(x)` | `Value::vec(&[..i64])` | `as_i64` / `as_slice::<i64>` |
-| [F32](float.md) | `F32` | `Value::f32(x)` | `Value::vec(&[..f32])` | `as_f32` / `as_slice::<f32>` |
-| [F64](float.md) | `F64` | `Value::f64(x)` | `Value::vec(&[..f64])` | `as_f64` / `as_slice::<f64>` |
-| [Date](temporal.md) | `Date` | `Value::date_days(i32)` | — | `as_date_days` / `date_days_slice` |
-| [Time](temporal.md) | `Time` | `Value::time_millis(i32)` | — | `as_time_millis` / `time_millis_slice` |
-| [Timestamp](temporal.md) | `Timestamp` | `Value::timestamp_nanos(i64)` | — | `as_timestamp_nanos` / `timestamp_nanos_slice` |
-| [GUID](guid.md) | `Guid` | `Value::guid(&[u8;16])` | — | `as_guid` |
+| [B8 (bool)](boolean.md) | `B8` | `Value::bool(b)` | `Value::bool_vec(&[..])` | `as_bool` / `as_slice` |
+| [U8](integers.md) | `U8` | `Value::u8(x)` | `Value::vec(&[..u8])` | `as_u8` / `as_slice` |
+| [I16](integers.md) | `I16` | `Value::i16(x)` | `Value::vec(&[..i16])` | `as_i16` / `as_slice` |
+| [I32](integers.md) | `I32` | `Value::i32(x)` | `Value::vec(&[..i32])` | `as_i32` / `as_slice` |
+| [I64](integers.md) | `I64` | `Value::i64(x)` | `Value::vec(&[..i64])` | `as_i64` / `as_slice` |
+| [F32](float.md) | `F32` | `Value::f32(x)` | `Value::vec(&[..f32])` | `as_f32` / `as_slice` |
+| [F64](float.md) | `F64` | `Value::f64(x)` | `Value::vec(&[..f64])` | `as_f64` / `as_slice` |
+| [Date](temporal.md) | `Date` | `Value::date_days(i32)` | `Value::<Vector<Date>>::with_capacity(n)` | `as_date_days` / `as_slice` |
+| [Time](temporal.md) | `Time` | `Value::time_millis(i32)` | `Value::<Vector<Time>>::with_capacity(n)` | `as_time_millis` / `as_slice` |
+| [Timestamp](temporal.md) | `Timestamp` | `Value::timestamp_nanos(i64)` | `Value::<Vector<Timestamp>>::with_capacity(n)` | `as_timestamp_nanos` / `as_slice` |
+| [GUID](guid.md) | `Guid` | `Value::guid(&[u8;16])` | `Value::guid_vec(&[..])` | `as_guid` / `as_slice` |
 | [Symbol](symbol.md) | `Sym` | `Value::sym(&str)` | `Value::sym_vec(&[..])` | `as_sym` |
 | [String](string.md) | `Str` | `Value::string(&str)` | `Value::str_vec(&[..])` | `as_string` |
-| [Timespan](temporal.md) | `Timespan` | `Value::timespan_nanos(i64)` | — | `as_timespan_nanos` / `timespan_nanos_slice` |
+| [Timespan](temporal.md) | `Timespan` | `Value::timespan_nanos(i64)` | `Value::<Vector<Timespan>>::with_capacity(n)` | `as_timespan_nanos` / `as_slice` |
 | [List](list.md) | — | `Value::list(&[..])` | — | `get` |
-| [Dict](dict.md) | — | `Value::dict(keys, values)` | — | `dict_get` |
-| [Table](../table/overview.md) | — | `Table::new(..)` | — | `column(..)` |
+| [Dict](dict.md) | — | `Value::dict(keys, values)` | — | `get` |
+| [Table](../table/overview.md) | — | `Value::table(..)` | — | `column(..)` |
 | [Function](functions.md) | — | `Fn::new("(fn …)")` | — | `call` / `apply` |
 
 !!! tip "Integer literals default to `i32`"

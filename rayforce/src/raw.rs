@@ -56,6 +56,13 @@ pub(crate) fn to_i64(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
+/// A capacity a caller asked for, as the core's `i64`. One past `i64::MAX`
+/// saturates, so the core refuses it as it refuses any room it cannot
+/// allocate, where [`to_i64`] would take it for a bug.
+pub(crate) fn capacity_i64(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
 /// A length or position the core reports, as a `usize`. The core reports
 /// none below 0, so a negative one is a core bug: a debug build panics on it,
 /// and a release build reads it as 0.
@@ -67,16 +74,27 @@ pub(crate) fn to_usize(n: i64) -> usize {
     usize::try_from(n).unwrap_or(0)
 }
 
+/// A pointer to `v`'s header arm, `ray_t`'s first union arm, at offset 0.
+///
+/// A cast, not bindgen's `__BindgenUnionField::as_ref`/`as_mut`: those make a
+/// reference to the zero-sized union field first and widen it to the arm, and
+/// Miri (Stacked Borrows) rejects the widened reference as covering no bytes.
+/// The cast keeps `v`'s provenance over the whole block.
+#[inline]
+fn hdr_ptr(v: Raw) -> *mut sys::ray_t__bindgen_ty_1 {
+    v.cast()
+}
+
 /// The 32-byte allocated-object header view (`ray_t`'s first union arm).
 #[inline]
 pub(crate) unsafe fn hdr<'a>(v: Raw) -> &'a sys::ray_t__bindgen_ty_1 {
-    // SAFETY: `v` points at a live, mapped `ray_t` (the module's contract).
-    let arm = unsafe { &(*v).__bindgen_anon_1 };
-    // SAFETY: a live object is an allocated block, and an allocated block's
-    // bytes are the header arm; the free-list arm overlays only a freed one.
-    // Nothing writes the header of an object the caller holds while this
-    // reference lives, `rc` aside: see `rc_atomic` for the one writer that can.
-    unsafe { arm.as_ref() }
+    // SAFETY: `v` points at a live, mapped `ray_t` (the module's contract),
+    // whose header arm `hdr_ptr` points at. A live object is an allocated
+    // block, and an allocated block's bytes are the header arm; the free-list
+    // arm overlays only a freed one. Nothing writes the header of an object
+    // the caller holds while this reference lives, `rc` aside: see
+    // `rc_atomic` for the one writer that can.
+    unsafe { &*hdr_ptr(v) }
 }
 
 /// The value-payload union (bytes 24..32): scalar value, `obj`, SSO string, or
@@ -106,11 +124,10 @@ pub(crate) unsafe fn attrs(v: Raw) -> u8 {
 /// other handle sees the byte change.
 #[inline]
 pub(crate) unsafe fn set_attrs(v: Raw, a: u8) {
-    // SAFETY: `v` points at a live, mapped `ray_t` (the module's contract).
-    let arm = unsafe { &mut (*v).__bindgen_anon_1 };
-    // SAFETY: an allocated block's bytes are the header arm, and with the only
+    // SAFETY: `v` points at a live, mapped `ray_t` (the module's contract);
+    // an allocated block's bytes are the header arm, and with the only
     // reference to `v` the caller has no other borrow of it alive.
-    unsafe { arm.as_mut() }.attrs = a;
+    unsafe { (*hdr_ptr(v)).attrs = a };
 }
 
 /// Resolution domain of a `RAY_SYM` vector (mirrors the engine's static-inline
@@ -152,15 +169,23 @@ pub(crate) unsafe fn rc(v: Raw) -> u32 {
     unsafe { hdr(v).rc }
 }
 
+/// Overwrite the type code. For a test that builds a header in Rust, where
+/// the core never runs (Miri).
+#[cfg(all(test, miri))]
+pub(crate) unsafe fn set_type(v: Raw, t: i8) {
+    // SAFETY: `v` points at a live `ray_t` the test alone holds (the module's
+    // contract), so no other borrow of the header is alive across the write.
+    unsafe { (*hdr_ptr(v)).type_ = t };
+}
+
 /// Overwrite the reference count. For a test that puts a count where no
 /// number of handles could.
 #[cfg(test)]
 pub(crate) unsafe fn set_rc(v: Raw, rc: u32) {
-    // SAFETY: `v` points at a live, mapped `ray_t` (the module's contract).
-    let arm = unsafe { &mut (*v).__bindgen_anon_1 };
-    // SAFETY: an allocated block's bytes are the header arm; the test holds
-    // no other borrow of the header across the write.
-    unsafe { arm.as_mut() }.rc = rc;
+    // SAFETY: `v` points at a live, mapped `ray_t` (the module's contract);
+    // an allocated block's bytes are the header arm, and the test holds no
+    // other borrow of the header across the write.
+    unsafe { (*hdr_ptr(v)).rc = rc };
 }
 
 /// The reference count, read as one atomic load. While `ray_rc_sync` is set
@@ -174,13 +199,9 @@ pub(crate) unsafe fn set_rc(v: Raw, rc: u32) {
 /// that thread.
 #[inline]
 pub(crate) unsafe fn rc_atomic(v: Raw) -> u32 {
-    // SAFETY: `v` points at a live, mapped `ray_t` (the module's contract);
-    // `addr_of_mut!` makes no reference.
-    let h =
-        unsafe { std::ptr::addr_of_mut!((*v).__bindgen_anon_1) }.cast::<sys::ray_t__bindgen_ty_1>();
-    // SAFETY: `h` is `v`'s header arm (bindgen's union field is a zero-sized
-    // marker at offset 0), in bounds of the same live block.
-    let rc = unsafe { std::ptr::addr_of_mut!((*h).rc) };
+    // SAFETY: `hdr_ptr(v)` is `v`'s header arm, in bounds of the live block
+    // (the module's contract); `addr_of_mut!` makes no reference.
+    let rc = unsafe { std::ptr::addr_of_mut!((*hdr_ptr(v)).rc) };
     // SAFETY: `rc` is a 4-aligned `u32` in a live block, valid for reads and
     // writes while `v` lives. The core's worker threads write it only through
     // atomics; the owning thread's plain writes are ordered before this load,
@@ -212,13 +233,6 @@ pub(crate) unsafe fn abs_type(v: Raw) -> i8 {
     } else {
         t
     }
-}
-
-#[inline]
-pub(crate) unsafe fn is_atom(v: Raw) -> bool {
-    // SAFETY: `v` is live (the module's contract), which is all `type_code` needs.
-    let t = unsafe { type_code(v) };
-    t < 0 || t >= type_id(sys::RAY_LAMBDA)
 }
 
 /// Mirrors the header's `ray_is_vec`.
@@ -298,15 +312,12 @@ pub(crate) unsafe fn data(v: Raw) -> *mut u8 {
         // parent's payload, which the slice's reference keeps alive.
         unsafe { sys::ray_data_slice_path(v).cast::<u8>() }
     } else {
-        // SAFETY: `v` points at a live, mapped `ray_t` (the module's
-        // contract). `addr_of_mut!` makes no reference, so the pointer keeps
-        // `v`'s provenance over the whole block, payload included, where a
-        // pointer taken through `hdr`'s `&` would cover the header only.
-        let h = unsafe { std::ptr::addr_of_mut!((*v).__bindgen_anon_1) }
-            .cast::<sys::ray_t__bindgen_ty_1>();
-        // SAFETY: `h` is `v`'s header arm at offset 0, in bounds of the same
-        // live block; `data` is the payload's start right after the header.
-        unsafe { std::ptr::addr_of_mut!((*h).data) }.cast::<u8>()
+        // SAFETY: `hdr_ptr(v)` is `v`'s header arm, in bounds of the live
+        // block (the module's contract); `data` is the payload's start right
+        // after the header. `addr_of_mut!` makes no reference, so the pointer
+        // keeps `v`'s provenance over the whole block, payload included, where
+        // a pointer taken through `hdr`'s `&` would cover the header only.
+        unsafe { std::ptr::addr_of_mut!((*hdr_ptr(v)).data) }.cast::<u8>()
     }
 }
 

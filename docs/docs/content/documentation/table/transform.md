@@ -1,19 +1,19 @@
 # :material-table-edit: Transform
 
 The simplest transforms slice rows off a [:octicons-table-24: Table](overview.md).
-`head`, `tail`, and `take` each return a new `Table` and leave the original
+`head`, `tail`, and `take` each return a new `Value<Table>` and leave the original
 untouched.
 
 ```rust
 use rayforce::{Runtime, Table, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
+    let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]),
-            Value::vec(&[101.5f64, 202.0, 303.25]),
-            Value::vec(&[10i64, 20, 30]),
+            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
+            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
+            Value::vec(&[10i64, 20, 30]).into_any(),
         ],
     )?;
     Ok(())
@@ -26,7 +26,7 @@ Runtime::scope(|_rt| {
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
     let top = t.head(2)?;
     assert_eq!(top.nrows(), 2);
     println!("{top}");
@@ -50,11 +50,12 @@ Runtime::scope(|_rt| {
 ## `tail(n)` — last `n` rows
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::{Runtime, Sym, Table, Value, Vector};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
     let bottom = t.tail(2)?;
-    assert_eq!(bottom.column("sym")?.get(0)?.as_sym()?, "MSFT");
+    let sym: Value<Vector<Sym>> = bottom.column("sym")?.expect("a sym column").try_into()?;
+    assert_eq!(sym.get(0)?.as_sym()?, "MSFT");
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -67,14 +68,16 @@ the front (like `head`), and a **negative** `n` takes from the end (like
 `tail`).
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::{Runtime, Sym, Table, Value, Vector};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
     let first_two = t.take(2)?;     // same rows as head(2)
     let last_two  = t.take(-2)?;    // same rows as tail(2)
 
-    assert_eq!(first_two.column("sym")?.get(0)?.as_sym()?, "AAPL");
-    assert_eq!(last_two.column("sym")?.get(0)?.as_sym()?, "MSFT");
+    let first_sym: Value<Vector<Sym>> = first_two.column("sym")?.expect("a sym column").try_into()?;
+    let last_sym: Value<Vector<Sym>> = last_two.column("sym")?.expect("a sym column").try_into()?;
+    assert_eq!(first_sym.get(0)?.as_sym()?, "AAPL");
+    assert_eq!(last_sym.get(0)?.as_sym()?, "MSFT");
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

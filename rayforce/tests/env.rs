@@ -11,7 +11,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use rayforce::env::{UnaryFn, VaryFn};
-use rayforce::{Runtime, Value};
+use rayforce::{Runtime, Value, Vector, I64};
 
 /// Names its arity, matched with a slice pattern, as a symbol it evaluates
 /// through the token it was handed.
@@ -93,8 +93,8 @@ fn a_handler_bound_under_a_pure_builtins_name_runs_only_on_the_scope_thread() {
             workers > 1,
             "the map never reached the pool: {workers} worker(s)"
         );
-        let mapped = rt.eval("(at measured 'result)")?;
-        assert_eq!(mapped.as_slice::<i64>()?, (0..2000).collect::<Vec<_>>());
+        let mapped: Value<Vector<I64>> = rt.eval("(at measured 'result)")?.try_into()?;
+        assert_eq!(mapped.as_slice(), (0..2000).collect::<Vec<_>>());
         let ran_on = RAN_ON.lock().unwrap().take().unwrap_or_default();
         assert_eq!(ran_on, HashSet::from([thread::current().id()]));
         Ok(())

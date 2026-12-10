@@ -6,9 +6,9 @@
 
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::expr::Expr;
+use crate::kinds::{Dict, Kind, List, Table};
 use crate::ops::Operation;
 use crate::runtime::eval_value;
-use crate::table::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -155,7 +155,7 @@ impl Select {
     }
 
     /// Build the select dict AST.
-    fn compile_dict(&self) -> Result<Value> {
+    fn compile_dict(&self) -> Result<Value<Dict>> {
         let mut keys: Vec<String> = Vec::new();
         let mut vals: Vec<Value> = Vec::new();
 
@@ -168,7 +168,7 @@ impl Select {
             let bk: Vec<String> = self.by.iter().map(|(n, _)| n.clone()).collect();
             let bv: Vec<Value> = self.by.iter().map(|(_, e)| compile_query_expr(e)).collect();
             keys.push("by".to_string());
-            vals.push(Value::dict(Value::sym_vec(&bk), Value::list(&bv))?);
+            vals.push(Value::dict(Value::sym_vec(&bk), Value::list(&bv))?.into_any());
         }
 
         keys.push("from".to_string());
@@ -197,14 +197,18 @@ impl Select {
     }
 
     /// Compile, evaluate, and return the resulting table.
-    pub fn execute(&self) -> Result<Table> {
+    pub fn execute(&self) -> Result<Value<Table>> {
         let dict = self.compile_dict()?;
-        let select_ast = Value::list(&[Value::name_ref("select"), dict]);
+        let select_ast = Value::list(&[Value::name_ref("select"), dict.into_any()]);
 
         let result = match &self.order {
             Some((cols, desc)) => {
                 let op = if *desc { "xdesc" } else { "xasc" };
-                let ast = Value::list(&[Value::name_ref(op), select_ast, Value::sym_vec(cols)]);
+                let ast = Value::list(&[
+                    Value::name_ref(op),
+                    select_ast.into_any(),
+                    Value::sym_vec(cols).into_any(),
+                ]);
                 eval_value(&ast)?
             }
             None => eval_value(&select_ast)?,
@@ -215,7 +219,7 @@ impl Select {
         } else {
             result
         };
-        Table::from_value(result)
+        result.try_into()
     }
 }
 
@@ -248,7 +252,7 @@ impl Update {
         self
     }
 
-    fn compile_dict(&self) -> Result<Value> {
+    fn compile_dict(&self) -> Result<Value<Dict>> {
         let mut keys: Vec<String> = Vec::new();
         let mut vals: Vec<Value> = Vec::new();
         for (name, expr) in &self.sets {
@@ -269,7 +273,7 @@ impl Update {
     }
 
     /// Apply the update and return the new table.
-    pub fn execute(&self) -> Result<Table> {
+    pub fn execute(&self) -> Result<Value<Table>> {
         let dict = self.compile_dict()?;
         let mut args = [dict.as_ptr()];
         // SAFETY: on the runtime's thread (building `dict` asserted it). It is
@@ -278,19 +282,19 @@ impl Update {
         let r = unsafe { sys::ray_update_fn(args.as_mut_ptr(), 1) };
         // SAFETY: `ray_update` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
-        Table::from_value(unsafe { owned_materialized(r) }?)
+        unsafe { owned_materialized(r) }?.try_into()
     }
 }
 
-impl Table {
+impl Value<Table> {
     /// Begin a `select` over this table.
     pub fn select(&self) -> Select {
-        Select::new(self.as_value().clone())
+        Select::new(self.clone().into_any())
     }
 
     /// Begin an `update` over this table.
     pub fn update(&self) -> Update {
-        Update::new(self.as_value().clone())
+        Update::new(self.clone().into_any())
     }
 
     /// Append a single row of scalar values.
@@ -305,15 +309,15 @@ impl Table {
         self.insert_data(&data)
     }
 
-    fn insert_data(&self, data: &Value) -> Result<Self> {
-        let mut args = [self.as_value().as_ptr(), data.as_ptr()];
+    fn insert_data(&self, data: &Value<List>) -> Result<Self> {
+        let mut args = [self.as_ptr(), data.as_ptr()];
         // SAFETY: on the runtime's thread (building `data` asserted it). It is
         // `ray_insert`, which borrows its `n` forms (the header); both are
         // live until the call returns.
         let r = unsafe { sys::ray_insert_fn(args.as_mut_ptr(), 2) };
         // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
-        Self::from_value(unsafe { owned_materialized(r) }?)
+        unsafe { owned_materialized(r) }?.try_into()
     }
 
     /// Upsert rows column-wise, treating the first `key_columns` columns as the
@@ -321,29 +325,29 @@ impl Table {
     pub fn upsert_columns(&self, key_columns: i64, columns: &[Value]) -> Result<Self> {
         let keys = Value::i64(key_columns);
         let data = Value::list(columns);
-        let mut args = [self.as_value().as_ptr(), keys.as_ptr(), data.as_ptr()];
+        let mut args = [self.as_ptr(), keys.as_ptr(), data.as_ptr()];
         // SAFETY: on the runtime's thread (building `keys` asserted it). It is
         // `ray_upsert`, which borrows its `n` forms (the header); all are
         // live until the call returns.
         let r = unsafe { sys::ray_upsert_fn(args.as_mut_ptr(), 3) };
         // SAFETY: `ray_upsert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
-        Self::from_value(unsafe { owned_materialized(r) }?)
+        unsafe { owned_materialized(r) }?.try_into()
     }
 
     /// First `n` rows.
     pub fn head(&self, n: i64) -> Result<Self> {
-        Self::from_value(take_rows(self.as_value(), take_magnitude(n, "head")?)?)
+        take_rows(self, take_magnitude(n, "head")?)?.try_into()
     }
 
     /// Last `n` rows.
     pub fn tail(&self, n: i64) -> Result<Self> {
-        Self::from_value(take_rows(self.as_value(), -take_magnitude(n, "tail")?)?)
+        take_rows(self, -take_magnitude(n, "tail")?)?.try_into()
     }
 
     /// Take `n` rows (negative counts from the end).
     pub fn take(&self, n: i64) -> Result<Self> {
-        Self::from_value(take_rows(self.as_value(), n)?)
+        take_rows(self, n)?.try_into()
     }
 
     /// Inner join with `other` on the given key columns.
@@ -365,17 +369,17 @@ impl Table {
         let on_vec = Value::sym_vec(on);
         let ast = Value::list(&[
             Value::name_ref(op.as_str()),
-            on_vec,
-            self.as_value().clone(),
-            other.as_value().clone(),
+            on_vec.into_any(),
+            self.clone().into_any(),
+            other.clone().into_any(),
         ]);
-        Self::from_value(eval_value(&ast)?)
+        eval_value(&ast)?.try_into()
     }
 }
 
 /// Evaluate `(take value n)` and return the result value.
-fn take_rows(table: &Value, n: i64) -> Result<Value> {
-    let ast = Value::list(&[Value::name_ref("take"), table.clone(), Value::i64(n)]);
+fn take_rows<K: Kind>(table: &Value<K>, n: i64) -> Result<Value> {
+    let ast = Value::list(&[Value::name_ref("take"), table.into(), Value::i64(n)]);
     eval_value(&ast)
 }
 

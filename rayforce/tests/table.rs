@@ -4,14 +4,22 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{Runtime, Table, Value};
+use rayforce::{Runtime, Sym, Table, Value, VecElem, Vector, F64, I64};
 
-fn sample_table() -> Table {
+fn sample_table() -> Value<Table> {
     // 3 rows: sym, price (f64), size (i64)
-    let sym = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]);
-    let price = Value::vec(&[101.5f64, 202.0, 303.25]);
-    let size = Value::vec(&[10i64, 20, 30]);
-    Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+    let sym = Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any();
+    let price = Value::vec(&[101.5f64, 202.0, 303.25]).into_any();
+    let size = Value::vec(&[10i64, 20, 30]).into_any();
+    Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+}
+
+/// Column `name` of `t`, as a vector of `E`s.
+fn col<E: VecElem>(t: &Value<Table>, name: &str) -> Value<Vector<E>>
+where
+    Value<Vector<E>>: TryFrom<Value, Error = rayforce::Error>,
+{
+    t.column(name).unwrap().unwrap().try_into().unwrap()
 }
 
 #[test]
@@ -30,7 +38,7 @@ fn construct_and_shape() {
 #[test]
 fn rejects_non_vector_columns() {
     Runtime::scope(|_rt| {
-        let err = Table::new(&["bad"], &[Value::i64(42)]).unwrap_err();
+        let err = Value::table(&["bad"], &[Value::i64(42)]).unwrap_err();
         assert!(err.to_string().contains("column 0"));
         assert!(err.to_string().contains("not a vector or list"));
         Ok(())
@@ -43,17 +51,34 @@ fn column_access() {
     Runtime::scope(|_rt| {
         let t = sample_table();
 
-        let price = t.column("price").unwrap();
-        assert_eq!(price.as_slice::<f64>().unwrap(), &[101.5, 202.0, 303.25]);
+        let price = col::<F64>(&t, "price");
+        assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
 
-        let size = t.column_at(2).unwrap();
-        assert_eq!(size.as_slice::<i64>().unwrap(), &[10, 20, 30]);
+        let size: Value<Vector<I64>> = t.column_at(2).unwrap().try_into().unwrap();
+        assert_eq!(size.as_slice(), &[10, 20, 30]);
 
-        let sym0 = t.column("sym").unwrap().get(0).unwrap().as_sym().unwrap();
+        let sym0 = col::<Sym>(&t, "sym").get(0).unwrap().as_sym().unwrap();
         assert_eq!(sym0, "AAPL");
 
-        assert!(t.column("nonexistent").is_err());
         assert!(t.column_at(9).is_err());
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A missing column is absent, not an error, and looking it up interns no
+/// symbol: a typo leaves the engine's symbol table as it was.
+#[test]
+fn a_missing_column_is_none_and_interns_nothing() {
+    Runtime::scope(|rt| {
+        let t = sample_table();
+        let symbols = |rt: &Runtime| rt.eval("(at (.sys.mem) 'sym-count)")?.as_i64();
+        let name = format!("no_such_column_{}", std::process::id());
+        // The first read interns `.sys.mem`'s own keys after counting.
+        symbols(rt)?;
+        let before = symbols(rt)?;
+        assert!(t.column(&name)?.is_none());
+        assert_eq!(symbols(rt)?, before, "the lookup interned {name}");
         Ok(())
     })
     .unwrap();
@@ -65,7 +90,8 @@ fn all_columns() {
         let t = sample_table();
         let cols = t.columns().unwrap();
         assert_eq!(cols.len(), 3);
-        assert_eq!(cols[1].as_slice::<f64>().unwrap(), &[101.5, 202.0, 303.25]);
+        let price: &Value<Vector<F64>> = (&cols[1]).try_into().unwrap();
+        assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
         Ok(())
     })
     .unwrap();
@@ -75,14 +101,15 @@ fn all_columns() {
 fn value_table_interop() {
     Runtime::scope(|_rt| {
         let t = sample_table();
-        let v = t.into_value();
-        assert!(v.is_table());
-        let back = v.as_table().unwrap();
+        let v = t.into_any();
+        assert!(v.downcast_ref::<Table>().is_some());
+        let back: Value<Table> = v.try_into().unwrap();
         assert_eq!(back.shape(), (3, 3));
 
-        // a non-table value cannot be made a Table
-        assert!(Value::i64(5).as_table().is_err());
-        assert!(Table::from_value(Value::i64(5)).is_err());
+        // a non-table value does not narrow to a table
+        assert!(Value::i64(5).downcast_ref::<Table>().is_none());
+        let err = Value::<Table>::try_from(Value::i64(5)).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected TABLE, found i64");
         Ok(())
     })
     .unwrap();
@@ -120,13 +147,11 @@ fn csv_roundtrip() {
         t.write_csv(path_str).unwrap();
         assert!(path.exists());
 
-        let loaded = Table::read_csv(rt, &["SYMBOL", "F64", "I64"], path_str).unwrap();
+        let loaded = Value::read_csv(rt, &["SYMBOL", "F64", "I64"], path_str).unwrap();
         assert_eq!(loaded.ncols(), 3);
         assert_eq!(loaded.nrows(), 3);
-        assert_eq!(
-            loaded.column_at(1).unwrap().as_slice::<f64>().unwrap(),
-            &[101.5, 202.0, 303.25]
-        );
+        let price: Value<Vector<F64>> = loaded.column_at(1).unwrap().try_into().unwrap();
+        assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
 
         let _ = std::fs::remove_file(&path);
         Ok(())
@@ -178,10 +203,10 @@ fn save_splayed_keeps_no_reference_to_the_table() {
         let dir = base.join("t");
         std::fs::create_dir_all(&dir).unwrap();
 
-        let before = t.as_value().ref_count();
+        let before = t.ref_count();
         t.save_splayed(dir.to_str().unwrap(), None).unwrap();
         assert_eq!(
-            t.as_value().ref_count(),
+            t.ref_count(),
             before,
             "the save kept a reference to the table"
         );
@@ -207,12 +232,9 @@ fn splayed_roundtrip() {
         let sym_str = sym.to_str().unwrap();
 
         t.save_splayed(dir_str, Some(sym_str)).unwrap();
-        let loaded = Table::load_splayed(rt, dir_str, Some(sym_str)).unwrap();
+        let loaded = Value::load_splayed(rt, dir_str, Some(sym_str)).unwrap();
         assert_eq!(loaded.shape(), (3, 3));
-        assert_eq!(
-            loaded.column("size").unwrap().as_slice::<i64>().unwrap(),
-            &[10, 20, 30]
-        );
+        assert_eq!(col::<I64>(&loaded, "size").as_slice(), &[10, 20, 30]);
 
         let _ = std::fs::remove_dir_all(&base);
         Ok(())
@@ -228,11 +250,11 @@ fn splayed_sym_values_roundtrip() {
     // garbage (e.g. "+"). `splayed_roundtrip` above only checks an i64 column,
     // so it never exercised symbol resolution.
     Runtime::scope(|rt| {
-        let t = Table::new(
+        let t = Value::table(
             &["k", "v"],
             &[
-                Value::sym_vec(&["abcdef123456", "xyz"]),
-                Value::vec(&[1i64, 2]),
+                Value::sym_vec(&["abcdef123456", "xyz"]).into_any(),
+                Value::vec(&[1i64, 2]).into_any(),
             ],
         )
         .unwrap();
@@ -246,16 +268,13 @@ fn splayed_sym_values_roundtrip() {
 
         // <dir>/.sym dotfile convention (no explicit sym path).
         t.save_splayed(dir_str, None).unwrap();
-        let loaded = Table::load_splayed(rt, dir_str, None).unwrap();
+        let loaded = Value::load_splayed(rt, dir_str, None).unwrap();
 
         assert_eq!(loaded.shape(), (2, 2));
-        let k = loaded.column("k").unwrap();
+        let k = col::<Sym>(&loaded, "k");
         assert_eq!(k.get(0).unwrap().as_sym().unwrap(), "abcdef123456");
         assert_eq!(k.get(1).unwrap().as_sym().unwrap(), "xyz");
-        assert_eq!(
-            loaded.column("v").unwrap().as_slice::<i64>().unwrap(),
-            &[1, 2]
-        );
+        assert_eq!(col::<I64>(&loaded, "v").as_slice(), &[1, 2]);
 
         let _ = std::fs::remove_dir_all(&base);
         Ok(())

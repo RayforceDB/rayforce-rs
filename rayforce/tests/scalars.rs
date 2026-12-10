@@ -1,6 +1,6 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
-use rayforce::{Elem, Guid, Runtime, Str, ToValue, Type, Value};
+use rayforce::{Elem, Guid, Runtime, Str, Timespan, ToValue, Type, Value, Vector};
 
 #[test]
 fn integer_roundtrips() {
@@ -149,8 +149,9 @@ fn subtracting_timestamps_yields_a_timespan() {
             )
             .unwrap();
         assert_eq!(v.ty(), Type::Vector(Elem::Timespan));
+        let v: Value<Vector<Timespan>> = v.try_into()?;
         assert_eq!(v.len(), 2);
-        assert_eq!(v.timespan_nanos_slice().unwrap(), &[1, 4]);
+        assert_eq!(v.as_slice(), &[1, 4]);
         assert_eq!(v.get(1).unwrap().as_timespan_nanos().unwrap(), 4);
         Ok(())
     })
@@ -162,17 +163,6 @@ fn type_mismatch_errors() {
     Runtime::scope(|_rt| {
         assert!(Value::i64(5).as_f64().is_err());
         assert!(Value::sym("x").as_i64().is_err());
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn atom_len_is_empty() {
-    Runtime::scope(|_rt| {
-        let v = Value::i64(42);
-        assert_eq!(v.len(), 0);
-        assert!(v.is_empty());
         Ok(())
     })
     .unwrap();

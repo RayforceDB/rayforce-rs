@@ -13,7 +13,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q::{ConnectOpts, Keepalive};
-use rayforce::{q, q::QConnection, Elem, ErrorCode, Runtime, Table, Type, Value};
+use rayforce::{
+    q, q::QConnection, Elem, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Timespan, Type,
+    Value, Vector, F64, I64,
+};
 use support::wire::{
     answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, sym_vec, RESPONSE,
 };
@@ -90,13 +93,10 @@ fn q_pulls_a_table() {
         let conn = QConnection::connect("127.0.0.1", port).unwrap();
         let v = conn.execute("select from fixmsgs where i > 0").unwrap();
 
-        let t = Table::from_value(v).unwrap();
+        let t: Value<Table> = v.try_into().unwrap();
         assert_eq!(t.shape(), (3, 2));
-        assert_eq!(
-            t.column("seq").unwrap().as_slice::<i64>().unwrap(),
-            &[1, 2, 3]
-        );
-        let sym = t.column("sym").unwrap();
+        assert_eq!(col::<Vector<I64>>(&t, "seq").as_slice(), &[1, 2, 3]);
+        let sym = col::<Vector<Sym>>(&t, "sym");
         assert_eq!(sym.get(0).unwrap().as_sym().unwrap(), "AAPL");
         assert_eq!(sym.get(2).unwrap().as_sym().unwrap(), "GOOG");
         Ok(())
@@ -139,8 +139,8 @@ fn execute_keeps_the_connection_after_a_reply_it_cannot_decode() {
         let err = conn.execute("1").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Other, "{err}");
 
-        let v = conn.execute("7").unwrap();
-        assert_eq!(v.as_slice::<i64>().unwrap(), &[7]);
+        let v: Value<Vector<I64>> = conn.execute("7").unwrap().try_into().unwrap();
+        assert_eq!(v.as_slice(), &[7]);
         Ok(())
     })
     .unwrap();
@@ -232,8 +232,11 @@ fn encode_round_trips_through_decode() {
 
         // `decode_response` accepts only a RESPONSE, so retype byte 1 first.
         frame[1] = 2;
-        let back = rayforce::q::decode_response(rt, &frame).unwrap();
-        assert_eq!(back.as_slice::<i64>().unwrap(), &[1, 2, 3]);
+        let back: Value<Vector<I64>> = rayforce::q::decode_response(rt, &frame)
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(back.as_slice(), &[1, 2, 3]);
         Ok(())
     })
     .unwrap();
@@ -278,27 +281,28 @@ fn wire(v: &Value) -> Vec<u8> {
     v.serialize().unwrap()
 }
 
+/// `t`'s column `name`, which it has, narrowed to `K`.
+fn col<K: Kind>(t: &Value<Table>, name: &str) -> Value<K>
+where
+    Value<K>: TryFrom<Value, Error = rayforce::Error>,
+{
+    t.column(name).unwrap().unwrap().try_into().unwrap()
+}
+
 #[test]
 fn decode_response_cols_keeps_the_named_columns_in_order() {
     Runtime::scope(|rt| {
         let full = msg(&wide_table());
         let v = q::decode_response_cols(rt, &full, &["px", "note", "seq", "sym"]).unwrap();
-        let t = Table::from_value(v).unwrap();
+        let t: Value<Table> = v.try_into().unwrap();
         assert_eq!(t.shape(), (3, 4));
         assert_eq!(t.column_names(), ["px", "note", "seq", "sym"]);
-        assert_eq!(
-            t.column("px").unwrap().as_slice::<f64>().unwrap(),
-            &[1.5, 2.5, 3.5]
-        );
-        assert_eq!(
-            t.column("seq").unwrap().as_slice::<i64>().unwrap(),
-            &[1, 2, 3]
-        );
-        let sym = t.column("sym").unwrap();
+        assert_eq!(col::<Vector<F64>>(&t, "px").as_slice(), &[1.5, 2.5, 3.5]);
+        assert_eq!(col::<Vector<I64>>(&t, "seq").as_slice(), &[1, 2, 3]);
+        let sym = col::<Vector<Sym>>(&t, "sym");
         assert_eq!(sym.get(1).unwrap().as_sym().unwrap(), "MSFT");
-        let note = t.column("note").unwrap();
         // A string vector, as `decode_response` gives it, not a list.
-        assert_eq!(note.ty(), Type::Vector(Elem::Str));
+        let note = col::<Vector<Str>>(&t, "note");
         assert_eq!(note.get(0).unwrap().as_string().unwrap(), "a");
         assert_eq!(note.get(1).unwrap().as_string().unwrap(), "bc");
         assert_eq!(note.get(2).unwrap().as_string().unwrap(), "");
@@ -319,11 +323,14 @@ fn decode_response_cols_equals_decoding_the_projection() {
                 float_vec(&[1.5, 2.5, 3.5]),
             ],
         ));
-        let want = Table::from_value(q::decode_response(rt, &projection).unwrap()).unwrap();
+        let want: Value<Table> = q::decode_response(rt, &projection)
+            .unwrap()
+            .try_into()
+            .unwrap();
 
         let names = vec!["sym".to_string(), "note".to_string(), "px".to_string()];
         let got = q::decode_response_cols(rt, &msg(&wide_table()), &names).unwrap();
-        let got = Table::from_value(got).unwrap();
+        let got: Value<Table> = got.try_into().unwrap();
 
         assert_eq!(got.column_names(), want.column_names());
         for (g, w) in got.columns().unwrap().iter().zip(want.columns().unwrap()) {
@@ -337,15 +344,15 @@ fn decode_response_cols_equals_decoding_the_projection() {
 #[test]
 fn decode_response_decodes_a_timespan_column() {
     Runtime::scope(|rt| {
-        let t = Table::from_value(q::decode_response(
+        let t: Value<Table> = q::decode_response(
             rt,
             &msg(&table(&["span"], &[timespan_vec(&[1_500, i64::MIN, -7])])),
-        )?)?;
-        let span = t.column("span")?;
+        )?
+        .try_into()?;
+        let span = col::<Vector<Timespan>>(&t, "span");
         assert_eq!(span.ty(), Type::Vector(Elem::Timespan));
-        assert!(span.is_vec());
         assert_eq!(span.len(), 3);
-        assert_eq!(span.timespan_nanos_slice()?, &[1_500, i64::MIN, -7]);
+        assert_eq!(span.as_slice(), &[1_500, i64::MIN, -7]);
         assert_eq!(span.get(0)?.as_timespan_nanos()?, 1_500);
         // 0Nn is the null timespan, and its cell boxes as the untyped null.
         assert!(span.is_null_at(1));
@@ -366,12 +373,40 @@ fn decode_response_decodes_a_timespan_column() {
 }
 
 /// Each column of `a` and `b` has the same name, type and wire form.
-fn same_columns(a: &Table, b: &Table) {
+fn same_columns(a: &Value<Table>, b: &Value<Table>) {
     assert_eq!(a.column_names(), b.column_names());
     for (x, y) in a.columns().unwrap().iter().zip(b.columns().unwrap()) {
         assert_eq!(x.ty(), y.ty());
         assert_eq!(wire(x), wire(&y));
     }
+}
+
+/// A keyed table from a q peer is its own kind, `q::KeyedTable`, and not a
+/// `Value<List>`, though the bridge decodes it as a two-item list. A list of
+/// two tables made here, without the bridge's attribute, is a plain list.
+#[test]
+fn a_decoded_keyed_table_is_a_keyed_table_and_not_a_list() {
+    Runtime::scope(|rt| {
+        let kt = msg(&dict(
+            table(&["k"], &[sym_vec(&["x", "y"])]),
+            table(&["a"], &[long_vec(&[1, 2])]),
+        ));
+        let v = q::decode_response(rt, &kt)?;
+        let keyed = v.downcast_ref::<q::KeyedTable>().expect("a keyed table");
+        assert_eq!(keyed.keys().column_names(), ["k"]);
+        assert_eq!(keyed.values().column_names(), ["a"]);
+        assert!(v.downcast_ref::<List>().is_none());
+        let err = Value::<List>::try_from(v.clone()).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type);
+        assert!(err.to_string().contains("keyed table"), "{err}");
+
+        let pair = Value::list(&[keyed.keys().into_any(), keyed.values().into_any()]).into_any();
+        assert!(pair.downcast_ref::<q::KeyedTable>().is_none());
+        let pair: Value<List> = pair.try_into()?;
+        assert_eq!(pair.len(), 2);
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
@@ -384,15 +419,13 @@ fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_doe
                 &[string_col(&["p", "qr"]), long_vec(&[1, 2])],
             ),
         ));
-        let whole = q::decode_response(rt, &kt)?;
-        let kept = q::decode_response_cols(rt, &kt, &["note", "a"])?;
-        for i in 0..2 {
-            let w = Table::from_value(whole.get(i)?)?;
-            let k = Table::from_value(kept.get(i)?)?;
-            same_columns(&k, &w);
-        }
-        let val = Table::from_value(kept.get(1)?)?;
-        assert_eq!(val.column("note")?.ty(), Type::Vector(Elem::Str));
+        let whole: Value<q::KeyedTable> = q::decode_response(rt, &kt)?.try_into()?;
+        let kept: Value<q::KeyedTable> =
+            q::decode_response_cols(rt, &kt, &["note", "a"])?.try_into()?;
+        same_columns(&kept.keys(), &whole.keys());
+        same_columns(&kept.values(), &whole.values());
+        let note = kept.values().column("note")?.expect("column `note`");
+        assert_eq!(note.ty(), Type::Vector(Elem::Str));
         Ok(())
     })
     .unwrap();
@@ -410,8 +443,8 @@ fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q
             &["seq", "c"],
             &[long_vec(&[1, 2, 3]), char_vec("abc")],
         ));
-        let whole = Table::from_value(q::decode_response(rt, &m)?)?;
-        let c = whole.column("c")?;
+        let whole: Value<Table> = q::decode_response(rt, &m)?.try_into()?;
+        let c = col::<Vector<Str>>(&whole, "c");
         assert_eq!(c.ty(), Type::Vector(Elem::Str));
         assert_eq!(c.get(2)?.as_string()?, "c");
 
@@ -462,8 +495,11 @@ fn decode_response_cols_without_a_table_or_names_is_decode_response() {
     Runtime::scope(|rt| {
         // Not a table: the names are ignored.
         let longs = msg(&long_vec(&[1, 2, 3]));
-        let v = q::decode_response_cols(rt, &longs, &["seq"]).unwrap();
-        assert_eq!(v.as_slice::<i64>().unwrap(), &[1, 2, 3]);
+        let v: Value<Vector<I64>> = q::decode_response_cols(rt, &longs, &["seq"])
+            .unwrap()
+            .try_into()
+            .unwrap();
+        assert_eq!(v.as_slice(), &[1, 2, 3]);
 
         // No names: every column, as `decode_response` would.
         let narrow = msg(&table(
@@ -471,7 +507,10 @@ fn decode_response_cols_without_a_table_or_names_is_decode_response() {
             &[long_vec(&[1, 2]), sym_vec(&["AAPL", "MSFT"])],
         ));
         let none: &[&str] = &[];
-        let t = Table::from_value(q::decode_response_cols(rt, &narrow, none).unwrap()).unwrap();
+        let t: Value<Table> = q::decode_response_cols(rt, &narrow, none)
+            .unwrap()
+            .try_into()
+            .unwrap();
         assert_eq!(t.column_names(), ["seq", "sym"]);
 
         // A server error is an error either way.
@@ -501,19 +540,26 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
         // A keyed table decodes as (key table; value table). Naming the key
         // column is allowed and changes nothing.
         let v = q::decode_response_cols(rt, &kt, &["c", "k", "a"]).unwrap();
-        assert!(v.is_list() && v.len() == 2, "type {}", v.ty());
-        let key = Table::from_value(v.get(0).unwrap()).unwrap();
-        let val = Table::from_value(v.get(1).unwrap()).unwrap();
+        // A keyed table is a two-item list underneath, but not a `Value<List>`.
+        let refused = <&Value<List>>::try_from(&v).unwrap_err();
+        assert_eq!(refused.code(), ErrorCode::Type, "{refused}");
+        assert_eq!(
+            refused.to_string(),
+            "type: expected LIST, found keyed table"
+        );
+        let v: Value<q::KeyedTable> = v.try_into().unwrap();
+        let (key, val) = (v.keys(), v.values());
         assert_eq!(key.column_names(), ["k"]);
         assert_eq!(
-            key.column("k").unwrap().get(1).unwrap().as_sym().unwrap(),
+            col::<Vector<Sym>>(&key, "k")
+                .get(1)
+                .unwrap()
+                .as_sym()
+                .unwrap(),
             "y"
         );
         assert_eq!(val.column_names(), ["c", "a"]);
-        assert_eq!(
-            val.column("c").unwrap().as_slice::<f64>().unwrap(),
-            &[0.5, 1.5]
-        );
+        assert_eq!(col::<Vector<F64>>(&val, "c").as_slice(), &[0.5, 1.5]);
 
         let err = q::decode_response_cols(rt, &kt, &["k", "b"]).unwrap_err();
         assert!(err.to_string().contains("`b`"), "unexpected error: {err}");
@@ -569,8 +615,8 @@ fn connect_opts_connects_with_every_keepalive() {
             };
             let conn = QConnection::connect_opts("127.0.0.1", port, &opts)
                 .unwrap_or_else(|e| panic!("{keepalive:?}: {e}"));
-            let v = conn.execute("7").unwrap();
-            assert_eq!(v.as_slice::<i64>().unwrap(), &[7], "{keepalive:?}");
+            let v: Value<Vector<I64>> = conn.execute("7").unwrap().try_into().unwrap();
+            assert_eq!(v.as_slice(), &[7], "{keepalive:?}");
         }
         Ok(())
     })

@@ -5,7 +5,9 @@
 //! it, and surface an [`Error`]. Errors the bindings raise themselves carry the
 //! core code that names the failure.
 
+use crate::kinds::Kind;
 use crate::raw::{self, Raw};
+use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::borrow::Cow;
@@ -171,20 +173,16 @@ enum Repr {
     },
 }
 
-/// `expected` names the kind asked for, `found` is the type code met. Its
+/// `expected` names the kind asked for, `found` is the type met. Its
 /// `Display` is the message after the code.
 struct Mismatch {
     expected: &'static str,
-    found: i8,
+    found: Type,
 }
 
 impl fmt::Display for Mismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let expected = self.expected;
-        match crate::types::type_name(self.found) {
-            Some(name) => write!(f, "expected {expected}, found {name}"),
-            None => write!(f, "expected {expected}, found type {}", self.found),
-        }
+        write!(f, "expected {}, found {}", self.expected, self.found)
     }
 }
 
@@ -251,9 +249,9 @@ impl Error {
         }
     }
 
-    /// A value whose type code is `found` where a value of the kind
-    /// `expected` names was asked for.
-    pub(crate) fn mismatch(expected: &'static str, found: i8) -> Self {
+    /// A value of type `found` where a value of the kind `expected` names was
+    /// asked for.
+    pub(crate) fn mismatch(expected: &'static str, found: Type) -> Self {
         Self {
             repr: Repr::Mismatch(Mismatch { expected, found }),
         }
@@ -519,8 +517,8 @@ pub(crate) unsafe fn owned_materialized(v: Raw) -> Result<Value> {
 }
 
 /// As [`owned`], panicking on an error: for a constructor that has no
-/// `Result` to answer, whose failures are allocation and, for `empty_vec` and
-/// `empty_list`, a type or capacity the core refuses.
+/// `Result` to answer, whose failures are allocation and, for the
+/// `with_capacity` constructors, a capacity the core refuses.
 ///
 /// # Safety
 /// As for [`owned`].
@@ -537,9 +535,22 @@ pub(crate) unsafe fn owned_or_panic(v: Raw, what: &str) -> Value {
     }
 }
 
+/// [`owned_or_panic`] for a constructor whose answer is of kind `K`.
+///
+/// # Safety
+/// As for [`owned`], and a value `v` is of kind `K`.
+pub(crate) unsafe fn owned_kind_or_panic<K: Kind>(v: Raw, what: &str) -> Value<K> {
+    // SAFETY: as for `owned`, part of this function's contract.
+    let v = unsafe { owned_or_panic(v, what) };
+    // SAFETY: a value the constructor answers is of kind `K` (this
+    // function's contract).
+    unsafe { v.into_kind() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Elem;
     use crate::Runtime;
 
     #[test]
@@ -562,10 +573,10 @@ mod tests {
         );
         let err = Error::msg(ErrorCode::Oom, "").context("push");
         assert_eq!(err.to_string(), "oom: push");
-        let err = Error::mismatch("i64", 12).context("get");
+        let err = Error::mismatch("i64", Type::Vector(Elem::Sym)).context("get");
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: get: expected i64, found SYM");
-        let err = Error::mismatch("i64", 12).with_code(ErrorCode::Domain);
+        let err = Error::mismatch("i64", Type::Vector(Elem::Sym)).with_code(ErrorCode::Domain);
         assert_eq!(err.to_string(), "domain: expected i64, found SYM");
     }
 

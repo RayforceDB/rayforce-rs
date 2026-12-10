@@ -32,6 +32,7 @@ use std::time::Duration;
 use rayforce_sys as sys;
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
+use crate::kinds::{Kind, List, Table};
 use crate::poll::Poll;
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::value::Value;
@@ -650,7 +651,7 @@ impl Subscription<'_> {
     /// the core gives a send on a closed connection. A closed event loop fails
     /// with [`ErrorCode::Other`], naming this
     /// function.
-    pub fn send(&self, msg: &Value) -> Result<Value> {
+    pub fn send<K: Kind>(&self, msg: &Value<K>) -> Result<Value> {
         self.send_as(msg, "Subscription::send")
     }
 
@@ -668,7 +669,7 @@ impl Subscription<'_> {
 
     /// [`send`](Self::send), a closed loop's refusal naming `api`, the public
     /// function the caller called.
-    fn send_as(&self, msg: &Value, api: &str) -> Result<Value> {
+    fn send_as<K: Kind>(&self, msg: &Value<K>, api: &str) -> Result<Value> {
         let poll = self.live_poll(api)?;
         // SAFETY: `poll` is the runtime's live poll and `self.id` still this
         // subscription's connection (`live_poll`); `msg` is live on this thread
@@ -777,7 +778,7 @@ impl Drop for Subscription<'_> {
 /// the wire. A peer expecting a true q dict (type 99) will not see one. Encode
 /// the keys and values separately and splice the `0x63` marker between their
 /// bodies if you need to emit that shape.
-pub fn encode(msg: &Value) -> Result<Vec<u8>> {
+pub fn encode<K: Kind>(msg: &Value<K>) -> Result<Vec<u8>> {
     let mut buf: *mut u8 = std::ptr::null_mut();
     let mut len: i64 = 0;
     let mut err = [0 as std::os::raw::c_char; 256];
@@ -872,12 +873,12 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// column is never checked beyond its length.
 ///
 /// ```no_run
-/// # use rayforce::{q, Runtime, Table};
+/// # use rayforce::{q, Runtime, Table, Value};
 /// # fn frame() -> Vec<u8> { unimplemented!() }
 /// Runtime::scope(|rt| {
 ///     let msg: Vec<u8> = frame(); // a response your own transport read
 ///     let fills = q::decode_response_cols(rt, &msg, &["date", "Symbol", "LastPx"])?;
-///     let t = Table::from_value(fills)?;
+///     let t: Value<Table> = fills.try_into()?;
 ///     assert_eq!(t.shape().1, 3);
 ///     Ok(())
 /// })?;
@@ -887,10 +888,10 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// - A name the table lacks is an `Err` naming it, and so is a name given
 ///   twice or one holding a NUL. Every name is checked before any column is
 ///   decoded.
-/// - A keyed table comes back as [`decode_response`] returns one, a list of
-///   its key table and value table. The key table is whole, and `cols` picks
-///   among the value columns; naming a key column is allowed and changes
-///   nothing.
+/// - A keyed table comes back as [`decode_response`] returns one, a
+///   [`KeyedTable`] of its key table and value table. The key table is
+///   whole, and `cols` picks among the value columns; naming a key column is
+///   allowed and changes nothing.
 /// - A message that is not a table, and an empty `cols`, decode as
 ///   [`decode_response`] decodes them. That includes a server error, which is
 ///   an `Err` either way.
@@ -941,6 +942,77 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
     projected_str_columns(v)
 }
 
+/// The kind of a kdb+ keyed table from a q peer: `Value<q::KeyedTable>`, with
+/// its methods on [`Value<q::KeyedTable>`](Value#impl-Value%3CKeyedTable%3E).
+///
+/// The core has no keyed table. The q bridge decodes one as a two-item list,
+/// its key table and its value table, carrying an attribute of the bridge's
+/// own; that list narrows here, and `Value<List>` refuses it.
+#[derive(Debug)]
+pub struct KeyedTable(());
+
+/// rayforce-q's keyed-table attribute bit (`RAY_ATTR_DICT` in its q.c), which
+/// the core's header does not export. The keyed-table tests in tests/q.rs
+/// fail if it drifts.
+const ATTR_KEYED: u8 = 0x02;
+
+/// True when `v` is a keyed table as the q bridge's own test
+/// (`q_is_keyed_table`) has it: a list carrying the bridge's attribute, of
+/// two items, both tables. The attribute alone is not enough.
+pub(crate) fn is_keyed_table(v: &Value) -> bool {
+    if v.ty() != crate::types::Type::List || v.count() != 2 {
+        return false;
+    }
+    // SAFETY: `v` is live on the runtime's thread (a `Value`'s invariant).
+    if unsafe { crate::raw::attrs(v.as_ptr()) } & ATTR_KEYED == 0 {
+        return false;
+    }
+    (0..2).all(|i| {
+        // SAFETY: `v` is a live list of two items and `i` below that; the
+        // answer is borrowed from `v`, or NULL.
+        let item = unsafe { sys::ray_list_get(v.as_ptr(), i) };
+        // SAFETY: a non-null item is live while `v` holds it.
+        !item.is_null()
+            && unsafe { crate::raw::type_code(item) } == crate::raw::type_id(sys::RAY_TABLE)
+    })
+}
+
+impl crate::kinds::sealed::Sealed for KeyedTable {
+    const NAME: &'static str = "keyed table";
+    fn write_handle(f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Value<q::KeyedTable>")
+    }
+    fn holds(v: &Value) -> bool {
+        is_keyed_table(v)
+    }
+}
+impl Kind for KeyedTable {}
+impl crate::kinds::Typed for KeyedTable {}
+
+impl Value<KeyedTable> {
+    /// The key table, a new reference to it.
+    pub fn keys(&self) -> Value<Table> {
+        self.side(0)
+    }
+
+    /// The value table, a new reference to it.
+    pub fn values(&self) -> Value<Table> {
+        self.side(1)
+    }
+
+    /// Item `i` of the pair, a table.
+    fn side(&self, i: i64) -> Value<Table> {
+        // SAFETY: `self` is a live keyed table, a list of two items, and `i`
+        // is 0 or 1; the answer is borrowed from it, not NULL.
+        let item = unsafe { sys::ray_list_get(self.as_ptr(), i) };
+        // SAFETY: an item `self` holds, live while it does; the `Value` takes a
+        // reference of its own, on the runtime's thread (`self` is a `Value`).
+        let item: Value = unsafe { Value::from_borrowed(item) };
+        // SAFETY: both items of a keyed table are tables (`is_keyed_table`).
+        unsafe { item.into_kind() }
+    }
+}
+
 /// Give the table [`decode_response_cols`] returns the string columns
 /// [`decode_response`] would.
 ///
@@ -956,21 +1028,27 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
 /// holds none, so this is a no-op once rayforce-q converts the projected
 /// columns itself.
 fn projected_str_columns(v: Value) -> Result<Value> {
-    if v.type_code() == crate::raw::type_id(sys::RAY_TABLE) {
-        return Ok(str_columns(&v)?.unwrap_or(v));
+    if let Some(t) = v.downcast_ref::<Table>() {
+        return Ok(str_columns(t.as_any())?.unwrap_or(v));
     }
-    if v.is_list() && v.len() == 2 {
-        let key = v.get(0)?;
-        let val = v.get(1)?;
-        if key.type_code() == crate::raw::type_id(sys::RAY_TABLE)
-            && val.type_code() == crate::raw::type_id(sys::RAY_TABLE)
-        {
-            if let Some(val) = str_columns(&val)? {
-                return Ok(Value::list(&[key, val]));
-            }
+    if let Some(keyed) = v.downcast_ref::<KeyedTable>() {
+        if let Some(val) = str_columns(keyed.values().as_any())? {
+            return Ok(keyed_pair(keyed.keys().into_any(), val));
         }
     }
     Ok(v)
+}
+
+/// A keyed table of `key` and `val`, as the q bridge builds one
+/// (`q_make_dict`): a two-item list carrying its attribute.
+fn keyed_pair(key: Value, val: Value) -> Value {
+    let pair = Value::list(&[key, val]).into_any();
+    // SAFETY: `pair` is a live list on the runtime's thread.
+    let attrs = unsafe { crate::raw::attrs(pair.as_ptr()) };
+    // SAFETY: `pair` is a live list just made, whose only reference this
+    // holds, so no other handle sees its attribute byte change.
+    unsafe { crate::raw::set_attrs(pair.as_ptr(), attrs | ATTR_KEYED) };
+    pair
 }
 
 /// The table `tbl` with each column [`str_vector`] converts replaced by its
@@ -987,7 +1065,7 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
         // SAFETY: `tbl` is live and `i` below its column count; the answer is
         // borrowed from `tbl`, or NULL.
         let col = unsafe { sys::ray_table_get_col_idx(t, i) };
-        // As `Table::column_at`: a column that does not resolve leaves the
+        // As `Value::column_at`: a column that does not resolve leaves the
         // table as it was decoded.
         // SAFETY: a non-null `col` is a column `tbl` holds, live while it does.
         if col.is_null() || unsafe { crate::raw::is_err(col) } {
@@ -1032,7 +1110,10 @@ fn str_columns(tbl: &Value) -> Result<Option<Value>> {
 /// `col` as a `RAY_STR` vector when it is a non-empty list of string atoms,
 /// else `None`.
 fn str_vector(col: &Value) -> Result<Option<Value>> {
-    if !col.is_list() || col.is_empty() {
+    let Some(col) = col.downcast_ref::<List>() else {
+        return Ok(None);
+    };
+    if col.is_empty() {
         return Ok(None);
     }
     let n = col.len();

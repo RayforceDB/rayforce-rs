@@ -78,7 +78,7 @@ socket is released. You can also close it explicitly with `client.close()`.
 returns the result as a `Value`.
 
 ```rust no_run
-use rayforce::{Runtime, TcpClient};
+use rayforce::{Runtime, TcpClient, Value, Vector, I64};
 Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
 
@@ -86,9 +86,9 @@ Runtime::scope(|_rt| {
     let sum = client.execute("(+ 1 2)")?;
     assert_eq!(sum.as_i64()?, 3);
 
-    // A vector result, read back zero-copy.
-    let v = client.execute("(til 5)")?;
-    assert_eq!(v.as_slice::<i64>()?, &[0, 1, 2, 3, 4]);
+    // A vector result: narrow it to its kind, then read it back zero-copy.
+    let v: Value<Vector<I64>> = client.execute("(til 5)")?.try_into()?;
+    assert_eq!(v.as_slice(), &[0, 1, 2, 3, 4]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
