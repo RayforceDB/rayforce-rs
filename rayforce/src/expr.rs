@@ -87,8 +87,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
 )]
 
 use crate::error::Result;
@@ -528,10 +528,10 @@ impl fmt::Debug for Expr {
 /// table has no such column, and a **Global** outside a query.
 ///
 /// The name is not checked until the query runs: one the table and the
-/// environment both lack fails then, with
-/// [`ErrorCode::Schema`](crate::ErrorCode::Schema) inside a
-/// [`Select`](crate::Select) and [`ErrorCode::Name`](crate::ErrorCode::Name)
-/// in [`Expr::execute`].
+/// environment both lack fails then with the core's error, such as
+/// [`ErrorCode::Schema`](crate::ErrorCode::Schema) in a
+/// [`Select`](crate::Select) projection or filter, and
+/// [`ErrorCode::Name`](crate::ErrorCode::Name) in [`Expr::execute`].
 ///
 /// ```
 /// use rayforce::{col, Runtime, Table, Value};
@@ -601,8 +601,8 @@ pub fn lit(v: impl Into<Expr>) -> Expr {
 /// handler** or a lambda bound with `set_global`, with `args`:
 /// `(name args...)`.
 ///
-/// `args` is any iterator of values that convert into an [`Expr`]; `[]` for
-/// none needs its type, `expr::call("f", Vec::<Expr>::new())`. The name is
+/// `args` is any iterator of values that convert into an [`Expr`]. An empty
+/// one needs a type annotation: `expr::call("f", Vec::<Expr>::new())`. The name is
 /// resolved and the call made when the query runs, so a name bound to
 /// nothing fails then with [`ErrorCode::Name`](crate::ErrorCode::Name), and
 /// a wrong argument count with the core's
@@ -1004,8 +1004,8 @@ impl Expr {
     /// `(first self)`: the first element.
     ///
     /// Outside a query it is the element at position 0, a null included,
-    /// and the type's null for an empty vector. In a grouped
-    /// [`Select`](crate::Select), the core skips nulls.
+    /// and the type's null for an empty vector. As an aggregate in a
+    /// [`Select`](crate::Select), grouped or not, the core skips nulls.
     ///
     /// ```
     /// use rayforce::{lit, Runtime};
@@ -1139,7 +1139,7 @@ impl Expr {
     }
 
     /// `(round self)`: each element rounded to the nearest integer, a half
-    /// away from zero, as [`ceil`](Self::ceil) keeps the type.
+    /// away from zero, as `f64`: an integer vector comes back as floats.
     ///
     /// ```
     /// use rayforce::{lit, Runtime};

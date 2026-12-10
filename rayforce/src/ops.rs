@@ -10,8 +10,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
 )]
 
 /// A builtin of the core, named as Rayfall names it.
@@ -108,7 +108,8 @@ pub enum Operation {
     Ceil,
     /// `floor`, rounding down.
     Floor,
-    /// `round`, rounding to the nearest integer, halves away from zero.
+    /// `round`, rounding to the nearest integer, halves away from zero, as
+    /// `f64`.
     Round,
     /// `rand`, `n` pseudo-random integers below a bound, the same sequence in every process.
     Rand,
@@ -258,7 +259,7 @@ pub enum Operation {
     // Variables
     /// `set`, a value bound to a **Global**.
     Set,
-    /// `let`, a value bound to a local.
+    /// `let`, a value bound to a local; at the top level, to a **Global**.
     Let,
     /// `env`, every **Global** binding.
     Env,
