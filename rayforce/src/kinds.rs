@@ -197,6 +197,7 @@ const _: () = {
     assert!(size_of::<Value<Lambda>>() == one);
     assert!(size_of::<Value<Vector<crate::I64>>>() == one);
     assert!(size_of::<Value<Vector<crate::Sym>>>() == one);
+    assert!(size_of::<Value<crate::q::KeyedTable>>() == one);
 };
 
 impl Value {
