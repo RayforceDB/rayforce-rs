@@ -121,7 +121,7 @@ miri: ## The casts under Miri, on the nightly MIRI_TOOLCHAIN names
 	rustup component list --installed --toolchain $(MIRI_TOOLCHAIN) 2>/dev/null | \
 	  grep -q '^rust-src' && rustup run $(MIRI_TOOLCHAIN) cargo miri --version >/dev/null 2>&1 || \
 	  rustup toolchain install $(MIRI_TOOLCHAIN) --profile minimal --component miri,rust-src
-	cargo +$(MIRI_TOOLCHAIN) miri test -p rayforce --lib --locked miri
+	cargo +$(MIRI_TOOLCHAIN) miri test -p rayforce --lib --locked ::miri::
 
 # CI's deny job runs the groups as separate legs. --workspace without
 # --all-features, so deny.toml's [graph] decides the features.
