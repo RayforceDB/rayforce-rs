@@ -15,13 +15,13 @@ use rayforce_sys as sys;
 impl Value {
     // ---- constructors ----
 
-    /// A boolean atom (`-RAY_BOOL`).
+    /// A boolean atom (`-RAY_BOOL`): `Value::from(b)`.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn bool(v: bool) -> Self {
-        assert_on_runtime_thread("Value::bool");
+    pub(crate) fn bool(v: bool) -> Self {
+        assert_on_runtime_thread("Value::from");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_bool(v) };
@@ -71,13 +71,14 @@ impl Value {
         // not yet used: what `owned_or_panic` takes.
         unsafe { owned_or_panic(p, "construct atom") }
     }
-    /// A 64-bit signed integer atom (`-RAY_I64`).
+    /// A 64-bit signed integer atom (`-RAY_I64`), `i64::MIN` included:
+    /// `Value::try_from(x)` refuses that one.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn i64(v: i64) -> Self {
-        assert_on_runtime_thread("Value::i64");
+    pub(crate) fn i64(v: i64) -> Self {
+        assert_on_runtime_thread("Value::try_from");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_i64(v) };
@@ -99,13 +100,14 @@ impl Value {
         // not yet used: what `owned_or_panic` takes.
         unsafe { owned_or_panic(p, "construct atom") }
     }
-    /// A 64-bit float atom (`-RAY_F64`).
+    /// A 64-bit float atom (`-RAY_F64`), NaN included: `Value::try_from(x)`
+    /// refuses that one.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn f64(v: f64) -> Self {
-        assert_on_runtime_thread("Value::f64");
+    pub(crate) fn f64(v: f64) -> Self {
+        assert_on_runtime_thread("Value::try_from");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_f64(v) };

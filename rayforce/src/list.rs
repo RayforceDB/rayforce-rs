@@ -12,7 +12,8 @@ use crate::vector::VecIter;
 use rayforce_sys as sys;
 
 impl Value<List> {
-    /// Build a list from values (each is retained by the list).
+    /// Build a list from values (each is retained by the list), for the
+    /// crate's own builders; `Value::<List>::try_from(items)` for a caller.
     ///
     /// # Panics
     ///
@@ -23,7 +24,7 @@ impl Value<List> {
         reason = "the crate's own expression and query builders have no Result to return; \
                   a failed append is an allocation failure"
     )]
-    pub fn list(items: &[Value]) -> Self {
+    pub(crate) fn list(items: &[Value]) -> Self {
         Self::try_from(items).unwrap_or_else(|e| panic!("rayforce: {e}"))
     }
 

@@ -1,35 +1,23 @@
-//! Conversions between native Rust types and [`Value`] — the Rust analogue of
-//! the Python `python_to_ray` / `ray_to_python` helpers.
+//! Conversions between native Rust types and [`Value`], through the std
+//! traits: `From` and `TryFrom`, and their `Into` and `TryInto` twins.
 //!
-//! [`ToValue`] builds a `Value` from a Rust value; [`FromValue`] extracts one.
-//! Bare `&str`/`String` map to **symbols** (matching the Python bindings); wrap
-//! in [`Str`] for a string atom. [`Guid`] carries 16 raw bytes. With the
-//! `chrono` feature, date/time/timestamp types convert directly, and a
-//! timespan converts to and from `chrono::Duration`.
+//! Into a value: `i64` and `f64` with `TryFrom`, refusing the bits the core
+//! reads as its null; `bool`, [`Str`] (a string atom) and [`Guid`] with
+//! `From`; a `Vec`, array or slice of `i64`, `f64` or `bool` into a vector.
+//! No bare `&str` or `String` converts: [`Value::sym`] and [`Value::string`]
+//! say which text type is meant. Out of a value: `TryFrom<&Value>` into each
+//! native atom type, `String`, `Guid` and their `Option`s. With the `chrono`
+//! feature, the date, time, timestamp and timespan types convert both ways.
 
 use crate::error::{Error, ErrorCode, Result};
-use crate::kinds::{Kind, Vector};
+use crate::kinds::Vector;
 use crate::types::{Elem, Type};
 use crate::value::Value;
 use crate::vector::sealed::Native;
 use crate::vector::{B8, F64, I64};
 
-/// Build a [`Value`] from a Rust value.
-///
-/// # Panics
-///
-/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-pub trait ToValue {
-    fn to_value(&self) -> Value;
-}
-
-/// Extract a Rust value from a [`Value`].
-pub trait FromValue: Sized {
-    fn from_value(v: &Value) -> Result<Self>;
-}
-
-/// Wrapper that maps a string to a **string atom** (`-RAY_STR`) rather than the
-/// default symbol mapping of bare `&str`.
+/// Wrapper that converts a string into a **string atom** (`-RAY_STR`) with
+/// `From`, where no bare `&str` converts.
 ///
 /// `Str` alone, `Str<String>`, is also the element marker of a string
 /// vector: `Value<Vector<Str>>`.
@@ -39,169 +27,6 @@ pub struct Str<S: AsRef<str> = String>(pub S);
 /// Wrapper carrying 16 raw GUID bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Guid(pub [u8; 16]);
-
-// ---- ToValue ----
-
-impl<K: Kind> ToValue for Value<K> {
-    fn to_value(&self) -> Value {
-        self.into()
-    }
-}
-impl ToValue for bool {
-    fn to_value(&self) -> Value {
-        Value::bool(*self)
-    }
-}
-impl ToValue for u8 {
-    fn to_value(&self) -> Value {
-        Value::u8(*self)
-    }
-}
-impl ToValue for i16 {
-    fn to_value(&self) -> Value {
-        Value::i16(*self)
-    }
-}
-impl ToValue for i32 {
-    fn to_value(&self) -> Value {
-        Value::i32(*self)
-    }
-}
-impl ToValue for i64 {
-    fn to_value(&self) -> Value {
-        Value::i64(*self)
-    }
-}
-impl ToValue for f32 {
-    fn to_value(&self) -> Value {
-        Value::f32(*self)
-    }
-}
-impl ToValue for f64 {
-    fn to_value(&self) -> Value {
-        Value::f64(*self)
-    }
-}
-impl ToValue for str {
-    fn to_value(&self) -> Value {
-        Value::sym(self)
-    }
-}
-impl ToValue for &str {
-    fn to_value(&self) -> Value {
-        Value::sym(self)
-    }
-}
-impl ToValue for String {
-    fn to_value(&self) -> Value {
-        Value::sym(self)
-    }
-}
-impl<S: AsRef<str>> ToValue for Str<S> {
-    fn to_value(&self) -> Value {
-        Value::string(self.0.as_ref())
-    }
-}
-impl ToValue for Guid {
-    fn to_value(&self) -> Value {
-        Value::guid(&self.0)
-    }
-}
-impl<T: ToValue> ToValue for &T {
-    fn to_value(&self) -> Value {
-        (**self).to_value()
-    }
-}
-impl<T: ToValue> ToValue for Option<T> {
-    fn to_value(&self) -> Value {
-        match self {
-            Some(v) => v.to_value(),
-            None => Value::null(),
-        }
-    }
-}
-
-// ---- FromValue ----
-
-impl FromValue for Value {
-    fn from_value(v: &Value) -> Result<Self> {
-        Ok(v.clone())
-    }
-}
-impl FromValue for bool {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_bool()
-    }
-}
-impl FromValue for u8 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_u8()
-    }
-}
-impl FromValue for i16 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_i16()
-    }
-}
-impl FromValue for i32 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_i32()
-    }
-}
-impl FromValue for i64 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_i64()
-    }
-}
-impl FromValue for f32 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_f32()
-    }
-}
-impl FromValue for f64 {
-    fn from_value(v: &Value) -> Result<Self> {
-        v.as_f64()
-    }
-}
-impl FromValue for String {
-    /// Accepts a symbol or a string atom.
-    fn from_value(v: &Value) -> Result<Self> {
-        match v.as_sym() {
-            Ok(s) => Ok(s),
-            Err(_) => v.as_string(),
-        }
-    }
-}
-impl FromValue for Guid {
-    fn from_value(v: &Value) -> Result<Self> {
-        Ok(Self(v.as_guid()?))
-    }
-}
-impl<T: FromValue> FromValue for Option<T> {
-    fn from_value(v: &Value) -> Result<Self> {
-        if v.is_null() {
-            Ok(None)
-        } else {
-            Ok(Some(T::from_value(v)?))
-        }
-    }
-}
-
-impl Value {
-    /// Convenience: build a `Value` from any [`ToValue`].
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn new<T: ToValue>(v: T) -> Self {
-        v.to_value()
-    }
-
-    /// Convenience: extract any [`FromValue`] from this value.
-    pub fn extract<T: FromValue>(&self) -> Result<T> {
-        T::from_value(self)
-    }
-}
 
 // ---- std conversions ----
 
@@ -397,7 +222,7 @@ impl From<Guid> for Value {
 
 #[cfg(feature = "chrono")]
 mod chrono_impls {
-    use super::{read_opt, Elem, Error, ErrorCode, FromValue, Result, ToValue, Value};
+    use super::{read_opt, Elem, Error, ErrorCode, Result, Value};
     use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 
     /// Day 0 of the engine's dates, and midnight of it in UTC, its timestamps'.
@@ -496,45 +321,4 @@ mod chrono_impls {
         DateTime<Utc> => timestamp, [Timestamp];
         chrono::Duration => timespan, [Timespan];
     );
-
-    impl ToValue for NaiveDate {
-        fn to_value(&self) -> Value {
-            Value::from(*self)
-        }
-    }
-    impl ToValue for NaiveTime {
-        fn to_value(&self) -> Value {
-            Value::from(*self)
-        }
-    }
-    impl ToValue for DateTime<Utc> {
-        fn to_value(&self) -> Value {
-            Value::from(*self)
-        }
-    }
-    impl ToValue for chrono::Duration {
-        fn to_value(&self) -> Value {
-            Value::from(*self)
-        }
-    }
-    impl FromValue for NaiveDate {
-        fn from_value(v: &Value) -> Result<Self> {
-            Self::try_from(v)
-        }
-    }
-    impl FromValue for NaiveTime {
-        fn from_value(v: &Value) -> Result<Self> {
-            Self::try_from(v)
-        }
-    }
-    impl FromValue for DateTime<Utc> {
-        fn from_value(v: &Value) -> Result<Self> {
-            Self::try_from(v)
-        }
-    }
-    impl FromValue for chrono::Duration {
-        fn from_value(v: &Value) -> Result<Self> {
-            Self::try_from(v)
-        }
-    }
 }

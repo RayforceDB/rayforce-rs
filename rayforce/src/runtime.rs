@@ -177,7 +177,7 @@ impl Phase {
 ///
 /// # The panic rule
 ///
-/// A value constructor such as [`Value::i64`] takes no token. Called on a
+/// A value constructor such as `Value::try_from(42)` takes no token. Called on a
 /// thread with no live runtime, it panics, and the message names the call:
 /// "requires a live Runtime" when the process has none, "called off the
 /// runtime's thread" when one is live on another thread. So do the few other

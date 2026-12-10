@@ -119,6 +119,29 @@ All notable changes to `rayforce` are documented here. This project adheres to
   atom, as the engine's own `42` is. A value the core would read as null
   is refused with the conversion's `range` error.
 
+- **Breaking: `ToValue`, `FromValue`, `Value::new`, `extract` and the
+  `Value::i64`, `Value::f64`, `Value::bool` and `Value::list` constructors
+  are gone; the std conversions replace them.** Move each call:
+
+  - `Value::i64(x)` and `Value::f64(x)` to `Value::try_from(x)?`, which
+    refuses `i64::MIN` and NaN; build a null with
+    `Value::typed_null(Elem::I64)`;
+  - `Value::bool(b)` and `b.to_value()` to `Value::from(b)`;
+  - `Value::list(&items)` to `Value::<List>::try_from(&items[..])?`;
+  - `v.extract::<T>()` to `T::try_from(&v)`, and `Option<T>` the same way;
+    `to_vec::<T>()` takes any `T: TryFrom<&Value>`;
+  - `Str(s).to_value()`, `Guid(b).to_value()` and the chrono types'
+    `to_value()` to `Value::from(..)`;
+  - `"x".to_value()` to `Value::sym("x")`: no bare `&str` or `String`
+    converts into a value;
+  - `none.to_value()` for an `Option<T>` to `Value::null()` or
+    `Value::typed_null(elem)`.
+
+  An `i16`, `i32`, `u8` or `f32` atom keeps its constructor,
+  `Value::i32(x)` and the rest: no other native width converts, so an
+  unsuffixed literal stays an `i64` or an `f64`. `lit` takes
+  `impl Into<Value>`.
+
 - **Breaking: `Table` is `Value<Table>`.** `Table::new(names, cols)` is
   `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()`
   are `v.try_into()`, `as_value()` is `as_any()`, `into_value()` is
