@@ -121,6 +121,8 @@ pub enum Order {
     Desc,
 }
 
+assert_send_sync!(Order);
+
 /// A `select` query over a table, from [`Value::<Table>::select`]: it runs
 /// nothing until [`execute`](Self::execute).
 ///

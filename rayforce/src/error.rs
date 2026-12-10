@@ -281,10 +281,7 @@ enum Custom {
 }
 
 // `Runtime::scope` hands an error back across threads.
-const _: () = {
-    const fn send_sync<T: Send + Sync>() {}
-    send_sync::<Error>();
-};
+assert_send_sync!(Error, ErrorCode);
 
 // The widths `Repr` is laid out for: an error of two words, and a result of
 // a value, or of an absent one, no wider than the error.

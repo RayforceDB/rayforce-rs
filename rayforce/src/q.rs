@@ -207,11 +207,17 @@ pub struct ConnectOptions {
     keepalive: Keepalive,
 }
 
+// Options are built before a scope and moved in.
+assert_send_sync!(ConnectOptions, ServeOptions, Keepalive);
+
 impl std::fmt::Debug for ConnectOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Every field is named, so a new one does not compile until it is
+        // shown or redacted here.
+        let Self { client, keepalive } = self;
         let mut s = f.debug_struct("ConnectOptions");
-        self.client.debug_fields(&mut s);
-        s.field("keepalive", &self.keepalive).finish()
+        client.debug_fields(&mut s);
+        s.field("keepalive", keepalive).finish()
     }
 }
 
@@ -840,8 +846,11 @@ pub struct ServeOptions {
 
 impl std::fmt::Debug for ServeOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Every field is named, so a new one does not compile until it is
+        // shown or redacted here.
+        let Self { access } = self;
         let mut s = f.debug_struct("ServeOptions");
-        self.access.debug_fields(&mut s);
+        access.debug_fields(&mut s);
         s.finish()
     }
 }

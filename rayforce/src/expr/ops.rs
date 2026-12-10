@@ -274,6 +274,8 @@ pub enum Operation {
     Rc,
 }
 
+assert_send_sync!(Operation);
+
 impl Operation {
     /// The Rayfall name of this builtin, as an expression's `{:?}` and
     /// `Display` print it.

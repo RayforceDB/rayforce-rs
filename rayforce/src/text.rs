@@ -529,6 +529,9 @@ impl fmt::Debug for Text {
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextBuf(Vec<u8>);
 
+// Text read out of a scope leaves it.
+assert_send_sync!(TextBuf, SymText<'static>, StrText<'static>);
+
 impl TextBuf {
     /// The text as a `String`, without a copy, or the text itself back when
     /// its bytes are not UTF-8, as `OsString::into_string` does.

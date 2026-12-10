@@ -381,6 +381,9 @@ impl fmt::Debug for U8 {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Guid([u8; 16]);
 
+// The element types are values a scope returns.
+assert_send_sync!(B8, U8, I16, I32, I64, F32, F64, Date, Time, Timestamp, Timespan, Guid);
+
 impl Guid {
     /// The core's null, 16 zero bytes.
     pub const NULL: Self = Self([0; 16]);

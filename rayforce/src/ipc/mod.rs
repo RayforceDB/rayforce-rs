@@ -172,10 +172,16 @@ pub struct ConnectOptions {
     client: ClientOptions,
 }
 
+// Options are built before a scope and moved in.
+assert_send_sync!(ConnectOptions);
+
 impl fmt::Debug for ConnectOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Every field is named, so a new one does not compile until it is
+        // shown or redacted here.
+        let Self { client } = self;
         let mut s = f.debug_struct("ConnectOptions");
-        self.client.debug_fields(&mut s);
+        client.debug_fields(&mut s);
         s.finish()
     }
 }

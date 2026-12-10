@@ -212,6 +212,9 @@ pub struct RequestEnd {
     pub ended: Ended,
 }
 
+// Options are built before a scope and moved in; ends leave it.
+assert_send_sync!(ServeOptions, RequestEnd, Ended, By);
+
 impl Poll {
     /// Rayforce's own IPC on this loop, to [`serve`](Wire::serve):
     /// `poll.ipc().serve(addr, &opts)`. [`Poll::q`] is the q wire's twin.
@@ -259,9 +262,12 @@ pub struct ServeOptions {
 
 impl std::fmt::Debug for ServeOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Every field is named, so a new one does not compile until it is
+        // shown or redacted here.
+        let Self { access, budget } = self;
         let mut s = f.debug_struct("ServeOptions");
-        self.access.debug_fields(&mut s);
-        s.field("budget", &self.budget).finish()
+        access.debug_fields(&mut s);
+        s.field("budget", budget).finish()
     }
 }
 
