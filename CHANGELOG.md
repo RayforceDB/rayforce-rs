@@ -352,7 +352,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   take one, and so is a zero keepalive budget; a value under 1 ms rounds up
   and one past `i32::MAX` ms is refused with `range`. A keepalive other than
   `Auto` on native IPC is refused with `error`: the core's public API has no
-  keepalive for its own client.
+  keepalive for its own client. A password holding a NUL is refused with
+  `domain` as before, but no longer carries the `NulError` as its source,
+  whose `Debug` printed the whole password.
 
 - **`q::Connection` gains `send` and `close`**, so `execute`, `send` and
   `close(self)` mean the same on `ipc::Connection`, `q::Connection` and

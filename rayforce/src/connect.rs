@@ -143,8 +143,10 @@ impl ConnectOptions {
             return Ok(None);
         };
         let user = CString::new(user.as_str()).map_err(|e| Error::nul("user contains NUL", e))?;
-        let password =
-            CString::new(password.as_str()).map_err(|e| Error::nul("password contains NUL", e))?;
+        // No `NulError` as the source, against `Error::nul`'s rule: its
+        // `Debug` holds the whole password.
+        let password = CString::new(password.as_str())
+            .map_err(|_| Error::msg(ErrorCode::Domain, "password contains NUL"))?;
         Ok(Some((user, password)))
     }
 

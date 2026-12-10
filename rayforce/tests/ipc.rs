@@ -387,6 +387,33 @@ fn a_keepalive_other_than_auto_is_refused_on_native_ipc() {
     .unwrap();
 }
 
+/// A password the C side cannot take is refused, and the refusal shows none
+/// of it, in either format, on either protocol.
+#[test]
+fn a_password_holding_nul_is_refused_without_showing_it() {
+    Runtime::scope(|rt| {
+        let password = "hunter2\0secret";
+        let opts = ConnectOptions::default().credentials("me", password);
+        let as_bytes = format!("{:?}", password.as_bytes());
+        let as_bytes = as_bytes.trim_matches(['[', ']']);
+        let errors = [
+            ipc::Connection::connect(rt, "127.0.0.1", 1, &opts).map(drop),
+            rayforce::q::Connection::connect(rt, "127.0.0.1", 1, &opts).map(drop),
+        ];
+        for e in errors {
+            let e = e.expect_err("refused before connecting");
+            assert_eq!(e.code(), ErrorCode::Domain, "{e}");
+            for shown in [e.to_string(), format!("{e:?}")] {
+                assert!(shown.contains("password contains NUL"), "{shown}");
+                assert!(!shown.contains("hunter2"), "{shown}");
+                assert!(!shown.contains(as_bytes), "{shown}");
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn connect_options_debug_shows_the_user_and_hides_the_password() {
     let opts = ConnectOptions::default().credentials("me", "hunter2");
