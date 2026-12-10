@@ -390,7 +390,9 @@ impl Connection {
     ///
     /// `addr` is `HOST:PORT`: an IPv4 or IPv6 address, the latter in
     /// brackets as in `[::1]:5000`, or a host name. The name is resolved
-    /// by rayforce-q, which tries each address it resolves to in turn.
+    /// by rayforce-q, which tries each address it resolves to in turn, which
+    /// is why it is a string, as
+    /// [`ipc::Connection::connect`](crate::ipc::Connection::connect) says.
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
@@ -903,11 +905,14 @@ impl Wire<'_> {
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
-    ///   listen on it, such as a port already bound or an address that is
-    ///   not this host's. rayforce-q also prints that reason to standard
-    ///   error.
+    ///   listen on it, such as a port already bound on the same address or
+    ///   an address that is not this host's. rayforce-q also prints that
+    ///   reason to standard error. On macOS a port held on another address
+    ///   of this host can be shared instead, as
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) says.
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
-    ///   runtime's [teardown](crate::Runtime::scope) on.
+    ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
+    ///   listened but its listener did not resolve.
     ///
     /// ```
     /// use rayforce::{q, ErrorCode, Runtime};

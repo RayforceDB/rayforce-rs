@@ -420,7 +420,11 @@ impl Connection {
     ///
     /// `addr` is `HOST:PORT`: an IPv4 or IPv6 address, the latter in
     /// brackets as in `[::1]:5000`, or a host name. The name is resolved
-    /// by the core, which tries each address it resolves to in turn.
+    /// by the core, which tries each address it resolves to in turn. That
+    /// is why it is a string and not std's `ToSocketAddrs`, unlike a
+    /// server's: resolving here would hand the core one address, and a
+    /// host whose first address refuses would fail where the core goes on
+    /// to the next.
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000

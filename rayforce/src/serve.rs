@@ -286,6 +286,8 @@ impl ServeOptions {
     /// setting, is not the one the runtime already serves with, with
     /// [`ErrorCode::Nyi`], until the core keeps them per server
     /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// The first server sets both, no password and not read-only included,
+    /// in place of what a raw `ray_poll_auth_set` set before it.
     ///
     /// `serve` checks it as the core would, before anything listens: a NUL
     /// byte, which would end it early, and an empty password, which the core
@@ -355,7 +357,10 @@ impl ServeOptions {
     /// [`q::Connection::attach`](crate::q::Connection::attach) or
     /// `.q.connect`, made after the first server: there it restricts what
     /// the server pushes back. A connection made before keeps the mode it
-    /// was made with.
+    /// was made with. A runtime that only connects out has no setting for
+    /// it of its own: serving read-only first, on `127.0.0.1:0`, restricts
+    /// its later outbound connections, at the cost of a read-only listener
+    /// this host's users can reach.
     ///
     /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
     /// restricted mode)" and "Errors with the server's frames". rayforce-q's
@@ -396,6 +401,9 @@ impl ServeOptions {
         self
     }
 }
+
+/// The public function a refusal of [`Wire::serve`] names.
+const API: &str = "ipc::Wire::serve";
 
 impl Wire<'_> {
     /// Serve Rayforce's IPC on `addr`, every request guarded, and return
@@ -447,13 +455,14 @@ impl Wire<'_> {
     /// - [`ErrorCode::Range`]: the password is past 253 bytes, or the
     ///   budget is zero, which would cancel every request.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or the core cannot
-    ///   listen on it, such as a port another socket holds or an address
-    ///   that is not this host's.
+    ///   listen on it, such as a port another socket holds on the same
+    ///   address or an address that is not this host's. See below for a
+    ///   port held on another address of this host.
     /// - [`ErrorCode::Other`]: this process already serves IPC through
-    ///   here, because the
-    ///   core's hooks are one per process; the event loop is closed, from
-    ///   step 1 of the runtime's [teardown](crate::Runtime::scope) on; or the
-    ///   watcher thread did not start.
+    ///   here, because the core's hooks are one per process; the event loop
+    ///   is closed, from step 1 of the runtime's
+    ///   [teardown](crate::Runtime::scope) on; the watcher thread did not
+    ///   start; or the core listened but its listener did not resolve.
     /// - The core's error when it refuses the hooks.
     ///
     /// The runtime's password and read-only setting are set once the first
@@ -462,6 +471,15 @@ impl Wire<'_> {
     /// hooks are deleted too, and so is the native function they call,
     /// `.serve.guard`. When this process already serves IPC, the running
     /// server's guard is left as it is.
+    ///
+    /// On macOS, a port that another socket of the same user holds on the
+    /// other kind of address, `0.0.0.0` against a specific one such as
+    /// `127.0.0.1`, is not refused: the core binds with `SO_REUSEADDR`, which
+    /// macOS reads as leave to share it, and both sockets then listen, each
+    /// taking the clients whose destination it matches more closely. Linux
+    /// refuses it with [`ErrorCode::Io`]. On port 0 this needs another
+    /// process to bind the port the kernel picked in the moment between the
+    /// pick and the core's own bind.
     ///
     /// ```
     /// use rayforce::{ipc, ErrorCode, Runtime};
@@ -485,7 +503,6 @@ impl Wire<'_> {
         opts: &ServeOptions,
         clock: Arc<dyn Clock>,
     ) -> Result<Server> {
-        const API: &str = "ipc::Wire::serve";
         debug_assert_on_runtime_thread(API);
         self.poll.check_current_for(API)?;
         if opts.budget == Some(Duration::ZERO) {
@@ -507,7 +524,6 @@ impl Wire<'_> {
         opts: &ServeOptions,
         clock: Arc<dyn Clock>,
     ) -> Result<Server> {
-        const API: &str = "ipc::Wire::serve";
         let shared = Arc::new(Shared {
             budget: opts.budget,
             clock,

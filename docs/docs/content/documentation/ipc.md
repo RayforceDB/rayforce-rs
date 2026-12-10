@@ -534,8 +534,12 @@ evaluated; and whether it was `Answered`, `Failed` with the core's error code, o
   `ErrorCode::Nyi`, as the core's listener is IPv4 alone
   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
 - A zero budget, which would cancel every request, is refused with
-  `ErrorCode::Range`. A port
-  another socket holds is refused with `ErrorCode::Io`.
+  `ErrorCode::Range`. A port another socket holds on the same address is
+  refused with `ErrorCode::Io`. On macOS, one that another socket of the
+  same user holds on the other kind of address, `0.0.0.0` against
+  `127.0.0.1`, is shared instead: the core binds with `SO_REUSEADDR`, and
+  each socket takes the clients whose destination it matches more
+  closely. Linux refuses it.
 - The budget and the hang-up check are a stopgap until a core release has a
   time limit per request and a stop on a hang-up, asked for in
   [RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505).
