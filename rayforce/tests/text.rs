@@ -1,7 +1,7 @@
 //! Text: symbols and strings are written with `sym` and `string`, read as
 //! `Text` borrowed from the engine, and the empty value is the core's null.
 
-use rayforce::{string, sym, Elem, ErrorCode, Runtime, Str, Sym, Text, Type, Value, Vector};
+use rayforce::{string, sym, Elem, ErrorCode, Runtime, Str, Sym, Table, Text, Type, Value, Vector};
 
 // A string that is not UTF-8 arrives as the q and IPC decoders build one:
 // from a frame, here one whose element `ab` is patched to `a` and 0xff.
@@ -184,6 +184,28 @@ fn column_names_are_text_reads() {
         )?;
         let names: Vec<&Text> = t.column_names();
         assert_eq!(names, ["sym", "px"]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+// A name that is not UTF-8 arrives in a frame; it reads back as its bytes,
+// where `column_names` decoded it into U+FFFD.
+#[test]
+fn a_column_name_that_is_not_utf8_reads_raw() {
+    Runtime::scope(|_rt| {
+        let t = Value::table(
+            &["qz", "px"],
+            &[Value::try_from([1i64, 2])?, Value::try_from([3i64, 4])?],
+        )?;
+        let mut frame = t.serialize()?;
+        let at = frame.windows(2).position(|w| w == b"qz");
+        frame[at.expect("the frame holds `qz`") + 1] = 0xff;
+        let back: Value<Table> = Value::deserialize(&frame)?.try_into()?;
+        let names = back.column_names();
+        assert_eq!(names[0].as_bytes(), b"q\xff");
+        assert!(names[0].as_str().is_err());
+        assert_eq!(names[1], "px");
         Ok(())
     })
     .unwrap();
