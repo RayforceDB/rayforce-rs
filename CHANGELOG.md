@@ -1293,6 +1293,12 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 ### Fixed
 
+- **An error from the core carries its own message.** The crate read the
+  message the thread's last error left, not the one the error was made
+  with. An error read after another was made took the later one's text, and
+  the core's out-of-memory error, which has no message, took whatever an
+  unrelated earlier error said. Each error now reads the message it holds.
+
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
   The core picks the functions its parallel map runs on worker threads by
   the name stored in the function object, and a handler took the name it

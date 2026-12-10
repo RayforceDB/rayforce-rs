@@ -524,10 +524,11 @@ impl Error {
     pub(crate) unsafe fn from_obj(err: Raw) -> Self {
         // SAFETY: `err` is a live error (this function's contract); borrowed.
         let code = ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) });
-        // SAFETY: the calling thread's last message, or NULL.
-        let message = unsafe { sys::ray_error_msg() };
-        // SAFETY: NUL-terminated and valid until the next error on this thread,
-        // and nothing between here and the copy makes one.
+        // The error's own message, not the thread's last one: another error
+        // may have been made since, and `RAY_OOM_OBJ` has none.
+        // SAFETY: `err` is a live error, borrowed; NULL or NUL-terminated.
+        let message = unsafe { sys::ray_err_msg(err) };
+        // SAFETY: owned by `err`, which is freed only after the copy.
         let message = unsafe { cstr_to_string(message) };
         // ray_release is a no-op for error objects; free explicitly.
         // SAFETY: this function owns `err` (its contract) and reads it no more.
@@ -803,6 +804,43 @@ mod tests {
             (err.code(), err.to_string()),
             (ErrorCode::Io, "io: timeout".into())
         );
+    }
+
+    #[test]
+    fn an_error_read_after_another_was_made_keeps_its_own_message() {
+        Runtime::scope(|_rt| {
+            // SAFETY: inside the scope, on its thread; NUL-terminated code and
+            // format, which names no argument. Each answer is an owned error.
+            let first = unsafe { sys::ray_error(c"domain".as_ptr(), c"first".as_ptr()) };
+            // SAFETY: as above.
+            let second = unsafe { sys::ray_error(c"type".as_ptr(), c"second".as_ptr()) };
+            // SAFETY: an owned error, handed to `from_obj` once.
+            let first = unsafe { Error::from_obj(first) };
+            // SAFETY: as above.
+            let second = unsafe { Error::from_obj(second) };
+            assert_eq!(first.to_string(), "domain: first");
+            assert_eq!(second.to_string(), "type: second");
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn the_cores_oom_object_carries_no_earlier_message() {
+        Runtime::scope(|_rt| {
+            // SAFETY: inside the scope, on its thread; leaves "earlier" as the
+            // thread's last message, and answers an owned error.
+            let earlier = unsafe { sys::ray_error(c"type".as_ptr(), c"earlier".as_ptr()) };
+            // SAFETY: the owned error just made, freed once.
+            unsafe { sys::ray_error_free(earlier) };
+            // SAFETY: the core's static out-of-memory error, which needs no
+            // freeing and which `ray_error_free` ignores.
+            let oom = unsafe { Error::from_obj(&raw mut sys::__ray_oom) };
+            assert_eq!(oom.code(), ErrorCode::Oom);
+            assert_eq!(oom.to_string(), "oom");
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
