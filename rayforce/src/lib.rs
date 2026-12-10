@@ -196,8 +196,8 @@
 //!
 //! A query is plain Rust data. [`col`] names a column, a Rust value or
 //! [`lit`] makes a literal, and operators and methods combine them into an
-//! [`Expr`]. Building one needs no runtime and touches no engine, so a query
-//! can be built at start-up or in a test and moved into the scope.
+//! [`Expr`]. Building one needs no runtime and touches no engine, so you can
+//! build a query at start-up or in a test and move it into the scope.
 //! [`select`](Value::select) and [`update`](Value::update) on a table take
 //! expressions, and `execute` lowers the tree to Rayfall and runs it. `{:?}`
 //! prints the Rayfall it runs. A symbol literal is a value:
@@ -222,7 +222,7 @@
 //! # Lambdas
 //!
 //! A function written in Rayfall is a [`Value<Lambda>`](Lambda). It comes
-//! from evaluation and is narrowed with `try_into`, as every kind is.
+//! from evaluation, and `try_into` narrows it, as it does every kind.
 //! [`call`](Value::call) runs it with plain Rust arguments: a tuple, an
 //! array, a `Vec` or a slice. [`apply`](Value::apply) builds an [`Expr`]
 //! that runs it inside a query. To have the engine call Rust instead, bind a
@@ -264,8 +264,8 @@
 //!   with `features = ["chrono"]`.
 //!
 //! Each builds alone, and both build together. Without either, the time
-//! types still read and write the core's counts. On docs.rs, each
-//! conversion a feature adds is marked with its feature.
+//! types still read and write the core's counts. On docs.rs, rustdoc marks
+//! each conversion a feature adds with that feature.
 //!
 //! # Where to go next
 //!
