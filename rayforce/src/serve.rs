@@ -44,7 +44,6 @@
 //! reach.
 
 use std::ffi::CString;
-use std::marker::PhantomData;
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -109,15 +108,16 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The time a request's evaluation is measured in. Injected so that a test
-/// can move it, rather than wait out a budget.
-pub trait Clock: Send + Sync + 'static {
+/// The time a request's evaluation is measured in. Injected so that a unit
+/// test can move it, rather than wait out a budget. Crate-private: once the
+/// core enforces a request budget itself (#89), the watcher and this go, with
+/// no public change.
+pub(crate) trait Clock: Send + Sync + 'static {
     fn now(&self) -> Instant;
 }
 
-/// The monotonic clock, which a server uses unless it is given another.
-#[derive(Debug)]
-pub struct Monotonic;
+/// The monotonic clock, which a server uses unless a test gives it another.
+struct Monotonic;
 
 impl Clock for Monotonic {
     fn now(&self) -> Instant {
@@ -126,7 +126,47 @@ impl Clock for Monotonic {
 }
 
 /// How a request ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// A later release may add an outcome, so a `match` from outside the crate
+/// needs a wildcard arm. Without one it does not compile:
+///
+/// ```compile_fail
+/// use rayforce::ipc::Ended;
+/// fn outcome(end: Ended) -> &'static str {
+///     match end {
+///         Ended::Answered => "answered",
+///         Ended::Failed(_) => "failed",
+///         Ended::Cancelled(_) => "cancelled",
+///     }
+/// }
+/// ```
+/// Control, with the wildcard arm:
+/// ```
+/// use rayforce::ipc::Ended;
+/// fn outcome(end: Ended) -> &'static str {
+///     match end {
+///         Ended::Answered => "answered",
+///         Ended::Failed(_) => "failed",
+///         Ended::Cancelled(_) => "cancelled",
+///         _ => "other",
+///     }
+/// }
+/// ```
+///
+/// It and [`By`] implement `Hash`, so outcomes count in a map:
+///
+/// ```
+/// use std::collections::HashMap;
+/// use rayforce::ipc::{By, Ended};
+/// let mut counts: HashMap<Ended, usize> = HashMap::new();
+/// for end in [Ended::Answered, Ended::Cancelled(By::Budget), Ended::Answered] {
+///     *counts.entry(end).or_default() += 1;
+/// }
+/// assert_eq!(counts[&Ended::Answered], 2);
+/// assert_eq!(counts[&Ended::Cancelled(By::Budget)], 1);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Ended {
     /// Evaluated, and its value sent back.
     Answered,
@@ -136,8 +176,10 @@ pub enum Ended {
     Cancelled(By),
 }
 
-/// Who stopped a request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Who stopped a request. A later release may add a cause, so a `match` from
+/// outside the crate needs a wildcard arm, as on [`Ended`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum By {
     /// It ran past the server's budget.
     Budget,
@@ -152,12 +194,16 @@ pub enum By {
 ///
 /// A request its client cancelled while it was still queued never starts, so
 /// it has no end here. The core's query log records it.
+///
+/// The fields are public to read. A later release may add one, so only the
+/// server builds a `RequestEnd`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct RequestEnd {
     /// The request as the client sent it, whole: verbatim when it was a
     /// string, formatted back to source otherwise.
     pub text: String,
-    /// How long it was evaluated for, on the server's [`Clock`]. The time it
+    /// How long it was evaluated for, on the monotonic clock. The time it
     /// waited behind other requests is not in it.
     pub duration: Duration,
     pub ended: Ended,
@@ -174,7 +220,7 @@ impl Poll {
     ///     let poll = rt.poll()?;
     ///     let ipc = poll.serve_ipc(5011).budget(Duration::from_secs(10)).start()?;
     ///     loop {
-    ///         poll.run_for(100)?;   // requests are served in here
+    ///         poll.run_for(Duration::from_millis(100))?;   // requests are served in here
     ///         for end in ipc.drain() {
     ///             println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
     ///         }
@@ -182,9 +228,9 @@ impl Poll {
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
     /// ```
-    pub fn serve_ipc(&self, port: u16) -> ServerBuilder<'_> {
+    pub fn serve_ipc(&self, port: u16) -> ServerBuilder {
         ServerBuilder {
-            poll: self,
+            poll: self.clone(),
             port,
             budget: None,
             clock: Arc::new(Monotonic),
@@ -192,25 +238,28 @@ impl Poll {
     }
 }
 
-/// What [`Poll::serve_ipc`] will serve, set up before it starts.
+/// What [`Poll::serve_ipc`] will serve, set up before it starts. It keeps a
+/// clone of the [`Poll`], as the [`Server`] it starts does, so neither carries
+/// a lifetime.
 #[must_use = "nothing is served until `start`"]
-pub struct ServerBuilder<'p> {
-    poll: &'p Poll,
+pub struct ServerBuilder {
+    poll: Poll,
     port: u16,
     budget: Option<Duration>,
     clock: Arc<dyn Clock>,
 }
 
-impl std::fmt::Debug for ServerBuilder<'_> {
+impl std::fmt::Debug for ServerBuilder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ServerBuilder")
             .field("port", &self.port)
             .field("budget", &self.budget)
+            .field("open", &self.poll.is_current())
             .finish_non_exhaustive()
     }
 }
 
-impl<'p> ServerBuilder<'p> {
+impl ServerBuilder {
     /// The longest a request may evaluate before it is cancelled. Without
     /// one, a request runs until it ends, its client leaves, or its client
     /// cancels it.
@@ -220,8 +269,9 @@ impl<'p> ServerBuilder<'p> {
     }
 
     /// The clock the budget and each [`RequestEnd::duration`] are measured
-    /// on. The monotonic clock by default.
-    pub fn clock(mut self, clock: impl Clock) -> Self {
+    /// on, in place of the monotonic one.
+    #[cfg(test)]
+    fn clock(mut self, clock: impl Clock) -> Self {
         self.clock = Arc::new(clock);
         self
     }
@@ -231,7 +281,7 @@ impl<'p> ServerBuilder<'p> {
     /// Refused when the budget is zero, which would cancel every request;
     /// when the port is 0 or cannot be bound; and when this process already
     /// serves IPC through here, because the core's hooks are one per process.
-    pub fn start(self) -> Result<Server<'p>> {
+    pub fn start(self) -> Result<Server> {
         debug_assert_on_runtime_thread("ServerBuilder::start");
         self.poll.check_current_for("ServerBuilder::start")?;
         if self.budget == Some(Duration::ZERO) {
@@ -281,8 +331,7 @@ impl<'p> ServerBuilder<'p> {
         Ok(Server {
             port: self.port,
             shared,
-            _poll: PhantomData,
-            _not_send: PhantomData,
+            poll: self.poll,
         })
     }
 }
@@ -324,24 +373,26 @@ fn uninstall_hooks() {
 /// serving, unguarded: as with [`crate::q::Listener`], the core offers no way to
 /// stop listening. Keep it for as long as the loop runs.
 ///
-/// `!Send`, like every handle on the loop.
+/// `!Send`, like every handle on the loop, from the [`Poll`] it keeps a clone
+/// of.
 #[must_use = "dropping the server removes its guard, and the port goes on serving unguarded"]
-pub struct Server<'p> {
+pub struct Server {
     port: u16,
     shared: Arc<Shared>,
-    _poll: PhantomData<&'p Poll>,
-    _not_send: PhantomData<*mut ()>,
+    /// The loop the port is served on.
+    poll: Poll,
 }
 
-impl std::fmt::Debug for Server<'_> {
+impl std::fmt::Debug for Server {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Server")
             .field("port", &self.port)
+            .field("open", &self.poll.is_current())
             .finish_non_exhaustive()
     }
 }
 
-impl Server<'_> {
+impl Server {
     /// The port being served.
     pub fn port(&self) -> u16 {
         self.port
@@ -353,7 +404,7 @@ impl Server<'_> {
     }
 }
 
-impl Drop for Server<'_> {
+impl Drop for Server {
     fn drop(&mut self) {
         uninstall_hooks();
     }
@@ -583,4 +634,69 @@ fn client_socket() -> Option<OwnedFd> {
     // loop is inside this request, borrowed for the copy alone.
     let core = unsafe { BorrowedFd::borrow_raw(fd) };
     core.try_clone_to_owned().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::ipc::{self, Reply};
+    use crate::test_support::serve::{
+        assert_nested_cancelled, request_nesting, ASKED, NESTED_WAITS,
+    };
+    use crate::test_support::{free_port, with_client, SERVE_UNIT_PORTS};
+
+    const BUDGET: Duration = Duration::from_secs(10);
+
+    /// A clock that stands still until the nested request waits, then reads
+    /// one [`BUDGET`] on. The budget's cancel lands in the nested request
+    /// however late the host runs either of them.
+    struct UntilNested(Instant);
+
+    impl Clock for UntilNested {
+        fn now(&self) -> Instant {
+            self.0
+                + if NESTED_WAITS.load(Ordering::SeqCst) {
+                    BUDGET
+                } else {
+                    Duration::ZERO
+                }
+        }
+    }
+
+    /// The peer of a sync send may push a request back while it holds the
+    /// answer, and the core evaluates it nested in the request that waits.
+    /// The nested request starts with no cancel of its own and, when it ends,
+    /// puts back the one the waiting request had when it began. A budget's
+    /// cancel that lands meanwhile must not end with it, and stops the nested
+    /// request too.
+    #[test]
+    fn a_budgets_cancel_outlasts_a_request_nested_in_the_sync_send() {
+        ASKED.store(-1, Ordering::SeqCst);
+        Runtime::scope(|rt| {
+            let request = request_nesting(rt)?;
+            let poll = rt.poll()?;
+            let server = poll
+                .serve_ipc(free_port(SERVE_UNIT_PORTS))
+                .budget(BUDGET)
+                .clock(UntilNested(Instant::now()))
+                .start()?;
+            let port = server.port();
+            let reply = with_client(&poll, move || {
+                let mut sock = ipc::connect(port);
+                ipc::send(&mut sock, &request);
+                ipc::reply(&mut sock)
+            });
+            assert_eq!(reply, Reply::Error("cancel".into()));
+            let ends: Vec<Ended> = server.drain().iter().map(|end| end.ended).collect();
+            assert_eq!(ends, [Ended::Cancelled(By::Budget)]);
+            assert_nested_cancelled(rt);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            ASKED.load(Ordering::SeqCst),
+            1,
+            "urgent bytes the server got"
+        );
+    }
 }

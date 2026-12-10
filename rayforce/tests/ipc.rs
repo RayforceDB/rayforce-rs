@@ -310,8 +310,13 @@ fn credentials_reach_the_server() {
             support::linger(sock);
         });
         let opts = ConnectOptions::default().credentials("me", "secret");
-        ipc::Connection::connect(rt, "127.0.0.1", port, &opts)?;
+        let conn = ipc::Connection::connect(rt, "127.0.0.1", port, &opts)?;
         assert_eq!(rx.recv().unwrap(), b"me:secret\0");
+        assert_eq!(
+            format!("{conn:?}"),
+            format!("Connection {{ host: \"127.0.0.1\", port: {port}, open: true, .. }}"),
+            "the address and state, no credential"
+        );
         Ok(())
     })
     .unwrap();
@@ -584,6 +589,10 @@ fn send_timeout_expires_and_closes_the_client() {
         assert!(started.elapsed() < budget);
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
         assert_eq!(e.code().as_str(), "io");
+        assert!(
+            format!("{client:?}").ends_with("open: false, .. }"),
+            "{client:?}"
+        );
         Ok(())
     })
     .unwrap();

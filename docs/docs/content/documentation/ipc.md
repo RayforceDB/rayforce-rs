@@ -229,6 +229,7 @@ message type — a response wakes the call parked on it, and anything else is
 dispatched to the function the publisher named. You bind that name.
 
 ```rust no_run
+use std::time::Duration;
 use rayforce::{env, q, ConnectOptions, Poll, Runtime, Value};
 
 // The push handler. A q tickerplant sends `(`upd;`trade;tbl)` — two
@@ -258,7 +259,7 @@ fn main() -> rayforce::Result<()> {
         // or a process whose connection was reaped sits there looking healthy
         // while receiving nothing.
         while sub.is_alive() {
-            poll.run_for(200)?;   // `on_upd` fires from inside here
+            poll.run_for(Duration::from_millis(200))?;   // `on_upd` fires from inside here
         }
         println!("peer disconnected");
         Ok(())
@@ -309,12 +310,15 @@ stream, and implementors write ordinary safe Rust.
 
 /// note | Teardown order
 
-Closing a selector releases engine objects held for it, so a `Subscription`
-must die before the event loop it runs on. `Subscription` borrows its
-`Poll`, so the compiler enforces that half for you.
+Closing a selector releases engine objects held for it, so it has to happen
+while the runtime is alive. The runtime's teardown closes the loop first,
+every selector with it, whatever handles exist. A `Subscription` keeps a
+clone of its `Poll`, not a borrow, so it can sit in a struct beside the
+`Poll` or in a `thread_local!`; one that outlives the loop refuses every call,
+and dropping it closes nothing.
 
-The other half the scope enforces. The loop belongs to the `Runtime`, and
-both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
+The scope keeps the handles on its thread. The loop belongs to the `Runtime`,
+and both `Poll` and `Subscription` are `!Send`, so `Runtime::scope`'s bound
 refuses to let either leave the closure. What closes when, and what a
 `Poll` does once its loop is closed, is under *Teardown* in the
 [`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope).
@@ -341,6 +345,7 @@ global environment, a function defined in Rayfall or one bound with
 `rt.bind_vary`. That is an RDB a q publisher can write into:
 
 ```rust no_run
+use std::time::Duration;
 use rayforce::{Poll, Runtime};
 
 Runtime::scope(|rt| {
@@ -348,7 +353,7 @@ Runtime::scope(|rt| {
     let poll = rt.poll()?;
     let _listener = poll.serve_q(5010)?;
     loop {
-        poll.run_for(200)?;   // peers are accepted and served in here
+        poll.run_for(Duration::from_millis(200))?;   // peers are accepted and served in here
     }
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -367,6 +372,7 @@ so it should use the handle it gets as its argument. A hook takes the request
 as data in place of evaluating it:
 
 ```rust no_run
+use std::time::Duration;
 use rayforce::{Poll, Runtime};
 
 Runtime::scope(|rt| {
@@ -376,7 +382,7 @@ Runtime::scope(|rt| {
     poll.set_restricted(true)?;   // before the first accept or attach
     let _listener = poll.serve_q(5010)?;
     loop {
-        poll.run_for(200)?;
+        poll.run_for(Duration::from_millis(200))?;
     }
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -404,7 +410,7 @@ Runtime::scope(|rt| {
     let poll = rt.poll()?;
     let ipc = poll.serve_ipc(5011).budget(Duration::from_secs(10)).start()?;
     loop {
-        poll.run_for(100)?;   // requests are served in here
+        poll.run_for(Duration::from_millis(100))?;   // requests are served in here
         for end in ipc.drain() {
             println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
         }

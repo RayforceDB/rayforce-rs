@@ -18,6 +18,7 @@ use std::io::Write;
 use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::Duration;
 
 use rayforce::q::{self, MsgType};
 use rayforce::{sym, Dict, List, Runtime, Text, Value, Vector, I64};
@@ -130,7 +131,7 @@ fn an_encoded_async_frame_is_dispatched_without_a_reply() {
 
         // Served on: a reply would be waiting by now.
         sock.set_nonblocking(true).unwrap();
-        poll.run_for(50)?;
+        poll.run_for(Duration::from_millis(50))?;
         let mut byte = [0u8; 1];
         let read = std::io::Read::read(&mut sock, &mut byte);
         assert!(

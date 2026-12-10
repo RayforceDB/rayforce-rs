@@ -10,6 +10,7 @@
 )]
 
 pub(crate) mod ipc;
+pub(crate) mod serve;
 pub(crate) mod wire;
 
 use std::any::Any;
@@ -34,6 +35,8 @@ pub(crate) const IPC_PORTS: u16 = 22000;
 pub(crate) const IPC_SERVE_PORTS: u16 = 23000;
 pub(crate) const Q_SUBSCRIBE_PORTS: u16 = 24000;
 pub(crate) const LIFECYCLE_PORTS: u16 = 25000;
+/// The library's own unit tests, `serve::tests`, which include this module.
+pub(crate) const SERVE_UNIT_PORTS: u16 = 26000;
 
 /// Names the test a re-run of this test binary is the child for.
 const CHILD: &str = "RAYFORCE_TEST_CHILD";
@@ -254,7 +257,7 @@ pub(crate) fn pump_until<T>(poll: &Poll, mut f: impl FnMut() -> Option<T>) -> Op
         if let Some(v) = f() {
             return Some(v);
         }
-        poll.run_for(20).unwrap();
+        poll.run_for(Duration::from_millis(20)).unwrap();
     }
     f()
 }
@@ -277,7 +280,7 @@ pub(crate) fn with_client<T: Send + 'static>(
             Instant::now() < deadline,
             "the client is still waiting after {CLIENT_WAIT:?}"
         );
-        poll.run_for(20).unwrap();
+        poll.run_for(Duration::from_millis(20)).unwrap();
     }
     handle.join().unwrap()
 }

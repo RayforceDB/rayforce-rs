@@ -28,6 +28,15 @@
               the public signatures these ask to change, then removes this allowance"
 )]
 
+// A unit test that needs a crate-private seam (the serve watcher's clock)
+// drives a real server through the integration tests' support, which names
+// the crate `rayforce`.
+#[cfg(test)]
+extern crate self as rayforce;
+#[cfg(test)]
+#[path = "../tests/support/mod.rs"]
+mod test_support;
+
 mod connect;
 mod convert;
 mod dict;
@@ -66,7 +75,6 @@ pub use ops::Operation;
 pub use poll::Poll;
 pub use query::{Order, Select, Update};
 pub use runtime::Runtime;
-pub use serve::{Clock, Monotonic};
 pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextIter};
 pub use types::{Elem, Type};
 pub use value::Value;

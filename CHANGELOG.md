@@ -9,10 +9,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 - **Every public type implements `Debug`.** `Runtime`, `Poll`, `TcpClient`,
   `QConnection`, `QListener`, `Subscription`, `IpcServer`, `ServeIpc`,
-  `Monotonic`, `Expr`, `Select` and `Update` had none, so a
+  `Expr`, `Select` and `Update` had none, so a
   type of yours that holds one could not derive it. A handle prints what it
-  refers to, a port, an fd, a connection slot or a subscription id, and
-  never a pointer.
+  refers to, a host and port or a port, and whether its connection or loop
+  is open, and never a pointer or a credential.
 - **Lists and dicts iterate with `for`.** `for item in &list` yields each
   `Value`, and `for (key, value) in &dict` each pair, whether the dict
   keeps its keys in a typed vector or in a list. The iterators of a list, a
@@ -367,6 +367,36 @@ All notable changes to `rayforce` are documented here. This project adheres to
   where `encode(&msg)` stamped every frame sync and a publisher patched byte
   1 by hand. `MsgType` has `Async`, `Sync` and `Response`, the q wire's three
   kinds; `q::encode(&msg)` is `q::encode(&msg, MsgType::Sync)`.
+
+- **Breaking: the event-loop handles carry no lifetime.** `Poll` is
+  `Clone`, a second handle to the same loop, and still `!Send`.
+  `q::Subscription`, `q::Listener`, `ipc::ServerBuilder` and `ipc::Server`
+  keep a clone of the `Poll` they were made from, where they borrowed it, so
+  a struct can hold a `Poll` and a `Subscription` side by side, and a
+  `thread_local!` can keep a `Subscription` without `Box::leak`. Drop the
+  lifetime argument: `Subscription<'_>` is `Subscription`, and likewise
+  `Listener`, `ServerBuilder` and `Server`. As before, the runtime's
+  teardown closes the loop whatever handles exist, and from then on every
+  call that would reach the loop is refused, naming itself.
+
+  `Poll::run_for` takes a `Duration` and returns `Result<()>`:
+  `run_for(200)` is `run_for(Duration::from_millis(200))`. The slice
+  follows the connect timeout's rule: zero and one past `i32::MAX` ms are
+  refused with `range`, and one under 1 ms rounds up. A negative slice
+  blocked until `Poll::exit`; both are gone, with the exit code `run_for`
+  returned. `q::Listener::selector_id` is gone too: no public call takes the
+  id.
+
+  `Clock`, `Monotonic` and `ServerBuilder::clock` are gone from the public
+  API: a server measures its budget and each `RequestEnd::duration` on the
+  monotonic clock. The injectable clock was a test seam; it stays inside the
+  crate until the core enforces a request budget itself, and then goes.
+
+  `ipc::Ended`, `ipc::By`, `ipc::RequestEnd` and `q::Keepalive` are
+  `#[non_exhaustive]`, so a later outcome, cause or keepalive mode is not a
+  breaking change: a `match` on one from outside the crate needs a `_` arm,
+  and only the server builds a `RequestEnd`, whose fields stay public to
+  read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
 
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
