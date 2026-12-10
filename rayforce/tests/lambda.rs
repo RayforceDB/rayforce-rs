@@ -371,6 +371,26 @@ fn an_expression_from_another_scope_fails_with_a_name_error() {
 }
 
 #[test]
+fn a_global_a_container_kept_alive_is_unbound_by_the_next_apply() {
+    Runtime::scope(|rt| {
+        let before = globals(rt)?;
+        let fs: Value<List> = rt.eval("(list (fn [x] (* x x)))")?.try_into()?;
+        let f: Value<Lambda> = fs.get(0)?.try_into()?;
+        let name = called_name(&f.apply([col("a")])?);
+        // The handle drops while the list still holds the lambda, then the
+        // list drops inside the core: only the generated global is left.
+        drop(f);
+        drop(fs);
+        let other = lambda(rt, "(fn [x] x)")?;
+        let _ = other.apply([col("a")])?;
+        assert_eq!(globals(rt)?, before + 1);
+        assert!(rt.get_global(&name)?.is_none());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn apply_never_takes_a_name_already_bound() {
     Runtime::scope(|rt| {
         let a = lambda(rt, "(fn [x] x)")?;

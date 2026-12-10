@@ -139,9 +139,9 @@ assert_eq!(sum_sq.iter().map(I64::get).collect::<Vec<_>>(), [Some(29)]); // 4 + 
 The query names the lambda through a global, bound under a generated name
 on the first `apply` of that lambda object. Every handle to the object,
 clones and conversions included, shares it, and it is removed when the last
-handle drops, unless the engine still refers to the lambda elsewhere (a
-list, another global). An `Expr` run after that, or in another scope, fails
-with a `name` error.
+handle drops. If the engine still refers to the lambda then (a list, another
+global), the first `apply` after the engine lets go removes it. An `Expr` run
+after that, or in another scope, fails with a `name` error.
 
 The core's environment holds 1024 globals, about 400 taken at start-up, so
 several hundred lambdas can be applied at once. The core never frees an

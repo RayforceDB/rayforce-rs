@@ -427,11 +427,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `apply` binds one generated global per lambda object, however many
   handles, clones and conversions refer to it, where each `Fn` value bound
   its own and none was ever removed. The global is removed when the last
-  handle drops, unless the engine still refers to the lambda elsewhere, as a
-  list element or under another global. An `Expr` run after that, or in
-  another scope, fails with `name`. The core never frees an interned symbol,
-  so each generated name stays in its symbol table: applying a fresh lambda
-  object per request grows that table by one entry per object.
+  handle drops or, when the engine still refers to the lambda then, as a
+  list element or under another global, by the first `apply` after the
+  engine lets go. `apply` never takes a generated name already bound, and
+  never removes a global it did not bind. An `Expr` whose lambda was freed,
+  or run in another scope, fails with `name`. The core never frees an
+  interned symbol, so each generated name stays in its symbol table:
+  applying a fresh lambda object per request grows that table by one entry
+  per object.
 
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =

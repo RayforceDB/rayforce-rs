@@ -181,10 +181,11 @@ impl Value<Lambda> {
     /// The query names the **Lambda** through a **Global** that `apply`
     /// binds under a generated **Name**, once per **Lambda** object however
     /// many handles refer to it. It is removed when the last handle drops,
-    /// unless the engine still refers to the **Lambda** elsewhere, as a
-    /// **List** element or under another **Global**. The [`Expr`] stays
-    /// plain data; run after the **Lambda** was freed, or in another scope,
-    /// it fails with [`ErrorCode::Name`].
+    /// or, when the engine still refers to the **Lambda** then, as a **List**
+    /// element or under another **Global**, by the first `apply` after the
+    /// engine lets go. The [`Expr`] stays plain data; run after the
+    /// **Lambda** was freed, or in another scope, it fails with
+    /// [`ErrorCode::Name`].
     ///
     /// # Limits
     ///
@@ -238,6 +239,7 @@ impl Lambdas {
     fn name_for(&self, f: &Value<Lambda>) -> Result<String> {
         let ptr = f.as_ptr();
         let mut map = self.0.borrow_mut();
+        sweep(&mut map);
         if let Some(g) = map.get(&ptr) {
             if bound_to(g.id, ptr) {
                 return Ok(g.name.clone());
@@ -288,6 +290,34 @@ impl Lambdas {
         // reserved, so the delete cannot be refused.
         unsafe { sys::ray_env_set(id, std::ptr::null_mut()) };
     }
+}
+
+/// Unbind every generated **Global** that is the last holder of its
+/// **Lambda**, and forget every entry the environment no longer confirms.
+///
+/// A drop unbinds only when its handle and the **Global** are the last two
+/// references. Whatever else held the **Lambda** then, a **List** that
+/// drops after the handle (Rust drops a binding before the container it
+/// was read from) or the core's own references while the handle drops
+/// inside a Native handler, lets go later inside the core, where no drop
+/// runs. Each `apply` sweeps those up, so they cost slots only until the
+/// next one, a pass over at most the environment's 1024 entries.
+fn sweep(map: &mut HashMap<Raw, Generated>) {
+    map.retain(|&ptr, g| {
+        if !bound_to(g.id, ptr) {
+            return false;
+        }
+        // SAFETY: the **Global** holds a counted reference, so `ptr` is
+        // live; on the runtime's thread, as `name_for`'s caller is.
+        if unsafe { raw::rc_atomic(ptr) } != 1 {
+            return true;
+        }
+        // SAFETY: on the runtime's thread; a generated **Name** is not
+        // reserved. The delete releases the last reference, freeing the
+        // **Lambda** inside the core, where no handle's drop runs.
+        unsafe { sys::ray_env_set(g.id, std::ptr::null_mut()) };
+        false
+    });
 }
 
 /// The next generated **Name** with no **Global** bound to it, and its
