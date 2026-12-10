@@ -920,6 +920,10 @@ else, which the compiler will not point out.
   `Expr::op(Operation::As, [lit(sym("timestamp")), x])`, the Rayfall
   `(as 'timestamp x)`.
 
+- **The `lambda_demo` example is gone.** The functions page of the guide
+  runs each case it showed as a doctest: a call on a number, on a vector
+  and with two arguments, and `apply` in a query and inside `sum`.
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
