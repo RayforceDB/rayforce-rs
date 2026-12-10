@@ -6,6 +6,18 @@
 //! deliberately `!Send`/`!Sync`: the core is single-threaded with a
 //! thread-local VM, so values must never cross threads — and that same marker
 //! is what [`crate::Runtime::scope`] leans on to keep them inside their scope.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{self, Result};
 use crate::kinds::{Any, Kind, Vector};
@@ -101,11 +113,36 @@ fn refcount_overflow() -> ! {
 /// `f32` atom goes through its newtype, `Value::from(I32::try_from(x)?)`, and
 /// text through [`sym`](crate::sym) or [`string`](crate::string).
 ///
+/// ```
+/// use rayforce::{ErrorCode, Runtime, Value, Vector, F64, I32, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let n = Value::try_from(42)?;
+///     assert_eq!(i64::try_from(&n)?, 42);
+///     assert_eq!(Value::try_from(i64::MIN).unwrap_err().code(), ErrorCode::Range);
+///
+///     let missing = Value::from(I64::NULL);
+///     assert_eq!(I64::try_from(&missing)?, I64::NULL);
+///     assert_eq!(Option::<i64>::try_from(&missing)?, None);
+///     assert!(i64::try_from(&missing).is_err());
+///
+///     let small = Value::from(I32::try_from(7)?);
+///     assert_eq!(i32::try_from(&small)?, 7);
+///
+///     let prices = Value::<Vector<F64>>::from([F64::try_from(1.5)?, F64::NULL]);
+///     assert_eq!(prices.to_string(), "[1.5 0Nf]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
 /// # The argument rule
 ///
 /// A function that takes any value, such as [`Runtime::set_global`](crate::Runtime::set_global),
-/// the sends of [`ipc::Connection`](crate::ipc::Connection) and
-/// [`q::Subscription`](crate::q::Subscription), `push` on a [`Value<List>`](crate::List)
+/// the sends of [`ipc::Connection`](crate::ipc::Connection),
+/// [`q::Connection`](crate::q::Connection) and
+/// [`q::Subscription`](crate::q::Subscription), the arguments of
+/// [`Value<Lambda>::call`](Value::call), `push` on a [`Value<List>`](crate::List)
 /// and [`Value::dict`], takes `impl TryInto<Value, Error: Into<Error>>`: a
 /// handle of any kind, by value or by reference, an element newtype, an
 /// `i64`, `f64` or `bool`, or a `Vec`, array, slice, `&Vec` or `&[T; N]` of
@@ -134,7 +171,7 @@ fn refcount_overflow() -> ! {
 /// # }).unwrap();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
-/// ```no_run
+/// ```
 /// # use rayforce::{sym, Value, I32};
 /// # rayforce::Runtime::scope(|rt| {
 /// let x: i64 = 7;
@@ -154,7 +191,7 @@ fn refcount_overflow() -> ! {
 /// # }).unwrap();
 /// ```
 /// Control:
-/// ```no_run
+/// ```
 /// # use rayforce::{Value, Vector, I64};
 /// # rayforce::Runtime::scope(|_rt| {
 /// let v = Value::<Vector<I64>>::try_from(vec![1i64, 2])?;
@@ -173,6 +210,12 @@ fn refcount_overflow() -> ! {
 ///
 /// [`crate::Runtime::scope`] is what never produces one: every `Value` is
 /// dropped while its heap is alive, so reads and drops need no check.
+///
+/// One hole is open, [#113](https://github.com/RayforceDB/rayforce-rs/issues/113):
+/// a `Value` leaked with `Box::leak` lends `'static` borrows, such as the
+/// slice [`as_slice`](Value::as_slice) answers or a `&Text`, which are
+/// `Send` and can leave the scope. Reading one after its runtime ends reads
+/// unmapped or reused memory. Do not leak a `Value`.
 ///
 /// A `Value` is one pointer wide, and stays so: it carries no runtime tag. It is
 /// `repr(transparent)` over that pointer, so the core's argument array lends
@@ -303,6 +346,7 @@ impl<K: Kind> Value<K> {
     ///     v.as_any()
     /// }
     /// ```
+    #[must_use]
     pub fn as_any(&self) -> &Value {
         // SAFETY: every object is of kind `Any`.
         unsafe { self.cast_ref() }
@@ -355,7 +399,21 @@ impl<K: Kind> Value<K> {
 
     /// The engine's type of this value. Never fails: a type the crate does
     /// not model is [`Type::Other`].
+    ///
+    /// ```
+    /// use rayforce::{Elem, Runtime, Type, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     assert_eq!(rt.eval("7")?.ty(), Type::Atom(Elem::I64));
+    ///     assert_eq!(rt.eval("[1 2]")?.ty(), Type::Vector(Elem::I64));
+    ///     assert_eq!(rt.eval("(list 1 'a)")?.ty(), Type::List);
+    ///     assert_eq!(Value::null().ty(), Type::Null);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     #[inline]
+    #[must_use]
     pub fn ty(&self) -> Type {
         Type::of_code(self.type_code())
     }
@@ -366,7 +424,24 @@ impl<K: Kind> Value<K> {
     /// other null atoms are the untyped null singleton and a typed null of any
     /// type ([`Value::typed_null`], an `i64::MIN`, a NaN). False for every
     /// vector, list, dict and table, a vector holding nulls included.
+    ///
+    /// ```
+    /// use rayforce::{string, Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     assert!(Value::null().is_null());
+    ///     assert!(Value::from(I64::NULL).is_null());
+    ///     assert!(!Value::try_from(0)?.is_null());
+    ///     assert!(Value::try_from(rayforce::Str::NULL)?.is_null());
+    ///     assert!(!Value::try_from(string("x"))?.is_null());
+    ///     let holes = Value::<Vector<I64>>::from([I64::NULL, I64::NULL]);
+    ///     assert!(!holes.as_any().is_null());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     #[inline]
+    #[must_use]
     pub fn is_null(&self) -> bool {
         // SAFETY: a `Value` is live on the runtime's thread; `atom_is_null`
         // reads the payload arm the type code selects.
@@ -390,14 +465,30 @@ impl<K: Kind> Value<K> {
     /// # }).unwrap();
     /// ```
     /// Control — `compile_fail` passes on *any* build failure:
-    /// ```no_run
+    /// ```
     /// # rayforce::Runtime::scope(|_rt| {
     /// let a = rayforce::Value::null();
     /// assert!(rayforce::Value::ptr_eq(&a, &a.clone()));
     /// # Ok(())
     /// # }).unwrap();
     /// ```
+    ///
+    /// Equal contents are not the same object:
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let a = Value::<Vector<I64>>::try_from([1i64, 2])?;
+    ///     let b = Value::<Vector<I64>>::try_from([1i64, 2])?;
+    ///     assert!(Value::ptr_eq(&a, &a.clone()));
+    ///     assert!(!Value::ptr_eq(&a, &b));
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     #[inline]
+    #[must_use]
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
         a.ptr == b.ptr
     }
@@ -411,8 +502,27 @@ impl<K: Kind> Value<K> {
         unsafe { raw::len(self.as_ptr()) }
     }
 
-    /// Current core reference count (diagnostic).
+    /// The core's reference count of the object, for diagnostics: how many
+    /// handles, and holders inside the engine (a list, a global), share it.
+    /// The untyped null is not counted and answers 0.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::try_from(7)?;
+    ///     assert_eq!(v.ref_count(), 1);
+    ///     let w = v.clone();
+    ///     assert_eq!(v.ref_count(), 2);
+    ///     drop(w);
+    ///     assert_eq!(v.ref_count(), 1);
+    ///     assert_eq!(Value::null().ref_count(), 0);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     #[inline]
+    #[must_use]
     pub fn ref_count(&self) -> u32 {
         // SAFETY: a `Value` holds a reference and never outlives its scope or
         // leaves its thread, so `self` is live on the runtime's thread.
@@ -422,7 +532,20 @@ impl<K: Kind> Value<K> {
     /// Exact length in bytes of the frame [`serialize`](Self::serialize) would return for
     /// this value, IPC header included, computed without building that frame.
     ///
-    /// Errors (never a guessed size, never a frame built): when the core's size pass refuses
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+    ///     assert_eq!(v.frame_len()?, v.serialize()?.len());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Never a guessed size, never a frame built. When the core's size pass refuses
     /// the value, the error carries the code `serialize` gives for that refusal (an encoded
     /// column's failed decode, `oom` included, or `domain`) and a message naming `frame_len`.
     /// A lazy value fails with [`ErrorCode::Other`](crate::ErrorCode::Other) rather than being
@@ -505,7 +628,29 @@ impl<K: Kind> Value<K> {
         unsafe { error::Error::from_obj(err) }.context("frame_len")
     }
 
-    /// Serialize to a byte vector (core wire format with IPC header).
+    /// The value as a frame of the core's wire format, IPC header included:
+    /// the bytes a peer receives, and what [`deserialize`](Value::deserialize)
+    /// reads back. [`frame_len`](Value::frame_len) gives its length without
+    /// building it.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+    ///     let bytes = v.serialize()?;
+    ///     assert_eq!(Value::deserialize(&bytes)?.to_string(), "[1 2 3]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The core's refusal: [`ErrorCode::Domain`](crate::ErrorCode::Domain)
+    /// for a value it cannot encode or one past its size limit, the code of an
+    /// encoded column that fails to decode, [`ErrorCode::Oom`](crate::ErrorCode::Oom)
+    /// when it cannot allocate the frame.
     ///
     /// # Panics
     ///
@@ -576,11 +721,23 @@ impl Value {
         f(&owned)
     }
 
-    /// The untyped null singleton (`RAY_NULL_OBJ`).
+    /// The untyped null, the core's one missing value of no type
+    /// (`RAY_NULL_OBJ`): what the engine answers for a missing value whose type
+    /// it does not know. Its [`ty`](Value::ty) is [`Type::Null`].
     ///
-    /// `__ray_null` is a static in the C library, not a pool block, so it is
-    /// unaffected by the heap's teardown. Retain and release are no-ops for it
-    /// in the core too.
+    /// The one value made without a runtime: it is a static in the C
+    /// library, not on the engine's heap, so it needs no scope and prints
+    /// `null` on any thread. Retain and release are no-ops for it in the core.
+    ///
+    /// ```
+    /// use rayforce::{Type, Value};
+    ///
+    /// let null = Value::null();
+    /// assert!(null.is_null());
+    /// assert_eq!(null.ty(), Type::Null);
+    /// assert_eq!(null.to_string(), "null");
+    /// ```
+    #[must_use]
     pub fn null() -> Self {
         Self {
             ptr: raw::null_obj(),
@@ -597,7 +754,28 @@ impl Value {
     }
 
     /// Deserialize a value from bytes previously produced by [`Value::serialize`]
-    /// (or another Rayforce wire-format encoder).
+    /// (or another Rayforce wire-format encoder): one frame, IPC header
+    /// included.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Runtime, Value};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let bytes = Value::try_from(42)?.serialize()?;
+    ///     assert_eq!(i64::try_from(&Value::deserialize(&bytes)?)?, 42);
+    ///     let short = Value::deserialize(b"abc").unwrap_err();
+    ///     assert_eq!(short.code(), ErrorCode::Domain);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The core's refusal of bytes that are not a frame it can read, such as
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for fewer bytes than a
+    /// header; [`ErrorCode::Oom`](crate::ErrorCode::Oom) when it cannot
+    /// allocate the value.
     ///
     /// # Panics
     ///
@@ -625,6 +803,13 @@ impl Value {
     }
 }
 
+/// A new handle to the same object: one reference-count increment, no copy.
+/// A write through either handle copies the object first, so the other
+/// keeps its value.
+///
+/// Aborts the process when the count is at 2^31 - 1 or above, as
+/// `Arc::clone` does near `isize::MAX`: past `u32::MAX` the core's count
+/// would wrap and free the object under every handle (#25).
 impl<K: Kind> Clone for Value<K> {
     fn clone(&self) -> Self {
         // SAFETY: `self` is live and on the runtime's thread (a `Value`'s

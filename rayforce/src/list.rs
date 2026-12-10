@@ -3,6 +3,18 @@
 //!
 //! `ray_list_append` retains the appended item, so the source `Value` keeps its
 //! own reference.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{owned, Error, Result};
 use crate::kinds::List;
@@ -31,6 +43,19 @@ impl Value<List> {
 
     /// An empty list with room for `capacity` values.
     ///
+    /// ```
+    /// use rayforce::{sym, List, Runtime, Value};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let mut row = Value::<List>::with_capacity(2);
+    ///     row.push(1)?;
+    ///     row.push(sym("AAPL"))?;
+    ///     assert_eq!(row.to_string(), "(1 AAPL)");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
@@ -40,6 +65,7 @@ impl Value<List> {
         clippy::panic,
         reason = "a constructor has no Result: failing to allocate panics, as Vec's does"
     )]
+    #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
         Self::try_with_capacity(capacity)
             .unwrap_or_else(|e| panic!("rayforce: failed to allocate list: {e}"))
@@ -59,17 +85,57 @@ impl Value<List> {
         Ok(unsafe { l.into_kind() })
     }
 
-    /// Item count.
+    /// Item count. A nested list counts as one item.
+    ///
+    /// ```
+    /// use rayforce::{List, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let l: Value<List> = rt.eval("(list 1 (list 2 3))")?.try_into()?;
+    ///     assert_eq!(l.len(), 2);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn len(&self) -> usize {
         self.count()
     }
 
     /// True if the list has no items.
+    ///
+    /// ```
+    /// use rayforce::{List, Runtime, Value};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     assert!(Value::<List>::with_capacity(8).is_empty());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// Item `idx`, a new reference to it. Bounds-checked.
+    /// Item `idx`, a new handle to it, of unknown kind: the list's own
+    /// object, not a copy.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, List, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let l: Value<List> = rt.eval("(list 1 'a)")?.try_into()?;
+    ///     assert_eq!(i64::try_from(&l.get(0)?)?, 1);
+    ///     assert_eq!(l.get(2).unwrap_err().code(), ErrorCode::Range);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) past the end.
     pub fn get(&self, idx: usize) -> Result<Value> {
         self.as_any().element(idx)
     }
@@ -90,7 +156,20 @@ impl Value<List> {
         unsafe { Value::from_borrowed(e) }
     }
 
-    /// The items, each a new reference, front to back or back to front.
+    /// The items, each a new handle, front to back or back to front.
+    ///
+    /// ```
+    /// use rayforce::{List, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let l: Value<List> = rt.eval("(list 1 2.5 'a)")?.try_into()?;
+    ///     let shown: Vec<String> = l.iter().map(|v| v.to_string()).collect();
+    ///     assert_eq!(shown, ["1", "2.5", "a"]);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn iter(&self) -> ListIter<'_> {
         ListIter {
             list: self,
@@ -99,11 +178,33 @@ impl Value<List> {
         }
     }
 
-    /// Append a value (the list retains it). Copy-on-write move semantics.
+    /// Append anything that converts into a value, by [the argument
+    /// rule](Value#the-argument-rule). The list takes a reference of its own,
+    /// so a handle passed by reference stays valid. A list another handle
+    /// shares is copied first, so the write reaches this value alone.
+    ///
+    /// ```
+    /// use rayforce::{string, List, Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let mut l = Value::<List>::with_capacity(3);
+    ///     let xs = Value::<Vector<I64>>::try_from([1i64, 2])?;
+    ///     l.push(&xs)?;
+    ///     l.push(string("note"))?;
+    ///     l.push(true)?;
+    ///     assert_eq!(l.len(), 3);
+    ///     assert_eq!(xs.len(), 2);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Errors
+    ///
     /// The conversion's error, such as [`ErrorCode::Range`](crate::ErrorCode::Range)
-    /// for a value the core would read as null; the list is left as it was.
+    /// for a value the core would read as null; the core's error, such as
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom), when it cannot grow the
+    /// list. Either way the list is left as it was.
     pub fn push(&mut self, item: impl TryInto<Value, Error: Into<Error>>) -> Result<()> {
         let item: Value = item.try_into().map_err(Into::into)?;
         // SAFETY: `self` (a list) and `item` are live on the runtime's thread.
@@ -117,6 +218,18 @@ impl Value<List> {
 
 /// A list of `items`, each retained by the list; the source handles keep
 /// their own references.
+///
+/// ```
+/// use rayforce::{sym, List, Runtime, Value};
+///
+/// Runtime::scope(|_rt| {
+///     let items = [Value::try_from(1)?, Value::try_from(sym("a"))?];
+///     let l = Value::<List>::try_from(&items[..])?;
+///     assert_eq!(l.to_string(), "(1 a)");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 ///
 /// # Errors
 /// The core's error when it cannot allocate or grow the list, such as
@@ -144,6 +257,14 @@ impl TryFrom<&[Value]> for Value<List> {
 }
 
 /// A list of `items`, as from a slice of them.
+///
+/// # Errors
+///
+/// As from a slice, `Value::<List>::try_from(&items[..])`.
+///
+/// # Panics
+///
+/// As from a slice, `Value::<List>::try_from(&items[..])`.
 impl TryFrom<Vec<Value>> for Value<List> {
     type Error = Error;
     fn try_from(items: Vec<Value>) -> Result<Self> {
@@ -152,6 +273,14 @@ impl TryFrom<Vec<Value>> for Value<List> {
 }
 
 /// A list of `items`, as from a slice of them.
+///
+/// # Errors
+///
+/// As from a slice, `Value::<List>::try_from(&items[..])`.
+///
+/// # Panics
+///
+/// As from a slice, `Value::<List>::try_from(&items[..])`.
 impl<const N: usize> TryFrom<[Value; N]> for Value<List> {
     type Error = Error;
     fn try_from(items: [Value; N]) -> Result<Self> {

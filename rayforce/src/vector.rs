@@ -9,6 +9,18 @@
 //! Mutators (`set`/`push`) follow the core's copy-on-write move semantics: they
 //! consume the current buffer and install the (possibly relocated) result. A
 //! write that fails leaves the value as it was.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 pub use crate::elem::{Date, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8};
 use crate::error::{check, owned, owned_kind_or_panic, Error, ErrorCode, Result};
@@ -180,11 +192,25 @@ unsafe fn cell<T: Copy>(base: *const u8, idx: usize) -> T {
 impl<E: VecElem> Value<Vector<E>> {
     /// An empty vector of `E`s with room for `capacity` of them.
     ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let mut v = Value::<Vector<I64>>::with_capacity(2);
+    ///     assert!(v.is_empty());
+    ///     v.push(I64::try_from(1)?)?;
+    ///     assert_eq!(v.to_string(), "[1]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
     /// and when the core cannot allocate the room, as `Vec::with_capacity`
     /// panics.
+    #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
         assert_on_runtime_thread("Value::with_capacity");
         // SAFETY: on the runtime's thread (asserted above); the core takes
@@ -211,30 +237,75 @@ impl<E: VecElem> Value<Vector<E>> {
         Ok(unsafe { v.into_kind() })
     }
 
-    /// Element count.
+    /// Element count, nulls included.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL]);
+    ///     assert_eq!(v.len(), 2);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn len(&self) -> usize {
         self.count()
     }
 
-    /// True if the vector has no elements.
+    /// True if the vector has no elements. A vector of nulls is not empty.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     assert!(Value::<Vector<I64>>::with_capacity(4).is_empty());
+    ///     assert!(!Value::<Vector<I64>>::from([I64::NULL]).is_empty());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// Mark element `idx` as null: writes the type's sentinel into the payload
     /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
-    /// and raises the core's null flag, as `set(idx, I64::NULL)` does. Rejected
-    /// with `type` for `bool`/`u8` vectors and for slices, and with `range`
-    /// for an index past the end.
+    /// and raises the core's null flag, as `set(idx, I64::NULL)` does.
     ///
-    /// `is_null = false` is a no-op in the core — it cannot know the prior real
-    /// value — so the sentinel stays and the element remains null until the
-    /// caller overwrites it with `set`.
+    /// `is_null = false` does nothing: the core cannot know the value the
+    /// element held, so the sentinel stays and the element remains null until
+    /// the caller overwrites it with `set`.
     ///
     /// A vector this value shares (a clone, a global from `get_global`) is
     /// copied first, so the write reaches this value alone. A call refused for
-    /// a slice or an index past the end copies nothing; a
-    /// `bool`/`u8` vector is copied before the core refuses it.
+    /// a view from [`slice`](Self::slice) or an index past the end copies
+    /// nothing; a `bool`/`u8` vector is copied before the core refuses it.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+    ///     let before = v.clone();
+    ///     v.set_null(1, true)?;
+    ///     assert_eq!(v.to_string(), "[1 0Nl 3]");
+    ///     assert_eq!(before.to_string(), "[1 2 3]");
+    ///     v.set_null(1, false)?;
+    ///     assert_eq!(v.get(1), Some(I64::NULL));
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Type`] for a `B8` or `U8` vector, whose elements have no
+    /// null, and for a view from [`slice`](Self::slice);
+    /// [`ErrorCode::Range`] for an index past the end; the core's error,
+    /// such as [`ErrorCode::Oom`], when it cannot copy a shared vector.
     pub fn set_null(&mut self, idx: usize, is_null: bool) -> Result<()> {
         let op = || format!("set_null({idx})");
         // The core's refusals up to its range check, in its order, so these
@@ -263,11 +334,34 @@ impl<E: VecElem> Value<Vector<E>> {
     }
 
     /// A zero-copy view of the elements in `range`, as `&v[range]` is for a
-    /// slice: `v.slice(1..3)`, `v.slice(2..)`, `v.slice(..)`.
+    /// slice: `v.slice(1..3)`, `v.slice(2..)`, `v.slice(..)`. The view holds a
+    /// reference to the vector, which stays alive with it. A `set` or `push`
+    /// on the view copies its elements into a vector of its own first, so the
+    /// vector is never written through it; [`set_null`](Self::set_null) on a
+    /// view is refused.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?;
+    ///     let mut mid = v.slice(1..3)?;
+    ///     assert_eq!(mid.to_string(), "[2 3]");
+    ///     mid.set(0, I64::try_from(9)?)?;
+    ///     assert_eq!(mid.to_string(), "[9 3]");
+    ///     assert_eq!(v.to_string(), "[1 2 3 4]");
+    ///     assert!(v.slice(3..9).is_err());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Errors
+    ///
     /// [`ErrorCode::Range`] when the range ends past the vector's length or
     /// starts after its end, where a slice panics. The range is not clamped.
+    /// The core's error, such as [`ErrorCode::Oom`], when it cannot make the
+    /// view.
     pub fn slice(&self, range: impl RangeBounds<usize>) -> Result<Self> {
         let Range { start, end } = checked_range(range, self.len())?;
         // SAFETY: `self` is live, and the core borrows it; it checks the range
@@ -280,7 +374,25 @@ impl<E: VecElem> Value<Vector<E>> {
         unsafe { owned(r) }?.try_into()
     }
 
-    /// Concatenate two vectors of `E`s into a new one.
+    /// A new vector of `self`'s elements followed by `other`'s, nulls
+    /// included. Neither input changes.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let a = Value::<Vector<I64>>::try_from([1i64, 2])?;
+    ///     let b = Value::<Vector<I64>>::from([I64::NULL]);
+    ///     assert_eq!(a.concat(&b)?.to_string(), "[1 2 0Nl]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The core's error, such as [`ErrorCode::Oom`], when it cannot build the
+    /// new vector.
     pub fn concat(&self, other: &Self) -> Result<Self> {
         // SAFETY: both are live, and the core borrows both; it answers an owned
         // new vector or an owned error.
@@ -357,7 +469,23 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// Zero-copy view of the vector's storage as its elements: `&[I64]` for a
     /// `Value<Vector<I64>>`. No scan, no copy, no `Result`: a null is
     /// [`I64::NULL`], whose `get()` is `None`. The slice borrows `self`, so it
-    /// cannot outlive the vector.
+    /// cannot outlive the vector, nor see a write: every write takes
+    /// `&mut self`. A vector leaked with `Box::leak` is the exception, whose
+    /// `'static` slice can outlive the runtime, an open bug
+    /// ([#113](https://github.com/RayforceDB/rayforce-rs/issues/113)).
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, F64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let px = Value::<Vector<F64>>::from([F64::try_from(1.5)?, F64::NULL, F64::try_from(2.5)?]);
+    ///     let sum: f64 = px.as_slice().iter().filter_map(|x| x.get()).sum();
+    ///     assert_eq!(sum, 4.0);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn as_slice(&self) -> &[E] {
         let n = self.len();
         if n == 0 {
@@ -376,11 +504,37 @@ impl<E: FixedElem> Value<Vector<E>> {
 
     /// Element `idx`, or `None` past the end only: a null element is
     /// `Some(I64::NULL)`.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::<Vector<I64>>::from([I64::try_from(7)?, I64::NULL]);
+    ///     assert_eq!(v.get(0).and_then(I64::get), Some(7));
+    ///     assert_eq!(v.get(1), Some(I64::NULL));
+    ///     assert_eq!(v.get(2), None);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn get(&self, idx: usize) -> Option<E> {
         self.as_slice().get(idx).copied()
     }
 
-    /// The elements, front to back or back to front.
+    /// The elements, front to back or back to front, nulls included.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL]);
+    ///     let read: Vec<Option<i64>> = v.iter().map(I64::get).collect();
+    ///     assert_eq!(read, [Some(1), None]);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     pub fn iter(&self) -> std::iter::Copied<std::slice::Iter<'_, E>> {
         self.as_slice().iter().copied()
     }
@@ -388,9 +542,26 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// Overwrite element `idx` with `elem`. A null, such as `I64::NULL`, is
     /// then written through the core's set-null call, as
     /// [`set_null`](Self::set_null) writes it, so the core counts it as null.
-    /// A slice is copied into a vector of its own first, whatever `elem` is.
+    /// A slice is copied into a vector of its own first, whatever `elem` is,
+    /// and so is a vector another handle shares, so the write reaches this
+    /// value alone.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let mut v = Value::<Vector<I64>>::try_from([1i64, 2])?;
+    ///     v.set(0, I64::try_from(5)?)?;
+    ///     v.set(1, I64::NULL)?;
+    ///     assert_eq!(v.to_string(), "[5 0Nl]");
+    ///     assert!(v.set(2, I64::NULL).is_err());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Errors
+    ///
     /// [`ErrorCode::Range`] past the end, and the core's error when it cannot
     /// copy a shared vector or a slice.
     pub fn set(&mut self, idx: usize, elem: E) -> Result<()> {
@@ -423,11 +594,26 @@ impl<E: FixedElem> Value<Vector<E>> {
     }
 
     /// Append `elem`. A null, such as `I64::NULL`, is written through the
-    /// core's set-null call, so the core counts it as null.
+    /// core's set-null call, so the core counts it as null. A vector another
+    /// handle shares is copied first.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value, Vector, F64};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let mut v = Value::<Vector<F64>>::with_capacity(2);
+    ///     v.push(F64::try_from(0.5)?)?;
+    ///     v.push(F64::NULL)?;
+    ///     assert_eq!(v.to_string(), "[0.5 0Nf]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Errors
-    /// The core's error when it cannot grow the vector; the vector is left as
-    /// it was.
+    ///
+    /// The core's error, such as [`ErrorCode::Oom`], when it cannot grow the
+    /// vector; the vector is left as it was.
     pub fn push(&mut self, elem: E) -> Result<()> {
         // SAFETY: `self` is a live vector of `E` cells whose reference is the
         // one a growing write takes; the core copies one cell of `E`'s width
@@ -444,7 +630,22 @@ impl<E: FixedElem> Value<Vector<E>> {
     }
 }
 
-/// Element `idx`, panicking past the end as a slice does.
+/// Element `idx`: `v[0]`.
+///
+/// ```
+/// use rayforce::{Runtime, Value, Vector, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let v = Value::<Vector<I64>>::try_from([4i64, 5])?;
+///     assert_eq!(v[1].get(), Some(5));
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # Panics
+///
+/// Past the end, as a slice does. [`get`](Value::get) answers `None` there.
 impl<E: FixedElem> Index<usize> for Value<Vector<E>> {
     type Output = E;
     fn index(&self, idx: usize) -> &E {
@@ -460,7 +661,21 @@ impl<'a, E: FixedElem> IntoIterator for &'a Value<Vector<E>> {
     }
 }
 
-/// A vector of the elements, nulls included.
+/// A vector of the elements, nulls included: `iter.collect()`.
+///
+/// ```
+/// use rayforce::{Runtime, Value, Vector, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let odd: Value<Vector<I64>> = (1..6i64)
+///         .filter(|n| n % 2 == 1)
+///         .map(I64::try_from)
+///         .collect::<rayforce::Result<_>>()?;
+///     assert_eq!(odd.to_string(), "[1 3 5]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 ///
 /// # Panics
 ///
@@ -472,7 +687,19 @@ impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
     }
 }
 
-/// Appends each element, nulls included.
+/// Appends each element, nulls included, one at a time.
+///
+/// ```
+/// use rayforce::{Runtime, Value, Vector, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let mut v = Value::<Vector<I64>>::try_from([1i64])?;
+///     v.extend([I64::NULL, I64::try_from(3)?]);
+///     assert_eq!(v.to_string(), "[1 0Nl 3]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 ///
 /// # Panics
 ///

@@ -1,6 +1,18 @@
 //! Tables (`RAY_TABLE`): `Value<Table>`, a schema (column-name symbols)
 //! paired with a list of equal-length column vectors, with its construction,
 //! accessors, and on-disk / CSV I/O. Queries are in `query.rs`.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::kinds::{Table, Vector};
@@ -17,10 +29,37 @@ use std::path::Path;
 impl Value<Table> {
     // ---- construction ----
 
-    /// Build a table from column names and their column vectors.
+    /// Build a table from column names and their columns, each a vector or a
+    /// list, all of one length.
     ///
     /// Each column is retained by the table; the caller's `Value`s remain valid.
-    /// Errors if the counts differ or a name/column is invalid.
+    /// Names are not checked: an empty name, or one used twice, builds a
+    /// table with that name. No column builds an empty table.
+    ///
+    /// ```
+    /// use rayforce::{sym, Runtime, Value, Vector, Sym};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let t = Value::table(
+    ///         &["sym", "price"],
+    ///         &[
+    ///             Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?.into_any(),
+    ///             Value::try_from([101.5, 202.0])?,
+    ///         ],
+    ///     )?;
+    ///     assert_eq!(t.shape(), (2, 2));
+    ///     assert!(Value::table(&["a"], &[Value::try_from(1)?]).is_err());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Type`] for a column that is neither a vector nor a list;
+    /// [`ErrorCode::Other`] when the counts of names and columns differ, or
+    /// a column's length differs from the first's; the core's error, such
+    /// as [`ErrorCode::Oom`], when it cannot build the table.
     ///
     /// # Panics
     ///
@@ -84,6 +123,18 @@ impl Value<Table> {
     // ---- accessors ----
 
     /// Number of columns.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2 3] [4 5 6]))")?.try_into()?;
+    ///     assert_eq!(t.ncols(), 2);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn ncols(&self) -> usize {
         // SAFETY: `self` is live (a `Value`'s invariant), and the core
         // borrows it; it is total over any `ray_t`.
@@ -91,6 +142,18 @@ impl Value<Table> {
     }
 
     /// Number of rows.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2 3] [4 5 6]))")?.try_into()?;
+    ///     assert_eq!(t.nrows(), 3);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn nrows(&self) -> usize {
         // SAFETY: `self` is live (a `Value`'s invariant), and the core
         // borrows it; it is total over any `ray_t`.
@@ -98,23 +161,71 @@ impl Value<Table> {
     }
 
     /// `(rows, cols)`.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2 3] [4 5 6]))")?.try_into()?;
+    ///     assert_eq!(t.shape(), (3, 2));
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn shape(&self) -> (usize, usize) {
         (self.nrows(), self.ncols())
     }
 
     /// Row count, as [`nrows`](Self::nrows).
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a] (list [1 2 3]))")?.try_into()?;
+    ///     assert_eq!(t.len(), 3);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn len(&self) -> usize {
         self.nrows()
     }
 
-    /// True if the table has no rows.
+    /// True if the table has no rows, though it may have columns.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a] (list []))")?.try_into()?;
+    ///     assert!(t.is_empty());
+    ///     assert_eq!(t.ncols(), 1);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
     /// Column names in order, borrowed from the runtime's symbol table as
     /// they are: a name that is not UTF-8 is read, not rewritten, and the
-    /// empty name is empty text.
+    /// empty name is empty text. `&Text` compares with `&str`.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+    ///     assert_eq!(t.column_names(), ["a", "b"]);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Panics
     ///
@@ -124,6 +235,7 @@ impl Value<Table> {
         clippy::panic,
         reason = "a read with no Result: the core failing to make a symbol's text is an allocation failure"
     )]
+    #[must_use]
     pub fn column_names(&self) -> Vec<&Text> {
         (0..self.ncols())
             .map(|i| {
@@ -137,12 +249,30 @@ impl Value<Table> {
             .collect()
     }
 
-    /// The column named `name`, a new reference to it: `Ok(None)` when the
-    /// table has no such column, and an error when the core fails to produce
-    /// it (an encoded column that fails to decode, out of memory, a cancel).
+    /// The column named `name`, a new handle to it of unknown kind:
+    /// `Ok(None)` when the table has no such column. With a name used twice,
+    /// the first such column.
     ///
     /// A name the engine has never seen is not interned by the lookup, so a
     /// typo leaves the symbol table as it was.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value, Vector, I64};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
+    ///     let b: Value<Vector<I64>> = t.column("b")?.expect("a column b").try_into()?;
+    ///     assert_eq!(b.to_string(), "[3 4]");
+    ///     assert!(t.column("typo")?.is_none());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The core's error when it fails to produce the column: an encoded
+    /// column that fails to decode, [`ErrorCode::Oom`], a cancel.
     pub fn column(&self, name: &str) -> Result<Option<Value>> {
         // SAFETY: the core reads the `name.len()` bytes at `name` during the
         // call, and interns nothing.
@@ -156,9 +286,22 @@ impl Value<Table> {
         unsafe { column_answer(col) }
     }
 
-    /// The column at position `idx`, a new reference to it.
+    /// The column at position `idx`, a new handle to it of unknown kind.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
+    ///     assert_eq!(t.column_at(0)?.to_string(), "[1 2]");
+    ///     assert_eq!(t.column_at(2).unwrap_err().code(), ErrorCode::Range);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Errors
+    ///
     /// [`ErrorCode::Range`] past the last column, and the core's error when
     /// it fails to produce the column.
     pub fn column_at(&self, idx: usize) -> Result<Value> {
@@ -177,7 +320,23 @@ impl Value<Table> {
             .ok_or_else(|| Error::msg(ErrorCode::Other, format!("column at {idx} is unavailable")))
     }
 
-    /// All column vectors in order.
+    /// Every column in order, each a new handle of unknown kind.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
+    ///     let shown: Vec<String> = t.columns()?.iter().map(|c| c.to_string()).collect();
+    ///     assert_eq!(shown, ["[1 2]", "[3 4]"]);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The first error [`column_at`](Self::column_at) answers.
     pub fn columns(&self) -> Result<Vec<Value>> {
         (0..self.ncols()).map(|i| self.column_at(i)).collect()
     }
@@ -185,7 +344,33 @@ impl Value<Table> {
     // ---- CSV / on-disk I/O ----
 
     /// Read a CSV file, parsing its columns, in order, as `column_types`:
-    /// `&[Elem::Sym, Elem::F64, Elem::I64]`.
+    /// `&[Elem::Sym, Elem::F64, Elem::I64]`. The first line holds the column
+    /// names, as [`write_csv`](Self::write_csv) writes them.
+    ///
+    /// ```
+    /// use rayforce::{Elem, Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let path = std::env::temp_dir().join(format!("rayforce-doc-{}.csv", std::process::id()));
+    ///     let t: Value<Table> = rt.eval("(table [k v] (list ['a 'b] [1.5 2.5]))")?.try_into()?;
+    ///     t.write_csv(&path)?;
+    ///     let back = Value::read_csv(rt, &[Elem::Sym, Elem::F64], &path)?;
+    ///     assert_eq!(back.to_string(), t.to_string());
+    ///     # std::fs::remove_file(&path).ok();
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Io`] when the file cannot be read;
+    /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
+    /// a file it cannot parse as `column_types`.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the string that carries the path.
     pub fn read_csv(_rt: &Runtime, column_types: &[Elem], path: impl AsRef<Path>) -> Result<Self> {
         assert_on_runtime_thread("Value::read_csv");
         // The core's reader knows each vector type by the name it prints.
@@ -205,7 +390,32 @@ impl Value<Table> {
         unsafe { owned(r) }?.try_into()
     }
 
-    /// Write this table to a CSV file.
+    /// Write this table to a CSV file: a header line of the column names,
+    /// then a line per row. An existing file is replaced.
+    /// [`read_csv`](Self::read_csv) reads it back.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let path = std::env::temp_dir().join(format!("rayforce-doc-w-{}.csv", std::process::id()));
+    ///     let t: Value<Table> = rt.eval("(table [a] (list [1 2]))")?.try_into()?;
+    ///     t.write_csv(&path)?;
+    ///     assert!(std::fs::read_to_string(&path).unwrap().starts_with("a\n"));
+    ///     # std::fs::remove_file(&path).ok();
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Io`] when the file cannot be written, its directory
+    /// missing included; [`ErrorCode::Domain`] for a path holding a NUL.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the string that carries the path.
     pub fn write_csv(&self, path: impl AsRef<Path>) -> Result<()> {
         let path_v = path_atom(path.as_ref())?;
         let mut args = [self.as_ptr(), path_v.as_ptr()];
@@ -221,9 +431,39 @@ impl Value<Table> {
         Ok(())
     }
 
-    /// Save as a splayed (column-per-file) table under `dir`. An optional
-    /// symbol-file path may be supplied for enumerated symbol columns, of
-    /// the same type as `dir`, so a bare `None` needs no annotation.
+    /// Save as a splayed table under `dir`, one file per column.
+    /// [`load_splayed`](Self::load_splayed) reads it back.
+    ///
+    /// A symbol column is written as positions in a symbol file: at
+    /// `sym_path`, or with `None` at `dir/.sym`, or the parted root's `.sym`
+    /// when `dir` is a partition. Load with the same `sym_path`. It has the
+    /// type of `dir`, so a bare `None` needs no annotation.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let dir = std::env::temp_dir().join(format!("rayforce-doc-splay-{}", std::process::id()));
+    ///     let t: Value<Table> = rt.eval("(table [k v] (list ['a 'b] [1 2]))")?.try_into()?;
+    ///     t.save_splayed(&dir, None)?;
+    ///     let back = Value::load_splayed(rt, &dir, None)?;
+    ///     assert_eq!(back.to_string(), t.to_string());
+    ///     # drop(back);
+    ///     # std::fs::remove_dir_all(&dir).ok();
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Io`] when a file cannot be written;
+    /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
+    /// a path it refuses, such as one past its path limit.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the string that carries the path.
     pub fn save_splayed<P: AsRef<Path>>(&self, dir: P, sym_path: Option<P>) -> Result<()> {
         let dir_v = path_atom(dir.as_ref())?;
         let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
@@ -247,8 +487,21 @@ impl Value<Table> {
         Ok(())
     }
 
-    /// Load a splayed table from `dir`, with the symbol file at `sym_path`
-    /// if one is given, of the same type as `dir`.
+    /// Load a splayed table from `dir`, with the symbol file at `sym_path`,
+    /// or with `None` the one [`save_splayed`](Self::save_splayed) writes by
+    /// default. `sym_path` has the type of `dir`. The example on
+    /// `save_splayed` loads one.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Io`] when `dir` or a column file cannot be read;
+    /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
+    /// a path it refuses, such as one past its path limit, and for files
+    /// that are not a splayed table.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the string that carries the path.
     pub fn load_splayed<P: AsRef<Path>>(
         _rt: &Runtime,
         dir: P,
@@ -274,7 +527,30 @@ impl Value<Table> {
         unsafe { owned(r) }?.try_into()
     }
 
-    /// Load a partitioned table named `name` rooted at `root`.
+    /// Load the table `name` from every partition under `root`, a directory
+    /// whose subdirectories each hold a splayed copy of it, as one table.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let missing = Value::load_parted(rt, "/no/such/root", "trades").unwrap_err();
+    ///     assert_eq!(missing.code(), ErrorCode::Io);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Io`] when `root` cannot be read;
+    /// [`ErrorCode::Range`] for an empty `name`, the symbol null;
+    /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
+    /// partitions it cannot load.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the string that carries the path.
     pub fn load_parted(_rt: &Runtime, root: impl AsRef<Path>, name: &str) -> Result<Self> {
         assert_on_runtime_thread("Value::load_parted");
         let root_v = path_atom(root.as_ref())?;

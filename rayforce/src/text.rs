@@ -11,6 +11,18 @@
 //! A read borrows the engine's bytes and leaves the decoding to the caller:
 //! [`Text::as_str`] refuses bytes that are not UTF-8, [`Text::as_bytes`]
 //! gives them as they are, and [`Text::to_string_lossy`] replaces them.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::kinds::Vector;
@@ -59,6 +71,22 @@ pub struct StrText<'a>(Option<&'a [u8]>);
 /// `s` as a **Symbol**: `Value::try_from(sym("AAPL"))?` builds a symbol
 /// atom, and an array or `Vec` of them a `Value<Vector<Sym>>`. Writing it
 /// fails when `s` is empty, the core's null; [`Sym::NULL`] writes that.
+/// Making it touches no engine, so it needs no runtime.
+///
+/// ```
+/// use rayforce::{sym, ErrorCode, Runtime, Sym, Value, Vector};
+///
+/// Runtime::scope(|_rt| {
+///     let one = Value::try_from(sym("AAPL"))?;
+///     assert_eq!(one.to_string(), "AAPL");
+///     let many = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL, sym("b")])?;
+///     assert_eq!(many.get(1), Some(None));
+///     assert_eq!(Value::try_from(sym("")).unwrap_err().code(), ErrorCode::Range);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+#[must_use]
 pub fn sym(s: &str) -> SymText<'_> {
     SymText(Some(s))
 }
@@ -68,6 +96,23 @@ pub fn sym(s: &str) -> SymText<'_> {
 /// gave. `Value::try_from(string("AAPL"))?` builds a string atom, and an
 /// array or `Vec` of them a `Value<Vector<Str>>`. Writing it fails when
 /// `bytes` is empty, the core's null; [`Str::NULL`] writes that.
+/// Making it touches no engine, so it needs no runtime.
+///
+/// ```
+/// use rayforce::{string, Runtime, Str, Text, Value, Vector};
+///
+/// Runtime::scope(|_rt| {
+///     let s = Value::try_from(string("caf\u{e9}"))?;
+///     assert_eq!(<&Text>::try_from(&s)?.as_str()?, "caf\u{e9}");
+///     let raw = Value::try_from(string(b"\xff\xfe"))?;
+///     assert_eq!(<&Text>::try_from(&raw)?.as_bytes(), b"\xff\xfe");
+///     let notes = Value::<Vector<Str>>::try_from([string("a"), Str::NULL])?;
+///     assert_eq!(notes.len(), 2);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+#[must_use]
 pub fn string<B: AsRef<[u8]> + ?Sized>(bytes: &B) -> StrText<'_> {
     StrText(Some(bytes.as_ref()))
 }
@@ -97,7 +142,8 @@ pub(crate) fn intern(s: &str) -> Result<i64> {
     Ok(id)
 }
 
-/// A symbol atom, the null for [`Sym::NULL`].
+/// A symbol atom, the null for [`Sym::NULL`]. The example on [`sym`] builds
+/// one.
 ///
 /// # Errors
 /// [`ErrorCode::Range`] for `sym("")`, and the core's error when it cannot
@@ -126,7 +172,8 @@ impl TryFrom<SymText<'_>> for Value {
     }
 }
 
-/// A string atom holding the bytes exactly, the null for [`Str::NULL`].
+/// A string atom holding the bytes exactly, the null for [`Str::NULL`]. The
+/// example on [`string`] builds one.
 ///
 /// # Errors
 /// [`ErrorCode::Range`] for `string("")`, and the core's error when it cannot
@@ -275,10 +322,29 @@ crate::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<Str>>::t
 /// A read answers `Option<&Text>`, `None` for the empty value, the core's
 /// null for text, so a `Text` that a read gives is never empty.
 ///
-/// The bytes stay put while the runtime lives: a symbol's text lives in the
+/// The bytes stay put while the borrow lives: a symbol's text lives in the
 /// runtime's symbol table, which never moves or frees it before the runtime
 /// ends, and a string's in its atom or vector, which every write through
-/// another handle copies first.
+/// another handle copies first. A value leaked with `Box::leak` is the
+/// exception, whose `'static` text can outlive the runtime, an open bug
+/// ([#113](https://github.com/RayforceDB/rayforce-rs/issues/113)).
+///
+/// ```
+/// use rayforce::{string, sym, Runtime, Text, Value};
+///
+/// Runtime::scope(|_rt| {
+///     let s = Value::try_from(sym("AAPL"))?;
+///     let text = <&Text>::try_from(&s)?;
+///     assert_eq!(text, "AAPL");
+///     let raw = Value::try_from(string(b"a\xffb"))?;
+///     let text = <&Text>::try_from(&raw)?;
+///     assert!(text.as_str().is_err());
+///     assert_eq!(text.to_string_lossy(), "a\u{fffd}b");
+///     assert_eq!(format!("{text:?}"), r#""a\xFFb""#);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 #[derive(PartialEq, Eq)]
 #[repr(transparent)]
 pub struct Text([u8]);
@@ -291,9 +357,24 @@ impl Text {
         unsafe { &*(std::ptr::from_ref(bytes) as *const Self) }
     }
 
-    /// The bytes as a `&str`.
+    /// The bytes as a `&str`, borrowed.
+    ///
+    /// ```
+    /// use rayforce::{string, ErrorCode, Runtime, Text, Value};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let ok = Value::try_from(string("hi"))?;
+    ///     assert_eq!(<&Text>::try_from(&ok)?.as_str()?, "hi");
+    ///     let bad = Value::try_from(string(b"\xff"))?;
+    ///     let err = <&Text>::try_from(&bad)?.as_str().unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Domain);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Errors
+    ///
     /// [`ErrorCode::Domain`] when they are not UTF-8, the `Utf8Error` as its
     /// source.
     pub fn as_str(&self) -> Result<&str> {
@@ -301,7 +382,19 @@ impl Text {
             .map_err(|e| Error::caused(ErrorCode::Domain, "text is not UTF-8", e))
     }
 
-    /// The bytes as the engine stores them.
+    /// The bytes as the engine stores them, never empty.
+    ///
+    /// ```
+    /// use rayforce::{string, Runtime, Text, Value};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::try_from(string(b"\x00\xff"))?;
+    ///     assert_eq!(<&Text>::try_from(&v)?.as_bytes(), [0, 255]);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
     }
@@ -309,6 +402,18 @@ impl Text {
     /// The bytes as a `str`, each sequence that is not UTF-8 replaced with
     /// U+FFFD, as `OsStr::to_string_lossy` does: borrowed when they are
     /// UTF-8.
+    ///
+    /// ```
+    /// use rayforce::{string, Runtime, Text, Value};
+    ///
+    /// Runtime::scope(|_rt| {
+    ///     let v = Value::try_from(string(b"ok\xff"))?;
+    ///     assert_eq!(<&Text>::try_from(&v)?.to_string_lossy(), "ok\u{fffd}");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    #[must_use]
     pub fn to_string_lossy(&self) -> Cow<'_, str> {
         String::from_utf8_lossy(&self.0)
     }
@@ -388,6 +493,20 @@ impl fmt::Debug for Text {
 /// the empty symbol or string, the core's text null. `ty()` tells which of
 /// the two it was.
 ///
+/// ```
+/// use rayforce::{sym, Runtime, Sym, Text, Value};
+///
+/// Runtime::scope(|_rt| {
+///     let a = Value::try_from(sym("a"))?;
+///     assert_eq!(Option::<&Text>::try_from(&a)?.unwrap(), "a");
+///     assert_eq!(Option::<&Text>::try_from(&Value::try_from(Sym::NULL)?)?, None);
+///     assert_eq!(Option::<&Text>::try_from(&Value::null())?, None);
+///     assert!(Option::<&Text>::try_from(&Value::try_from(1)?).is_err());
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
 /// # Errors
 /// A mismatch for any other value, and [`ErrorCode::Oom`] when the core
 /// cannot make a loaded symbol's text.
@@ -413,8 +532,14 @@ impl<'a> TryFrom<&'a Value> for Option<&'a Text> {
     }
 }
 
-/// A symbol or a string atom read as text. Fails on a null with "expected
-/// sym or str, found null", where `Option<&Text>` reads `None`.
+/// A symbol or a string atom read as text. The example on [`Text`] reads
+/// both.
+///
+/// # Errors
+///
+/// [`ErrorCode::Type`] for a null, "expected sym or str, found null", where
+/// `Option<&Text>` reads `None`, and for any other value;
+/// [`ErrorCode::Oom`] when the core cannot make a loaded symbol's text.
 impl<'a> TryFrom<&'a Value> for &'a Text {
     type Error = Error;
     fn try_from(v: &'a Value) -> Result<Self> {
@@ -503,10 +628,24 @@ macro_rules! text_reads {
             /// Element `idx`: `None` past the end only, and `Some(None)` for
             /// the empty value, the core's null.
             ///
+            /// ```
+            /// use rayforce::{sym, Runtime, Sym, Value, Vector};
+            ///
+            /// Runtime::scope(|_rt| {
+            ///     let v = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL])?;
+            ///     assert_eq!(v.get(0).flatten().unwrap(), "a");
+            ///     assert_eq!(v.get(1), Some(None));
+            ///     assert_eq!(v.get(2), None);
+            ///     Ok(())
+            /// })
+            /// # .unwrap();
+            /// ```
+            ///
             /// # Panics
             ///
             /// When the core cannot make a loaded symbol's text, an
             /// allocation failure.
+            #[must_use]
             pub fn get(&self, idx: usize) -> Option<Option<&Text>> {
                 // SAFETY: `idx` is below the length (checked here).
                 (idx < self.len()).then(|| unsafe { self.text_or_panic(idx) })
@@ -514,6 +653,24 @@ macro_rules! text_reads {
 
             /// The elements, front to back or back to front, each
             /// `None` for the empty value.
+            ///
+            /// ```
+            /// use rayforce::{string, Runtime, Str, Value, Vector};
+            ///
+            /// Runtime::scope(|_rt| {
+            ///     let v = Value::<Vector<Str>>::try_from([string("x"), Str::NULL])?;
+            ///     let read: Vec<Option<String>> =
+            ///         v.iter().map(|t| t.map(|t| t.to_string_lossy().into_owned())).collect();
+            ///     assert_eq!(read, [Some("x".to_owned()), None]);
+            ///     Ok(())
+            /// })
+            /// # .unwrap();
+            /// ```
+            ///
+            /// # Panics
+            ///
+            /// The iterator panics where [`TextIter`] says.
+            #[must_use]
             pub fn iter(&self) -> TextIter<'_, $t> {
                 TextIter { vec: self, front: 0, back: self.len() }
             }

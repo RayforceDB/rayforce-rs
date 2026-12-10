@@ -83,6 +83,7 @@
 //!   and queries.
 //!
 //! [#113]: https://github.com/RayforceDB/rayforce-rs/issues/113
+#![cfg_attr(docsrs, feature(doc_cfg))]
 #![allow(
     missing_docs,
     clippy::missing_errors_doc,

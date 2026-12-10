@@ -1,4 +1,16 @@
 //! [`Type`] and [`Elem`]: the engine's types, by name rather than by code.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::raw::type_id;
 use rayforce_sys as sys;
@@ -10,6 +22,18 @@ use std::fmt;
 /// It names the type where a function takes one, such as
 /// [`Value::typed_null`](crate::Value::typed_null). The core adds types, so a
 /// `match` on this outside the crate needs a `_` arm.
+///
+/// ```
+/// use rayforce::{Elem, Runtime, Type, Value};
+///
+/// Runtime::scope(|_rt| {
+///     let missing = Value::typed_null(Elem::Date)?;
+///     assert_eq!(missing.ty(), Type::Atom(Elem::Date));
+///     assert_eq!(missing.to_string(), "0Nd");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Elem {
@@ -113,7 +137,7 @@ impl Elem {
 /// It prints in the core's own spelling, the name the core's `type` builtin
 /// reports: lower case for an atom (`i64`), upper case for a vector (`I64`).
 ///
-/// ```no_run
+/// ```
 /// use rayforce::{Elem, Runtime, Type};
 ///
 /// Runtime::scope(|rt| {

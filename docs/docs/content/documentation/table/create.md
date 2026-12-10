@@ -32,9 +32,10 @@ Runtime::scope(|_rt| {
 
 Columns are ordinary vectors. The two you'll reach for most are:
 
-- `Value::<Vector<I64>>::try_from([T])?` for numeric columns, where `T` is one of
-  `u8 / i16 / i32 / i64 / f32 / f64`; it returns a `Value<Vector<..>>` of the
-  matching element type.
+- `Value::<Vector<I64>>::try_from([1, 2, 3])?` and
+  `Value::<Vector<F64>>::try_from([1.5, 2.5])?` for `i64` and `f64` columns.
+  Any other width builds from its element type with `From`:
+  `Value::<Vector<I32>>::from([I32::try_from(1)?, I32::NULL])`.
 - `Value::<Vector<Sym>>::try_from([sym("a"), ..])?` for interned symbol
   columns (e.g. tickers, tags).
 
@@ -51,9 +52,9 @@ let syms   = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 # }).unwrap();
 ```
 
-!!! warning "Annotate integer literals"
-    Integer literals default to `i32` in Rust. For an `i64` column, write
-    `Value::<Vector<I64>>::try_from([1i64, 2, 3])?` — otherwise you get an `I32` column. See
+!!! tip "An unsuffixed integer is an `i64`"
+    Only `i64` and `f64` convert directly, so `[1, 2, 3]` builds an `I64`
+    column. Another width goes through its element type, as above. See
     [Integers](../data-types/integers.md) for the full type list, and
     [Strings](../data-types/string.md) for `string(..)` if you need real
     string columns rather than symbols.
@@ -62,7 +63,8 @@ let syms   = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 
 `Value::table` validates the inputs and returns a `Result`. It fails if:
 
-- the number of names does not equal the number of columns, or
+- the number of names does not equal the number of columns,
+- a column is not a vector or a list, or
 - the columns do not all have the same number of rows.
 
 ```rust

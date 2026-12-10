@@ -30,6 +30,18 @@
 //! no null reads as `None` here, though the core's own vector null test calls
 //! it "not null" until the vector's null flag is raised. The two agree once
 //! the core keeps a separate validity mask (RayforceDB/rayforce#2520).
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use crate::error::{Error, ErrorCode, Result};
 use std::cmp::Ordering;
@@ -58,6 +70,16 @@ macro_rules! min_null {
             pub const NULL: Self = Self($n::MIN);
 
             #[doc = concat!("The value, or `None` for the core's null. The only way out to `", stringify!($n), "`.")]
+            ///
+            /// ```
+            #[doc = concat!("use rayforce::", stringify!($name), ";")]
+            ///
+            #[doc = concat!("assert_eq!(", stringify!($name), "::try_from(7)?.get(), Some(7));")]
+            #[doc = concat!("assert_eq!(", stringify!($name), "::NULL.get(), None);")]
+            #[doc = concat!("assert!(", stringify!($name), "::try_from(", stringify!($n), "::MIN).is_err());")]
+            /// # Ok::<(), rayforce::Error>(())
+            /// ```
+            #[must_use]
             pub const fn get(self) -> Option<$n> {
                 if self.0 == $n::MIN {
                     None
@@ -83,7 +105,11 @@ macro_rules! min_null {
             }
         }
 
-        #[doc = concat!("The only way in: refuses `", stringify!($n), "::MIN`, the core's null, with [`ErrorCode::Range`].")]
+        /// The only way in. The example on `get` makes one.
+        ///
+        /// # Errors
+        ///
+        #[doc = concat!("[`ErrorCode::Range`] for `", stringify!($n), "::MIN`, the core's null; write `", stringify!($name), "::NULL` to store a null.")]
         impl TryFrom<$n> for $name {
             type Error = Error;
             fn try_from(x: $n) -> Result<Self> {
@@ -129,6 +155,17 @@ macro_rules! nan_null {
             pub const NULL: Self = Self($n::NAN);
 
             #[doc = concat!("The value, or `None` for the core's null, any NaN. The only way out to `", stringify!($n), "`.")]
+            ///
+            /// ```
+            #[doc = concat!("use rayforce::", stringify!($name), ";")]
+            ///
+            #[doc = concat!("assert_eq!(", stringify!($name), "::try_from(1.5)?.get(), Some(1.5));")]
+            #[doc = concat!("assert_eq!(", stringify!($name), "::NULL.get(), None);")]
+            #[doc = concat!("assert!(", stringify!($name), "::try_from(", stringify!($n), "::NAN).is_err());")]
+            #[doc = concat!("assert_eq!(", stringify!($name), "::NULL, ", stringify!($name), "::NULL);")]
+            /// # Ok::<(), rayforce::Error>(())
+            /// ```
+            #[must_use]
             pub fn get(self) -> Option<$n> {
                 if self.0.is_nan() {
                     None
@@ -154,7 +191,12 @@ macro_rules! nan_null {
             }
         }
 
-        /// The only way in: refuses NaN, the core's null, with [`ErrorCode::Range`].
+        /// The only way in. The example on `get` makes one. An infinity is
+        /// kept as it is.
+        ///
+        /// # Errors
+        ///
+        #[doc = concat!("[`ErrorCode::Range`] for any NaN, the core's null; write `", stringify!($name), "::NULL` to store a null.")]
         impl TryFrom<$n> for $name {
             type Error = Error;
             fn try_from(x: $n) -> Result<Self> {
@@ -214,6 +256,14 @@ pub struct B8(u8);
 impl B8 {
     /// `Some(true)` for any byte but zero; never `None`, which keeps the read
     /// shape of the other element types.
+    ///
+    /// ```
+    /// use rayforce::B8;
+    ///
+    /// assert_eq!(B8::from(true).get(), Some(true));
+    /// assert_eq!(B8::from(false).get(), Some(false));
+    /// ```
+    #[must_use]
     #[expect(
         clippy::unnecessary_wraps,
         reason = "every element type reads through the same Option shape"
@@ -293,6 +343,14 @@ pub struct U8(u8);
 impl U8 {
     /// The byte; never `None`, which keeps the read shape of the other
     /// element types.
+    ///
+    /// ```
+    /// use rayforce::U8;
+    ///
+    /// assert_eq!(U8::from(0).get(), Some(0));
+    /// assert_eq!(U8::from(255).get(), Some(255));
+    /// ```
+    #[must_use]
     #[expect(
         clippy::unnecessary_wraps,
         reason = "every element type reads through the same Option shape"
@@ -349,6 +407,17 @@ impl Guid {
 
     /// The bytes, or `None` for the core's null. The only way out to
     /// `[u8; 16]`.
+    ///
+    /// ```
+    /// use rayforce::Guid;
+    ///
+    /// let g = Guid::try_from([7; 16])?;
+    /// assert_eq!(g.get(), Some([7; 16]));
+    /// assert_eq!(Guid::NULL.get(), None);
+    /// assert!(Guid::try_from([0; 16]).is_err());
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
     pub fn get(self) -> Option<[u8; 16]> {
         if self == Self::NULL {
             None
@@ -374,8 +443,12 @@ impl From<Guid> for Option<[u8; 16]> {
     }
 }
 
-/// The only way in: refuses 16 zero bytes, the core's null, with
-/// [`ErrorCode::Range`].
+/// The only way in. The example on [`Guid::get`] makes one.
+///
+/// # Errors
+///
+/// [`ErrorCode::Range`] for 16 zero bytes, the core's null; write
+/// `Guid::NULL` to store a null.
 impl TryFrom<[u8; 16]> for Guid {
     type Error = Error;
     fn try_from(bytes: [u8; 16]) -> Result<Self> {
@@ -388,6 +461,15 @@ impl TryFrom<[u8; 16]> for Guid {
 }
 
 /// The 8-4-4-4-12 form in lower-case hex, the null's zeros included.
+///
+/// ```
+/// use rayforce::Guid;
+///
+/// let g = Guid::try_from([0xab; 16])?;
+/// assert_eq!(g.to_string(), "abababab-abab-abab-abab-abababababab");
+/// assert_eq!(Guid::NULL.to_string(), "00000000-0000-0000-0000-000000000000");
+/// # Ok::<(), rayforce::Error>(())
+/// ```
 impl fmt::Display for Guid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, b) in self.0.iter().enumerate() {
@@ -410,9 +492,22 @@ impl fmt::Debug for Guid {
     }
 }
 
-/// Parses the 8-4-4-4-12 form, either case. Text that is not that form is
-/// [`ErrorCode::Parse`]; all zeros, the null, is refused as `TryFrom` refuses
-/// it.
+/// Parses the 8-4-4-4-12 form, either case.
+///
+/// ```
+/// use rayforce::{ErrorCode, Guid};
+///
+/// let g: Guid = "6BA7B810-9DAD-11D1-80B4-00C04FD430C8".parse()?;
+/// assert_eq!(g.to_string(), "6ba7b810-9dad-11d1-80b4-00c04fd430c8");
+/// let bad = "6ba7b810".parse::<Guid>().unwrap_err();
+/// assert_eq!(bad.code(), ErrorCode::Parse);
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// # Errors
+///
+/// [`ErrorCode::Parse`] for text that is not that form;
+/// [`ErrorCode::Range`] for all zeros, the null, as `TryFrom` refuses it.
 impl FromStr for Guid {
     type Err = Error;
     fn from_str(s: &str) -> Result<Self> {
