@@ -492,9 +492,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   until that is fixed it must tolerate running again: one that appends
   would append twice.
 
-  A value constructor such as `Value::i64` takes no token and still panics
-  on a thread with no live runtime, and so do `Value::serialize` and
-  `Value::frame_len`, since `Value::null()` is made with no runtime (#79). That rule is stated once, on `Runtime`, and every
+  A value constructor such as `Value::try_from(42)` takes no token and
+  still panics on a thread with no live runtime, and so do
+  `Value::serialize` and `Value::frame_len`, since `Value::null()` is made
+  with no runtime (#79). That rule is stated once, on `Runtime`, and every
   function that can panic by it links there from a `# Panics` section.
 
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
@@ -515,22 +516,21 @@ All notable changes to `rayforce` are documented here. This project adheres to
   where most carried `ErrorCode::Other`. Match on the new code where you
   matched `Other`:
 
-  - a value of the wrong kind or element type (`as_i64` on a symbol,
-    `as_slice::<f64>()` on an `I64` vector, `push`, `set`, the `dict_*`
-    methods and `list_push` on another kind, `Table::from_value`,
-    `Table::new` given a column that is no vector or list,
-    `Fn::from_value`, `Fn::new` on source that is no `(fn …)`) gives
+  - a value of the wrong kind or element type (`i64::try_from(&v)` on a
+    symbol, `try_into` a kind the value is not, such as `Value<Table>` from
+    a dict or `Value<Lambda>` from a number, and
+    `Value::table` given a column that is no vector or list) gives
     `Type`. Its text names what was expected and what was found, and a
     failed check allocates nothing, so trying one kind after another is
     cheap;
-  - an index or count out of bounds (`get`, `set`, `Table::column_at`,
-    `Table::head` or `tail` of `i64::MIN` rows, a chrono date, time or
+  - an index or count out of bounds (`get`, `set`, `column_at`, `head` or
+    `tail` of more rows than `i64::MAX`, a chrono date, time or
     timestamp past chrono's range, a q timeout or keepalive past
     `i32::MAX` ms, more q column names than an `i32` counts) gives
     `Range`;
   - text holding an interior NUL byte (`eval` source, a bound function's
     name, a host, user, password or q column name) gives `Domain`, with
-    the `NulError` as `source()`;
+    the `NulError` as `source()`, except for a password;
   - the scope's thread or the `serve_ipc` watcher thread failing to start
     still gives `Other`, now with the OS error as `source()`.
 
@@ -538,17 +538,17 @@ All notable changes to `rayforce` are documented here. This project adheres to
   refusing call.
 
   A failed connect carries a code a caller can match, where every one
-  carried `Other`. `TcpClient::connect` gives `Io` for a refused
+  carried `Other`. `ipc::Connection::connect` gives `Io` for a refused
   connection, a timeout, a socket error (with the OS error as `source()`),
   a handshake cut short, a transport policy refusal and a failed upgrade;
   `Access` for a missing or rejected password; `Version` for another wire
   version; `Range` for a `user:password` past 254 bytes; and `Limit` when
-  the core runs out of memory or connections. `QConnection::connect` and
-  its siblings give `Io` for a socket failure or a timeout, and `Access`
+  the core runs out of memory or connections. `q::Connection::connect`
+  gives `Io` for a socket failure or a timeout, and `Access`
   for a failed login, which rayforce-q also reports for a peer that hangs
   up during it. Match on `ErrorCode::Io` where you matched `Other` for a
   refused or timed-out connect, and on `ErrorCode::Access` for a rejected
-  password. `QConnection::execute`'s move to `Io` already shipped in #89.
+  password. `q::Connection::execute`'s move to `Io` already shipped in #89.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
@@ -563,10 +563,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   closes the event loop first, when the closure returns or unwinds, so
   `.ipc.on.close` hooks run with everything alive; then drops the thread's
   thread-locals; then destroys the runtime. From the moment the loop closes,
-  `Poll`'s methods return errors, `Poll::install` and `TcpClient::connect`
-  refuse, a kept `TcpClient` refuses to send, a close hook's send included,
-  and dropping one leaves the connections alone. Each refusal names the API
-  that refused.
+  `Poll`'s methods return errors, `rt.poll()` and
+  `ipc::Connection::connect` refuse, a kept `ipc::Connection` refuses to
+  send, a close hook's send included, and dropping one leaves the
+  connections alone. Each refusal names the API that refused.
 
 - **Breaking: a `TcpClient` or `Subscription` whose connection is gone fails
   with `ErrorCode::Io`, where it failed with `ErrorCode::Other` or
@@ -706,11 +706,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   upstream as RayforceDB/rayforce#2380, will close both gaps.
 
 - **A handle kept in a `thread_local!` no longer outlives its runtime (#78).**
-  The usual "compile it once" cache let a `Value`, `Fn`, `Poll` or
-  `TcpClient` survive its scope. The core unmaps the heap at teardown whatever
-  the refcounts say, and the next runtime's heap lands at the same addresses,
-  so the handle read, freed or closed that runtime's objects, with nothing
-  reported. A cached `Fn` called in the next scope failed with `head is not
+  The usual "compile it once" cache let a `Value`, a `Value<Lambda>`, a
+  `Poll` or an `ipc::Connection` survive its scope. The core unmaps the
+  heap at teardown whatever the refcounts say, and the next runtime's heap
+  lands at the same addresses, so the handle read, freed or closed that runtime's objects, with nothing
+  reported. A cached lambda called in the next scope failed with `head is not
   callable, got LIST`. The cache now belongs to the scope's thread, so it
   works for the whole scope and starts empty in the next.
 
