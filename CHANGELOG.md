@@ -526,6 +526,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   cause intact. As with `std::io::Error`, `source()` is the wrapped error's
   own source, not the wrapped error, whose text `Display` already prints, so
   a report that walks `source()` (anyhow's `{:#}`) prints each cause once.
+  The compiler does not flag code that downcasts the wrapped error through
+  `source()`: `e.source().and_then(|s| s.downcast_ref::<io::Error>())`
+  still compiles but no longer finds the wrapped error. Write
+  `e.get_ref().and_then(|s| s.downcast_ref::<io::Error>())` instead.
   `Result<T, E = Error>` takes another error type.
 
   Errors the bindings raise carry the core code that names the failure,
