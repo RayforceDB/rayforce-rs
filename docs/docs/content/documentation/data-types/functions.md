@@ -1,13 +1,13 @@
 # :material-function-variant: Functions (Lambda)
 
-A `Fn` is a user-defined **lambda function** (`Type::Lambda`). It
-wraps a compiled function object built from Rayfall source — for example
-`(fn [x] (* x x))` — and can be applied either directly or inside a
-[query](../query-guide/select.md).
+A **Lambda** is a function written in Rayfall, such as `(fn [x] (* x x))`,
+and compiled by the runtime (`Type::Lambda`). Its handle is `Value<Lambda>`,
+one more kind of [`Value`](values.md). It can be called directly or applied
+inside a [query](../query-guide/select.md).
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{Fn, Runtime, Value};
+use rayforce::{Lambda, Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -17,114 +17,113 @@ Runtime::scope(|rt| {
 ```
 ///
 
-## Construction
+## Getting one
 
-Compile a lambda from its Rayfall source with `Fn::new`. The source must be a
-`(fn …)` expression:
+A lambda only comes from evaluation: `rt.eval`, a global read with
+`rt.get_global`, an IPC reply or a Native handler's argument. It is typed with
+`try_into`, as every kind is; there is no constructor.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Lambda, Runtime, Value};
 # Runtime::scope(|rt| {
-let square = Fn::new("(fn [x] (* x x))")?;
-assert_eq!(square.source(), Some("(fn [x] (* x x))"));
+let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
+
+rt.eval("(set sq (fn [x] (* x x)))")?;
+let sq: Value<Lambda> = rt.get_global("sq")?.expect("sq is bound").try_into()?;
 # Ok(())
 # }).unwrap();
 ```
 
-Passing anything that is not a `(fn …)` expression is an error:
+A value of another kind is refused with a `Type` error naming what it found:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::{ErrorCode, Lambda, Runtime, Value};
 # Runtime::scope(|rt| {
-assert!(Fn::new("(+ 1 2)").is_err());
+let err = Value::<Lambda>::try_from(rt.eval("42")?).unwrap_err();
+assert_eq!(err.code(), ErrorCode::Type);
+assert_eq!(err.to_string(), "type: expected LAMBDA, found i64");
 # Ok(())
 # }).unwrap();
 ```
 
 ## Direct call
 
-`call` applies the lambda and evaluates immediately. It works on a scalar…
+`call` applies the lambda and evaluates at once. Its arguments are plain Rust
+values, given as a tuple, an array, a `Vec` or a slice, `()` for none:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Lambda, Runtime, Value, Vector, I64};
 # Runtime::scope(|rt| {
-let square = Fn::new("(fn [x] (* x x))")?;
-assert_eq!(i64::try_from(&square.call(&[Value::try_from(5)?])?)?, 25);
-# Ok(())
-# }).unwrap();
-```
+let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
+assert_eq!(i64::try_from(&add.call((10i64, 32i64))?)?, 42);
+assert_eq!(i64::try_from(&add.call([1i64, 2])?)?, 3);
 
-…or element-wise over a vector:
-
-```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value, Vector, I64};
-# Runtime::scope(|rt| {
-let square = Fn::new("(fn [x] (* x x))")?;
-let out: Value<Vector<I64>> = square.call(&[Value::try_from([2i64, 3, 4])?])?.try_into()?;
+let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
+let out: Value<Vector<I64>> = square.call(([2i64, 3, 4],))?.try_into()?;
 assert_eq!(out.iter().map(I64::get).collect::<Vec<_>>(), [Some(4), Some(9), Some(16)]);
+
+let seven: Value<Lambda> = rt.eval("(fn [] 7)")?.try_into()?;
+assert_eq!(i64::try_from(&seven.call(())?)?, 7);
 # Ok(())
 # }).unwrap();
 ```
 
-Multiple arguments are passed in order:
+Each argument converts as any value does (see the
+[overview](overview.md)): an `i64`, `f64` or `bool`, an element type such as
+`I32`, text through `sym` or `string`, or an existing `Value` or handle. Every
+argument reaches the lambda as data: a symbol is never looked up as a name, and
+a list is never run.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::{sym, Lambda, Runtime, Text, Value};
 # Runtime::scope(|rt| {
-let add = Fn::new("(fn [x y] (+ x y))")?;
-assert_eq!(i64::try_from(&add.call(&[Value::try_from(10)?, Value::try_from(32)?])?)?, 42);
+let id: Value<Lambda> = rt.eval("(fn [x] x)")?.try_into()?;
+let out = id.call((sym("A"),))?; // no global `A` needed
+assert_eq!(<&Text>::try_from(&out)?, "A");
 # Ok(())
 # }).unwrap();
 ```
+
+The argument count is not checked before the core checks it: a wrong count is
+the core's `domain` error, `expected 2 args, got 1`.
 
 ## Applying inside a query
 
-`apply` turns a lambda into an [`Expr`](../query-guide/expressions.md), so it can
-feed a projection, a predicate, or an aggregation. It returns a `Result` because
-the lambda is bound into the global environment on first use (the query DAG
-compiler resolves it by name):
+`apply` takes the same argument shapes, each converting into an
+[`Expr`](../query-guide/expressions.md), and returns an `Expr` that calls the
+lambda when the query runs. Columns and numbers mix in one call:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Fn, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
+# use rayforce::{col, sym, Lambda, Runtime, Sym, Value, Vector, I64};
 # Runtime::scope(|rt| {
-use rayforce::{col, Fn, Table, Value};
-
 let t = Value::table(
     &["id", "value"],
     &[Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?.into_any(), Value::try_from([2i64, 3, 4])?],
 )?;
 
-let square = Fn::new("(fn [x] (* x x))")?;
+let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
 let out = t
     .select()
     .col("id")
-    .agg("squared", square.apply([col("value")])?)
+    .agg("next", add.apply((col("value"), 1i64))?)
     .execute()?;
 
-let squared: Value<Vector<I64>> = out.column("squared")?.expect("a squared column").try_into()?;
-assert_eq!(squared.iter().map(I64::get).collect::<Vec<_>>(), [Some(4), Some(9), Some(16)]);
+let next: Value<Vector<I64>> = out.column("next")?.expect("a next column").try_into()?;
+assert_eq!(next.iter().map(I64::get).collect::<Vec<_>>(), [Some(3), Some(4), Some(5)]);
 # Ok(())
 # }).unwrap();
 ```
 
-Because `apply` yields a plain `Expr`, you can wrap it like any other
-expression — for instance in an aggregate:
+The `Expr` is plain data, so you can wrap it like any other expression, for
+instance in an aggregate:
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value, Vector, I64};
+# use rayforce::{col, Lambda, Runtime, Value, Vector, I64};
 # Runtime::scope(|rt| {
 use rayforce::expr::sum;
-use rayforce::{col, Fn, Table, Value};
 
 let t = Value::table(&["value"], &[Value::try_from([2i64, 3, 4])?])?;
-let square = Fn::new("(fn [x] (* x x))")?;
+let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
 let out = t
     .select()
     .agg("sum_sq", sum(square.apply([col("value")])?))
@@ -136,46 +135,46 @@ assert_eq!(sum_sq.iter().map(I64::get).collect::<Vec<_>>(), [Some(29)]); // 4 + 
 # }).unwrap();
 ```
 
+/// note | The global `apply` generates
+The query names the lambda through a global, bound under a generated name
+on the first `apply` of that lambda object. Every handle to the object,
+clones and conversions included, shares it, and it is removed when the last
+handle drops, unless the engine still refers to the lambda elsewhere (a
+list, another global). An `Expr` run after that, or in another scope, fails
+with a `name` error.
+
+The core's environment holds 1024 globals, about 400 taken at start-up, so
+several hundred lambdas can be applied at once. The core never frees an
+interned symbol, so each generated name stays in its symbol table for the
+life of the process: a service that applies a fresh lambda object per
+request grows that table by one entry per object.
+///
+
 ## Lambdas from a loaded file
 
-A lambda defined in a Rayfall file and bound by name — e.g. after
-`(load "prelude.rfl")` — is fetched with `Fn::from_global`, not `Fn::new`
-(`new` compiles source; `from_global` looks up an existing binding):
+A lambda defined in a Rayfall file, after `(load "prelude.rfl")`, is a global
+like any other:
 
 ```rust no_run
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Lambda, Runtime, Value};
 # Runtime::scope(|rt| {
-use rayforce::{Fn, Value};
-
 rt.eval("(load \"prelude.rfl\")")?; // defines a `sq` lambda in the global env
-let sq = Fn::from_global("sq")?;
-assert_eq!(i64::try_from(&sq.call(&[Value::try_from(9)?])?)?, 81);
+let sq: Value<Lambda> = rt.get_global("sq")?.expect("sq is bound").try_into()?;
+assert_eq!(i64::try_from(&sq.call((9i64,))?)?, 81);
 # Ok(())
 # }).unwrap();
 ```
 
-`from_global` also reuses the existing name when the lambda is later used in a
-query via `apply`, so no extra binding is generated.
+## Printing
 
-!!! tip "`new` vs `from_global` vs `from_value`"
-    - `Fn::new("(fn …)")` — compile **source** into a new lambda.
-    - `Fn::from_global("name")` — take a lambda already **bound in the env**
-      (including anything pulled in by `(load …)`).
-    - `Fn::from_value(v)` — wrap an existing lambda `Value`, e.g. one returned by
-      [`eval`](values.md).
-
-## Introspection
-
-`source` returns the original text (when built with `Fn::new`), and a `Fn`
-renders as that source rather than the engine's opaque `lambda`:
+A lambda prints as the core prints it, the word `lambda`. Keep the source in
+your own `String` if you need it later.
 
 ```rust
-# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Lambda, Runtime, Value};
 # Runtime::scope(|rt| {
-let square = Fn::new("(fn [x] (* x x))")?;
-assert_eq!(format!("{square}"), "(fn [x] (* x x))");
+let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
+assert_eq!(square.to_string(), "lambda");
 # Ok(())
 # }).unwrap();
 ```

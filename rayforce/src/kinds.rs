@@ -115,7 +115,24 @@ pub struct Dict(());
 #[derive(Debug)]
 pub struct List(());
 
-/// The kind of a user-defined function: `Value<Lambda>`.
+/// The kind of a function written in Rayfall: `Value<Lambda>`. Its methods
+/// are on [`Value<Lambda>`](Value#impl-Value%3CLambda%3E).
+///
+/// Its name leaves the prelude's `Fn` trait alone, and the crate has no
+/// `Fn`:
+///
+/// ```compile_fail
+/// use rayforce::Fn;
+/// ```
+/// Control — an `Fn` bound beside the import compiles:
+/// ```
+/// use rayforce::Lambda;
+/// fn twice<F: Fn() -> i64>(f: F) -> i64 {
+///     f() + f()
+/// }
+/// assert_eq!(twice(|| 1), 2);
+/// let _: Option<Lambda> = None;
+/// ```
 #[derive(Debug)]
 pub struct Lambda(());
 

@@ -110,8 +110,8 @@ an unrelated `!Send` capture, an `Rc` or a `RefCell` borrow, is refused too,
 since the closure runs on another thread; construct such values inside the
 closure, or move them in.
 
-A `thread_local!` cache inside the closure, a compiled `Fn` for instance,
-works for the whole scope and starts empty in the next one. The thread
+A `thread_local!` cache inside the closure, a compiled `Value<Lambda>` for
+instance, works for the whole scope and starts empty in the next one. The thread
 changes a few other things: the closure does not see the calling thread's
 thread-locals, a reentrant lock the caller holds, such as
 `io::stdout().lock()`, hangs the scope once the closure takes it, and the

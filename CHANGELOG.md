@@ -398,6 +398,41 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and only the server builds a `RequestEnd`, whose fields stay public to
   read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
 
+- **Breaking: a lambda is `Value<Lambda>`, called with plain Rust
+  arguments, and `Fn` is gone.** Importing `rayforce::Fn` hid the prelude's
+  `Fn` trait, so an `F: Fn()` bound in that file failed. A lambda comes only
+  from evaluation and is typed with `try_into`, as every kind is; a value of
+  another kind is refused with `type`, naming it. Move each use:
+
+  - `Fn::new(src)` is `rt.eval(src)?.try_into()?`, `Fn::from_global(name)`
+    is `rt.get_global(name)?` then `try_into`, and `Fn::from_value(v)` is
+    `v.try_into()?`. The check that source is a `(fn ...)` form is gone with
+    `new`.
+  - `call` and `apply` take a tuple of up to 8, an array, a `Vec` or a slice,
+    `()` for none: `add.call(&[Value::try_from(10)?, Value::try_from(32)?])`
+    is `add.call((10i64, 32i64))`, and `add.apply((col("a"), 1i64))` mixes a
+    column and a number. A `call` argument is anything a function that takes
+    any value takes; an `apply` argument is anything that converts into an
+    `Expr`, and no `Value`.
+  - `source()` and `meta()` are gone. A lambda prints as the core prints it,
+    `lambda`, where `Display` printed the source; keep the source in your
+    own `String`.
+
+  `call` quotes every argument, so a symbol reaches the lambda as a symbol,
+  where it was looked up as a name and failed with "'A' undefined", and a
+  list as a list, where it ran as a call. `call((i64::MIN,))` is refused
+  with `range` before the lambda runs. A wrong argument count is the core's
+  `domain` error, from `call` or from the query's `execute`.
+
+  `apply` binds one generated global per lambda object, however many
+  handles, clones and conversions refer to it, where each `Fn` value bound
+  its own and none was ever removed. The global is removed when the last
+  handle drops, unless the engine still refers to the lambda elsewhere, as a
+  list element or under another global. An `Expr` run after that, or in
+  another scope, fails with `name`. The core never frees an interned symbol,
+  so each generated name stays in its symbol table: applying a fresh lambda
+  object per request grows that table by one entry per object.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.

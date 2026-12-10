@@ -635,6 +635,12 @@ impl<K: Kind> Clone for Value<K> {
 
 impl<K: Kind> Drop for Value<K> {
     fn drop(&mut self) {
+        // Any handle may hold a **Lambda**, so every drop compares the type;
+        // only a **Lambda**'s consults the registry, which may unbind the
+        // **Global** `apply` generated for it.
+        if self.type_code() == raw::type_id(sys::RAY_LAMBDA) {
+            crate::runtime::Runtime::lend(|rt| rt.lambdas().dropping(self.as_any()));
+        }
         // SAFETY: ends the reference this `Value` owns, while its heap is still
         // mapped (a `Value` never outlives its scope); the pointer is not used after.
         unsafe { sys::ray_release(self.ptr) }

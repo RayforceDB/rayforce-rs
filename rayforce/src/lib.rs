@@ -69,7 +69,7 @@ pub use dict::DictIter;
 pub use error::{Error, ErrorCode, Result};
 pub use expr::{col, lit, Expr};
 pub use kinds::{Any, Dict, Kind, Lambda, List, Table, Typed, Vector};
-pub use lambda::Fn;
+pub use lambda::IntoArgs;
 pub use list::ListIter;
 pub use ops::Operation;
 pub use poll::Poll;

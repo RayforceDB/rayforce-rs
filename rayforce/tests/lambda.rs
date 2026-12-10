@@ -1,153 +1,367 @@
-//! Lambda functions (`Fn`) — direct calls, query application, introspection.
+//! A **Lambda** as a value kind: `Value<Lambda>`, typed with `try_into`,
+//! called with plain Rust arguments and applied inside queries.
+#![allow(
+    clippy::expect_used,
+    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
+)]
 
-use rayforce::expr::sum;
-use rayforce::{col, sym, Fn, Runtime, Sym, Value, Vector, I64};
+use rayforce::{
+    col, sym, ErrorCode, Expr, Lambda, List, Runtime, Sym, Table, Text, Value, Vector, I64,
+};
+
+/// A **Lambda** compiled from `src`.
+fn lambda(rt: &Runtime, src: &str) -> rayforce::Result<Value<Lambda>> {
+    rt.eval(src)?.try_into()
+}
 
 #[test]
-fn direct_call_scalar() {
-    Runtime::scope(|_rt| {
-        let square = Fn::new("(fn [x] (* x x))").unwrap();
-        assert_eq!(
-            i64::try_from(&square.call(&[Value::try_from(5)?]).unwrap()).unwrap(),
-            25
-        );
-        assert_eq!(
-            i64::try_from(&square.call(&[Value::try_from(10)?]).unwrap()).unwrap(),
-            100
-        );
+fn call_takes_a_tuple_of_numbers() {
+    Runtime::scope(|rt| {
+        let add = lambda(rt, "(fn [x y] (+ x y))")?;
+        assert_eq!(i64::try_from(&add.call((10i64, 32i64))?)?, 42);
+        assert_eq!(i64::try_from(&add.call((10, 32))?)?, 42);
         Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn accepts_whitespace_after_lambda_open_paren() {
-    Runtime::scope(|_rt| {
-        let square = Fn::new("( fn [x] (* x x))").unwrap();
-        assert_eq!(
-            i64::try_from(&square.call(&[Value::try_from(6)?]).unwrap()).unwrap(),
-            36
-        );
+fn call_takes_a_mixed_tuple() {
+    Runtime::scope(|rt| {
+        let pair = lambda(rt, "(fn [s n] (list s n))")?;
+        let out: Value<List> = pair.call((sym("A"), 1i64))?.try_into()?;
+        assert_eq!(out.to_string(), "(A 1)");
         Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn direct_call_multiple_args() {
-    Runtime::scope(|_rt| {
-        let add = Fn::new("(fn [x y] (+ x y))").unwrap();
-        assert_eq!(
-            i64::try_from(
-                &add.call(&[Value::try_from(5)?, Value::try_from(3)?])
-                    .unwrap()
-            )
-            .unwrap(),
-            8
-        );
+fn call_takes_an_array_a_vec_and_a_slice() {
+    Runtime::scope(|rt| {
+        let add = lambda(rt, "(fn [x y] (+ x y))")?;
+        assert_eq!(i64::try_from(&add.call([1i64, 2])?)?, 3);
+        assert_eq!(i64::try_from(&add.call(vec![3i64, 4])?)?, 7);
+        let args = [5i64, 6];
+        assert_eq!(i64::try_from(&add.call(&args[..])?)?, 11);
         Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn call_over_vector() {
-    Runtime::scope(|_rt| {
-        let square = Fn::new("(fn [x] (* x x))").unwrap();
-        let r: Value<Vector<I64>> = square.call(&[Value::try_from([2i64, 3, 4])?])?.try_into()?;
+fn call_takes_no_arguments_as_the_unit() {
+    Runtime::scope(|rt| {
+        let seven = lambda(rt, "(fn [] 7)")?;
+        assert_eq!(i64::try_from(&seven.call(())?)?, 7);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn call_takes_values_and_handles() {
+    Runtime::scope(|rt| {
+        let square = lambda(rt, "(fn [x] (* x x))")?;
+        let v: Value<Vector<I64>> = Value::try_from([2i64, 3, 4])?;
+        let out: Value<Vector<I64>> = square.call((&v,))?.try_into()?;
         assert_eq!(
-            r.iter().map(I64::get).collect::<Vec<_>>(),
+            out.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(4), Some(9), Some(16)]
         );
+        let nine = square.call((rt.eval("3")?,))?;
+        assert_eq!(i64::try_from(&square.call((nine,))?)?, 81);
         Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn rejects_non_fn_source() {
-    Runtime::scope(|_rt| {
-        assert!(Fn::new("(+ 1 2)").is_err());
+fn a_symbol_argument_is_never_looked_up() {
+    Runtime::scope(|rt| {
+        assert!(rt.get_global("A")?.is_none());
+        let id = lambda(rt, "(fn [x] x)")?;
+        let out = id.call((sym("A"),))?;
+        assert_eq!(<&Text>::try_from(&out)?, "A");
         Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn apply_in_select() {
-    Runtime::scope(|_rt| {
-        let table = Value::table(
-            &["id", "value"],
-            &[
-                Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?.into_any(),
-                Value::try_from([2i64, 3, 4])?,
-            ],
-        )
-        .unwrap();
+fn a_list_argument_is_never_run() {
+    Runtime::scope(|rt| {
+        let id = lambda(rt, "(fn [x] x)")?;
+        let code = rt.eval("(list (quote +) 1 2)")?;
+        let out: Value<List> = id.call((&code,))?.try_into()?;
+        assert_eq!(out.len(), 3);
+        Ok(())
+    })
+    .unwrap();
+}
 
-        let square = Fn::new("(fn [x] (* x x))").unwrap();
-        let out = table
+#[test]
+fn a_reserved_native_argument_is_refused_before_the_call() {
+    Runtime::scope(|rt| {
+        rt.set_global("calls", 0)?;
+        let count = lambda(rt, "(fn [x] (set calls (+ calls 1)))")?;
+        let err = count.call((i64::MIN,)).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        assert_eq!(i64::try_from(&rt.get_global("calls")?.unwrap())?, 0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_wrong_argument_count_is_the_cores_error() {
+    Runtime::scope(|rt| {
+        let add = lambda(rt, "(fn [x y] (+ x y))")?;
+        let err = add.call((1i64,)).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        assert!(err.to_string().contains("expected 2 args, got 1"), "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_value_of_another_kind_is_refused_naming_it() {
+    Runtime::scope(|rt| {
+        let err = Value::<Lambda>::try_from(rt.eval("42")?).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type);
+        assert_eq!(err.to_string(), "type: expected LAMBDA, found i64");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_global_lambda_reads_back_typed() {
+    Runtime::scope(|rt| {
+        rt.eval("(set sq (fn [x] (* x x)))")?;
+        let sq: Value<Lambda> = rt.get_global("sq")?.expect("sq is bound").try_into()?;
+        assert_eq!(i64::try_from(&sq.call((9i64,))?)?, 81);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_lambda_clones_and_prints_as_the_core_does() {
+    Runtime::scope(|rt| {
+        let square = lambda(rt, "(fn [x] (* x x))")?;
+        let again = square.clone();
+        assert!(Value::ptr_eq(&square, &again));
+        assert_eq!(square.to_string(), "lambda");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A table `{a: [1 2 3], s: [A B A]}`.
+fn table() -> rayforce::Result<Value<Table>> {
+    Value::table(
+        &["a", "s"],
+        &[
+            Value::try_from([1i64, 2, 3])?,
+            Value::<Vector<Sym>>::try_from([sym("A"), sym("B"), sym("A")])?.into_any(),
+        ],
+    )
+}
+
+/// The `i64` column `name` of `t`.
+fn ints(t: &Value<Table>, name: &str) -> rayforce::Result<Vec<Option<i64>>> {
+    let c: Value<Vector<I64>> = t.column(name)?.expect("the column").try_into()?;
+    Ok(c.iter().map(I64::get).collect())
+}
+
+/// How many **Globals** the core's environment holds.
+fn globals(rt: &Runtime) -> rayforce::Result<i64> {
+    i64::try_from(&rt.eval("(count (env 0))")?)
+}
+
+/// The generated **Name** an applied `e` calls, from its Rayfall form.
+fn called_name(e: &Expr) -> String {
+    let form = format!("{e:?}");
+    let name = form.strip_prefix('(').and_then(|f| f.split(' ').next());
+    name.expect("apply builds a call by name").to_owned()
+}
+
+#[test]
+fn apply_mixes_a_column_and_a_number() {
+    Runtime::scope(|rt| {
+        let add = lambda(rt, "(fn [x y] (+ x y))")?;
+        let out = table()?
             .select()
-            .col("id")
-            .agg("squared", square.apply([col("value")]).unwrap())
-            .execute()
-            .unwrap();
-
-        let squared: Value<Vector<I64>> = out
-            .column("squared")?
-            .expect("the squared column")
-            .try_into()?;
-        assert_eq!(
-            squared.iter().map(I64::get).collect::<Vec<_>>(),
-            [Some(4), Some(9), Some(16)]
-        );
+            .agg("b", add.apply((col("a"), 1i64))?)
+            .execute()?;
+        assert_eq!(ints(&out, "b")?, [Some(2), Some(3), Some(4)]);
         Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn apply_with_aggregation() {
-    Runtime::scope(|_rt| {
-        let table = Value::table(
-            &["id", "value"],
-            &[
-                Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c"), sym("d")])?
-                    .into_any(),
-                Value::try_from([2i64, 3, 4, 5])?,
-            ],
-        )
-        .unwrap();
-
-        let square = Fn::new("(fn [x] (* x x))").unwrap();
-        let out = table
+fn apply_takes_a_symbol_beside_a_symbol_column() {
+    Runtime::scope(|rt| {
+        let same = lambda(rt, "(fn [c v] (== c v))")?;
+        let out = table()?
             .select()
-            .agg("sum_sq", sum(square.apply([col("value")]).unwrap()))
-            .execute()
-            .unwrap();
-
-        // 4 + 9 + 16 + 25 = 54
-        assert_eq!(
-            out.column("sum_sq")?
-                .expect("the sum_sq column")
-                .downcast_ref::<Vector<I64>>()
-                .expect("an i64 column")[0]
-                .get(),
-            Some(54)
-        );
+            .filter(same.apply((col("s"), sym("A")))?)
+            .execute()?;
+        assert_eq!(ints(&out, "a")?, [Some(1), Some(3)]);
         Ok(())
     })
     .unwrap();
 }
 
 #[test]
-fn introspection() {
-    Runtime::scope(|_rt| {
-        let square = Fn::new("(fn [x] (* x x))").unwrap();
-        assert_eq!(square.source(), Some("(fn [x] (* x x))"));
-        assert_eq!(format!("{square}"), "(fn [x] (* x x))");
-        // `meta` reflects whatever the engine reports for the lambda.
-        assert!(square.meta().is_ok());
+fn apply_takes_an_array_and_feeds_an_aggregate() {
+    Runtime::scope(|rt| {
+        let square = lambda(rt, "(fn [x] (* x x))")?;
+        let out = table()?
+            .select()
+            .agg("sq", rayforce::expr::sum(square.apply([col("a")])?))
+            .execute()?;
+        assert_eq!(ints(&out, "sq")?, [Some(14)]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_applied_expression_is_plain_data() {
+    fn plain<T: Send + Sync + Clone + PartialEq + std::fmt::Debug>(_: &T) {}
+    Runtime::scope(|rt| {
+        let add = lambda(rt, "(fn [x y] (+ x y))")?;
+        let e = add.apply((col("a"), 1i64))?;
+        plain(&e);
+        assert_eq!(e, add.apply((col("a"), 1i64))?);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn applying_through_clones_takes_one_global_freed_on_the_last_drop() {
+    Runtime::scope(|rt| {
+        let before = globals(rt)?;
+        let f = lambda(rt, "(fn [x] (* x x))")?;
+        let first = called_name(&f.apply([col("a")])?);
+        for _ in 0..10 {
+            let c = f.clone();
+            assert_eq!(called_name(&c.apply([col("a")])?), first);
+            let again: Value<Lambda> = c.into_any().try_into()?;
+            assert_eq!(called_name(&again.apply([col("a")])?), first);
+        }
+        assert_eq!(globals(rt)?, before + 1);
+        let any = f.clone().into_any();
+        drop(f);
+        assert_eq!(globals(rt)?, before + 1, "a Value<Any> still holds it");
+        drop(any);
+        assert_eq!(globals(rt)?, before);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_lambda_also_under_a_user_global_is_freed_once_that_is_deleted() {
+    Runtime::scope(|rt| {
+        let before = globals(rt)?;
+        let f = lambda(rt, "(fn [x] (* x x))")?;
+        rt.set_global("mine", &f)?;
+        let g: Value<Lambda> = rt.get_global("mine")?.expect("mine is bound").try_into()?;
+        let out = table()?
+            .select()
+            .agg("sq", g.apply([col("a")])?)
+            .execute()?;
+        assert_eq!(ints(&out, "sq")?, [Some(1), Some(4), Some(9)]);
+        assert_eq!(globals(rt)?, before + 2);
+        rt.eval("(del mine)")?;
+        drop((f, g));
+        assert_eq!(globals(rt)?, before);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_lambda_the_engine_still_holds_keeps_its_global() {
+    Runtime::scope(|rt| {
+        let before = globals(rt)?;
+        let f = lambda(rt, "(fn [x] (* x x))")?;
+        rt.set_global("mine", &f)?;
+        let e = f.apply([col("a")])?;
+        drop(f);
+        assert_eq!(globals(rt)?, before + 2);
+        let out = table()?.select().agg("sq", e).execute()?;
+        assert_eq!(ints(&out, "sq")?, [Some(1), Some(4), Some(9)]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_generated_name_rebound_by_rayfall_is_left_alone() {
+    Runtime::scope(|rt| {
+        let f = lambda(rt, "(fn [x] (* x x))")?;
+        let first = called_name(&f.apply([col("a")])?);
+        rt.eval(&format!("(set {first} 5)"))?;
+        let second = called_name(&f.apply([col("a")])?);
+        assert_ne!(second, first);
+        drop(f);
+        assert_eq!(
+            i64::try_from(&rt.get_global(&first)?.expect("still bound"))?,
+            5
+        );
+        assert!(rt.get_global(&second)?.is_none());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn dropping_the_last_handle_deletes_the_generated_slot() {
+    Runtime::scope(|rt| {
+        let before = globals(rt)?;
+        let f = lambda(rt, "(fn [x] x)")?;
+        let name = called_name(&f.apply([col("a")])?);
+        assert_eq!(globals(rt)?, before + 1);
+        drop(f);
+        assert_eq!(globals(rt)?, before);
+        assert!(rt.get_global(&name)?.is_none());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_stale_expression_fails_with_a_name_error() {
+    Runtime::scope(|rt| {
+        let f = lambda(rt, "(fn [x] (* x x))")?;
+        let e = f.apply([col("a")])?;
+        drop(f);
+        let err = table()?.select().agg("sq", e).execute().unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Name, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_expression_from_another_scope_fails_with_a_name_error() {
+    let escaped = Runtime::scope(|rt| lambda(rt, "(fn [x] (* x x))")?.apply([col("a")])).unwrap();
+    Runtime::scope(|rt| {
+        // A lambda of this scope gets a name of its own, never the escaped one.
+        let other = lambda(rt, "(fn [x] (- 0 x))")?;
+        assert_ne!(
+            called_name(&other.apply([col("a")])?),
+            called_name(&escaped)
+        );
+        let err = table()?.select().agg("sq", escaped).execute().unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Name, "{err}");
         Ok(())
     })
     .unwrap();
