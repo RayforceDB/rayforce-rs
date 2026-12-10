@@ -89,7 +89,7 @@ impl Value<Table> {
             return Err(Error::msg(ErrorCode::Domain, format!("table: {refused}")));
         }
         for (i, c) in columns.iter().enumerate() {
-            if !c.is_vec() && c.ty() != Type::List {
+            if !c.is_vec_or_list() {
                 return Err(Error::msg(
                     ErrorCode::Type,
                     format!(

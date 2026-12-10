@@ -747,6 +747,12 @@ impl Value {
         }
     }
 
+    /// True for a vector or a list: what a table's column and a dict's keys
+    /// and values may be.
+    pub(crate) fn is_vec_or_list(&self) -> bool {
+        self.is_vec() || self.ty() == crate::types::Type::List
+    }
+
     /// True for homogeneous vectors (bool…str, and timespan).
     #[inline]
     pub(crate) fn is_vec(&self) -> bool {

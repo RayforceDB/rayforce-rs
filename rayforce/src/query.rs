@@ -22,7 +22,6 @@ use crate::kinds::{Dict, Kind, List, Table, Vector};
 use crate::ops::Operation;
 use crate::runtime::eval_value;
 use crate::text::Sym;
-use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -683,7 +682,7 @@ impl Value<Table> {
         // bump that refuses them (#89).
         let mut lens = columns
             .iter()
-            .filter(|c| c.is_vec() || c.ty() == Type::List)
+            .filter(|c| c.is_vec_or_list())
             .map(Value::count);
         if let Some(first) = lens.next() {
             if let Some(other) = lens.find(|&n| n != first) {

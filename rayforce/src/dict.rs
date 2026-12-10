@@ -18,7 +18,6 @@ use crate::kinds::Dict;
 use crate::ops::Operation;
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, eval_value};
-use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
@@ -248,7 +247,7 @@ impl Value {
     /// replaces only it (RayforceDB/rayforce#2607); drop this check at the
     /// core bump that refuses them (#89).
     fn has_duplicates(&self) -> Result<bool> {
-        if !self.is_vec() && self.ty() != Type::List {
+        if !self.is_vec_or_list() {
             return Ok(false);
         }
         // `(distinct (quote keys))`, through the evaluator, the public route
