@@ -1,6 +1,8 @@
 //! A value's `Type`, the null predicate, identity and printing; narrowing a
 //! value of unknown kind to a typed handle, and widening it back.
 
+mod containers;
+
 use rayforce::text::sym;
 use rayforce::types::{
     Any, Date, Dict, Elem, Guid, Lambda, List, Str, Sym, Table, Time, Timespan, Timestamp, Type,
