@@ -4,7 +4,7 @@
 //! `ray_list_append` retains the appended item, so the source `Value` keeps its
 //! own reference.
 
-use crate::error::{owned_kind_or_panic, Result};
+use crate::error::{owned_kind_or_panic, Error, Result};
 use crate::kinds::List;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -16,19 +16,15 @@ impl Value<List> {
     ///
     /// # Panics
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+    /// and when the core cannot grow the list.
+    #[expect(
+        clippy::panic,
+        reason = "the crate's own expression and query builders have no Result to return; \
+                  a failed append is an allocation failure"
+    )]
     pub fn list(items: &[Value]) -> Self {
-        let mut l = Self::with_capacity(items.len());
-        for item in items {
-            // SAFETY: `l` and `item` are live on the runtime's thread
-            // (`with_capacity` asserted it). A growing write: it takes `l`'s
-            // reference only on success, and retains `item`, which keeps its
-            // own.
-            let r = unsafe { sys::ray_list_append(l.as_ptr(), item.as_ptr()) };
-            // SAFETY: `r` is what that growing write answered for `l`.
-            unsafe { l.grow_or_panic(r, "Value::list") };
-        }
-        l
+        Self::try_from(items).unwrap_or_else(|e| panic!("rayforce: {e}"))
     }
 
     /// An empty list with room for `capacity` values.
@@ -69,13 +65,61 @@ impl Value<List> {
     }
 
     /// Append a value (the list retains it). Copy-on-write move semantics.
-    pub fn push(&mut self, item: impl Into<Value>) -> Result<()> {
-        let item = item.into();
+    ///
+    /// # Errors
+    /// The conversion's error, such as [`ErrorCode::Range`](crate::ErrorCode::Range)
+    /// for a value the core would read as null; the list is left as it was.
+    pub fn push(&mut self, item: impl TryInto<Value, Error: Into<Error>>) -> Result<()> {
+        let item: Value = item.try_into().map_err(Into::into)?;
         // SAFETY: `self` (a list) and `item` are live on the runtime's thread.
         // A growing write: it takes `self`'s reference only on success, and
         // retains `item`, which keeps its own.
         let r = unsafe { sys::ray_list_append(self.as_ptr(), item.as_ptr()) };
         // SAFETY: `r` is what that growing write answered for `self`.
         unsafe { self.install_mutation(r, "push") }
+    }
+}
+
+/// A list of `items`, each retained by the list; the source handles keep
+/// their own references.
+///
+/// # Errors
+/// The core's error when it cannot grow the list, such as
+/// [`ErrorCode::Oom`](crate::ErrorCode::Oom).
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+/// and when the core cannot allocate the list, as [`Value::with_capacity`] panics.
+impl TryFrom<&[Value]> for Value<List> {
+    type Error = Error;
+    fn try_from(items: &[Value]) -> Result<Self> {
+        let mut l = Self::with_capacity(items.len());
+        for item in items {
+            // SAFETY: `l` and `item` are live on the runtime's thread
+            // (`with_capacity` asserted it). A growing write: it takes `l`'s
+            // reference only on success, and retains `item`, which keeps its
+            // own.
+            let r = unsafe { sys::ray_list_append(l.as_ptr(), item.as_ptr()) };
+            // SAFETY: `r` is what that growing write answered for `l`.
+            unsafe { l.install_mutation(r, "Value<List>::try_from") }?;
+        }
+        Ok(l)
+    }
+}
+
+/// A list of `items`, as from a slice of them.
+impl TryFrom<Vec<Value>> for Value<List> {
+    type Error = Error;
+    fn try_from(items: Vec<Value>) -> Result<Self> {
+        Self::try_from(items.as_slice())
+    }
+}
+
+/// A list of `items`, as from a slice of them.
+impl<const N: usize> TryFrom<[Value; N]> for Value<List> {
+    type Error = Error;
+    fn try_from(items: [Value; N]) -> Result<Self> {
+        Self::try_from(items.as_slice())
     }
 }

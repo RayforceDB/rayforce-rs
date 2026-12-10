@@ -1,6 +1,6 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
-use rayforce::{Elem, Guid, Runtime, Str, Timespan, ToValue, Type, Value, Vector};
+use rayforce::{Elem, ErrorCode, Guid, Runtime, Str, Timespan, ToValue, Type, Value, Vector};
 
 #[test]
 fn integer_roundtrips() {
@@ -236,6 +236,91 @@ fn chrono_roundtrips() {
                 .unwrap(),
             None
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn native_numbers_and_bool_round_trip_through_the_std_traits() {
+    Runtime::scope(|_rt| {
+        let n = Value::try_from(42i64)?;
+        assert_eq!(n.ty(), Type::Atom(Elem::I64));
+        assert_eq!(i64::try_from(&n)?, 42);
+        assert_eq!(i64::try_from(&Value::try_from(i64::MAX)?)?, i64::MAX);
+        assert_eq!(
+            i64::try_from(&Value::try_from(i64::MIN + 1)?)?,
+            i64::MIN + 1
+        );
+        let x = Value::try_from(4.5)?;
+        assert_eq!(x.ty(), Type::Atom(Elem::F64));
+        assert_eq!(f64::try_from(&x)?, 4.5);
+        assert_eq!(
+            f64::try_from(&Value::try_from(f64::INFINITY)?)?,
+            f64::INFINITY
+        );
+        let b = Value::from(true);
+        assert_eq!(b.ty(), Type::Atom(Elem::B8));
+        assert!(bool::try_from(&b)?);
+        assert!(!bool::try_from(&Value::from(false))?);
+        // The widths with no direct conversion read the same way.
+        assert_eq!(u8::try_from(&Value::u8(255))?, 255);
+        assert_eq!(i16::try_from(&Value::i16(-12345))?, -12345);
+        assert_eq!(i32::try_from(&Value::i32(2_000_000_000))?, 2_000_000_000);
+        assert_eq!(f32::try_from(&Value::f32(1.25))?, 1.25);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_native_number_the_core_reads_as_null_is_refused() {
+    Runtime::scope(|_rt| {
+        let err = Value::try_from(i64::MIN).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        assert_eq!(
+            err.to_string(),
+            "range: i64::MIN is the core's I64 null; build a null atom with \
+             Value::typed_null(Elem::I64)"
+        );
+        let err = Value::try_from(f64::NAN).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        assert_eq!(
+            err.to_string(),
+            "range: NaN is the core's F64 null; build a null atom with \
+             Value::typed_null(Elem::F64)"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_atom_read_names_what_it_expected_and_found() {
+    Runtime::scope(|_rt| {
+        let err = i64::try_from(&Value::sym("x")).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type);
+        assert_eq!(err.to_string(), "type: expected i64, found sym");
+        let err = Option::<f64>::try_from(&Value::try_from(1i64)?).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected f64, found i64");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_typed_null_atom_reads_as_none_through_option() {
+    Runtime::scope(|_rt| {
+        assert_eq!(Option::<i64>::try_from(&Value::try_from(7i64)?)?, Some(7));
+        assert_eq!(Option::<bool>::try_from(&Value::from(true))?, Some(true));
+        let null = |e| Value::typed_null(e);
+        assert_eq!(Option::<bool>::try_from(&null(Elem::B8)?)?, None);
+        assert_eq!(Option::<u8>::try_from(&null(Elem::U8)?)?, None);
+        assert_eq!(Option::<i16>::try_from(&null(Elem::I16)?)?, None);
+        assert_eq!(Option::<i32>::try_from(&null(Elem::I32)?)?, None);
+        assert_eq!(Option::<i64>::try_from(&null(Elem::I64)?)?, None);
+        assert_eq!(Option::<f32>::try_from(&null(Elem::F32)?)?, None);
+        assert_eq!(Option::<f64>::try_from(&null(Elem::F64)?)?, None);
         Ok(())
     })
     .unwrap();

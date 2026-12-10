@@ -328,7 +328,7 @@ fn an_empty_binding_name_is_rejected() {
 fn a_refused_binding_reports_the_cores_code() {
     Runtime::scope(|rt| {
         // `ns` holds a number, so the dotted bind cannot nest `f` under it.
-        rt.set_global("ns", &Value::i64(1))?;
+        rt.set_global("ns", 1)?;
         let err = rt.bind_unary::<OnEod>("ns.f").unwrap_err();
         assert_eq!(err.code(), rayforce::ErrorCode::Type, "{err}");
         assert_eq!(err.code().as_str(), "type");

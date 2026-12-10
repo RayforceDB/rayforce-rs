@@ -651,8 +651,8 @@ impl Subscription<'_> {
     /// the core gives a send on a closed connection. A closed event loop fails
     /// with [`ErrorCode::Other`], naming this
     /// function.
-    pub fn send<K: Kind>(&self, msg: &Value<K>) -> Result<Value> {
-        self.send_as(msg, "Subscription::send")
+    pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
+        self.send_as(&msg.try_into().map_err(Into::into)?, "Subscription::send")
     }
 
     /// Send `expr` as a char vector for the peer to evaluate, and return its

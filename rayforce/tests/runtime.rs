@@ -6,7 +6,7 @@
 
 mod support;
 
-use rayforce::{Elem, ErrorCode, Runtime, Type, Value};
+use rayforce::{Elem, ErrorCode, Result, Runtime, Type, Value, Vector, B8, F64, I64};
 
 #[test]
 fn eval_arithmetic() {
@@ -76,9 +76,7 @@ fn value_type_inspection() {
 #[test]
 fn set_global_reports_the_cores_code_for_a_reserved_name() {
     Runtime::scope(|rt| {
-        let err = rt
-            .set_global(".sys.x", &rayforce::Value::i64(1))
-            .unwrap_err();
+        let err = rt.set_global(".sys.x", 1).unwrap_err();
         // The same refusal `(set .sys.x 1)` gets from eval.
         assert_eq!(err.code(), ErrorCode::Reserved, "{err}");
         assert_eq!(err.code().as_str(), "reserve");
@@ -92,9 +90,105 @@ fn set_global_reports_the_cores_code_for_a_reserved_name() {
 fn an_unbound_global_is_none_until_it_is_set() {
     Runtime::scope(|rt| {
         assert!(rt.get_global("unbound_xyz")?.is_none());
-        rt.set_global("unbound_xyz", &Value::i64(7))?;
+        rt.set_global("unbound_xyz", 7)?;
         let bound = rt.get_global("unbound_xyz")?.expect("bound by set_global");
         assert_eq!(bound.as_i64()?, 7);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// What `set_global` stored for `arg`, read back.
+fn stored(rt: &Runtime, arg: impl TryInto<Value, Error: Into<rayforce::Error>>) -> Result<Value> {
+    rt.set_global("arg_x", arg)?;
+    rt.get_global("arg_x")?
+        .ok_or_else(|| rayforce::Error::other("arg_x is unbound"))
+}
+
+#[test]
+#[expect(
+    clippy::needless_borrows_for_generic_args,
+    reason = "the borrowed forms are what this test passes"
+)]
+fn set_global_takes_a_value_in_every_accepted_form() {
+    Runtime::scope(|rt| {
+        let typed = Value::<Vector<I64>>::try_from(vec![1, 2, 3])?;
+        assert_eq!(stored(rt, &typed)?.to_string(), "[1 2 3]");
+        assert_eq!(stored(rt, typed)?.to_string(), "[1 2 3]");
+        let any = rt.eval("'a")?;
+        assert_eq!(stored(rt, &any)?.ty(), Type::Atom(Elem::Sym));
+        assert_eq!(stored(rt, any)?.ty(), Type::Atom(Elem::Sym));
+
+        assert_eq!(stored(rt, true)?.ty(), Type::Atom(Elem::B8));
+        assert_eq!(stored(rt, 4.5)?.ty(), Type::Atom(Elem::F64));
+
+        let xs = vec![1i64, 2, 3];
+        for v in [
+            stored(rt, vec![1, 2, 3])?,
+            stored(rt, [1, 2, 3])?,
+            stored(rt, &[1, 2, 3])?,
+            stored(rt, &xs)?,
+            stored(rt, &xs[..])?,
+        ] {
+            assert_eq!(v.ty(), Type::Vector(Elem::I64));
+            assert_eq!(v.to_string(), "[1 2 3]");
+        }
+        let fs = vec![1.5, 2.5];
+        for v in [
+            stored(rt, vec![1.5, 2.5])?,
+            stored(rt, [1.5, 2.5])?,
+            stored(rt, &[1.5, 2.5])?,
+            stored(rt, &fs)?,
+            stored(rt, &fs[..])?,
+        ] {
+            assert_eq!(v.ty(), Type::Vector(Elem::F64));
+        }
+        let bs = vec![true, false];
+        for v in [
+            stored(rt, vec![true, false])?,
+            stored(rt, [true, false])?,
+            stored(rt, &[true, false])?,
+            stored(rt, &bs)?,
+            stored(rt, &bs[..])?,
+        ] {
+            assert_eq!(v.ty(), Type::Vector(Elem::B8));
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_bulk_argument_holding_a_reserved_value_is_refused_by_index() {
+    Runtime::scope(|rt| {
+        let err = rt.set_global("arg_x", vec![1, i64::MIN]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        assert_eq!(
+            err.to_string(),
+            "range: i64::MIN at index 1 is the core's I64 null; mark a null element with set_null"
+        );
+        let err = rt.set_global("arg_x", &[f64::NAN][..]).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "range: NaN at index 0 is the core's F64 null; mark a null element with set_null"
+        );
+        assert!(rt.get_global("arg_x")?.is_none());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_typed_vector_builds_from_native_data_by_naming_its_kind() {
+    Runtime::scope(|_rt| {
+        let v = Value::<Vector<F64>>::try_from(vec![1.0, 2.0])?;
+        assert_eq!(v.as_slice(), &[1.0, 2.0]);
+        let v = Value::<Vector<I64>>::try_from(&[1, 2, 3][..])?;
+        assert_eq!(v.as_slice(), &[1, 2, 3]);
+        let v = Value::<Vector<B8>>::from([true, false]);
+        assert_eq!(v.as_slice(), &[1, 0]);
+        let err = Value::<Vector<I64>>::try_from([0, i64::MIN]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
         Ok(())
     })
     .unwrap();

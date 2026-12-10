@@ -468,3 +468,41 @@ fn set_null_on_a_global_leaves_the_environment() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_list_builds_from_values_by_try_from() {
+    Runtime::scope(|rt| {
+        let typed = Value::<Vector<I64>>::try_from([3, 4])?;
+        let items = vec![Value::try_from(1i64)?, Value::sym("two"), typed.into_any()];
+        let l = Value::<List>::try_from(&items[..])?;
+        assert_eq!(l.to_string(), rt.eval("(list 1 'two [3 4])")?.to_string());
+        let l = Value::<List>::try_from(items)?;
+        assert_eq!(l.len(), 3);
+        let l = Value::<List>::try_from([Value::from(true), Value::null()])?;
+        assert_eq!(l.len(), 2);
+        assert_eq!(Value::<List>::try_from(Vec::new())?.len(), 0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn push_and_dict_take_any_accepted_argument() {
+    Runtime::scope(|_rt| {
+        let mut l = Value::<List>::with_capacity(0);
+        l.push(1)?;
+        l.push(2.5)?;
+        l.push(true)?;
+        l.push([1, 2])?;
+        assert_eq!(l.len(), 4);
+        let err = l.push(i64::MIN).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        assert_eq!(l.len(), 4);
+        let d = Value::dict(vec![1, 2], [10.5, 20.5])?;
+        assert_eq!(d.len(), 2);
+        let err = Value::dict(vec![1, 2], vec![0, i64::MIN]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        Ok(())
+    })
+    .unwrap();
+}

@@ -443,8 +443,29 @@ impl Runtime {
 
     /// Bind `value` to the global name `name` (the core retains it). The value
     /// then resolves in evaluated expressions and queries.
-    pub fn set_global<K: Kind>(&self, name: &str, value: &Value<K>) -> Result<()> {
-        set_global(name, value)
+    ///
+    /// `value` is anything that converts into a [`Value`], as every function
+    /// taking any value accepts: see [the argument rule](Value#the-argument-rule).
+    /// An unsuffixed integer is an `i64` atom, as the engine's own `42` is:
+    ///
+    /// ```
+    /// # use rayforce::{Elem, Type};
+    /// # rayforce::Runtime::scope(|rt| {
+    /// rt.set_global("x", 42)?;
+    /// assert_eq!(rt.get_global("x")?.unwrap().ty(), Type::Atom(Elem::I64));
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    /// The conversion's error, such as [`ErrorCode::Range`] for a value the
+    /// core would read as null, or the core's refusal of the name.
+    pub fn set_global(
+        &self,
+        name: &str,
+        value: impl TryInto<Value, Error: Into<Error>>,
+    ) -> Result<()> {
+        set_global(name, &value.try_into().map_err(Into::into)?)
     }
 
     /// Bind the Native handler `H` under the global `name`, callable with any

@@ -306,7 +306,7 @@ fn a_failed_send_async_reports_the_cores_code() {
         // buffer; the peer's reset fails a later one.
         let deadline = Instant::now() + Duration::from_secs(5);
         let err = loop {
-            match client.send_async(&rayforce::Value::i64(1)) {
+            match client.send_async(1) {
                 Err(err) => break err,
                 Ok(()) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(10));

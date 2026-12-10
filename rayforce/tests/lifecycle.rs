@@ -459,7 +459,7 @@ struct LateSub(Subscription<'static>);
 impl Drop for LateSub {
     fn drop(&mut self) {
         let execute = self.0.execute("1+1").map(drop);
-        let send = self.0.send(&Value::string("1+1")).map(drop);
+        let send = self.0.send(Value::string("1+1")).map(drop);
         *LATE_SUB_SENDS.lock().unwrap() = vec![
             ("Subscription::execute", execute),
             ("Subscription::send", send),

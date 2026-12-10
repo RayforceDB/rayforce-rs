@@ -78,7 +78,7 @@ fn column_reference_resolves_from_global() {
 #[test]
 fn logical_combination() {
     Runtime::scope(|rt| {
-        rt.set_global("v", &Value::vec(&[1i64, 5, 10, 15])).unwrap();
+        rt.set_global("v", [1, 5, 10, 15]).unwrap();
         // (and (> v 2) (< v 12)) -> [0 1 1 0]
         let e = col("v").gt(2i64).and(col("v").lt(12i64));
         let r: Value<Vector<B8>> = e.execute()?.try_into()?;
@@ -94,7 +94,7 @@ fn logical_combination() {
 #[test]
 fn operator_overload_bitand() {
     Runtime::scope(|rt| {
-        rt.set_global("w", &Value::vec(&[1i64, 5, 10, 15])).unwrap();
+        rt.set_global("w", [1, 5, 10, 15]).unwrap();
         // same as logical_combination but using `&`
         let e = col("w").gt(2i64) & col("w").lt(12i64);
         let r: Value<Vector<B8>> = e.execute()?.try_into()?;
@@ -129,10 +129,8 @@ fn operation_names() {
 #[test]
 fn sum_of_filter() {
     Runtime::scope(|rt| {
-        rt.set_global("c", &Value::vec(&[10i64, 20, 30, 40]))
-            .unwrap();
-        rt.set_global("m", &Value::bool_vec(&[true, false, true, false]))
-            .unwrap();
+        rt.set_global("c", [10, 20, 30, 40]).unwrap();
+        rt.set_global("m", [true, false, true, false]).unwrap();
         // sum(filter(c, m)) keeps [10, 30] -> 40
         let e = Expr::op(Operation::Sum, vec![col("c").filter(col("m"))]);
         assert_eq!(e.execute().unwrap().as_i64().unwrap(), 40);

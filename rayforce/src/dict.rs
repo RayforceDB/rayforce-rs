@@ -16,6 +16,8 @@ impl Value<Dict> {
     /// handle is cloned first, one reference-count increment.
     ///
     /// # Errors
+    /// The conversion's error, such as [`ErrorCode::Range`](crate::ErrorCode::Range)
+    /// for a value the core would read as null;
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when the two sides
     /// differ in length, or either is not a vector or a list; the core's `oom`
     /// when it cannot allocate the dict.
@@ -23,9 +25,13 @@ impl Value<Dict> {
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn dict(keys: impl Into<Value>, values: impl Into<Value>) -> Result<Self> {
+    pub fn dict(
+        keys: impl TryInto<Value, Error: Into<Error>>,
+        values: impl TryInto<Value, Error: Into<Error>>,
+    ) -> Result<Self> {
         assert_on_runtime_thread("Value::dict");
-        let (keys, values) = (keys.into(), values.into());
+        let keys: Value = keys.try_into().map_err(Into::into)?;
+        let values: Value = values.try_into().map_err(Into::into)?;
         // SAFETY: on the runtime's thread (asserted above); `into_raw` hands
         // over each argument's owned reference, which `ray_dict_new` consumes,
         // and it answers an owned dict or an owned error.

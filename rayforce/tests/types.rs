@@ -334,6 +334,16 @@ fn the_null_singleton_is_no_kind() {
         assert_eq!(err.to_string(), "type: expected TABLE, found null");
         let err = Value::<Vector<I64>>::try_from(Value::null()).unwrap_err();
         assert_eq!(err.to_string(), "type: expected I64, found null");
+        // Read as an atom of any type, it is `None`, and a plain read fails.
+        assert_eq!(Option::<bool>::try_from(&null)?, None);
+        assert_eq!(Option::<u8>::try_from(&null)?, None);
+        assert_eq!(Option::<i16>::try_from(&null)?, None);
+        assert_eq!(Option::<i32>::try_from(&null)?, None);
+        assert_eq!(Option::<i64>::try_from(&null)?, None);
+        assert_eq!(Option::<f32>::try_from(&null)?, None);
+        assert_eq!(Option::<f64>::try_from(&null)?, None);
+        let err = i64::try_from(&null).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected i64, found null");
         Ok(())
     })
     .unwrap();
