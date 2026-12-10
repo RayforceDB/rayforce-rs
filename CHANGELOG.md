@@ -512,7 +512,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
   `std::io::Error`.** Its fields are private: read the code with
-  `err.code()`, the text with `Display`, and the cause with `source()`.
+  `err.code()`, the text with `Display`, and a wrapped error with
+  `err.get_ref()` (`get_mut()`, `into_inner()`).
   `Display` is one line, `<code>: <message>`, where the code is
   `ErrorCode::as_str()`, the core's own word (`type`, `io`, `reserve`, and
   `error` for `ErrorCode::Other`). An error the bindings raised printed
@@ -520,9 +521,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `err.code().as_str()`. `Error` is no longer `Clone` or `PartialEq`, as
   `std::io::Error` is neither: compare `err.code()`s. `ErrorCode` gains
   `Hash` and `Display`. `Error::new(code, cause)` and `Error::other(cause)`
-  build one from a message or from an error of your own, which `source()`
+  build one from a message or from an error of your own, which `get_ref()`
   then returns, so your error leaves a `Runtime::scope` closure with its
-  cause intact. `Result<T, E = Error>` takes another error type.
+  cause intact. As with `std::io::Error`, `source()` is the wrapped error's
+  own source, not the wrapped error, whose text `Display` already prints, so
+  a report that walks `source()` (anyhow's `{:#}`) prints each cause once.
+  `Result<T, E = Error>` takes another error type.
 
   Errors the bindings raise carry the core code that names the failure,
   where most carried `ErrorCode::Other`. Match on the new code where you
@@ -541,17 +545,17 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `i32::MAX` ms, more q column names than an `i32` counts) gives
     `Range`;
   - text holding an interior NUL byte (`eval` source, a bound function's
-    name, a host, user, password or q column name) gives `Domain`, with
-    the `NulError` as `source()`, except for a password;
+    name, a host, user, password or q column name) gives `Domain`,
+    wrapping the `NulError`, except for a password;
   - the scope's thread or the `serve_ipc` watcher thread failing to start
-    still gives `Other`, now with the OS error as `source()`.
+    still gives `Other`, now wrapping the OS error.
 
   A closed event loop still refuses with `Other` and a message naming the
   refusing call.
 
   A failed connect carries a code a caller can match, where every one
   carried `Other`. `ipc::Connection::connect` gives `Io` for a refused
-  connection, a timeout, a socket error (with the OS error as `source()`),
+  connection, a timeout, a socket error (wrapping the OS error),
   a handshake cut short, a transport policy refusal and a failed upgrade;
   `Access` for a missing or rejected password; `Version` for another wire
   version; `Range` for a `user:password` past 254 bytes; and `Limit` when

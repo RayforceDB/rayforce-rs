@@ -199,8 +199,17 @@ impl fmt::Display for ErrorCode {
 /// one line: the code's string, a colon, then the message, as in
 /// `type: expected i64, found sym`. The message is for people, and its
 /// wording may change in any release; the code is what a program matches on.
-/// An error that wraps another, as [`Error::other`] does, answers it from
-/// [`source`](StdError::source).
+///
+/// An error that wraps another, as [`Error::other`] does, reads as
+/// `std::io::Error` reads for an error it wraps:
+///
+/// - [`Display`](fmt::Display) prints the whole of it: the code, what the
+///   bindings were doing if they say, and the wrapped error's text.
+/// - [`source`](StdError::source) is the wrapped error's own `source()`,
+///   not the wrapped error, whose text `Display` already printed. A report
+///   that walks the chain, such as anyhow's `{:#}`, prints each cause once.
+/// - [`get_ref`](Self::get_ref) and [`into_inner`](Self::into_inner) reach
+///   the wrapped error, to downcast it.
 ///
 /// `Error` is `Send` and `Sync`, so it leaves a
 /// [`Runtime::scope`](crate::Runtime::scope) closure, and converts into
@@ -209,25 +218,31 @@ impl fmt::Display for ErrorCode {
 /// neither: compare [`code`](Self::code)s instead.
 ///
 /// ```
+/// use std::error::Error as _;
 /// use rayforce::{Error, ErrorCode};
 ///
 /// #[derive(Debug)]
-/// struct Mine;
+/// struct Mine(std::fmt::Error);
 /// impl std::fmt::Display for Mine {
 ///     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
 ///         f.write_str("mine failed")
 ///     }
 /// }
-/// impl std::error::Error for Mine {}
+/// impl std::error::Error for Mine {
+///     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+///         Some(&self.0)
+///     }
+/// }
 ///
-/// let e = Error::other(Mine);
+/// let e = Error::other(Mine(std::fmt::Error));
 /// assert_eq!(e.code(), ErrorCode::Other);
 /// assert_eq!(e.to_string(), "error: mine failed");
-/// assert!(std::error::Error::source(&e).is_some_and(|s| s.is::<Mine>()));
+/// assert!(e.get_ref().is_some_and(|m| m.is::<Mine>()));
+/// assert!(e.source().is_some_and(|s| s.is::<std::fmt::Error>()));
 ///
 /// let e = Error::new(ErrorCode::Domain, "no such market");
 /// assert_eq!(e.to_string(), "domain: no such market");
-/// assert!(std::error::Error::source(&e).is_none());
+/// assert!(e.get_ref().is_none() && e.source().is_none());
 /// ```
 pub struct Error {
     repr: Repr,
@@ -274,28 +289,27 @@ const _: () = {
 
 impl Error {
     /// An error with `code`. A `&str` or a `String` becomes the message; any
-    /// other error becomes the [`source`](StdError::source), and its text the
-    /// message. It takes what `std::io::Error::new` takes; unlike
-    /// `std::io::Error`, whose `source()` is the wrapped error's own source,
-    /// this one's is the wrapped error itself.
+    /// other error is wrapped, its text the message, and
+    /// [`get_ref`](Self::get_ref) returns it. It takes what
+    /// `std::io::Error::new` takes, and as there, `source()` is the wrapped
+    /// error's own source.
     ///
     /// Only `&str`, `String` and `Cow<str>` count as text. Other text types,
     /// such as `Box<str>`, `Arc<str>` and `&String`, are not accepted at all
     /// (pass `s.to_string()` or `&*s`), and text already boxed into a
-    /// `Box<dyn Error>` is an error like any other, so it becomes the
-    /// `source()`.
+    /// `Box<dyn Error>` is an error like any other, so it is wrapped.
     ///
     /// ```
     /// use rayforce::{Error, ErrorCode};
     ///
     /// let e = Error::new(ErrorCode::Range, "limit is 10");
     /// assert_eq!(e.to_string(), "range: limit is 10");
-    /// assert!(std::error::Error::source(&e).is_none());
+    /// assert!(e.get_ref().is_none());
     ///
     /// let parse = "x".parse::<i64>().unwrap_err();
     /// let e = Error::new(ErrorCode::Parse, parse);
     /// assert_eq!(e.to_string(), "parse: invalid digit found in string");
-    /// assert!(std::error::Error::source(&e).is_some());
+    /// assert!(e.get_ref().is_some_and(|p| p.is::<std::num::ParseIntError>()));
     /// ```
     pub fn new<E>(code: ErrorCode, error: E) -> Self
     where
@@ -354,6 +368,62 @@ impl Error {
         }
     }
 
+    /// The error this one wraps, as [`Error::new`] and [`Error::other`] wrap
+    /// one, or `None` for an error that wraps none. Its text is part of this
+    /// error's [`Display`](fmt::Display); downcast it to read it as its own
+    /// type.
+    ///
+    /// ```
+    /// use rayforce::{Error, ErrorCode};
+    ///
+    /// let parse = "x".parse::<i64>().unwrap_err();
+    /// let e = Error::new(ErrorCode::Parse, parse.clone());
+    /// let inner = e.get_ref().and_then(|p| p.downcast_ref::<std::num::ParseIntError>());
+    /// assert_eq!(inner, Some(&parse));
+    /// assert!(Error::new(ErrorCode::Parse, "bad digit").get_ref().is_none());
+    /// ```
+    #[must_use]
+    pub fn get_ref(&self) -> Option<&(dyn StdError + Send + Sync + 'static)> {
+        match &self.repr {
+            Repr::Wrapped { cause, .. } => Some(&**cause),
+            Repr::Message { .. } | Repr::Mismatch(_) => None,
+        }
+    }
+
+    /// [`get_ref`](Self::get_ref), mutable.
+    ///
+    /// ```
+    /// use rayforce::Error;
+    ///
+    /// let mut e = Error::other(std::fmt::Error);
+    /// assert!(e.get_mut().is_some_and(|f| f.downcast_mut::<std::fmt::Error>().is_some()));
+    /// ```
+    #[must_use]
+    pub fn get_mut(&mut self) -> Option<&mut (dyn StdError + Send + Sync + 'static)> {
+        match &mut self.repr {
+            Repr::Wrapped { cause, .. } => Some(&mut **cause),
+            Repr::Message { .. } | Repr::Mismatch(_) => None,
+        }
+    }
+
+    /// The error this one wraps, taken out of it, or `None` for an error that
+    /// wraps none. The code and any context are dropped.
+    ///
+    /// ```
+    /// use rayforce::Error;
+    ///
+    /// let e = Error::other(std::fmt::Error);
+    /// let inner = e.into_inner().map(|i| i.downcast::<std::fmt::Error>());
+    /// assert!(matches!(inner, Some(Ok(_))));
+    /// ```
+    #[must_use]
+    pub fn into_inner(self) -> Option<Box<dyn StdError + Send + Sync>> {
+        match self.repr {
+            Repr::Wrapped { cause, .. } => Some(cause),
+            Repr::Message { .. } | Repr::Mismatch(_) => None,
+        }
+    }
+
     /// An error with `code` and `message`.
     pub(crate) fn msg(code: ErrorCode, message: impl Into<Cow<'static, str>>) -> Self {
         Self {
@@ -397,7 +467,7 @@ impl Error {
     }
 
     /// Text holding an interior NUL byte, which no C string can carry:
-    /// [`ErrorCode::Domain`], the `NulError` as the source.
+    /// [`ErrorCode::Domain`], wrapping the `NulError`.
     pub(crate) fn nul(context: impl Into<Cow<'static, str>>, cause: NulError) -> Self {
         Self::caused(ErrorCode::Domain, context, cause)
     }
@@ -539,12 +609,12 @@ impl From<std::convert::Infallible> for Error {
     }
 }
 
+/// `source()` is the wrapped error's own source, as for `std::io::Error`:
+/// `Display` already printed the wrapped error, so a report that walks the
+/// chain would print it twice. [`Error::get_ref`] reaches it.
 impl StdError for Error {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
-        match &self.repr {
-            Repr::Wrapped { cause, .. } => Some(&**cause),
-            Repr::Message { .. } | Repr::Mismatch(_) => None,
-        }
+        self.get_ref().and_then(StdError::source)
     }
 }
 

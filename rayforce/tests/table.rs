@@ -5,7 +5,6 @@
 )]
 
 use rayforce::{sym, Elem, ErrorCode, Runtime, Sym, Table, Type, Value, VecElem, Vector, F64, I64};
-use std::error::Error as _;
 use std::ffi::NulError;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -344,12 +343,12 @@ fn splayed_sym_values_roundtrip() {
 }
 
 /// `err` refuses `path` for its interior NUL as S05 refuses one in a name:
-/// `Domain`, the path in the message, the `NulError` as the source.
+/// `Domain`, the path in the message, wrapping the `NulError`.
 fn assert_refused_for_nul(err: &rayforce::Error, path: &Path) {
     assert_eq!(err.code(), ErrorCode::Domain, "{err}");
     let shown = path.as_os_str().as_bytes().escape_ascii();
     assert!(err.to_string().contains(&format!("path {shown} ")), "{err}");
-    let nul = err.source().and_then(|s| s.downcast_ref::<NulError>());
+    let nul = err.get_ref().and_then(|s| s.downcast_ref::<NulError>());
     assert!(nul.is_some(), "{err:?}");
 }
 

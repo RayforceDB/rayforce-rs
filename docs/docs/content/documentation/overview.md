@@ -63,6 +63,22 @@ Every fallible call returns `rayforce::Result`, whose error is
 function's page on [docs.rs](https://docs.rs/rayforce) lists the codes it
 returns.
 
+An error that wraps another, such as an OS error or one of your own passed
+to `Error::other`, reads as `std::io::Error` reads: its text already holds
+the wrapped error's text, `err.get_ref()` returns the wrapped error to
+downcast, and `source()` is the wrapped error's own source. A report that
+walks `source()`, such as anyhow's `{:#}`, prints each cause once.
+
+```rust
+use rayforce::{Error, ErrorCode};
+
+let parse = "x".parse::<i64>().unwrap_err();
+let err = Error::new(ErrorCode::Parse, parse);
+assert_eq!(err.to_string(), "parse: invalid digit found in string");
+assert!(err.get_ref().is_some_and(|e| e.is::<std::num::ParseIntError>()));
+assert!(std::error::Error::source(&err).is_none());
+```
+
 ## :material-arrow-right: Where to start
 
 If you are new, read [Data Types](data-types/overview.md) and the

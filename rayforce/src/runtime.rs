@@ -285,8 +285,8 @@ impl Runtime {
     /// - a scope is already running on this thread (a nested call);
     /// - a scope is running on another thread;
     /// - the core could not create the runtime;
-    /// - the thread could not start, with the OS error as the
-    ///   [`source`](std::error::Error::source). The stack-size item below
+    /// - the thread could not start, wrapping the OS error, which
+    ///   [`Error::get_ref`] returns. The stack-size item below
     ///   names the usual cause.
     ///
     /// ```
@@ -524,7 +524,7 @@ impl Runtime {
     /// does not parse, the empty string included, [`ErrorCode::Name`] for an
     /// unbound name, [`ErrorCode::Type`] for an operation on the wrong types,
     /// and so on. [`ErrorCode::Domain`] for source holding a NUL byte, with
-    /// the `NulError` as the [`source`](std::error::Error::source).
+    /// the `NulError` wrapped, which [`Error::get_ref`] returns.
     pub fn eval(&self, source: &str) -> Result<Value> {
         eval(source)
     }
@@ -655,7 +655,7 @@ impl Runtime {
     ///
     /// - [`ErrorCode::Other`] for an empty name.
     /// - [`ErrorCode::Domain`] for a name holding a NUL byte, with the
-    ///   `NulError` as the [`source`](std::error::Error::source).
+    ///   `NulError` wrapped, which [`Error::get_ref`] returns.
     /// - [`ErrorCode::Type`] for a dotted name whose prefix is bound to
     ///   something other than a dict, such as `p.q` while `p` is a number.
     /// - [`ErrorCode::Oom`] when the core cannot build the function, intern

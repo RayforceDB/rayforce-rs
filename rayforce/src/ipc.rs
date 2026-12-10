@@ -292,9 +292,9 @@ impl Connection {
     ///
     /// - [`Io`](crate::ErrorCode::Io): the server refused the connection, did
     ///   not answer in time, cut the handshake short, or the socket failed
-    ///   with some other OS error, which is the error's
-    ///   [`source`](std::error::Error::source); also a transport the link
-    ///   cannot take, or a failed move off TCP.
+    ///   with some other OS error, which
+    ///   [`Error::get_ref`](crate::Error::get_ref) returns; also a transport
+    ///   the link cannot take, or a failed move off TCP.
     /// - [`Access`](crate::ErrorCode::Access): the server requires
     ///   credentials and `opts` has none, or it rejected the ones given.
     /// - [`Version`](crate::ErrorCode::Version): the server speaks a
