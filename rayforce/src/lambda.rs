@@ -187,6 +187,12 @@ impl Value<Lambda> {
     /// **Lambda** was freed, or in another scope, it fails with
     /// [`ErrorCode::Name`].
     ///
+    /// The generated **Name**, `__rustfn_<n>`, is an ordinary **Global**:
+    /// while it is bound, anything that evaluates in this runtime, an IPC
+    /// client of a server it runs included, can call the **Lambda** by that
+    /// **Name** or rebind it. A rebinding costs only the query that names
+    /// it; the crate never removes a **Global** it did not bind.
+    ///
     /// # Limits
     ///
     /// - The core's environment holds 1024 **Globals**, about 400 of them
