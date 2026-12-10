@@ -5,7 +5,6 @@
     reason = "a handler outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use std::collections::HashSet;
 use std::sync::Mutex;
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
@@ -56,51 +55,93 @@ fn a_handler_sees_its_arguments_as_a_slice_and_evaluates_through_its_token() {
     .unwrap();
 }
 
-/// The threads [`Slow`] ran on.
-static RAN_ON: Mutex<Option<HashSet<ThreadId>>> = Mutex::new(None);
+/// The thread of each call [`Slow`] and [`SlowVary`] took, in order.
+static CALLS: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
 
-/// Slow enough per call that the core's parallel map hands the rest of the
-/// calls to its workers.
+/// Spin long enough that the core's parallel map judges each call worth
+/// handing to its pool workers (`PMAP_MIN_CALL_NS` is 4 us), and record the
+/// call's thread.
+fn slow_call() {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_micros(50) {}
+    CALLS.lock().unwrap().push(thread::current().id());
+}
+
+/// Answers its argument, slowly.
 struct Slow;
 
 impl UnaryFn for Slow {
     fn call(_rt: &Runtime, arg: Value) -> Value {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_micros(50) {}
-        RAN_ON
-            .lock()
-            .unwrap()
-            .get_or_insert_with(HashSet::new)
-            .insert(thread::current().id());
+        slow_call();
         arg
     }
 }
 
+/// Answers its one argument, slowly.
+struct SlowVary;
+
+impl VaryFn for SlowVary {
+    fn call(_rt: &Runtime, args: &[Value]) -> Value {
+        slow_call();
+        args.first().cloned().unwrap_or_else(Value::null)
+    }
+}
+
+/// Run `expr`, a `pmap` over `xs` (0..2000) reaching the handler bound under
+/// `name`, and check it ran as `map` would: once per element, on this
+/// thread, with no pool worker running beside it.
+fn pmap_runs_as_map(rt: &Runtime, name: &str, expr: &str) -> rayforce::Result<()> {
+    const LEN: usize = 2000;
+    CALLS.lock().unwrap().clear();
+    rt.eval(&format!("(set xs (til {LEN}))"))?;
+    // `.mem.ts` counts the pool workers that ran a task during `expr`; `xs`
+    // is built outside, so only the map counts.
+    rt.eval(&format!("(set measured (.mem.ts {expr}))"))?;
+    let workers = i64::try_from(&rt.eval("(at measured 'workers)")?)?;
+    let mapped: Value<Vector<I64>> = rt.eval("(at measured 'result)")?.try_into()?;
+    assert_eq!(
+        mapped.iter().map(I64::get).collect::<Vec<_>>(),
+        (0_i64..).take(LEN).map(Some).collect::<Vec<_>>()
+    );
+    let calls = std::mem::take(&mut *CALLS.lock().unwrap());
+    let here = thread::current().id();
+    let elsewhere = calls.iter().filter(|&&t| t != here).count();
+    assert!(
+        calls.len() == LEN && elsewhere == 0 && workers <= 1,
+        "{expr} with `{name}` bound: {} call(s) for {LEN} elements, {elsewhere} off the \
+         scope thread, {workers} pool worker(s) ran during the map",
+        calls.len()
+    );
+    Ok(())
+}
+
 #[test]
-fn a_handler_bound_under_a_pure_builtins_name_runs_only_on_the_scope_thread() {
+fn pmap_calls_a_unary_handler_bound_under_a_pure_builtins_name_as_map_does() {
     Runtime::scope(|rt| {
-        // `upper` is on the core's list of pure builtins, so its parallel map
-        // calls a function by that name on its pool workers. Each refuses
-        // there, and the map makes those elements again on this thread.
+        // `upper` is on the list of builtins the core's parallel map calls on
+        // its pool workers.
         rt.bind_unary::<Slow>("upper")?;
-        rt.eval("(set xs (til 2000))")?;
-        // `.mem.ts` counts the pool workers that ran a task: more than one
-        // means a worker besides this thread took part in the map, so the
-        // refusal was exercised. `xs` is built outside, so only the map counts.
-        rt.eval("(set measured (.mem.ts (pmap upper xs)))")?;
-        let workers = i64::try_from(&rt.eval("(at measured 'workers)")?)?;
-        assert!(
-            workers > 1,
-            "the map never reached the pool: {workers} worker(s)"
-        );
-        let mapped: Value<Vector<I64>> = rt.eval("(at measured 'result)")?.try_into()?;
-        assert_eq!(
-            mapped.iter().map(I64::get).collect::<Vec<_>>(),
-            (0..2000).map(Some).collect::<Vec<_>>()
-        );
-        let ran_on = RAN_ON.lock().unwrap().take().unwrap_or_default();
-        assert_eq!(ran_on, HashSet::from([thread::current().id()]));
-        Ok(())
+        pmap_runs_as_map(rt, "upper", "(pmap upper xs)")?;
+        // A lambda is proven pure by the builtins it calls.
+        pmap_runs_as_map(rt, "upper", "(pmap (fn [x] (upper x)) xs)")
+    })
+    .unwrap();
+}
+
+#[test]
+fn pmap_calls_a_vary_handler_bound_under_a_pure_builtins_name_as_map_does() {
+    Runtime::scope(|rt| {
+        rt.bind_vary::<SlowVary>("reverse")?;
+        pmap_runs_as_map(rt, "reverse", "(pmap reverse xs)")
+    })
+    .unwrap();
+}
+
+#[test]
+fn pmap_calls_a_handler_bound_under_its_own_name_as_map_does() {
+    Runtime::scope(|rt| {
+        rt.bind_unary::<Slow>("slow_id")?;
+        pmap_runs_as_map(rt, "slow_id", "(pmap slow_id xs)")
     })
     .unwrap();
 }

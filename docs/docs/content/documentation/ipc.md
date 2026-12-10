@@ -319,6 +319,20 @@ null instead. So one malformed frame cannot wedge the
 stream, and implementors write ordinary safe Rust.
 ///
 
+/// note | A handler never runs in parallel
+
+A handler runs on the scope's thread, one call at a time, `pmap`'s calls
+included. The core's `pmap` picks the functions it runs on its worker threads
+by the name stored in the function object, so a handler bound as `upper`
+would pass for the core's `upper` ([#114](https://github.com/RayforceDB/rayforce-rs/issues/114)).
+The binder names the function object `upper` behind a `.`, which `pmap`
+never runs on its workers, while the global you call stays `upper`. Printing
+the function shows that name, `<.upper>`. The `.` goes once the core decides
+by the function itself
+([RayforceDB/rayforce#2577](https://github.com/RayforceDB/rayforce/issues/2577)),
+with the core update in [#89](https://github.com/RayforceDB/rayforce-rs/issues/89).
+///
+
 /// note | Teardown order
 
 Closing a selector releases engine objects held for it, so it has to happen
