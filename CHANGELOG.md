@@ -403,8 +403,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
 - **The reads on the IPC and q handles are `#[must_use]`.**
   `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::port`,
   `ipc::Server::port`, `ipc::Server::drain`, and `keys` and `values` on
-  `Value<q::KeyedTable>` warn when their answer is dropped. A dropped
-  `drain` loses the request ends it took.
+  `Value<q::KeyedTable>` warn when their answer is dropped, where nothing
+  warned. A dropped `drain` loses the request ends it took.
 
 - **Breaking: a lambda is `Value<Lambda>`, called with plain Rust
   arguments, and `Fn` is gone.** Importing `rayforce::Fn` hid the prelude's
@@ -581,16 +581,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   connections alone. Each refusal names the API that refused.
 
 - **Breaking: an `ipc::Connection` or `q::Subscription` whose connection is
-  gone fails
-  with `ErrorCode::Io`, where it failed with `ErrorCode::Other` or
+  gone fails with `ErrorCode::Io`, where it failed with `ErrorCode::Other` or
   `ErrorCode::Domain` (#86).** After a send timed out, or the server went away
   mid-exchange, every later call on an `ipc::Connection` gave a `binding`
   error, and so did `q::Subscription::send` once its q peer hung up. A
-  `q::Subscription::send`
-  that timed out gave `Domain`, with the code string `timeout`. All now give
-  the `io` error the core gives a send on a closed connection. Match on
-  `ErrorCode::Io` where you matched `Other` or `Domain` for a send timeout and
-  a server going away. A closed event loop still refuses with `Other`, and
+  `q::Subscription::send` that timed out gave `Domain`, with the code string
+  `timeout`. All now give the `io` error the core gives a send on a closed
+  connection. Match on `ErrorCode::Io` where you matched `Other` or `Domain`
+  for a send timeout and a server going away. A closed event loop still refuses with `Other`, and
   `Subscription::send` and `Subscription::execute` now each name themselves
   there, where they said the subscription was closed.
 
@@ -703,8 +701,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   now aborts.
 
 - **An `ipc::Connection` whose connection the event loop closed no longer
-  reaches a
-  later connection (#86).** A connection's handle is its slot in the loop, and
+  reaches a later connection (#86).** A connection's handle is its slot in the loop, and
   the next connection opened takes a free slot. When the loop read a peer's
   hang-up and closed the connection, the client never heard of it, so its
   next send went to, and its drop closed, whichever connection took the slot
@@ -785,8 +782,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   runs, as the core's own check does. The budget still bounds an ASYNC one.
 
 - **A `q::Subscription` kept in a `thread_local!` no longer aborts the
-  process
-  at thread exit (#81).** Its drop read the crate's registry of attached
+  process at thread exit (#81).** Its drop read the crate's registry of attached
   connections after that registry was destroyed, and the panic inside a
   destructor aborted the process.
 
