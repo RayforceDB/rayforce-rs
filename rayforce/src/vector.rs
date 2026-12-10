@@ -990,3 +990,98 @@ mod tests {
         .unwrap();
     }
 }
+
+// The element cast under Miri, which cannot run the core: a vector block made
+// in Rust, its cells typed as the core's own numbers, read back as the element
+// types through `as_slice`, `Index`, `get`, `iter` and `cell`. A slice view
+// reaches its payload through the core (`ray_data_slice_path`), so only a
+// vector that owns its cells is read here. The handle is never dropped, so no
+// release reaches the core; the test frees the block itself. These run under
+// plain `cargo test` too.
+#[cfg(test)]
+mod miri {
+    use super::*;
+    use std::fmt::Debug;
+    use std::mem::ManuallyDrop;
+
+    /// A vector block as the core's allocator lays one out: the 32-byte
+    /// header, then the cells, the whole 32-aligned.
+    #[repr(C, align(32))]
+    struct Block<R, const N: usize> {
+        hdr: sys::ray_t__bindgen_ty_1,
+        cells: [R; N],
+    }
+
+    /// Reads `cells`, a block of type `t`, back through every element read,
+    /// and checks each gives `want`, borrowing the block's own cells.
+    fn reads_back<R: Copy, E: FixedElem + PartialEq + Debug, const N: usize>(
+        t: u32,
+        cells: [R; N],
+        want: [E; N],
+    ) {
+        // SAFETY: the header is integers, pointers and unions of them, for
+        // which all zero bytes are valid, as the core's allocator leaves it.
+        let mut hdr: sys::ray_t__bindgen_ty_1 = unsafe { std::mem::zeroed() };
+        hdr.type_ = raw::type_id(t);
+        hdr.__bindgen_anon_2.len = raw::to_i64(N);
+        let block = Box::into_raw(Box::new(Block { hdr, cells }));
+        let p = block.cast::<sys::ray_t>();
+        // SAFETY: `from_owned` wants a core object carrying a reference. `p`
+        // is a block laid out as one, which serves: the handle is never
+        // dropped, so no release reaches the core, and the reads below make
+        // no core call for a vector that is not a slice.
+        let v = ManuallyDrop::new(unsafe { Value::<Vector<E>>::from_owned(p) });
+        assert_eq!(v.len(), N);
+        assert_eq!(v.as_slice(), want.as_slice());
+        if N > 0 {
+            // SAFETY: `block` is live; `addr_of!` makes no reference.
+            let cells = unsafe { std::ptr::addr_of!((*block).cells) };
+            assert_eq!(v.as_slice().as_ptr().cast::<R>(), cells.cast::<R>());
+        }
+        // SAFETY: `p` is a vector that is not a slice, what `raw::data` reads.
+        let base = unsafe { raw::data(p) }.cast_const();
+        for (i, &w) in want.iter().enumerate() {
+            assert_eq!(v[i], w);
+            assert_eq!(v.get(i), Some(w));
+            // SAFETY: `base` is the payload of `p`, whose cells are `E`'s
+            // width, and `i` is below its length.
+            assert_eq!(unsafe { cell::<E>(base, i) }, w);
+        }
+        assert_eq!(v.get(N), None);
+        assert!(v.iter().eq(want));
+        assert!(v.iter().rev().eq(want.into_iter().rev()));
+        assert!((&*v).into_iter().eq(want));
+        // SAFETY: `block` came from `Box::into_raw`, and the handle, not used
+        // again and never dropped, does not free it, so it is freed once.
+        drop(unsafe { Box::from_raw(block) });
+    }
+
+    #[test]
+    fn as_slice_casts_each_cell_width() {
+        let bools = [1u8, 0, 2];
+        reads_back(sys::RAY_BOOL, bools, bools.map(B8::from_bits));
+        let bytes = [0u8, 255];
+        reads_back(sys::RAY_U8, bytes, bytes.map(U8::from_bits));
+        let i16s = [7i16, i16::MIN, -1];
+        reads_back(sys::RAY_I16, i16s, i16s.map(I16::from_bits));
+        let i32s = [7i32, i32::MIN, -1];
+        reads_back(sys::RAY_I32, i32s, i32s.map(I32::from_bits));
+        reads_back(sys::RAY_DATE, i32s, i32s.map(Date::from_bits));
+        reads_back(sys::RAY_TIME, i32s, i32s.map(Time::from_bits));
+        let i64s = [7i64, i64::MIN, -1];
+        reads_back(sys::RAY_I64, i64s, i64s.map(I64::from_bits));
+        reads_back(sys::RAY_TIMESTAMP, i64s, i64s.map(Timestamp::from_bits));
+        reads_back(sys::RAY_TIMESPAN, i64s, i64s.map(Timespan::from_bits));
+        let f32s = [1.5f32, f32::NAN, -0.0];
+        reads_back(sys::RAY_F32, f32s, f32s.map(F32::from_bits));
+        let f64s = [1.5f64, f64::NAN, -0.0];
+        reads_back(sys::RAY_F64, f64s, f64s.map(F64::from_bits));
+        let guids = [[0u8; 16], [0xab; 16], *b"0123456789abcdef"];
+        reads_back(sys::RAY_GUID, guids, guids.map(Guid::from_bits));
+    }
+
+    #[test]
+    fn as_slice_of_an_empty_vector_is_empty() {
+        reads_back::<i64, I64, 0>(sys::RAY_I64, [], []);
+    }
+}
