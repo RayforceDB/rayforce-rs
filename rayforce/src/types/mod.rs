@@ -117,8 +117,9 @@ assert_send_sync!(Elem, Type);
 
 impl Elem {
     /// How many element types there are. The match is exhaustive, so a new
-    /// one does not compile until it is counted here, and `ALL`'s length is
-    /// this count.
+    /// one does not compile until it is named here, beside the count to raise
+    /// with it; `ALL`'s length is this count. Named without the count raised,
+    /// a type appended last would still be left out of `ALL`.
     const COUNT: usize = match Self::B8 {
         Self::B8
         | Self::U8

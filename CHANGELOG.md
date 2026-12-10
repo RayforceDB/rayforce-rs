@@ -380,7 +380,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `ray_ipc_tx_info_t`, `ray_selector`, `ray_selector_t`, `ray_unary_fn`,
   `ray_vary_fn`, `ray_sock_t`, and the poll and transport types
   `ray_selector` reaches (`ray_poll_frame`, `ray_poll_buf`, `ray_xport`,
-  `ray_xport_ops`, their `_t` aliases and the callback types).
+  `ray_xport_ops`, their `_t` aliases, and the callbacks `ray_io_fn`,
+  `ray_read_fn`, `ray_event_fn` and `ray_poll_data_fn`).
 - `rayforce_sys::ray_update_fn`, `ray_insert_fn` and `ray_upsert_fn` →
   `rayforce_sys::ray_update`, `ray_insert` and `ray_upsert`, the public
   functions they forwarded to. `ray_error_msg` stays at the root, public in
