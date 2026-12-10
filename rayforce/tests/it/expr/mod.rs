@@ -1,5 +1,7 @@
 //! Expressions: plain data, built without a runtime, lowered when they run.
 
+mod query;
+
 use rayforce::expr::{self, sum};
 use rayforce::expr::{col, lit, Expr, Operation};
 use rayforce::text::{string, sym, TextBuf};
