@@ -137,9 +137,13 @@ else, which the compiler will not point out.
   where the old reads put U+FFFD in their place; `v.with_text(|t| ..)`
   lends the bytes as `Option<&Text>`, whose `.as_bytes()` gives them as
   they are and `.to_string_lossy()` replaces them.
-- `get(i)` on a symbol or string vector → an `Option<Option<String>>`,
-  `Some(None)` for the empty value; `with_text(i, |t| ..)` lends the
-  element's bytes.
+- `get(i)` on a symbol or string vector → an `Option<Option<TextBuf>>`,
+  `Some(None)` for the empty value, and `iter()` yields `Option<TextBuf>`:
+  call `.into_string()` for a `String`, or `.to_string_lossy()` for the old
+  replacement. `with_text(i, |t| ..)` lends the element's bytes.
+- `column_names()`, a `Vec<String>` decoded with U+FFFD → a
+  `Vec<TextBuf>` of the exact bytes: `name.into_string()` or
+  `name.to_string_lossy()` for a `String`. It still compares with `&str`.
 - `Str<S>` → gone: `Str` is the string vector's marker.
 - `sym("")` and `string("")` fail with `range`: write `Sym::NULL` or
   `Str::NULL` for the null.
@@ -391,8 +395,13 @@ else, which the compiler will not point out.
   - `as_slice::<T>()?` and the `*_slice` readers (`bool_slice`,
     `date_days_slice`, `guid_slice` and the rest) to `with_slice` on the
     vector, which cannot fail and lends a closure the element newtypes:
-    `&[Date]` for `Vector<Date>`, `&[B8]` for `Vector<B8>` (see the
-    zero-copy entry below);
+    `&[Date]` for `Vector<Date>`, `&[B8]` for `Vector<B8>`. The slice
+    lives for that call alone, as `LocalKey::with` lends its value, so a
+    helper cannot return it and a struct cannot hold it: take a closure,
+    or copy with `iter()`. A returned slice outlived the runtime when its
+    value was leaked with `Box::leak`, being `'static` and `Send`, and was
+    read after the runtime had unmapped the memory (#113); a lent one
+    cannot leave the call;
   - `set`, `push`, `set_null`, `slice` and `concat` to `Value<Vector<E>>`;
     a `push` of the wrong element type no longer compiles. `is_null_at` and
     `to_vec` are gone (see the newtypes entry below);
@@ -483,7 +492,8 @@ else, which the compiler will not point out.
   - `v.with_slice(..)` lends `&[I64]`, not `&[i64]`: read with
     `v.iter().map(I64::get)` or `for x in &v`. `v.get(i)` answers
     `Option<I64>`, `None` only past the end, where it boxed an atom;
-    `to_vec`, `is_null_at` and the public `VecIter` are gone.
+    `to_vec` and `is_null_at` are gone, and `VecIter` is `VectorIter`,
+    which yields the newtypes and is neither `Send` nor `Sync`.
   - `push`, `set`, `collect` and `extend` take the newtype and never fail
     on its value: `v.push(I64::NULL)` writes a null the core counts, where
     `push(i64::MIN)` stored bits the core read as a number until another
@@ -515,17 +525,20 @@ else, which the compiler will not point out.
 - **Breaking: `Value<List>::iter()` yields `Value`**, where it yielded
   `Result<Value>`: drop the `?` on each item.
 
-- **Breaking: text is written with `sym` and `string`, and read as a copy
-  or lent to a closure as `&Text`.** `sym("A")` is a symbol and `string("A")` a
+- **Breaking: text is written with `sym` and `string`, and read as its
+  exact bytes.** `sym("A")` is a symbol and `string("A")` a
   string, so the kind of text shows at every call site; `string` also takes
   raw bytes. The core reads the empty value as its text null, so writing
   `sym("")` or `string("")` fails with a `range` error naming `Sym::NULL` or
   `Str::NULL`, which write the null. `String::try_from(&v)` fails on bytes
-  that are not UTF-8, where the old reads replaced them with U+FFFD.
-  `with_text` lends the stored bytes as `&Text`, with no copy, and leaves the
-  decoding to you: `as_str()` fails on bytes that are not UTF-8, `as_bytes()`
-  gives them as they are, and `to_string_lossy()` replaces them. Move each
-  call:
+  that are not UTF-8, where the old reads replaced them with U+FFFD. Every
+  other read keeps the bytes: a copy is a `TextBuf`, the owned twin of
+  `Text` as `PathBuf` is of `Path`, whose `into_string()` gives a `String`
+  or the buffer back, as `OsString::into_string` does, and `with_text`
+  lends the bytes to a closure as `&Text`, with no copy, for that call
+  alone. Both leave the decoding to you: `as_str()` fails on bytes that are
+  not UTF-8, `as_bytes()` gives them as they are, and `to_string_lossy()`
+  replaces them. Move each call:
 
   - `Value::sym("A")` and `Value::string("A")` are
     `Value::try_from(sym("A"))?` and `Value::try_from(string("A"))?`; a
@@ -543,35 +556,13 @@ else, which the compiler will not point out.
     reads a symbol or a string atom alike and fails on a null with
     `expected sym or str, found null`; `Option::<String>::try_from(&v)`
     reads the null as `None`.
-  - `get(i)` on a symbol or string vector answers `Option<Option<String>>`,
+  - `get(i)` on a symbol or string vector answers `Option<Option<TextBuf>>`,
     `None` past the end and `Some(None)` for the empty value, where it boxed
-    an atom; `iter()` and `for t in &v` yield `Option<String>`, know their
-    length and run from both ends. Both replace bytes that are not UTF-8
-    with U+FFFD; `with_text(i, f)` lends element `i` as it is.
-
-- **Breaking: the zero-copy reads lend to a closure, and every other read
-  copies (#113).** A read that returned a borrow of the engine's memory let
-  it outlive the runtime: `Box::leak` of a value made the borrow `'static`,
-  and `&[I64]` and `&Text` are `Send`, so it left `Runtime::scope` and was
-  read after the runtime had unmapped or reused the memory, from safe code.
-  The borrow now lives for one call of a closure, as `LocalKey::with` lends
-  its value, so no route takes it out, a leaked value's included. The cost
-  is that a helper cannot return a view and a struct cannot hold one: take
-  a closure, or copy. Move each call:
-
-  - `v.as_slice()` is `v.with_slice(|cells| ..)`, which answers what the
-    closure answers; `let s: &[I64] = v.as_slice();` no longer compiles.
-    Copy with `v.with_slice(<[_]>::to_vec)` or `v.iter()`.
-  - `v[i]` is gone, as `Index` hands out a borrow: `v.get(i)` copies
-    element `i`.
-  - `iter()` and `for x in &v` on a fixed-width vector yield copies from a
-    `VectorIter`, which is neither `Send` nor `Sync`, where they answered a
-    `Copied<slice::Iter>`.
-  - `<&Text>::try_from(&v)` is `String::try_from(&v)`, and
-    `Option::<&Text>` is `Option::<String>`; `v.with_text(|t| ..)` lends
-    the atom's text as `Option<&Text>`, its bytes as they are.
-  - `get(i)` and `iter()` on a symbol or string vector copy each element
-    out as a `String`; `with_text(i, |t| ..)` lends it.
+    an atom; `iter()` and `for t in &v` yield `Option<TextBuf>`, know their
+    length and run from both ends. `with_text(i, f)` lends element `i`.
+  - `column_names()` answers `Vec<TextBuf>`, where it decoded each name
+    lossily into a `String`; a `TextBuf` compares with `&str`, so
+    `assert_eq!(t.column_names(), ["a", "b"])` still holds.
 
 - **Breaking: an expression is plain data, built without a runtime, and a
   symbol literal compares as a value.** `col("p").gt(100)` no longer
