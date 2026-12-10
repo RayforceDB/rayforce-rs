@@ -115,9 +115,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `&[Guid]` for the call alone, or `v.iter()` for copies; read an element
   with `.get()`, `None` for a null. A helper cannot return the slice: pass
   it a closure, or copy.
-- `v.get(i)` on a vector, a boxed atom → `v.get(i)`, an `Option<I64>`;
-  `to_vec()` → `v.iter().map(I64::get).collect()`; `is_null_at(i)` →
-  `v.get(i).and_then(I64::get).is_none()`.
+- `v.get(i)?` on a vector, which answered a boxed atom → `v.get(i)`, an
+  `Option<I64>`; `to_vec()` → `v.iter().map(I64::get).collect()`;
+  `is_null_at(i)` → `v.get(i).and_then(I64::get).is_none()`.
 - `slice(offset, len)` → `slice(offset..offset + len)`; a range past the
   end is an `ErrorCode::Range` error.
 - `set_null(i, true)` → `set_null(i)`; `set_null(i, false)`, which did
@@ -334,13 +334,21 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `e.source().and_then(|s| s.downcast_ref::<io::Error>())`, and the same for
   a `NulError`. Write `e.get_ref().and_then(|s| s.downcast_ref::<io::Error>())`.
 - Still compiles: an arm on `ErrorCode::Other` misses most errors the
-  bindings raise, which carry a code now. Match on `ErrorCode::Type` for a
-  value of the wrong kind or element type, `ErrorCode::Range` for an index
-  or count out of bounds, `ErrorCode::Domain` for text holding a NUL byte, a
-  value the q wire cannot carry or a q message that does not decode,
-  `ErrorCode::Io` for a refused or timed-out connect, a send on a connection
-  that is gone and a failed q exchange, and `ErrorCode::Access` for a
-  rejected password.
+  bindings raise, which carry a code now. Match on:
+  - `ErrorCode::Type` for a value of the wrong kind or element type;
+  - `ErrorCode::Range` for an index or count out of bounds;
+  - `ErrorCode::Domain` for text holding a NUL byte, a value the q wire
+    cannot carry or a q message that does not decode;
+  - `ErrorCode::Io` for a refused or timed-out connect, a send on a
+    connection that is gone and a failed q exchange;
+  - `ErrorCode::Access` for a rejected password;
+  - `ErrorCode::Nyi` for a q server on port 0, a server on an IPv6
+    address, and a server asking for another password or read-only
+    setting than the runtime's first;
+  - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
+    `bind_unary`;
+  - `ErrorCode::Length` for `insert_columns` given columns of different
+    lengths.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `ErrorCode::Io` now.
 - Still compiles: a handler's sync send on a `q::Subscription` whose own
