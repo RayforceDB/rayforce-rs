@@ -15,7 +15,7 @@ fn main() {
         println!("лямбда:        {square}");
 
         // 2. Прямой вызов на скаляре — режим `call` (немедленное вычисление).
-        let r = square.call(&[Value::i64(5)]).unwrap();
+        let r = square.call(&[Value::try_from(5)?]).unwrap();
         println!("square(5)    = {}", r.as_i64().unwrap());
 
         // 3. Прямой вызов на векторе (лямбда применяется поэлементно).
@@ -28,7 +28,9 @@ fn main() {
 
         // 4. Несколько аргументов.
         let add = Fn::new("(fn [x y] (+ x y))").unwrap();
-        let r = add.call(&[Value::i64(10), Value::i64(32)]).unwrap();
+        let r = add
+            .call(&[Value::try_from(10)?, Value::try_from(32)?])
+            .unwrap();
         println!("add(10, 32)  = {}", r.as_i64().unwrap());
 
         // 5. Применение внутри запроса — режим `apply`.

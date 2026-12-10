@@ -27,7 +27,7 @@ in column order, with matching types (`SYM`, `F64`, `I64` here):
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
@@ -38,8 +38,8 @@ in column order, with matching types (`SYM`, `F64`, `I64` here):
 # let t = trades();
 let r = t.insert_row(&[
     Value::sym("TSLA"),
-    Value::f64(250.0),
-    Value::i64(60),
+    Value::try_from(250.0)?,
+    Value::try_from(60)?,
 ])?;
 println!("{r}");
 # Ok(())
@@ -74,7 +74,7 @@ new rows):
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);

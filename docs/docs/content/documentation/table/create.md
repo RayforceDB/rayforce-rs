@@ -101,7 +101,7 @@ Runtime::scope(|_rt| {
     assert_eq!(back.nrows(), 3);
 
     // non-table values cannot become a Table
-    assert!(Value::<Table>::try_from(Value::i64(5)).is_err());
+    assert!(Value::<Table>::try_from(Value::try_from(5)?).is_err());
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

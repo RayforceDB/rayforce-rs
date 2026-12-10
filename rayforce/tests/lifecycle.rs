@@ -95,7 +95,7 @@ thread_local! {
 }
 
 fn square(x: i64) -> rayforce::Result<i64> {
-    SQUARE.with(|f| f.call(&[Value::i64(x)])?.as_i64())
+    SQUARE.with(|f| f.call(&[Value::try_from(x)?])?.as_i64())
 }
 
 #[test]

@@ -761,7 +761,7 @@ impl Drop for Subscription<'_> {
 /// # use rayforce::{q, Runtime, Value};
 /// Runtime::scope(|_rt| {
 ///     const ASYNC: u8 = 0;
-///     let mut frame = q::encode(&Value::i64(42))?;
+///     let mut frame = q::encode(&Value::try_from(42)?)?;
 ///     frame[1] = ASYNC;          // 0 async, 1 sync, 2 response
 ///     Ok(())
 /// })?;

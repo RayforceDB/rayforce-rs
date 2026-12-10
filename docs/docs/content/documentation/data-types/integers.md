@@ -20,12 +20,12 @@ Runtime::scope(|rt| {
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let a = Value::u8(255);
 let b = Value::i16(-12345);
 let c = Value::i32(2_000_000_000);
-let d = Value::i64(i64::MAX);
+let d = Value::try_from(i64::MAX)?;
 
 assert_eq!(a.as_u8()?, 255);
 assert_eq!(b.as_i16()?, -12345);
@@ -40,9 +40,9 @@ width is an error rather than a silent cast:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
-assert!(Value::i64(5).as_i32().is_err());
+assert!(Value::try_from(5)?.as_i32().is_err());
 # Ok(())
 # }).unwrap();
 ```
@@ -53,12 +53,13 @@ The null of each signed integer is its `MIN` value. There is no unsigned null.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::Elem;
 # Runtime::scope(|rt| {
 assert!(Value::i16(i16::MIN).is_null());
 assert!(Value::i32(i32::MIN).is_null());
-assert!(Value::i64(i64::MIN).is_null());
-assert!(!Value::i64(0).is_null());
+assert!(Value::typed_null(Elem::I64)?.is_null());
+assert!(!Value::try_from(0)?.is_null());
 # Ok(())
 # }).unwrap();
 ```
@@ -68,9 +69,10 @@ Pair this with `Option<T>` for ergonomic null handling (see
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::Elem;
 # Runtime::scope(|rt| {
-assert_eq!(Value::i64(i64::MIN).extract::<Option<i64>>()?, None);
+assert_eq!(Option::<i64>::try_from(&Value::typed_null(Elem::I64)?)?, None);
 # Ok(())
 # }).unwrap();
 ```
@@ -82,7 +84,7 @@ Annotate the element type — a bare literal defaults to `i32`.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
 assert_eq!(v.len(), 5);
@@ -101,7 +103,7 @@ is rejected there:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Vector, I32};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3]).into_any();

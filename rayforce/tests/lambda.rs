@@ -6,9 +6,20 @@ use rayforce::{col, sum, Fn, Runtime, Value, Vector, I64};
 fn direct_call_scalar() {
     Runtime::scope(|_rt| {
         let square = Fn::new("(fn [x] (* x x))").unwrap();
-        assert_eq!(square.call(&[Value::i64(5)]).unwrap().as_i64().unwrap(), 25);
         assert_eq!(
-            square.call(&[Value::i64(10)]).unwrap().as_i64().unwrap(),
+            square
+                .call(&[Value::try_from(5)?])
+                .unwrap()
+                .as_i64()
+                .unwrap(),
+            25
+        );
+        assert_eq!(
+            square
+                .call(&[Value::try_from(10)?])
+                .unwrap()
+                .as_i64()
+                .unwrap(),
             100
         );
         Ok(())
@@ -20,7 +31,14 @@ fn direct_call_scalar() {
 fn accepts_whitespace_after_lambda_open_paren() {
     Runtime::scope(|_rt| {
         let square = Fn::new("( fn [x] (* x x))").unwrap();
-        assert_eq!(square.call(&[Value::i64(6)]).unwrap().as_i64().unwrap(), 36);
+        assert_eq!(
+            square
+                .call(&[Value::try_from(6)?])
+                .unwrap()
+                .as_i64()
+                .unwrap(),
+            36
+        );
         Ok(())
     })
     .unwrap();
@@ -31,7 +49,7 @@ fn direct_call_multiple_args() {
     Runtime::scope(|_rt| {
         let add = Fn::new("(fn [x y] (+ x y))").unwrap();
         assert_eq!(
-            add.call(&[Value::i64(5), Value::i64(3)])
+            add.call(&[Value::try_from(5)?, Value::try_from(3)?])
                 .unwrap()
                 .as_i64()
                 .unwrap(),

@@ -24,7 +24,7 @@ Compile a lambda from its Rayfall source with `Fn::new`. The source must be a
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
 assert_eq!(square.source(), Some("(fn [x] (* x x))"));
@@ -36,7 +36,7 @@ Passing anything that is not a `(fn …)` expression is an error:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert!(Fn::new("(+ 1 2)").is_err());
 # Ok(())
@@ -49,10 +49,10 @@ assert!(Fn::new("(+ 1 2)").is_err());
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
-assert_eq!(square.call(&[Value::i64(5)])?.as_i64()?, 25);
+assert_eq!(square.call(&[Value::try_from(5)?])?.as_i64()?, 25);
 # Ok(())
 # }).unwrap();
 ```
@@ -61,7 +61,7 @@ assert_eq!(square.call(&[Value::i64(5)])?.as_i64()?, 25);
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Vector, I64};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
@@ -75,10 +75,10 @@ Multiple arguments are passed in order:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let add = Fn::new("(fn [x y] (+ x y))")?;
-assert_eq!(add.call(&[Value::i64(10), Value::i64(32)])?.as_i64()?, 42);
+assert_eq!(add.call(&[Value::try_from(10)?, Value::try_from(32)?])?.as_i64()?, 42);
 # Ok(())
 # }).unwrap();
 ```
@@ -92,7 +92,7 @@ compiler resolves it by name):
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Vector, I64};
 # Runtime::scope(|rt| {
 use rayforce::{col, Fn, Table, Value};
@@ -120,7 +120,7 @@ expression — for instance in an aggregate:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Vector, I64};
 # Runtime::scope(|rt| {
 use rayforce::{col, sum, Fn, Table, Value};
@@ -146,13 +146,13 @@ A lambda defined in a Rayfall file and bound by name — e.g. after
 
 ```rust no_run
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 use rayforce::{Fn, Value};
 
 rt.eval("(load \"prelude.rfl\")")?; // defines a `sq` lambda in the global env
 let sq = Fn::from_global("sq")?;
-assert_eq!(sq.call(&[Value::i64(9)])?.as_i64()?, 81);
+assert_eq!(sq.call(&[Value::try_from(9)?])?.as_i64()?, 81);
 # Ok(())
 # }).unwrap();
 ```
@@ -174,7 +174,7 @@ renders as that source rather than the engine's opaque `lambda`:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Fn, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
 assert_eq!(format!("{square}"), "(fn [x] (* x x))");

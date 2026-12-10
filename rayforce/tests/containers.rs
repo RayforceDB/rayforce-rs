@@ -53,7 +53,7 @@ fn vector_get_and_iter() {
 #[test]
 fn an_atom_narrows_to_no_collection() {
     Runtime::scope(|_rt| {
-        let atom = Value::i64(42);
+        let atom = Value::try_from(42)?;
         assert!(atom.downcast_ref::<Vector<I64>>().is_none());
         assert!(atom.downcast_ref::<List>().is_none());
         let err = Value::<Vector<I64>>::try_from(atom).unwrap_err();
@@ -184,8 +184,8 @@ fn symbol_and_string_vectors() {
 #[test]
 fn list_heterogeneous() {
     Runtime::scope(|_rt| {
-        let items = [Value::i64(42), Value::sym("x"), Value::f64(3.5)];
-        let l = Value::list(&items);
+        let items = [Value::try_from(42)?, Value::sym("x"), Value::try_from(3.5)?];
+        let l = Value::<List>::try_from(&items[..])?;
         assert_eq!(l.len(), 3);
         assert_eq!(l.get(0).unwrap().as_i64().unwrap(), 42);
         assert_eq!(l.get(1).unwrap().as_sym().unwrap(), "x");
@@ -202,7 +202,7 @@ fn list_heterogeneous() {
 fn list_push() {
     Runtime::scope(|_rt| {
         let mut l = Value::<List>::with_capacity(2);
-        l.push(Value::i64(1)).unwrap();
+        l.push(Value::try_from(1)?).unwrap();
         l.push(Value::sym("two")).unwrap();
         // a typed handle goes in as it is
         l.push(Value::vec(&[3i64])).unwrap();
@@ -222,7 +222,7 @@ fn dict_with_a_count_mismatch_is_a_domain_error() {
     Runtime::scope(|_rt| {
         let err = Value::dict(Value::vec(&[1i64, 2, 3]), Value::vec(&[1i64, 2])).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
-        let err = Value::dict(Value::i64(1), Value::vec(&[1i64])).unwrap_err();
+        let err = Value::dict(Value::try_from(1)?, Value::vec(&[1i64])).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         let d = Value::dict(Value::vec(&[1i64, 2]), Value::vec(&[1i64, 2]))?;
         assert_eq!(d.len(), 2);

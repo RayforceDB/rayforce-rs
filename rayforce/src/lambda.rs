@@ -21,7 +21,7 @@
 //! Runtime::scope(|_rt| {
 //!     let square = Fn::new("(fn [x] (* x x))").unwrap();
 //!     // On a scalar…
-//!     assert_eq!(square.call(&[Value::i64(5)]).unwrap().as_i64().unwrap(), 25);
+//!     assert_eq!(square.call(&[Value::try_from(5)?])?.as_i64()?, 25);
 //!     // …or element-wise over a vector.
 //!     let v = square.call(&[Value::vec(&[2i64, 3, 4]).into_any()]).unwrap();
 //!     let v: Value<Vector<I64>> = v.try_into().unwrap();
@@ -66,7 +66,7 @@
 //! Runtime::scope(|rt| {
 //!     rt.eval("(load \"prelude.rfl\")").unwrap(); // defines e.g. a `sq` lambda
 //!     let sq = Fn::from_global("sq").unwrap();
-//!     assert_eq!(sq.call(&[Value::i64(9)]).unwrap().as_i64().unwrap(), 81);
+//!     assert_eq!(sq.call(&[Value::try_from(9)?])?.as_i64()?, 81);
 //!     Ok(())
 //! })
 //! # .unwrap();

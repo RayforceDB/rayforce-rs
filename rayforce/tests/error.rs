@@ -54,7 +54,7 @@ fn display_is_the_code_then_the_message() {
 #[test]
 fn a_type_mismatch_names_what_was_expected_and_what_was_found() {
     Runtime::scope(|_rt| {
-        let err = Value::i64(7).as_sym().unwrap_err();
+        let err = Value::try_from(7)?.as_sym().unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: expected sym, found i64");
         let err = Value::<Vector<F64>>::try_from(Value::sym("x")).unwrap_err();

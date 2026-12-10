@@ -58,7 +58,7 @@ fn allocations_in(f: impl FnOnce()) -> usize {
 #[test]
 fn a_failed_type_check_allocates_nothing() {
     Runtime::scope(|_rt| {
-        let atom = Value::i64(7);
+        let atom = Value::try_from(7)?;
         let vector = Value::vec(&[1.5f64]).into_any();
         let n = allocations_in(|| {
             let sym = atom.as_sym();

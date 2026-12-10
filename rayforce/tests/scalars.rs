@@ -1,16 +1,16 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
-use rayforce::{Elem, ErrorCode, Guid, Runtime, Str, Timespan, ToValue, Type, Value, Vector};
+use rayforce::{Elem, ErrorCode, Guid, Runtime, Str, Timespan, Type, Value, Vector};
 
 #[test]
 fn integer_roundtrips() {
     Runtime::scope(|_rt| {
         assert_eq!(Value::i16(-12345).as_i16().unwrap(), -12345);
         assert_eq!(Value::i32(2_000_000_000).as_i32().unwrap(), 2_000_000_000);
-        assert_eq!(Value::i64(i64::MAX).as_i64().unwrap(), i64::MAX);
+        assert_eq!(Value::try_from(i64::MAX)?.as_i64().unwrap(), i64::MAX);
         assert_eq!(Value::u8(255).as_u8().unwrap(), 255);
-        assert!(Value::bool(true).as_bool().unwrap());
-        assert!(!Value::bool(false).as_bool().unwrap());
+        assert!(Value::from(true).as_bool().unwrap());
+        assert!(!Value::from(false).as_bool().unwrap());
         Ok(())
     })
     .unwrap();
@@ -19,9 +19,9 @@ fn integer_roundtrips() {
 #[test]
 fn float_roundtrips() {
     Runtime::scope(|_rt| {
-        assert_eq!(Value::f64(3.5).as_f64().unwrap(), 3.5);
+        assert_eq!(Value::try_from(3.5)?.as_f64().unwrap(), 3.5);
         assert_eq!(Value::f32(1.25).as_f32().unwrap(), 1.25);
-        assert!(Value::f64(f64::NAN).is_null());
+        assert!(Value::typed_null(Elem::F64)?.is_null());
         Ok(())
     })
     .unwrap();
@@ -61,10 +61,10 @@ fn guid_roundtrip() {
 #[test]
 fn typed_nulls() {
     Runtime::scope(|_rt| {
-        assert!(Value::i64(i64::MIN).is_null());
+        assert!(Value::typed_null(Elem::I64)?.is_null());
         assert!(Value::i32(i32::MIN).is_null());
         assert!(Value::i16(i16::MIN).is_null());
-        assert!(!Value::i64(0).is_null());
+        assert!(!Value::try_from(0)?.is_null());
         Ok(())
     })
     .unwrap();
@@ -161,7 +161,7 @@ fn subtracting_timestamps_yields_a_timespan() {
 #[test]
 fn type_mismatch_errors() {
     Runtime::scope(|_rt| {
-        assert!(Value::i64(5).as_f64().is_err());
+        assert!(Value::try_from(5)?.as_f64().is_err());
         assert!(Value::sym("x").as_i64().is_err());
         Ok(())
     })
@@ -169,21 +169,17 @@ fn type_mismatch_errors() {
 }
 
 #[test]
-fn to_from_value_traits() {
+fn text_and_guid_convert_through_the_std_traits() {
     Runtime::scope(|_rt| {
-        assert_eq!(42i64.to_value().extract::<i64>().unwrap(), 42);
-        assert!(true.to_value().extract::<bool>().unwrap());
-        // bare &str -> symbol; Str(..) -> string atom
-        assert_eq!("sym".to_value().as_sym().unwrap(), "sym");
-        assert_eq!(Str("str").to_value().as_string().unwrap(), "str");
-        // Option<T> null handling
-        let none: Option<i64> = None;
-        assert!(none.to_value().is_null());
-        assert_eq!(Value::i64(7).extract::<Option<i64>>().unwrap(), Some(7));
-        assert_eq!(Value::i64(i64::MIN).extract::<Option<i64>>().unwrap(), None);
+        // Str(..) -> string atom; a symbol or a string atom reads as text
+        assert_eq!(Value::from(Str("str")).as_string()?, "str");
+        assert_eq!(String::try_from(&Value::sym("sym"))?, "sym");
+        assert_eq!(String::try_from(&Value::string("str"))?, "str");
+        assert_eq!(Option::<String>::try_from(&Value::sym(""))?, None);
         // Guid wrapper
         let g = Guid([7u8; 16]);
-        assert_eq!(g.to_value().extract::<Guid>().unwrap(), g);
+        assert_eq!(Guid::try_from(&Value::from(g))?, g);
+        assert_eq!(Option::<Guid>::try_from(&Value::from(Guid([0; 16])))?, None);
         Ok(())
     })
     .unwrap();
@@ -194,11 +190,11 @@ fn matches_engine_evaluation() {
     Runtime::scope(|rt| {
         // Our constructed atoms format identically to engine-produced ones.
         assert_eq!(
-            Value::i64(2).to_string(),
+            Value::try_from(2)?.to_string(),
             rt.eval("(+ 1 1)").unwrap().to_string()
         );
         assert_eq!(
-            Value::f64(3.0).to_string(),
+            Value::try_from(3.0)?.to_string(),
             rt.eval("(* 1.5 2.0)").unwrap().to_string()
         );
         Ok(())
@@ -212,28 +208,23 @@ fn chrono_roundtrips() {
     use chrono::{NaiveDate, NaiveTime, TimeZone, Utc};
     Runtime::scope(|_rt| {
         let d = NaiveDate::from_ymd_opt(2021, 6, 15).unwrap();
-        assert_eq!(d.to_value().extract::<NaiveDate>().unwrap(), d);
+        assert_eq!(NaiveDate::try_from(&Value::from(d))?, d);
 
         let t = NaiveTime::from_hms_milli_opt(13, 30, 45, 250).unwrap();
-        assert_eq!(t.to_value().extract::<NaiveTime>().unwrap(), t);
+        assert_eq!(NaiveTime::try_from(&Value::from(t))?, t);
 
         let ts = Utc.with_ymd_and_hms(2021, 6, 15, 13, 30, 45).unwrap();
-        assert_eq!(
-            ts.to_value().extract::<chrono::DateTime<Utc>>().unwrap(),
-            ts
-        );
+        assert_eq!(chrono::DateTime::<Utc>::try_from(&Value::from(ts))?, ts);
 
         let span = chrono::Duration::milliseconds(-250);
-        assert_eq!(span.to_value().as_timespan_nanos().unwrap(), -250_000_000);
-        assert_eq!(span.to_value().extract::<chrono::Duration>().unwrap(), span);
+        assert_eq!(Value::from(span).as_timespan_nanos()?, -250_000_000);
+        assert_eq!(chrono::Duration::try_from(&Value::from(span))?, span);
         // Past what i64 nanoseconds hold, it saturates, and never to the null.
         let far = chrono::Duration::days(300 * 365);
-        assert_eq!(far.to_value().as_timespan_nanos().unwrap(), i64::MAX);
-        assert_eq!((-far).to_value().as_timespan_nanos().unwrap(), i64::MIN + 1);
+        assert_eq!(Value::from(far).as_timespan_nanos()?, i64::MAX);
+        assert_eq!(Value::from(-far).as_timespan_nanos()?, i64::MIN + 1);
         assert_eq!(
-            Value::timespan_nanos(i64::MIN)
-                .extract::<Option<chrono::Duration>>()
-                .unwrap(),
+            Option::<chrono::Duration>::try_from(&Value::timespan_nanos(i64::MIN))?,
             None
         );
         Ok(())

@@ -1,7 +1,7 @@
 # :material-toggle-switch: Boolean
 
-The `B8` type is a one-byte boolean. Atoms are built with `Value::bool`, vectors
-with `Value::bool_vec`.
+The `B8` type is a one-byte boolean. Atoms are built with `Value::from(true)`,
+vectors with `Value::bool_vec`.
 
 /// note | Assume a live runtime
 ```rust
@@ -19,10 +19,10 @@ Runtime::scope(|rt| {
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
-assert!(Value::bool(true).as_bool()?);
-assert!(!Value::bool(false).as_bool()?);
+assert!(Value::from(true).as_bool()?);
+assert!(!Value::from(false).as_bool()?);
 # Ok(())
 # }).unwrap();
 ```
@@ -31,7 +31,7 @@ assert!(!Value::bool(false).as_bool()?);
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let b = Value::bool_vec(&[true, false, true]);
 assert_eq!(b.len(), 3);
@@ -46,7 +46,7 @@ Booleans are stored one per byte. `Value::bool_vec` returns a
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let b = Value::bool_vec(&[true, false, true]);
 assert_eq!(b.as_slice(), &[1u8, 0, 1]);
@@ -58,7 +58,7 @@ To get a `Value` per element instead, use `get`:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let b = Value::bool_vec(&[true, false]);
 assert!(b.get(0)?.as_bool()?);

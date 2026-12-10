@@ -22,10 +22,13 @@ fn roundtrip<K: Kind>(v: &Value<K>) -> Value {
 fn scalar_roundtrips() {
     Runtime::scope(|_rt| {
         assert_eq!(
-            roundtrip(&Value::i64(123_456_789)).as_i64().unwrap(),
+            roundtrip(&Value::try_from(123_456_789)?).as_i64().unwrap(),
             123_456_789
         );
-        assert_eq!(roundtrip(&Value::f64(123.456)).as_f64().unwrap(), 123.456);
+        assert_eq!(
+            roundtrip(&Value::try_from(123.456)?).as_f64().unwrap(),
+            123.456
+        );
         assert_eq!(roundtrip(&Value::sym("hello")).as_sym().unwrap(), "hello");
         assert_eq!(
             roundtrip(&Value::string("a string value"))
@@ -33,7 +36,7 @@ fn scalar_roundtrips() {
                 .unwrap(),
             "a string value"
         );
-        assert!(roundtrip(&Value::bool(true)).as_bool().unwrap());
+        assert!(roundtrip(&Value::from(true)).as_bool().unwrap());
         Ok(())
     })
     .unwrap();
@@ -92,7 +95,11 @@ fn a_string_element_keeps_bytes_that_are_not_utf8() {
 #[test]
 fn list_roundtrip() {
     Runtime::scope(|_rt| {
-        let l = Value::list(&[Value::i64(1), Value::sym("two"), Value::f64(3.0)]);
+        let l = Value::<List>::try_from([
+            Value::try_from(1)?,
+            Value::sym("two"),
+            Value::try_from(3.0)?,
+        ])?;
         let back: Value<List> = roundtrip(&l).try_into().unwrap();
         assert_eq!(back.len(), 3);
         assert_eq!(back.get(0).unwrap().as_i64().unwrap(), 1);
@@ -168,9 +175,9 @@ fn deserialize_garbage_errors() {
 fn frame_len_matches_serialize() {
     Runtime::scope(|rt| {
         let mut values = vec![
-            Value::i64(7),
-            Value::f64(1.25),
-            Value::bool(false),
+            Value::try_from(7)?,
+            Value::try_from(1.25)?,
+            Value::from(false),
             Value::sym("s"),
             Value::string(""),
             Value::string("a string value"),
@@ -178,8 +185,13 @@ fn frame_len_matches_serialize() {
             Value::vec(&[1i64, 2, 3]).into_any(),
             Value::vec::<i64>(&[]).into_any(),
             Value::vec(&[1.5f64, 2.5]).into_any(),
-            Value::list(&[Value::i64(1), Value::string("two"), Value::sym("three")]).into_any(),
-            Value::list(&[]).into_any(),
+            Value::<List>::try_from([
+                Value::try_from(1)?,
+                Value::string("two"),
+                Value::sym("three"),
+            ])?
+            .into_any(),
+            Value::<List>::try_from([])?.into_any(),
         ];
         values.push(rt.eval("(dict [a b] (list 1 \"x\"))").unwrap());
         values.push(
@@ -256,7 +268,7 @@ impl UnaryFn for PeekV {
             Ok((v.ty(), v.frame_len()))
         });
         PEEKED.with(|p| *p.borrow_mut() = Some(seen));
-        Value::i64(1)
+        Value::from(true)
     }
 }
 

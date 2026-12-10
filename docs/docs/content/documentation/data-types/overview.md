@@ -25,7 +25,7 @@ Runtime::scope(|rt| {
 
 Values fall into a few shapes:
 
-- **Atoms** — a single scalar: `Value::i64(42)`, `Value::f64(3.5)`,
+- **Atoms** — a single scalar: `Value::try_from(42)?`, `Value::try_from(3.5)?`,
   `Value::sym("AAPL")`. Their type is `Type::Atom(elem)`.
 - **Vectors** — a homogeneous, contiguous buffer of one element type:
   `Value::vec(&[1i64, 2, 3])`. Their type is `Type::Vector(elem)`, with the
@@ -54,13 +54,13 @@ names it: `i64` for an `I64` atom, `I64` for an `I64` vector. Classify with
 
 | Type | `Elem` | Atom constructor | Vector constructor | Reader |
 |------|--------|------------------|--------------------|--------|
-| [B8 (bool)](boolean.md) | `B8` | `Value::bool(b)` | `Value::bool_vec(&[..])` | `as_bool` / `as_slice` |
+| [B8 (bool)](boolean.md) | `B8` | `Value::from(b)` | `Value::bool_vec(&[..])` | `as_bool` / `as_slice` |
 | [U8](integers.md) | `U8` | `Value::u8(x)` | `Value::vec(&[..u8])` | `as_u8` / `as_slice` |
 | [I16](integers.md) | `I16` | `Value::i16(x)` | `Value::vec(&[..i16])` | `as_i16` / `as_slice` |
 | [I32](integers.md) | `I32` | `Value::i32(x)` | `Value::vec(&[..i32])` | `as_i32` / `as_slice` |
-| [I64](integers.md) | `I64` | `Value::i64(x)` | `Value::vec(&[..i64])` | `as_i64` / `as_slice` |
+| [I64](integers.md) | `I64` | `Value::try_from(x)?` | `Value::vec(&[..i64])` | `as_i64` / `as_slice` |
 | [F32](float.md) | `F32` | `Value::f32(x)` | `Value::vec(&[..f32])` | `as_f32` / `as_slice` |
-| [F64](float.md) | `F64` | `Value::f64(x)` | `Value::vec(&[..f64])` | `as_f64` / `as_slice` |
+| [F64](float.md) | `F64` | `Value::try_from(x)?` | `Value::vec(&[..f64])` | `as_f64` / `as_slice` |
 | [Date](temporal.md) | `Date` | `Value::date_days(i32)` | `Value::<Vector<Date>>::with_capacity(n)` | `as_date_days` / `as_slice` |
 | [Time](temporal.md) | `Time` | `Value::time_millis(i32)` | `Value::<Vector<Time>>::with_capacity(n)` | `as_time_millis` / `as_slice` |
 | [Timestamp](temporal.md) | `Timestamp` | `Value::timestamp_nanos(i64)` | `Value::<Vector<Timestamp>>::with_capacity(n)` | `as_timestamp_nanos` / `as_slice` |
@@ -68,7 +68,7 @@ names it: `i64` for an `I64` atom, `I64` for an `I64` vector. Classify with
 | [Symbol](symbol.md) | `Sym` | `Value::sym(&str)` | `Value::sym_vec(&[..])` | `as_sym` |
 | [String](string.md) | `Str` | `Value::string(&str)` | `Value::str_vec(&[..])` | `as_string` |
 | [Timespan](temporal.md) | `Timespan` | `Value::timespan_nanos(i64)` | `Value::<Vector<Timespan>>::with_capacity(n)` | `as_timespan_nanos` / `as_slice` |
-| [List](list.md) | — | `Value::list(&[..])` | — | `get` |
+| [List](list.md) | — | `Value::<List>::try_from([..])?` | — | `get` |
 | [Dict](dict.md) | — | `Value::dict(keys, values)` | — | `get` |
 | [Table](../table/overview.md) | — | `Value::table(..)` | — | `column(..)` |
 | [Function](functions.md) | — | `Fn::new("(fn …)")` | — | `call` / `apply` |
@@ -85,24 +85,26 @@ the type's sentinel: `i16::MIN`, `i32::MIN`, `i64::MIN`, and `NaN` for floats.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::Elem;
 # Runtime::scope(|rt| {
-assert!(Value::i64(i64::MIN).is_null());
-assert!(Value::f64(f64::NAN).is_null());
+assert!(Value::typed_null(Elem::I64)?.is_null());
+assert!(Value::typed_null(Elem::F64)?.is_null());
 # Ok(())
 # }).unwrap();
 ```
 
-In Rust these map cleanly onto `Option<T>`: a `None` becomes a typed null and a
-null `Value` extracts back to `None`.
+In Rust a null atom reads as `None` through `Option<T>`, and
+`Value::typed_null` builds one; `Value::try_from(i64::MIN)` is refused, so a
+number meant as data never turns into a null.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::Elem;
 # Runtime::scope(|rt| {
-let none: Option<i64> = None;
-assert!(none.to_value().is_null());
-assert_eq!(Value::i64(i64::MIN).extract::<Option<i64>>()?, None);
+assert_eq!(Option::<i64>::try_from(&Value::typed_null(Elem::I64)?)?, None);
+assert!(Value::try_from(i64::MIN).is_err());
 # Ok(())
 # }).unwrap();
 ```

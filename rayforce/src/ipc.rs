@@ -403,7 +403,7 @@ mod tests {
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");
             stale.opened_ns = live.opened_ns;
 
-            let sent = stale.send_async(Value::i64(1));
+            let sent = stale.send_async(1);
             assert!(
                 sent.is_err(),
                 "the stale client reached the next connection"
@@ -435,7 +435,7 @@ mod tests {
                 poll.run_for(10)?;
             }
             let refused = stale
-                .send_async(Value::i64(1))
+                .send_async(1)
                 .expect_err("the loop closed the connection");
             assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
 
@@ -443,7 +443,7 @@ mod tests {
             assert_eq!(live.handle, stale.handle, "the freed slot is reused");
             stale.opened_ns = live.opened_ns;
 
-            let sent = stale.send_async(Value::i64(1));
+            let sent = stale.send_async(1);
             assert!(
                 sent.is_err(),
                 "the stale client reached the next connection"

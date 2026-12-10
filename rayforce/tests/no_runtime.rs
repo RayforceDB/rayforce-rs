@@ -15,7 +15,7 @@ mod support;
 #[should_panic(expected = "Value::i64 requires a live Runtime")]
 fn an_atom_cannot_be_built_without_a_runtime() {
     assert!(!support::runtime_on_this_thread());
-    let _ = rayforce::Value::i64(41);
+    let _ = rayforce::Value::try_from(41i64);
 }
 
 #[test]

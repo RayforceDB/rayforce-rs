@@ -33,7 +33,7 @@ element-by-element loop.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
 assert_eq!(v.len(), 5);
@@ -57,7 +57,7 @@ reinterpreted.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Vector, I32, I64};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
@@ -77,14 +77,14 @@ When you want owned values or per-element `Value`s:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[10i64, 20, 30]);
 
 assert_eq!(v.get(0)?.as_i64()?, 10);
 assert!(v.get(3).is_err()); // out of range
 
-let owned: Vec<i64> = v.to_vec()?;             // FromValue per element
+let owned: Vec<i64> = v.to_vec()?;             // TryFrom<&Value> per element
 assert_eq!(owned, vec![10, 20, 30]);
 
 let via_iter: Vec<i64> =
@@ -101,7 +101,7 @@ need `Value`s or a `Vec<T>`.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::vec(&[1i64, 2, 3]);
 v.set(1, 99)?;
@@ -119,7 +119,7 @@ corrupting or leaking it:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::vec(&[1i64, 2, 3]);
 assert!(v.set(5, 9).is_err());   // out of range
@@ -138,7 +138,7 @@ assert_eq!(v.as_slice(), &[1, 2, 3]); // unchanged
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
 let s = v.slice(1, 3)?; // offset 1, length 3
@@ -164,7 +164,7 @@ vectors need no hint: the empty value *is* the null.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 // A buffer carrying a sentinel is null from construction:
 let raw = Value::vec(&[1i64, i64::MIN, 3]);
@@ -184,12 +184,12 @@ assert_eq!(v.get(0)?.as_i64()?, 1); // neighbors untouched
 ```
 
 An empty symbol or string element is reported by `is_null_at`, but `get` hands
-back the empty atom rather than the null singleton, so plain `String` extraction
+back the empty atom rather than the null singleton, so a plain `String` read
 keeps working and `Option<String>` sees the null:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let strs = Value::str_vec(&["hello", ""]);
 assert!(strs.is_null_at(1));
@@ -208,15 +208,15 @@ assert_eq!(
     sentinel replaced — so overwrite the element with `set` to un-null it.
     Conversely, a numeric sentinel written through `set` or `push` does not
     raise the hint, so `is_null_at` will not report it; the boxed atom still
-    answers `is_null()` and extracts as `None`. Prefer `set_null` for
-    writing nulls, and `is_null_at(idx)` or `Option<T>` extraction for reading
+    answers `is_null()` and reads as `None`. Prefer `set_null` for
+    writing nulls, and `is_null_at(idx)` or an `Option<T>` read for reading
     them, over hand-written sentinel comparisons.
 
 ## Constructed vectors match the engine
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[0i64, 1, 2, 3, 4]);
 assert_eq!(v.to_string(), rt.eval("(til 5)")?.to_string()); // "0 1 2 3 4"

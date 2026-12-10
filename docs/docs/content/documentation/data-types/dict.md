@@ -25,7 +25,7 @@ not a vector or a list, give an error with `ErrorCode::Domain`.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
 let vals = Value::vec(&[1i64, 2, 3]);
@@ -43,7 +43,7 @@ a plain `Value`; narrow it to read it as a vector.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
 #     Sym, Vector, I64};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
@@ -66,7 +66,7 @@ when the key is absent.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let keys = Value::sym_vec(&["a", "b", "c"]);
 let vals = Value::vec(&[1i64, 2, 3]);
