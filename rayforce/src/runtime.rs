@@ -183,10 +183,11 @@ impl Phase {
 /// functions that reach the engine with no token and no handle; each says so
 /// in a `# Panics` section that links here. A function that takes the token,
 /// or a handle made on the runtime's thread, never panics this way.
-/// `Value::serialize`, `Value::frame_len` and printing a value are the
-/// exception: a `Value` does not prove the thread, since [`Value::null`] is
-/// made without a runtime, so these, which allocate, keep the check. Printing
-/// the null singleton itself needs no runtime.
+/// `Value::serialize` and `Value::frame_len` are the exception: a `Value`
+/// does not prove the thread, since [`Value::null`] is made without a
+/// runtime, so these, which allocate, keep the check. Printing a value needs
+/// none: the null singleton prints without the core, and no other value
+/// exists off its runtime's thread.
 ///
 /// # Safety
 ///

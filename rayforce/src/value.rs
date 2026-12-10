@@ -228,7 +228,10 @@ impl Value {
     #[inline]
     pub(crate) fn type_code(&self) -> i8 {
         // SAFETY: a `Value` holds a reference and never outlives its scope or
-        // leaves its thread, so `self` is live on the runtime's thread.
+        // leaves its thread, so `self` is live on the runtime's thread. The
+        // null singleton, the one value that exists with no runtime (`ty()`
+        // in `Debug` reads it there), is the core's static, whose header
+        // nothing writes, so reading it from any thread is sound too.
         unsafe { raw::type_code(self.as_ptr()) }
     }
 
@@ -279,6 +282,26 @@ impl Value {
     /// [`Rc::ptr_eq`](std::rc::Rc::ptr_eq) is for an `Rc`. It compares
     /// identity, not contents: two vectors built from the same data are not
     /// `ptr_eq`.
+    ///
+    /// Values have no `==`: the core's structural equality is not in its
+    /// public header, and an identity check behind `==` would read as one of
+    /// contents.
+    ///
+    /// ```compile_fail
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let a = rayforce::Value::null();
+    /// assert!(a == a.clone());
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    /// Control — `compile_fail` passes on *any* build failure:
+    /// ```no_run
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let a = rayforce::Value::null();
+    /// assert!(rayforce::Value::ptr_eq(&a, &a.clone()));
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     #[inline]
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
         a.ptr == b.ptr
@@ -460,13 +483,8 @@ impl Drop for Value {
 /// The core's text for the value (`ray_fmt`, in its REPL mode). When the core
 /// cannot format it, the text is a placeholder naming the error's code,
 /// `<unprintable: oom>`, and the result still `Ok`: `to_string()` and
-/// `format!` panic on an `Err`.
-///
-/// # Panics
-///
-/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-/// for any value but the null singleton, which prints `null` anywhere. No
-/// other value exists off its runtime's thread.
+/// `format!` panic on an `Err`. The null singleton, the one value made
+/// without a runtime, prints `null` on any thread.
 impl fmt::Display for Value {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The one value made with no runtime: printed without the core, so
@@ -474,8 +492,9 @@ impl fmt::Display for Value {
         if raw::is_null_singleton(self.as_ptr()) {
             return f.write_str("null");
         }
-        // It allocates, and off the runtime's thread the core would map a
-        // heap for this thread that nothing destroys (#79).
+        // Every other value lives on its runtime's thread, so this holds; it
+        // is a second line, because off that thread the allocation below
+        // would map a heap for this thread that nothing destroys (#79).
         assert_on_runtime_thread("Value's Display");
         // SAFETY: `self` is live, on the runtime's thread (asserted above).
         // `ray_fmt` borrows it and answers an owned string atom or error.
@@ -495,7 +514,8 @@ unsafe fn write_formatted(out: &mut impl fmt::Write, s: Raw) -> fmt::Result {
     if s.is_null() {
         return write!(out, "<unprintable: {}>", error::ErrorCode::Other);
     }
-    // SAFETY: owned and not NULL (this function's contract), what `owned` takes.
+    // SAFETY: owned (this function's contract) and not NULL (checked
+    // above), what `owned` takes.
     let text = match unsafe { error::owned(s) } {
         Ok(text) => text,
         Err(e) => return write!(out, "<unprintable: {}>", e.code()),

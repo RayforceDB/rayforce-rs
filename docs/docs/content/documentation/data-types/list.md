@@ -1,6 +1,6 @@
 # :material-format-list-bulleted: List
 
-A `List` is an ordered, **heterogeneous** collection of `Value`s (type code `0`).
+A `List` is an ordered, **heterogeneous** collection of `Value`s (`Type::List`).
 Where a [vector](vector.md) holds one element type in a packed buffer, a list can
 mix atoms, vectors, dicts, or even nested lists.
 

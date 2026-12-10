@@ -24,7 +24,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   vector of them, `Type::List`, `Type::Dict`, `Type::Table`,
   `Type::Lambda`, `Type::Null` for the untyped null, and `Type::Other` for
   a type the crate does not model, such as a builtin. It prints as the
-  core's `type` builtin names it: `i64`, `I64`, `LIST`, `null`. Move each
+  core's `type` builtin names it: `i64`, `I64`, `LIST`, `null`. `Other`
+  prints `?`, the core's name for a type it does not know, though the
+  builtin names a builtin `UNARY`, `BINARY` or `VARY`. Move each
   use of a raw code:
 
   - `type_code()` and `abs_type()` to `ty()`;
@@ -84,9 +86,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   would append twice.
 
   A value constructor such as `Value::i64` takes no token and still panics
-  on a thread with no live runtime, and so do printing a value,
-  `Value::serialize` and `Value::frame_len`, since `Value::null()` is made
-  with no runtime (#79). That rule is stated once, on `Runtime`, and every
+  on a thread with no live runtime, and so do `Value::serialize` and
+  `Value::frame_len`, since `Value::null()` is made with no runtime (#79). That rule is stated once, on `Runtime`, and every
   function that can panic by it links there from a `# Panics` section.
 
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
@@ -357,11 +358,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   connections after that registry was destroyed, and the panic inside a
   destructor aborted the process.
 
-- **`Value::format`, `Value::serialize` and `Value::frame_len` panic off the
-  runtime's thread, as the constructors do (#79).** With no runtime on the
-  thread they allocated anyway, and the core mapped a heap for that thread
-  that nothing destroyed. Each such thread took one of the core's 1024 heap
-  ids, and after about a thousand of them `format` returned an empty string.
+- **`Value::serialize` and `Value::frame_len` panic off the runtime's
+  thread, as the constructors do, and printing the null singleton there no
+  longer reaches the core (#79).** With no runtime on the thread they
+  allocated anyway, and the core mapped a heap for that thread that nothing
+  destroyed. Each such thread took one of the core's 1024 heap ids, and after
+  about a thousand of them a value printed as an empty string.
 
 - **Lambda names that `Fn::apply` generates are unique across the process
   (#82).** The counter was per thread, so a name copied out of one scope as
