@@ -160,7 +160,7 @@ fn execute_keeps_the_connection_after_a_reply_it_cannot_decode() {
         .unwrap();
 
         let err = conn.execute("1").unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Other, "{err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
 
         let v: Value<Vector<I64>> = conn.execute("7").unwrap().try_into().unwrap();
         assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(7)]);
@@ -349,7 +349,7 @@ fn close_hangs_up_on_the_peer() {
 fn decode_response_rejects_big_endian_messages() {
     Runtime::scope(|rt| {
         let err = q::decode_response(rt, &msg_big_endian(&long_vec(&[1, 2, 3]))).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Other, "{err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         assert!(
             err.to_string().contains("little-endian"),
             "unexpected error: {err}"
@@ -410,7 +410,7 @@ fn decode_response_rejects_non_response_messages() {
         response[1] = 1; // sync request, not response
 
         let err = q::decode_response(rt, &response).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Other, "{err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         assert!(
             err.to_string().contains("expected response message type 2"),
             "unexpected error: {err}"
@@ -753,11 +753,35 @@ fn decode_response_cols_checks_the_wire_header() {
         let mut request = msg(&wide_table());
         request[1] = 1; // sync request, not response
         let err = q::decode_response_cols(rt, &request, &["seq"]).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Other, "{err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         assert!(
             err.to_string().contains("expected response message type 2"),
             "unexpected error: {err}"
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Every refusal of `decode_response_cols` is `domain`: a message that is
+/// not a whole response, and a column named twice, as a name the table
+/// lacks already is.
+#[test]
+fn decode_response_cols_refuses_with_domain() {
+    Runtime::scope(|rt| {
+        let whole = msg(&wide_table());
+        let mut long = whole.clone();
+        long.push(0);
+        let short = whole[..4].to_vec();
+        for (label, m, cols) in [
+            ("short", &short, &["seq"][..]),
+            ("length past the header's", &long, &["seq"][..]),
+            ("a column named twice", &whole, &["seq", "seq"][..]),
+            ("a column the table lacks", &whole, &["nope"][..]),
+        ] {
+            let err = q::decode_response_cols(rt, m, cols).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{label}: {err}");
+        }
         Ok(())
     })
     .unwrap();

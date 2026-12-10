@@ -286,9 +286,10 @@ else, which the compiler will not point out.
 - Still compiles: an arm on `ErrorCode::Other` misses most errors the
   bindings raise, which carry a code now. Match on `Type` for a value of the
   wrong kind or element type, `Range` for an index or count out of bounds,
-  `Domain` for text holding a NUL byte or a value the q wire cannot carry,
-  `Io` for a refused or timed-out connect, a send on a connection that is
-  gone and a failed q exchange, and `Access` for a rejected password.
+  `Domain` for text holding a NUL byte, a value the q wire cannot carry or a
+  q message that does not decode, `Io` for a refused or timed-out connect, a
+  send on a connection that is gone and a failed q exchange, and `Access`
+  for a rejected password.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `Io` now.
 
@@ -880,6 +881,9 @@ else, which the compiler will not point out.
     wrapping the `NulError`, except for a password;
   - a value q's wire cannot carry, such as a lambda, gives `Domain` from
     `q::encode` and `q::Connection::send`, as from `q::Subscription::send`;
+  - a q message that does not decode gives `Domain`, from
+    `q::decode_response`, `q::decode_response_cols` and a
+    `q::Connection` reply, whatever the cause;
   - the scope's thread or the `serve_ipc` watcher thread failing to start
     still gives `Other`, now wrapping the OS error.
 
@@ -1068,6 +1072,14 @@ else, which the compiler will not point out.
 - **Breaking: a zero `send_timeout`, `execute_timeout` or server budget is
   refused with `range`**, as a zero connect or request timeout and a zero
   `run_for` slice are, where it was `error`.
+
+- **Breaking: a q message that does not decode is `domain`, whatever the
+  cause.** `q::decode_response`, `q::decode_response_cols` and a
+  `q::Connection` reply refuse a message that is not a whole little-endian
+  response, an empty body, one that does not decompress or has bytes left
+  over, and a column named twice with `domain`, as they did a body the
+  decoder cannot read and a column the table lacks, where those gave
+  `error`. More column names than an `i32` counts stays `range`.
 
 ### Fixed
 

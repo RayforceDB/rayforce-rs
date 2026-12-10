@@ -493,11 +493,10 @@ impl Connection {
     /// message the server pushed or a body of 2 GiB or more. Such a frame
     /// comes from the server, so it may come back on a new connection.
     ///
-    /// A reply that arrives whole but cannot be decoded fails with
-    /// [`ErrorCode::Domain`], as a q lambda or a
-    /// truncated body does, or with [`ErrorCode::Other`]
-    /// for a body that does not decompress or has bytes left over. The
-    /// connection stays open.
+    /// A reply that arrives whole but cannot be decoded, such as a q lambda,
+    /// a truncated body, one that does not decompress or one with bytes
+    /// left over, fails with [`ErrorCode::Domain`]. The connection stays
+    /// open.
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
@@ -519,8 +518,8 @@ impl Connection {
     ///   [`ErrorCode::Domain`] for a name the core does not know.
     /// - [`ErrorCode::Io`]: a failed exchange, as above, or a connection an
     ///   earlier one shut.
-    /// - [`ErrorCode::Domain`] or [`ErrorCode::Other`]: a reply that arrived
-    ///   whole but does not decode, as above.
+    /// - [`ErrorCode::Domain`]: a reply that arrived whole but does not
+    ///   decode, as above.
     pub fn execute(&self, query: &str) -> Result<Value> {
         self.send(Value::string_bytes(query.as_bytes()))
     }
@@ -1456,13 +1455,12 @@ unsafe fn libc_free(p: *mut std::ffi::c_void) {
 /// - The q server's error, when the message carries one, with the code the
 ///   core gives its name: `'type` is [`ErrorCode::Type`], and a name the
 ///   core does not know is [`ErrorCode::Domain`].
-/// - [`ErrorCode::Other`]: the message is not a whole little-endian response
-///   (shorter than its 8-byte header, a message type other than
+/// - [`ErrorCode::Domain`]: the message is not a whole little-endian
+///   response (shorter than its 8-byte header, a message type other than
 ///   [`MsgType::Response`], a length that does not match the header's, or
-///   an empty body), or a body that does not decompress or has bytes left
+///   an empty body), or a body the decoder cannot read, such as a q lambda,
+///   a truncated body, one that does not decompress or one with bytes left
 ///   over.
-/// - [`ErrorCode::Domain`]: a body the decoder cannot read, such as a q
-///   lambda or a truncated body.
 pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response");
     let (body, compressed) = response_body(msg)?;
@@ -1531,8 +1529,8 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// # Errors
 ///
 /// - As [`decode_response`].
-/// - [`ErrorCode::Domain`]: a name holding a NUL, or one the table lacks.
-/// - [`ErrorCode::Other`]: a name given twice.
+/// - [`ErrorCode::Domain`]: a name holding a NUL, one the table lacks, or
+///   one given twice.
 /// - [`ErrorCode::Range`]: more names than a C `int` counts.
 /// - [`ErrorCode::Domain`]: a one-character text column on rayforce-q
 ///   2.7.0, as above.
@@ -1822,33 +1820,33 @@ fn response_body(msg: &[u8]) -> Result<(&[u8], c_int)> {
     const HEADER_LEN: usize = 8;
     if msg.len() < HEADER_LEN {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Domain,
             "Q: message shorter than wire header",
         ));
     }
     if msg[0] != 1 {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Domain,
             "Q: only little-endian response messages are supported",
         ));
     }
     if msg[1] != 2 {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Domain,
             format!("Q: expected response message type 2, got {}", msg[1]),
         ));
     }
     let size = u32::from_le_bytes([msg[4], msg[5], msg[6], msg[7]]) as usize;
     if size != msg.len() {
         return Err(Error::msg(
-            ErrorCode::Other,
+            ErrorCode::Domain,
             "Q: message length does not match wire header",
         ));
     }
     let compressed = c_int::from(msg[2] != 0);
     let body = &msg[HEADER_LEN..];
     if body.is_empty() {
-        return Err(Error::msg(ErrorCode::Other, "Q: empty response body"));
+        return Err(Error::msg(ErrorCode::Domain, "Q: empty response body"));
     }
     Ok((body, compressed))
 }
@@ -1884,7 +1882,7 @@ fn decode_body(body: &[u8], compressed: c_int) -> Result<Value> {
 unsafe fn decoded(res: *mut sys::ray_t, err: &[c_char], fallback: &str) -> Result<Value> {
     if res.is_null() {
         let msg = c_reason(err, fallback);
-        return Err(Error::msg(ErrorCode::Other, format!("Q: {msg}")));
+        return Err(Error::msg(ErrorCode::Domain, format!("Q: {msg}")));
     }
     // SAFETY: `res` is the decoder's answer, owned and not yet used, on this
     // thread: what `owned` takes.
