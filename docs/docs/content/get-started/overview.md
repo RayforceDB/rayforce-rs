@@ -84,10 +84,25 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-!!! tip "Integer literals default to `i32`"
-    A bare literal like `42` is `i32` in Rust. Annotate the element type when you
-    build non-`i32` vectors or atoms — `Value::<Vector<I64>>::try_from([1i64, 2, 3])?`,
-    `col("size").gt(15i64)`.
+/// tip | An unsuffixed integer is an `i64`
+The conversions take `i64` and `f64` as their only native numbers, so Rust
+infers an unsuffixed literal as one of them: `42` is an `i64` atom, `[1, 2, 3]`
+an `I64` vector, and `col("size").gt(15)` compares with an `i64`, as the
+engine's own `42` is. Another width goes through its element type: an `i32`
+atom is `Value::from(I32::try_from(7)?)`.
+
+```rust
+# use rayforce::{col, Elem, Runtime, Type, Value, Vector, I32, I64};
+# Runtime::scope(|_rt| {
+assert_eq!(Value::try_from(42)?.ty(), Type::Atom(Elem::I64));
+assert_eq!(Value::<Vector<I64>>::try_from([1, 2, 3])?.ty(), Type::Vector(Elem::I64));
+assert_eq!(Value::from(I32::try_from(7)?).ty(), Type::Atom(Elem::I32));
+let big = col("size").gt(15);
+assert_eq!(big, col("size").gt(15i64));
+# Ok(())
+# }).unwrap();
+```
+///
 
 ## :material-arrow-right: Next steps
 
