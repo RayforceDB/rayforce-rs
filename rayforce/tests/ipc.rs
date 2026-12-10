@@ -946,49 +946,95 @@ fn a_read_only_connection_refuses_what_its_peer_pushes_to_write() {
     .unwrap();
 }
 
-/// The runtime keeps one read-only setting for its servers and connections
-/// (RayforceDB/rayforce#2601): once a connection asked for one, a connection
-/// or server asking for the other is refused with `nyi`, before anything
-/// opens; one asking for the same, or for nothing, is not.
+/// A peer that waits for the client's first byte, then pushes `write` and
+/// `(mark 1)`, so the client chooses when.
+fn pushing_peer_on_cue(write: &'static str) -> u16 {
+    handshake_peer(move |mut sock| {
+        if sock.read(&mut [0u8; 1]).is_ok_and(|n| n == 1) {
+            support::ipc::send_async(&mut sock, write);
+            support::ipc::send_async(&mut sock, "(mark 1)");
+        }
+        support::linger(sock);
+    })
+}
+
+/// Set the runtime's one read-only flag, which a connection copies when it
+/// is made, as a server's `read_only` does.
+fn set_poll_read_only(read_only: bool) {
+    // SAFETY: on the runtime's thread; reads which poll it attached.
+    let poll = unsafe { rayforce_sys::ray_runtime_get_poll() };
+    assert!(!poll.is_null());
+    // SAFETY: the poll `rt.poll()` installed, live for the scope.
+    unsafe { rayforce_sys::ray_poll_set_restricted(poll.cast(), read_only) };
+}
+
+/// Each connection keeps the setting it was made with: the core copies the
+/// runtime's flag into a connection when it is made, and reads it there
+/// alone. Flipping the flag after a connection is made changes nothing for
+/// it, so a core that read the flag later would fail this.
 #[test]
-fn a_connection_asking_for_another_read_only_setting_is_refused() {
+fn a_connection_keeps_the_read_only_setting_it_was_made_with() {
     Runtime::scope(|rt| {
+        MARKS.store(0, std::sync::atomic::Ordering::SeqCst);
+        rt.bind_vary::<Mark>("mark")?;
         let poll = rt.poll()?;
-        let port = silent_peer();
-        let addr = format!("127.0.0.1:{port}");
-        let opts = ipc::ConnectOptions::default();
-        let _first = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(true))?;
-        let err = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(false)).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
-        assert!(err.to_string().contains("rayforce#2601"), "{err}");
-        let err = poll
-            .ipc()
-            .serve("127.0.0.1:0", &ipc::ServeOptions::default())
-            .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
-        let _same = ipc::Connection::connect(rt, &addr, &opts.clone().read_only(true))?;
-        let _unset = ipc::Connection::connect(rt, &addr, &opts)?;
-        let _server = poll
-            .ipc()
-            .serve("127.0.0.1:0", &ipc::ServeOptions::default().read_only(true))?;
+        let open = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{}", pushing_peer_on_cue("(set written 1)")),
+            &ipc::ConnectOptions::default(),
+        )?;
+        let read_only = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{}", pushing_peer_on_cue("(set leaked 1)")),
+            &ipc::ConnectOptions::default().read_only(true),
+        )?;
+        set_poll_read_only(true);
+        open.send_async(0)?;
+        pump_until_marked(&poll, 1);
+        set_poll_read_only(false);
+        read_only.send_async(0)?;
+        pump_until_marked(&poll, 2);
+        assert_eq!(
+            i64::try_from(&rt.eval("written")?)?,
+            1,
+            "the open peer's write"
+        );
+        assert!(rt.eval("leaked").is_err(), "the read-only peer's write ran");
         Ok(())
     })
     .unwrap();
 }
 
-/// A read-only server settles the runtime's setting for the connections
-/// made after it too: one asking not to be read-only is refused with `nyi`.
+/// A connection's setting is its own: a writable connection after a
+/// read-only server runs its peer's write, the server's later clients are
+/// still read-only, and a read-only server starts after a writable
+/// connection.
 #[test]
-fn a_connection_after_a_read_only_server_cannot_ask_to_write() {
+fn a_connections_read_only_setting_leaves_the_servers_alone() {
     Runtime::scope(|rt| {
+        MARKS.store(0, std::sync::atomic::Ordering::SeqCst);
+        rt.bind_vary::<Mark>("mark")?;
         let poll = rt.poll()?;
-        let _server = poll
+        let writable = ipc::ConnectOptions::default().read_only(false);
+        let _early =
+            ipc::Connection::connect(rt, &format!("127.0.0.1:{}", silent_peer()), &writable)?;
+        let server = poll
             .ipc()
             .serve("127.0.0.1:0", &ipc::ServeOptions::default().read_only(true))?;
-        let addr = format!("127.0.0.1:{}", silent_peer());
-        let opts = ipc::ConnectOptions::default().read_only(false);
-        let err = ipc::Connection::connect(rt, &addr, &opts).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        let _late = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{}", pushing_peer("(set written 1)")),
+            &writable,
+        )?;
+        pump_until_marked(&poll, 1);
+        assert_eq!(i64::try_from(&rt.eval("written")?)?, 1);
+
+        let port = server.local_addr().port();
+        let reply = support::with_client(&poll, move || support::ipc::ask(port, "(set x 1)"));
+        assert!(
+            matches!(&reply, support::ipc::Reply::Error(e) if e.contains("access")),
+            "a client after the writable connection is still read-only: {reply:?}"
+        );
         Ok(())
     })
     .unwrap();

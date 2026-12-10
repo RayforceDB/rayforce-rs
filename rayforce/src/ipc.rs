@@ -279,15 +279,12 @@ impl ConnectOptions {
     /// [`ServeOptions::read_only`] says what that refuses. A call to a
     /// function the program bound still runs.
     ///
-    /// The core keeps one read-only setting per runtime, which each
-    /// connection copies when it is made, and the runtime's servers share
-    /// it. So the first server or connection that asks settles it, and a
-    /// later one, on either wire, that asks for the other is refused with
-    /// [`ErrorCode::Nyi`] before anything opens, until the core keeps it per
-    /// connection
-    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
-    /// A connection that does not ask takes the runtime's setting:
-    /// read-only once a read-only server or connection came first.
+    /// It is this connection's own: other connections and the runtime's
+    /// servers keep theirs. The core keeps one read-only flag per runtime,
+    /// which each connection copies when it is made, so `connect` sets the
+    /// flag for that moment and puts back the one it found. A connection
+    /// that does not ask takes the runtime's flag: read-only once a
+    /// read-only server has started.
     ///
     /// ```
     /// use rayforce::ipc::ConnectOptions;

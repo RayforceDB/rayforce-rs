@@ -458,8 +458,8 @@ A server that asks for the same is served. The flag also reaches the
 connections the runtime opens after the first server, an `ipc::Connection`
 or an attached q connection: there it restricts what the peer pushes back.
 
-A runtime that only connects out sets the flag on the connection itself,
-which protects the program from what its peer pushes:
+A connection sets its own, which protects the program from what its peer
+pushes, whether the runtime serves or not:
 
 ```rust no_run
 use rayforce::{ipc, q, Runtime};
@@ -475,10 +475,10 @@ Runtime::scope(|rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-It is the same one flag: the first server or connection that asks for it
-settles it, and a later one that asks for the other is refused with
-`ErrorCode::Nyi`. A q connection takes it at `attach`, where its pushes
-start to run, and is checked again there.
+Each connection keeps the setting it asked for, and the runtime's servers
+and other connections keep theirs. A q connection takes it at `attach`,
+where its pushes start to run. A connection that asks for nothing takes the
+runtime's, read-only once a read-only server has started.
 
 `serve` checks the password as the core would, before anything listens: an
 empty one, which the core reads as none, and one holding a NUL are refused

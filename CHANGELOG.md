@@ -230,9 +230,8 @@ else, which the compiler will not point out.
   wires, so a later server that asks for another is refused with `nyi`.
 - `poll.set_restricted(true)?` before connecting, in a runtime that serves
   nothing → `.read_only(true)` on the connection's `ipc::ConnectOptions` or
-  `q::ConnectOptions`, which a q connection applies at `attach`. It is the
-  same one flag, so a later server or connection that asks for the other
-  is refused with `nyi`.
+  `q::ConnectOptions`, which a q connection applies at `attach`. It is that
+  connection's alone.
 - `QConnection` → `q::Connection`, `QListener` → `q::Listener`, and
   `Subscription`, `Keepalive` → `q::Subscription`, `q::Keepalive`.
 - `TcpClient::connect(host, port, "", "")` →
@@ -1084,12 +1083,12 @@ else, which the compiler will not point out.
 
 - **`ipc::ConnectOptions::read_only` and `q::ConnectOptions::read_only` run
   what the peer pushes read-only**, which protects a program that only
-  connects out from its peer, as `Poll::set_restricted` did. The core keeps
-  the flag once per runtime and each connection copies it when it is made,
-  a q connection at `attach`, so the first server or connection that asks
-  settles it, and a later one that asks for the other is refused with
-  `nyi` before anything opens (RayforceDB/rayforce#2601). A connection that
-  does not ask takes the runtime's setting, as before.
+  connects out from its peer, as `Poll::set_restricted` did, and is the
+  connection's own: the runtime's servers and other connections keep
+  theirs. The core keeps one flag per runtime and each connection copies it
+  when it is made, a q connection at `attach`, so the setting is applied
+  for that moment and the flag found put back. A connection that does not
+  ask takes the runtime's setting, as before.
 
 - **Breaking: a zero `send_timeout`, `execute_timeout` or server budget is
   refused with `range`**, as a zero connect or request timeout and a zero
