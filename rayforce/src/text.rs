@@ -378,7 +378,7 @@ impl Text {
     ///
     /// Runtime::scope(|_rt| {
     ///     let ok = Value::try_from(string("hi"))?;
-    ///     assert_eq!(ok.with_text(|t| t.unwrap().as_str().map(str::len))??, 2);
+    ///     assert!(ok.with_text(|t| t.unwrap().as_str().map(|s| s == "hi"))??);
     ///     let bad = Value::try_from(string(b"\xff"))?;
     ///     let err = bad.with_text(|t| t.unwrap().as_str().map(str::len))?.unwrap_err();
     ///     assert_eq!(err.code(), ErrorCode::Domain);
@@ -541,8 +541,8 @@ impl Value {
     /// Runtime::scope(|_rt| {
     ///     let a = Value::try_from(sym("a"))?;
     ///     assert_eq!(a.with_text(|t| t.map(|t| t.as_bytes().len()))?, Some(1));
-    ///     assert_eq!(Value::try_from(Sym::NULL)?.with_text(|t| t.is_none())?, true);
-    ///     assert_eq!(Value::null().with_text(|t| t.is_none())?, true);
+    ///     assert!(Value::try_from(Sym::NULL)?.with_text(|t| t.is_none())?);
+    ///     assert!(Value::null().with_text(|t| t.is_none())?);
     ///     assert!(Value::try_from(1)?.with_text(|_| ()).is_err());
     ///     Ok(())
     /// })

@@ -672,6 +672,26 @@ impl<'a, E: FixedElem> IntoIterator for &'a Value<Vector<E>> {
 /// thread and inside the scope, so no element is read after the runtime
 /// is gone.
 ///
+/// ```
+/// use rayforce::{Runtime, Value, Vector, I64};
+///
+/// let read = Runtime::scope(|_rt| {
+///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+///     let it = v.iter();
+///     assert_eq!(it.len(), 3);
+///     let back: Vec<i64> = it.rev().filter_map(I64::get).collect();
+///     let mut sum = 0;
+///     for x in &v {
+///         sum += x.get().unwrap_or(0);
+///     }
+///     Ok((back, sum))
+/// })?;
+/// assert_eq!(read, (vec![3, 2, 1], 6));
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// It cannot leave the scope, even from a leaked vector:
+///
 /// ```compile_fail
 /// # use rayforce::{Runtime, Value, Vector, I64};
 /// let it = Runtime::scope(|_rt| {

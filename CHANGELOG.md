@@ -89,7 +89,7 @@ else, which the compiler will not point out.
   it a closure, or copy.
 - `v.get(i)` on a vector, a boxed atom → `v.get(i)`, an `Option<I64>`;
   `to_vec()` → `v.iter().map(I64::get).collect()`; `is_null_at(i)` →
-  `v.get(i).and_then(I64::get).is_none()`; `v[i]` does not exist.
+  `v.get(i).and_then(I64::get).is_none()`.
 - `slice(offset, len)` → `slice(offset..offset + len)`; a range past the
   end is a `range` error.
 - `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(k)` →
