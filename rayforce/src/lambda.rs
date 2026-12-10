@@ -28,7 +28,7 @@ use rayforce_sys as sys;
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::expr::{call, Expr};
-use crate::kinds::Lambda;
+use crate::kinds::{Lambda, List};
 use crate::ops::Operation;
 use crate::raw::{self, Raw};
 use crate::runtime::{eval_value, Runtime};
@@ -170,9 +170,9 @@ impl Value<Lambda> {
         let mut items = Vec::with_capacity(args.len() + 1);
         items.push(self.as_any().clone());
         for a in args {
-            items.push(Value::list(&[quote.clone(), a]).into_any());
+            items.push(Value::<List>::try_from(&[quote.clone(), a][..])?.into_any());
         }
-        eval_value(&Value::list(&items))
+        eval_value(&Value::<List>::try_from(&items[..])?)
     }
 
     /// An [`Expr`] that calls this **Lambda** with `args` when its query
