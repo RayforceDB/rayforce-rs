@@ -16,22 +16,24 @@ else, which the compiler will not point out.
 
 The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 `Result`. Every other item has one path, in its module; `env`, `ipc` and
-`q` are as they were.
+`q` keep theirs.
 
-- `rayforce::Any`, `Table`, `Dict`, `List`, `Lambda`, `Vector`, `Kind` and
-  `Typed` → `rayforce::types::Any` and the like.
-- `rayforce::B8`, `U8`, `I16`, `I32`, `I64`, `F32`, `F64`, `Date`, `Time`,
-  `Timestamp`, `Timespan`, `Guid`, `Sym` and `Str` →
-  `rayforce::types::B8` and the like.
-- `rayforce::Type`, `Elem`, `VecElem`, `FixedElem`, `VectorIter`,
-  `ListIter`, `DictIter`, `IntoArgs` and `WithCapacity` →
-  `rayforce::types::Type` and the like.
-- `rayforce::sym`, `string`, `SymText`, `StrText`, `Text`, `TextBuf` and
-  `TextIter` → `rayforce::text::sym` and the like.
-- `rayforce::Select`, `Update`, `Order` and `Operation` →
-  `rayforce::expr::Select` and the like.
+- `rayforce::Guid` and `rayforce::VecElem` → `rayforce::types::Guid` and
+  `rayforce::types::VecElem`. `rayforce::Table`, a value type in 1.x, is
+  the kind `rayforce::types::Table`, under *Values*, and `rayforce::Str`
+  the string vector's marker `rayforce::types::Str`, under *Text*.
+- `rayforce::Select`, `Update` and `Operation` → `rayforce::expr::Select`,
+  `expr::Update` and `expr::Operation`.
 - `rayforce::col`, `lit` and `Expr` → `rayforce::expr::col`, `expr::lit`
-  and `expr::Expr`, which were there already.
+  and `expr::Expr`; the aggregates are under *Expressions*.
+- The items new in 2.0 have their module's path from the start:
+  `rayforce::types` holds the kinds `Any`, `Dict`, `List`, `Lambda`,
+  `Vector`, `Kind` and `Typed`, the element types `B8`, `U8`, `I16`, `I32`,
+  `I64`, `F32`, `F64`, `Date`, `Time`, `Timestamp`, `Timespan` and `Sym`,
+  and `Type`, `Elem`, `FixedElem`, `VectorIter`, `ListIter`, `DictIter`,
+  `IntoArgs` and `WithCapacity`; `rayforce::text` holds `sym`, `string`,
+  `SymText`, `StrText`, `Text`, `TextBuf` and `TextIter`; and
+  `rayforce::expr` holds `Order`.
 
 #### Runtime
 
@@ -389,14 +391,15 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 ### Changed
 
 - **Breaking: the crate root keeps six items, and every other item is
-  imported from its module.** The root held some fifty items, kinds, element
-  types, text, query builders and the error type side by side, and `col`,
-  `lit` and `Expr` had two paths. The root now holds `Runtime`, `Poll`,
-  `Value`, `Error`, `ErrorCode` and `Result`; `rayforce::types` holds the
-  kinds, the element types with `Sym` and `Str`, `Type`, `Elem` and the
-  iterators; `rayforce::text` holds `sym`, `string` and the text types; and
-  `rayforce::expr` gains `Select`, `Update`, `Order` and `Operation`.
-  *Migrating from 1.x*, under *Imports*, lists every moved path.
+  imported from its module.** The 1.x root held some fifty items side by
+  side: values, element types, query builders, expression functions, the
+  runtime's free functions and the q and IPC types. The root now holds
+  `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and `Result`;
+  `rayforce::types` holds the kinds, the element types with `Sym` and
+  `Str`, `Type`, `Elem` and the iterators; `rayforce::text` holds `sym`,
+  `string` and the text types; and `rayforce::expr` holds `col`, `lit`,
+  `Expr`, the aggregates, `Select`, `Update`, `Order` and `Operation`.
+  *Migrating from 1.x*, under *Imports*, maps each 1.x path.
 
 - **Breaking: the minimum supported Rust is 1.85, where it was 1.83.**
   jiff 1, the time library the crate converts to by default, needs it.
@@ -692,7 +695,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
     `rayforce::expr::{sum, avg, count, min, max, first, last, med,
     distinct, dev, stddev}`, so a glob import of the crate no longer
     shadows `std::cmp::{min, max}`. `median` is `med`; `dev` and `stddev`
-    are new. `col` and `lit` stay at the root.
+    are new. `col`, `lit` and `Expr` are there too, and only there.
   - The methods take the core's names: `std()` is `stddev()`, `median()`
     is `med()`, `deviation()` is `dev()`.
   - `order_by(cols, true)` is `order_by(cols, Order::Desc)`, and `false`
