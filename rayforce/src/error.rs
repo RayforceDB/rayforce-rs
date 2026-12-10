@@ -200,8 +200,8 @@ impl fmt::Display for ErrorCode {
 /// `type: expected i64, found sym`. The message is for people, and its
 /// wording may change in any release; the code is what a program matches on.
 ///
-/// An error that wraps another, as [`Error::other`] does, reads as
-/// `std::io::Error` reads for an error it wraps:
+/// An error that wraps another, as [`Error::other`] does, behaves like a
+/// `std::io::Error` that wraps one:
 ///
 /// - [`Display`](fmt::Display) prints the whole of it: the code, what the
 ///   bindings were doing if they say, and the wrapped error's text.
@@ -608,9 +608,7 @@ impl From<std::convert::Infallible> for Error {
     }
 }
 
-/// `source()` is the wrapped error's own source, as for `std::io::Error`:
-/// `Display` already printed the wrapped error, so a report that walks the
-/// chain would print it twice. [`Error::get_ref`] reaches it.
+/// [`Error`] says why `source()` skips the wrapped error.
 impl StdError for Error {
     fn source(&self) -> Option<&(dyn StdError + 'static)> {
         self.get_ref().and_then(StdError::source)
