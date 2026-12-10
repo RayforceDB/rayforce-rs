@@ -30,10 +30,12 @@ minimal overhead — combining columnar storage with SIMD vectorization for ligh
 analytics on time-series and big-data workloads.
 
 The bindings call the core's C API **directly** (no marshalling shim), so reads are
-zero-copy where it counts: a numeric column is exposed as a `&[T]` slice rather than
-copied element by element.
+zero-copy where it counts: a numeric column is borrowed as a slice of its element type,
+`&[I64]` or `&[F64]`, rather than copied element by element.
 
-**Full Documentation:** https://rs.rayforcedb.com/
+**Guide:** https://rs.rayforcedb.com/ \
+**API reference:** https://docs.rs/rayforce \
+**Upgrading from 1.x:** [Migrating from 1.x](CHANGELOG.md#migrating-from-1x) maps each 1.x call to its 2.0 form.
 
 ## Features
 
@@ -44,41 +46,44 @@ copied element by element.
 - **Type-Safe** — a full value model (atoms, vectors, lists, dicts, tables) with
   std `From`/`TryFrom` conversions and `jiff` temporals, `chrono` optional.
 - **Lightweight** — the core is less than a 1 MB footprint.
-- **Batteries included** — CSV & splayed I/O, binary serialization, and a TCP/IPC client.
+- **Batteries included** — CSV & splayed I/O, binary serialization, and clients and servers
+  for RayforceDB's own IPC and for the q wire.
 
 ## Quick Start
 
 ```rust
 use rayforce::{col, sym, Runtime, Sym, Value, Vector};
 
-// One live runtime per process; the scope brackets its whole life.
-Runtime::scope(|_rt| {
-    let quotes = Value::table(
-        &["symbol", "bid", "ask"],
-        &[
-            Value::<Vector<Sym>>::try_from([
-                sym("AAPL"), sym("AAPL"), sym("AAPL"),
-                sym("GOOG"), sym("GOOG"), sym("GOOG"),
-            ])?
-            .into_any(),
-            Value::try_from([100.0f64, 101.0, 102.0, 200.0, 201.0, 202.0])?,
-            Value::try_from([110.0f64, 111.0, 112.0, 210.0, 211.0, 212.0])?,
-        ],
-    )?;
+fn main() -> rayforce::Result<()> {
+    // One live runtime per process; the scope brackets its whole life.
+    Runtime::scope(|_rt| {
+        let quotes = Value::table(
+            &["symbol", "bid", "ask"],
+            &[
+                Value::<Vector<Sym>>::try_from([
+                    sym("AAPL"), sym("AAPL"), sym("AAPL"),
+                    sym("GOOG"), sym("GOOG"), sym("GOOG"),
+                ])?
+                .into_any(),
+                Value::try_from([100.0f64, 101.0, 102.0, 200.0, 201.0, 202.0])?,
+                Value::try_from([110.0f64, 111.0, 112.0, 210.0, 211.0, 212.0])?,
+            ],
+        )?;
 
-    let result = quotes
-        .select()
-        .agg("max_bid", col("bid").max())
-        .agg("min_bid", col("bid").min())
-        .agg("avg_ask", col("ask").avg())
-        .agg("count",   col("bid").count())
-        .filter(col("bid").ge(110.0).and(col("ask").gt(100.0)))
-        .by("symbol")
-        .execute()?;
+        let result = quotes
+            .select()
+            .agg("max_bid", col("bid").max())
+            .agg("min_bid", col("bid").min())
+            .agg("avg_ask", col("ask").avg())
+            .agg("count",   col("bid").count())
+            .filter(col("bid").ge(110.0).and(col("ask").gt(100.0)))
+            .by("symbol")
+            .execute()?;
 
-    println!("{result}");
-    Ok(())
-})?;
+        println!("{result}");
+        Ok(())
+    })
+}
 ```
 
 ```text

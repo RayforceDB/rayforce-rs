@@ -71,3 +71,9 @@ page!(Upsert, "content/documentation/query-guide/upsert.md");
 page!(Joins, "content/documentation/query-guide/joins.md");
 page!(Ipc, "content/documentation/ipc.md");
 page!(Serialization, "content/documentation/serialization.md");
+
+/// The repository's README, whose Quick Start is the first code a reader
+/// copies. It sits outside `docs/docs/`, so it is no `page!` and the
+/// coverage test does not count it.
+#[doc = include_str!("../../README.md")]
+pub struct Readme;
