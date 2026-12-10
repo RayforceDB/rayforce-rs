@@ -5,4 +5,5 @@
 mod support;
 
 mod runtime;
+mod text;
 mod types;
