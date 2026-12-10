@@ -32,8 +32,9 @@ use std::fmt;
 /// (`ray_err_t`), and the short code each `RAY_ERROR` object carries.
 ///
 /// Every error has one, read with [`Error::code`]. An error the core raised
-/// keeps the core's code; one the bindings raise takes the core code that
-/// names the failure, and [`ErrorCode::Other`] only when none does. Each
+/// keeps the core's code. One the bindings raise takes the core code that
+/// names the failure, or [`ErrorCode::Other`] when none does, as for a
+/// closed event loop or an empty handler name. Each
 /// fallible function lists the codes it returns in its `# Errors` section.
 ///
 /// The core adds codes, and a variant follows each, so a `match` on this
@@ -336,7 +337,7 @@ impl Error {
         Self::new(ErrorCode::Other, error)
     }
 
-    /// What failed, by the core's category: the value to match on.
+    /// What failed, by the core's category. This is the value to match on.
     ///
     /// ```
     /// use rayforce::{ErrorCode, Runtime};

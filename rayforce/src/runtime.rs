@@ -36,7 +36,7 @@
 //! The crate does not compile for any other target, so adding one starts with
 //! checking that order there.
 //!
-//! One hole is open, [#113]: a leaked `Value` (`Box::leak`) gives `'static`
+//! One hole is open, [#113]. A leaked `Value` (`Box::leak`) gives `'static`
 //! borrows of the engine's memory, such as `as_slice()`'s, that are `Send`,
 //! so they pass the bounds and outlive the runtime.
 //!
@@ -160,7 +160,7 @@ impl Phase {
 /// handle takes.
 ///
 /// You get one only from [`Runtime::scope`], and only as a shared reference
-/// for the closure's run: you cannot own one, so you cannot drop one. The core
+/// for the closure's run. You cannot own one, so you cannot drop one. The core
 /// permits one live runtime per process, on one thread, and keeps its VM and
 /// heap on that thread. All evaluation and object construction happen there,
 /// and `Runtime` is `!Send` and `!Sync` to keep it so.
@@ -357,7 +357,8 @@ impl Runtime {
     ///
     /// Nothing engine-backed may leave the closure: the heap it points into is
     /// unmapped on the way out. Every such type, [`Value`] of every kind,
-    /// [`crate::ipc::Connection`] and [`crate::q::Connection`], is already
+    /// [`crate::Poll`], [`crate::ipc::Connection`] and
+    /// [`crate::q::Connection`], is already
     /// `!Send` and `!Sync` because the core's VM is thread-local, so requiring
     /// `Send` of the return type and of the closure rejects exactly them.
     ///
@@ -398,11 +399,11 @@ impl Runtime {
     ///
     /// # What the bounds do not cover
     ///
-    /// One hole is open, [#113]: a `Value` leaked with `Box::leak` lends
+    /// One hole is open, [#113]. A `Value` leaked with `Box::leak` lends
     /// `'static` borrows of the engine's memory, such as `as_slice()`'s
     /// `&'static [I64]`. Those are `Send`, so they leave the closure, and
-    /// reading one after the scope reads unmapped or reused memory. Do not
-    /// leak a `Value`.
+    /// reading one after the scope reads memory the runtime no longer owns.
+    /// Do not leak a `Value`.
     ///
     /// The bounds are about values *leaving* the closure, so they say nothing
     /// about a thread spawned *inside* it. Such a closure captures nothing
@@ -531,8 +532,9 @@ impl Runtime {
     /// Evaluate an already-built expression [`Value`], a parsed or compiled
     /// query for one, as [`Runtime::eval`] evaluates source.
     ///
-    /// An atom or a vector evaluates to itself, and a list is a call: its
-    /// first element names the function and the rest are its arguments.
+    /// A symbol atom evaluates to what its name is bound to, any other atom
+    /// or a vector to itself, and a list is a call, whose first element names
+    /// the function and the rest are its arguments.
     ///
     /// ```
     /// use rayforce::Runtime;
@@ -621,10 +623,10 @@ impl Runtime {
     ///
     /// Rayfall source, a request a client sends, and a frame a q publisher
     /// pushes all reach `H` by `name`; [`crate::env`] says how. Binding a name
-    /// again replaces what it held, a builtin's name included: `count` bound
-    /// here calls `H`, not the builtin, for the rest of the scope. A handler
-    /// bound under a builtin's name can run on the core's worker threads, an
-    /// open bug, [#114]: see
+    /// again replaces what it held, a builtin's name included, so `count`
+    /// bound here calls `H`, not the builtin, for the rest of the scope. A
+    /// handler bound under a builtin's name can run on the core's worker
+    /// threads, an open bug, [#114]. See
     /// [Reached from `pmap`](crate::env::VaryFn#reached-from-pmap).
     ///
     /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
@@ -701,7 +703,8 @@ impl Runtime {
     /// As [`Runtime::bind_vary`]: [`ErrorCode::Other`] for an empty name,
     /// [`ErrorCode::Domain`] for a name holding a NUL byte,
     /// [`ErrorCode::Type`] for a dotted name whose prefix is no dict, and
-    /// [`ErrorCode::Oom`] when the core runs out of memory.
+    /// [`ErrorCode::Oom`] when the core cannot build the function, intern the
+    /// name or grow the global table.
     pub fn bind_unary<H: UnaryFn>(&self, name: &str) -> Result<()> {
         crate::env::bind_unary::<H>(name)
     }
@@ -878,8 +881,8 @@ fn scope_stack() -> usize {
 /// this thread may call in. True only on the thread a [`Runtime::scope`] runs
 /// its closure on, until the runtime is destroyed.
 ///
-/// A `false` result does **not** mean a runtime can be created here: one may be
-/// live on another thread, in which case [`Runtime::scope`] refuses.
+/// A `false` result does **not** mean a runtime can be created here. One may
+/// be live on another thread, in which case [`Runtime::scope`] refuses.
 pub(crate) fn on_runtime_thread() -> bool {
     PHASE.get().owns_runtime()
 }
@@ -889,7 +892,7 @@ pub(crate) fn on_runtime_thread() -> bool {
 /// The engine has no guard of its own: `ray_eval_str` dereferences the
 /// thread-local `__VM` with no null check, and the atom constructors reach
 /// `ray_alloc`, which maps a fresh per-thread heap rather than failing. This is
-/// an unconditional assertion, not a `debug_assert`: the release build has
+/// an unconditional assertion, not a `debug_assert`, as the release build has
 /// exactly the same hole.
 #[inline]
 #[expect(

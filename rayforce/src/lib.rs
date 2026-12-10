@@ -25,7 +25,7 @@
 //! does not see the caller's thread-locals, and a reentrant lock the caller
 //! holds, such as `io::stdout().lock()`, hangs it once the closure takes the
 //! same lock. Scopes run one after another, never nested and never two at
-//! once: a second one returns an error.
+//! once, and a second one returns an error.
 //!
 //! Everything the engine backs is `!Send` and `!Sync`: a [`Value`] of any
 //! kind, a connection, a handle on the event loop. `scope` requires `Send` of

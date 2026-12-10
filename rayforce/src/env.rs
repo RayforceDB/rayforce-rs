@@ -44,9 +44,9 @@
 //! - A binding lasts until the name is bound again or the scope ends. The
 //!   next scope starts with no handlers bound.
 //!
-//! One exception is open, [#114]: the core's parallel map can reach a
-//! handler bound under a builtin's name, and then the first two points hold
-//! only in part. [Reached from `pmap`](VaryFn#reached-from-pmap) has the
+//! One exception is open, [#114]. The core's parallel map can reach a
+//! handler bound under a builtin's name, and then the points above hold only
+//! in part. [Reached from `pmap`](VaryFn#reached-from-pmap) has the
 //! details.
 //!
 //! [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
@@ -138,14 +138,13 @@ use crate::value::Value;
 /// and in another order than `map` would call it. It also runs while the
 /// map's other worker threads change the reference counts of values it
 /// reads, which is unsound. That is an open bug in how the bindings meet
-/// `pmap`, [#114].
-/// Until it is fixed, do not bind a handler under a builtin's name, and make
-/// one `pmap` can reach tolerate running again: one that appends, as an `upd`
-/// does, would append twice.
+/// `pmap`, [#114]. Until it is fixed, do not bind a handler under a builtin's
+/// name, and make one `pmap` can reach tolerate running again: one that
+/// appends, as an `upd` does, would append twice.
 ///
 /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
 pub trait VaryFn {
-    /// Handle one call: `rt` is the runtime token, and `args` the call's
+    /// Handle one call. `rt` is the runtime token, and `args` the call's
     /// arguments, lent for the call and empty for a call with none. The
     /// answer is the call's result.
     fn call(rt: &Runtime, args: &[Value]) -> Value;
@@ -153,9 +152,9 @@ pub trait VaryFn {
 
 /// A handler bound with [`Runtime::bind_unary`]: exactly one argument.
 ///
-/// For handlers whose arity is not in doubt: a dict-form publisher's `eod`, for
-/// instance, which it sends **synchronously**, so leaving it unbound leaves the
-/// peer blocked waiting on a reply. A call with another number of arguments
+/// Use it for handlers whose arity is not in doubt, such as a dict-form
+/// publisher's `eod`, which it sends **synchronously**, so leaving it unbound
+/// leaves the peer blocked waiting on a reply. A call with another number of arguments
 /// fails with [`ErrorCode::Domain`] before the handler runs.
 ///
 /// ```
@@ -185,14 +184,13 @@ pub trait VaryFn {
 /// and in another order than `map` would call it. It also runs while the
 /// map's other worker threads change the reference counts of values it
 /// reads, which is unsound. That is an open bug in how the bindings meet
-/// `pmap`, [#114].
-/// Until it is fixed, do not bind a handler under a builtin's name, and make
-/// one `pmap` can reach tolerate running again: one that appends, as an `upd`
-/// does, would append twice.
+/// `pmap`, [#114]. Until it is fixed, do not bind a handler under a builtin's
+/// name, and make one `pmap` can reach tolerate running again: one that
+/// appends, as an `upd` does, would append twice.
 ///
 /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
 pub trait UnaryFn {
-    /// Handle one call: `rt` is the runtime token, and `arg` the call's one
+    /// Handle one call. `rt` is the runtime token, and `arg` the call's one
     /// argument, a new handle the handler may keep. The answer is the call's
     /// result.
     fn call(rt: &Runtime, arg: Value) -> Value;
