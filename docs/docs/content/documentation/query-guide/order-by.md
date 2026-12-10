@@ -24,7 +24,7 @@ Runtime::scope(|_rt| {
 ## Descending sort
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -64,7 +64,7 @@ println!("{r}");
 Pass `false` for ascending order:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -84,7 +84,7 @@ let r = t.select().col("price").order_by(["price"], false).execute()?;
 Provide more than one column to sort by the first, breaking ties with the next:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -109,7 +109,7 @@ let r = t
 projection. It applies to the final result:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {

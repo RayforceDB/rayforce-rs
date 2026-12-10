@@ -200,8 +200,8 @@ fn execute_fails_with_io_when_its_timeout_runs_out() {
 
 #[test]
 fn decode_response_rejects_big_endian_messages() {
-    Runtime::scope(|_rt| {
-        let err = q::decode_response(&msg_big_endian(&long_vec(&[1, 2, 3]))).unwrap_err();
+    Runtime::scope(|rt| {
+        let err = q::decode_response(rt, &msg_big_endian(&long_vec(&[1, 2, 3]))).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("little-endian"),
@@ -214,7 +214,7 @@ fn decode_response_rejects_big_endian_messages() {
 
 #[test]
 fn encode_round_trips_through_decode() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // `q::encode` produces a complete message; `q::decode_response` consumes
         // one. Together they are the two halves of a transport you own yourself.
         let v = rayforce::Value::vec(&[1i64, 2, 3]);
@@ -232,7 +232,7 @@ fn encode_round_trips_through_decode() {
 
         // `decode_response` accepts only a RESPONSE, so retype byte 1 first.
         frame[1] = 2;
-        let back = rayforce::q::decode_response(&frame).unwrap();
+        let back = rayforce::q::decode_response(rt, &frame).unwrap();
         assert_eq!(back.as_slice::<i64>().unwrap(), &[1, 2, 3]);
         Ok(())
     })
@@ -241,11 +241,11 @@ fn encode_round_trips_through_decode() {
 
 #[test]
 fn decode_response_rejects_non_response_messages() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let mut response = msg(&long_vec(&[1, 2, 3]));
         response[1] = 1; // sync request, not response
 
-        let err = q::decode_response(&response).unwrap_err();
+        let err = q::decode_response(rt, &response).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("expected response message type 2"),
@@ -280,9 +280,9 @@ fn wire(v: &Value) -> Vec<u8> {
 
 #[test]
 fn decode_response_cols_keeps_the_named_columns_in_order() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let full = msg(&wide_table());
-        let v = q::decode_response_cols(&full, &["px", "note", "seq", "sym"]).unwrap();
+        let v = q::decode_response_cols(rt, &full, &["px", "note", "seq", "sym"]).unwrap();
         let t = Table::from_value(v).unwrap();
         assert_eq!(t.shape(), (3, 4));
         assert_eq!(t.column_names(), ["px", "note", "seq", "sym"]);
@@ -312,7 +312,7 @@ fn decode_response_cols_keeps_the_named_columns_in_order() {
 
 #[test]
 fn decode_response_cols_equals_decoding_the_projection() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // What q would have sent for `sym`note`px#t`, decoded whole.
         let projection = msg(&table(
             &["sym", "note", "px"],
@@ -322,10 +322,10 @@ fn decode_response_cols_equals_decoding_the_projection() {
                 float_vec(&[1.5, 2.5, 3.5]),
             ],
         ));
-        let want = Table::from_value(q::decode_response(&projection).unwrap()).unwrap();
+        let want = Table::from_value(q::decode_response(rt, &projection).unwrap()).unwrap();
 
         let names = vec!["sym".to_string(), "note".to_string(), "px".to_string()];
-        let got = q::decode_response_cols(&msg(&wide_table()), &names).unwrap();
+        let got = q::decode_response_cols(rt, &msg(&wide_table()), &names).unwrap();
         let got = Table::from_value(got).unwrap();
 
         assert_eq!(got.column_names(), want.column_names());
@@ -339,11 +339,11 @@ fn decode_response_cols_equals_decoding_the_projection() {
 
 #[test]
 fn decode_response_decodes_a_timespan_column() {
-    Runtime::scope(|_rt| {
-        let t = Table::from_value(q::decode_response(&msg(&table(
-            &["span"],
-            &[timespan_vec(&[1_500, i64::MIN, -7])],
-        )))?)?;
+    Runtime::scope(|rt| {
+        let t = Table::from_value(q::decode_response(
+            rt,
+            &msg(&table(&["span"], &[timespan_vec(&[1_500, i64::MIN, -7])])),
+        )?)?;
         let span = t.column("span")?;
         assert_eq!(
             span.type_code(),
@@ -382,7 +382,7 @@ fn same_columns(a: &Table, b: &Table) {
 
 #[test]
 fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_does() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let kt = msg(&dict(
             table(&["k"], &[string_col(&["x", "yz"])]),
             table(
@@ -390,8 +390,8 @@ fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_doe
                 &[string_col(&["p", "qr"]), long_vec(&[1, 2])],
             ),
         ));
-        let whole = q::decode_response(&kt)?;
-        let kept = q::decode_response_cols(&kt, &["note", "a"])?;
+        let whole = q::decode_response(rt, &kt)?;
+        let kept = q::decode_response_cols(rt, &kt, &["note", "a"])?;
         for i in 0..2 {
             let w = Table::from_value(whole.get(i)?)?;
             let k = Table::from_value(kept.get(i)?)?;
@@ -414,17 +414,17 @@ fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_doe
 /// the `decode_response_cols` docs and flip the assertion.
 #[test]
 fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q_2_7_0() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let m = msg(&table(
             &["seq", "c"],
             &[long_vec(&[1, 2, 3]), char_vec("abc")],
         ));
-        let whole = Table::from_value(q::decode_response(&m)?)?;
+        let whole = Table::from_value(q::decode_response(rt, &m)?)?;
         let c = whole.column("c")?;
         assert_eq!(c.type_code(), i8::try_from(rayforce::sys::RAY_STR).unwrap());
         assert_eq!(c.get(2)?.as_string()?, "c");
 
-        let err = q::decode_response_cols(&m, &["c"]).unwrap_err();
+        let err = q::decode_response_cols(rt, &m, &["c"]).unwrap_err();
         assert!(
             err.to_string().contains("column must be list/vector-like"),
             "unexpected error: {err}"
@@ -436,8 +436,8 @@ fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q
 
 #[test]
 fn decode_response_cols_names_a_column_the_table_lacks() {
-    Runtime::scope(|_rt| {
-        let err = q::decode_response_cols(&msg(&wide_table()), &["seq", "nope"]).unwrap_err();
+    Runtime::scope(|rt| {
+        let err = q::decode_response_cols(rt, &msg(&wide_table()), &["seq", "nope"]).unwrap_err();
         assert!(
             err.to_string().contains("`nope`"),
             "unexpected error: {err}"
@@ -449,14 +449,14 @@ fn decode_response_cols_names_a_column_the_table_lacks() {
 
 #[test]
 fn decode_response_cols_refuses_bad_names() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let full = msg(&wide_table());
-        let err = q::decode_response_cols(&full, &["seq", "px", "seq"]).unwrap_err();
+        let err = q::decode_response_cols(rt, &full, &["seq", "px", "seq"]).unwrap_err();
         assert!(
             err.to_string().contains("`seq` named twice"),
             "unexpected error: {err}"
         );
-        let err = q::decode_response_cols(&full, &["s\0q"]).unwrap_err();
+        let err = q::decode_response_cols(rt, &full, &["s\0q"]).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
         let nul =
             std::error::Error::source(&err).and_then(|s| s.downcast_ref::<std::ffi::NulError>());
@@ -468,10 +468,10 @@ fn decode_response_cols_refuses_bad_names() {
 
 #[test]
 fn decode_response_cols_without_a_table_or_names_is_decode_response() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // Not a table: the names are ignored.
         let longs = msg(&long_vec(&[1, 2, 3]));
-        let v = q::decode_response_cols(&longs, &["seq"]).unwrap();
+        let v = q::decode_response_cols(rt, &longs, &["seq"]).unwrap();
         assert_eq!(v.as_slice::<i64>().unwrap(), &[1, 2, 3]);
 
         // No names: every column, as `decode_response` would.
@@ -480,13 +480,13 @@ fn decode_response_cols_without_a_table_or_names_is_decode_response() {
             &[long_vec(&[1, 2]), sym_vec(&["AAPL", "MSFT"])],
         ));
         let none: &[&str] = &[];
-        let t = Table::from_value(q::decode_response_cols(&narrow, none).unwrap()).unwrap();
+        let t = Table::from_value(q::decode_response_cols(rt, &narrow, none).unwrap()).unwrap();
         assert_eq!(t.column_names(), ["seq", "sym"]);
 
         // A server error is an error either way.
         let mut body = vec![(-128i8).to_le_bytes()[0]];
         body.extend_from_slice(b"type\0");
-        let err = q::decode_response_cols(&msg(&body), &["seq"]).unwrap_err();
+        let err = q::decode_response_cols(rt, &msg(&body), &["seq"]).unwrap_err();
         assert!(err.to_string().contains("type"), "unexpected error: {err}");
         Ok(())
     })
@@ -495,7 +495,7 @@ fn decode_response_cols_without_a_table_or_names_is_decode_response() {
 
 #[test]
 fn decode_response_cols_projects_a_keyed_tables_value_side() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let kt = msg(&dict(
             table(&["k"], &[sym_vec(&["x", "y"])]),
             table(
@@ -509,7 +509,7 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
         ));
         // A keyed table decodes as (key table; value table). Naming the key
         // column is allowed and changes nothing.
-        let v = q::decode_response_cols(&kt, &["c", "k", "a"]).unwrap();
+        let v = q::decode_response_cols(rt, &kt, &["c", "k", "a"]).unwrap();
         assert!(v.is_list() && v.len() == 2, "type {}", v.type_code());
         let key = Table::from_value(v.get(0).unwrap()).unwrap();
         let val = Table::from_value(v.get(1).unwrap()).unwrap();
@@ -524,7 +524,7 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
             &[0.5, 1.5]
         );
 
-        let err = q::decode_response_cols(&kt, &["k", "b"]).unwrap_err();
+        let err = q::decode_response_cols(rt, &kt, &["k", "b"]).unwrap_err();
         assert!(err.to_string().contains("`b`"), "unexpected error: {err}");
         Ok(())
     })
@@ -533,10 +533,10 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
 
 #[test]
 fn decode_response_cols_checks_the_wire_header() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let mut request = msg(&wide_table());
         request[1] = 1; // sync request, not response
-        let err = q::decode_response_cols(&request, &["seq"]).unwrap_err();
+        let err = q::decode_response_cols(rt, &request, &["seq"]).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Other, "{err}");
         assert!(
             err.to_string().contains("expected response message type 2"),

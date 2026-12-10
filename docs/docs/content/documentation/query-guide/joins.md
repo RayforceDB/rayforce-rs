@@ -28,7 +28,7 @@ appends the right table's non-key columns. Here we enrich each trade with its
 `sector` from a reference table:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -73,7 +73,7 @@ added columns are filled with nulls. Note the reference table below omits `GOOG`
 so its `sector` is null:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {
@@ -116,7 +116,7 @@ recent* right row at or before it, per the remaining keys. The last column in
 exactly. Each left trade picks up the latest quote for its symbol:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Table {

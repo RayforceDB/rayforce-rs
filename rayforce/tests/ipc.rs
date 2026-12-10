@@ -10,7 +10,7 @@
 
 mod support;
 
-use rayforce::{ErrorCode, Poll, Runtime, TcpClient};
+use rayforce::{ErrorCode, Runtime, TcpClient};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -478,7 +478,7 @@ fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
     Runtime::scope(|rt| {
         let stale = TcpClient::connect("127.0.0.1", spawn_hangup_peer(), "", "").unwrap();
         let slot = open_handles(rt)?;
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         pump_until(&poll, || open_handles(rt).ok()?.is_empty().then_some(()))
             .expect("the loop closes the connection its peer hung up");
 

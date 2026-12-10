@@ -18,7 +18,7 @@ Runtime::scope(|rt| {
 ## Atoms
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let a = Value::f32(1.25);
@@ -33,7 +33,7 @@ assert_eq!(b.as_f64()?, 3.5);
 Readers are type-checked: an `F64` will not read back as an `F32` or an `I64`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert!(Value::f64(5.0).as_i64().is_err());
@@ -47,7 +47,7 @@ The float null is `NaN`. Constructing a float atom from `NaN` produces a null,
 which round-trips through `Option<f64>`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert!(Value::f64(f64::NAN).is_atom_null());
@@ -66,7 +66,7 @@ assert!(none.to_value().is_null());
 ## Vectors
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let f = Value::vec(&[1.0f64, 2.0, 3.0]);

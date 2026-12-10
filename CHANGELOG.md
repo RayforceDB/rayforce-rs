@@ -9,12 +9,51 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 - **Every public type implements `Debug`.** `Runtime`, `Poll`, `TcpClient`,
   `QConnection`, `QListener`, `Subscription`, `IpcServer`, `ServeIpc`,
-  `Monotonic`, `Expr`, `Select`, `Update`, `VecIter` and `env::Args` had
-  none, so a type of yours that holds one could not derive it. A handle
-  prints what it refers to, a port, an fd, a connection slot or a
-  subscription id, and never a pointer.
+  `Monotonic`, `Expr`, `Select`, `Update` and `VecIter` had none, so a
+  type of yours that holds one could not derive it. A handle prints what it
+  refers to, a port, an fd, a connection slot or a subscription id, and
+  never a pointer.
 
 ### Changed
+
+- **Breaking: engine calls that hold no handle take the runtime token.**
+  Each is a method on `Runtime` or takes an `rt: &Runtime` argument, and
+  `&Runtime` cannot reach another thread, so calling one from a thread
+  spawned inside the scope is a compile error where it was a panic at run
+  time. Move each call:
+
+  - `eval(src)`, `eval_value(ast)` and `set_global(name, v)` to
+    `rt.eval(src)`, `rt.eval_value(ast)` and `rt.set_global(name, v)`;
+  - `get_global(name)` to `rt.get_global(name)`, which returns
+    `Ok(None)` for an unbound name where it returned an error;
+  - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` to
+    `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`;
+  - `Poll::install()` to `rt.poll()`;
+  - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` to
+    `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg,
+    cols)`, so decoding on the thread that read the socket fails to
+    compile;
+  - `Table::read_csv`, `Table::load_splayed` and `Table::load_parted` take
+    `rt` first.
+
+  The free functions are gone, and so is `on_runtime_thread()`, with
+  nothing in its place. A Native handler receives the token and its
+  arguments as a slice: `VaryFn::call(rt: &Runtime, args: &[Value])` and
+  `UnaryFn::call(rt: &Runtime, arg: Value)`. `env::Args` is gone; match on
+  the slice, and clone an argument to keep it. The core's parallel map can
+  call a handler bound under a pure builtin's name (`upper`, `reverse`) on
+  its pool workers; there the handler is not run, the call answers an
+  error naming it, and the map makes that element and every one after it
+  again on the scope's thread. Such a handler may therefore run more than
+  once for an element, and in another order than `map` would call it, so
+  until that is fixed it must tolerate running again: one that appends
+  would append twice.
+
+  A value constructor such as `Value::i64` takes no token and still panics
+  on a thread with no live runtime, and so do `Value::format`,
+  `Value::serialize` and `Value::frame_len`, since `Value::null()` is made
+  with no runtime (#79). That rule is stated once, on `Runtime`, and every
+  function that can panic by it links there from a `# Panics` section.
 
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
   `std::io::Error`.** Its fields are private: read the code with

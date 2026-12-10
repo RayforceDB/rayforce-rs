@@ -33,7 +33,7 @@ use rayforce_sys as sys;
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::poll::Poll;
-use crate::runtime::assert_on_runtime_thread;
+use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 
 /// How a [`QConnection`] notices a peer that vanished without closing, such as
@@ -164,6 +164,10 @@ impl std::fmt::Debug for QConnection {
 
 impl QConnection {
     /// Open a TCP connection and perform the Q login handshake (no auth).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect(host: &str, port: u16) -> Result<Self> {
         Self::connect_with(host, port, "", "", 0)
     }
@@ -172,6 +176,10 @@ impl QConnection {
     /// (`timeout_ms <= 0` blocks). Empty `user`/`password` degrade to the
     /// no-auth handshake. Keepalive is [`Keepalive::Auto`]; see
     /// [`QConnection::connect_opts`] to choose it.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect_with(
         host: &str,
         port: u16,
@@ -206,6 +214,10 @@ impl QConnection {
     /// the connect timed out, and [`ErrorCode::Access`] when the handshake
     /// failed: rayforce-q has one code for a rejected login and a peer that
     /// hung up during the handshake.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect_opts(host: &str, port: u16, opts: &ConnectOpts<'_>) -> Result<Self> {
         assert_on_runtime_thread("QConnection::connect");
         let timeout_ms = opts
@@ -371,7 +383,7 @@ impl QConnection {
     /// Consumes the `QConnection`: from here the poll owns the fd and closing
     /// it directly is illegal, so there is no way to hold both handles at once.
     pub fn attach(self, poll: &Poll) -> Result<Subscription<'_>> {
-        assert_on_runtime_thread("QConnection::attach");
+        debug_assert_on_runtime_thread("QConnection::attach");
         // Before the fd is handed over: refused here, `self` still closes it.
         let poll_ptr = poll.live_ptr("QConnection::attach")?;
         let fd = self.fd;
@@ -444,7 +456,7 @@ impl Poll {
     /// # use rayforce::{Poll, Runtime};
     /// Runtime::scope(|rt| {
     ///     rt.eval("(set upd (fn [p] (set last p)))")?;
-    ///     let poll = Poll::install()?;
+    ///     let poll = rt.poll()?;
     ///     let _listener = poll.serve_q(5010)?;
     ///     loop {
     ///         poll.run_for(200)?;   // peers are accepted and served in here
@@ -453,7 +465,7 @@ impl Poll {
     /// # Ok::<(), rayforce::Error>(())
     /// ```
     pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
-        assert_on_runtime_thread("Poll::serve_q");
+        debug_assert_on_runtime_thread("Poll::serve_q");
         let poll = self.live_ptr("Poll::serve_q")?;
         // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
         // thread), which owns the listener the call registers.
@@ -543,21 +555,22 @@ impl QListener<'_> {
 /// Attaching the fd to the event loop moves the reads into the loop, which
 /// routes each frame by message type: a RESPONSE wakes a parked [`send`], and
 /// anything else is dispatched to the function the publisher named. Bind that
-/// name with [`crate::env::bind_vary`] and pushed data lands in your code.
+/// name with [`Runtime::bind_vary`](crate::Runtime::bind_vary) and pushed data
+/// lands in your code.
 ///
 /// ```no_run
 /// # use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
-///     fn call(args: env::Args<'_>) -> Value {
+///     fn call(_rt: &Runtime, args: &[Value]) -> Value {
 ///         println!("batch: {} arg(s)", args.len());
 ///         Value::null()
 ///     }
 /// }
 ///
-/// Runtime::scope(|_rt| {
-///     let poll = Poll::install()?;
-///     env::bind_vary::<OnUpd>("upd")?;
+/// Runtime::scope(|rt| {
+///     let poll = rt.poll()?;
+///     rt.bind_vary::<OnUpd>("upd")?;
 ///
 ///     let sub = QConnection::connect("localhost", 5010)?.attach(&poll)?;
 ///     sub.execute(".u.sub[`trade;`]")?;
@@ -623,8 +636,9 @@ impl Subscription<'_> {
     ///
     /// Unlike a bare socket exchange this *pumps* the connection while it
     /// waits, dispatching rather than swallowing any frame that arrives before
-    /// the response — so a handler bound with [`crate::env::bind_vary`] can
-    /// fire before this call returns. A subscribe whose first batch overtakes
+    /// the response — so a handler bound with
+    /// [`Runtime::bind_vary`](crate::Runtime::bind_vary) can fire before this
+    /// call returns. A subscribe whose first batch overtakes
     /// its own acknowledgement is normal, not a race.
     ///
     /// Do not call this from inside a handler: the C layer refuses a nested
@@ -814,11 +828,35 @@ unsafe fn libc_free(p: *mut std::ffi::c_void) {
 ///
 /// This is the engine-thread half of a split client: socket I/O is plain
 /// bytes and thread-safe anywhere, while this call allocates engine objects
-/// and must run on the thread that owns the [`crate::Runtime`] (like every
-/// other constructor in this crate). A Q server-side error surfaces as `Err`.
+/// and runs on the thread that owns the [`crate::Runtime`]. It takes the
+/// [runtime token](crate::Runtime#the-runtime-token) for that, so decoding on
+/// the thread that read the socket does not compile:
 ///
-/// To keep only some columns of a wide table, use [`decode_response_cols`].
-pub fn decode_response(msg: &[u8]) -> Result<Value> {
+/// ```compile_fail
+/// # use rayforce::{q, Runtime};
+/// # fn frame() -> Vec<u8> { unimplemented!() }
+/// Runtime::scope(|rt| {
+///     std::thread::scope(|s| {
+///         s.spawn(|| q::decode_response(rt, &frame()).map(drop));
+///     });
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+/// Control — read there, decode on the scope's own thread:
+/// ```no_run
+/// # use rayforce::{q, Runtime};
+/// # fn frame() -> Vec<u8> { unimplemented!() }
+/// Runtime::scope(|rt| {
+///     let msg = std::thread::scope(|s| s.spawn(frame).join().unwrap());
+///     q::decode_response(rt, &msg).map(drop)
+/// })
+/// # .unwrap();
+/// ```
+///
+/// A Q server-side error surfaces as `Err`. To keep only some columns of a
+/// wide table, use [`decode_response_cols`].
+pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response");
     let (body, compressed) = response_body(msg)?;
     decode_body(body, compressed)
@@ -836,9 +874,9 @@ pub fn decode_response(msg: &[u8]) -> Result<Value> {
 /// ```no_run
 /// # use rayforce::{q, Runtime, Table};
 /// # fn frame() -> Vec<u8> { unimplemented!() }
-/// Runtime::scope(|_rt| {
+/// Runtime::scope(|rt| {
 ///     let msg: Vec<u8> = frame(); // a response your own transport read
-///     let fills = q::decode_response_cols(&msg, &["date", "Symbol", "LastPx"])?;
+///     let fills = q::decode_response_cols(rt, &msg, &["date", "Symbol", "LastPx"])?;
 ///     let t = Table::from_value(fills)?;
 ///     assert_eq!(t.shape().1, 3);
 ///     Ok(())
@@ -866,9 +904,9 @@ pub fn decode_response(msg: &[u8]) -> Result<Value> {
 ///   (`` domain: table add_col: column must be list/vector-like ``), though
 ///   [`decode_response`] decodes it.
 ///
-/// Needs `rayforce-q` 2.5.0 or later. Like [`decode_response`], it must run on
-/// the thread that owns the [`crate::Runtime`].
-pub fn decode_response_cols<S: AsRef<str>>(msg: &[u8], cols: &[S]) -> Result<Value> {
+/// Needs `rayforce-q` 2.5.0 or later. Like [`decode_response`], it takes the
+/// runtime token.
+pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response_cols");
     let (body, compressed) = response_body(msg)?;
     let names = cols

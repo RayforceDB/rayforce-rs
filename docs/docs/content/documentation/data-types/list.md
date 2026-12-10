@@ -19,7 +19,7 @@ Runtime::scope(|rt| {
 ## Construction
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let items = [Value::i64(42), Value::sym("x"), Value::f64(3.5)];
@@ -35,7 +35,7 @@ assert_eq!(l.len(), 3);
 is built:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let items = [Value::i64(42), Value::sym("x")];
@@ -51,7 +51,7 @@ Use `get` to pull element `i` back out as a `Value`, then read it with the
 appropriate typed reader:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let l = Value::list(&[Value::i64(42), Value::sym("x"), Value::f64(3.5)]);
@@ -67,7 +67,7 @@ assert_eq!(l.get(2)?.as_f64()?, 3.5);
 Start from `empty_list(capacity)` and append with `list_push`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let mut l = Value::empty_list(2);

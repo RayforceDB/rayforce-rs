@@ -19,7 +19,7 @@ Runtime::scope(|rt| {
 ## Atoms
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let a = Value::u8(255);
@@ -39,7 +39,7 @@ Readers are type-checked and return `rayforce::Result<T>`; asking for the wrong
 width is an error rather than a silent cast:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert!(Value::i64(5).as_i32().is_err());
@@ -52,7 +52,7 @@ assert!(Value::i64(5).as_i32().is_err());
 The null of each signed integer is its `MIN` value. There is no unsigned null.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert!(Value::i16(i16::MIN).is_atom_null());
@@ -67,7 +67,7 @@ Pair this with `Option<T>` for ergonomic null handling (see
 [Values & Conversions](values.md)):
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert_eq!(Value::i64(i64::MIN).extract::<Option<i64>>()?, None);
@@ -81,7 +81,7 @@ assert_eq!(Value::i64(i64::MIN).extract::<Option<i64>>()?, None);
 Annotate the element type — a bare literal defaults to `i32`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
@@ -98,7 +98,7 @@ let words = Value::vec(&[10i32, 20]);
 `as_slice::<T>()` is zero-copy and rejects a mismatched element type:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3]);

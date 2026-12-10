@@ -1,6 +1,6 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
-use rayforce::{eval, sys, ErrorCode, Guid, Runtime, Str, ToValue, Value};
+use rayforce::{sys, ErrorCode, Guid, Runtime, Str, ToValue, Value};
 
 #[test]
 fn integer_roundtrips() {
@@ -149,8 +149,10 @@ fn temporal_raw_roundtrips() {
 
 #[test]
 fn subtracting_timestamps_yields_a_timespan() {
-    Runtime::scope(|_rt| {
-        let one = eval("(- 2000.01.02D00:00:00.000000000 2000.01.01D00:00:00.000000000)").unwrap();
+    Runtime::scope(|rt| {
+        let one = rt
+            .eval("(- 2000.01.02D00:00:00.000000000 2000.01.01D00:00:00.000000000)")
+            .unwrap();
         assert_eq!(
             one.type_code(),
             -i8::try_from(rayforce::sys::RAY_TIMESPAN).unwrap()
@@ -161,11 +163,12 @@ fn subtracting_timestamps_yields_a_timespan() {
             one.format()
         );
 
-        let v = eval(
-            "(- [2000.01.01D00:00:00.000000002 2000.01.01D00:00:00.000000005] \
+        let v = rt
+            .eval(
+                "(- [2000.01.01D00:00:00.000000002 2000.01.01D00:00:00.000000005] \
              2000.01.01D00:00:00.000000001)",
-        )
-        .unwrap();
+            )
+            .unwrap();
         assert_eq!(
             v.type_code(),
             i8::try_from(rayforce::sys::RAY_TIMESPAN).unwrap()
@@ -222,12 +225,12 @@ fn to_from_value_traits() {
 
 #[test]
 fn matches_engine_evaluation() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // Our constructed atoms format identically to engine-produced ones.
-        assert_eq!(Value::i64(2).format(), eval("(+ 1 1)").unwrap().format());
+        assert_eq!(Value::i64(2).format(), rt.eval("(+ 1 1)").unwrap().format());
         assert_eq!(
             Value::f64(3.0).format(),
-            eval("(* 1.5 2.0)").unwrap().format()
+            rt.eval("(* 1.5 2.0)").unwrap().format()
         );
         Ok(())
     })

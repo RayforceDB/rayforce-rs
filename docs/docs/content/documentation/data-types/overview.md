@@ -76,7 +76,7 @@ Each type has a designated null. For the signed integers and floats the null is
 the type's sentinel: `i16::MIN`, `i32::MIN`, `i64::MIN`, and `NaN` for floats.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 assert!(Value::i64(i64::MIN).is_atom_null());
@@ -89,7 +89,7 @@ In Rust these map cleanly onto `Option<T>`: a `None` becomes a typed null and a
 null `Value` extracts back to `None`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let none: Option<i64> = None;

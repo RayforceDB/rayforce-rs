@@ -14,6 +14,10 @@ use crate::error::{Error, ErrorCode};
 use crate::value::Value;
 
 /// Build a [`Value`] from a Rust value.
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
 pub trait ToValue {
     fn to_value(&self) -> Value;
 }
@@ -181,6 +185,10 @@ impl<T: FromValue> FromValue for Option<T> {
 
 impl Value {
     /// Convenience: build a `Value` from any [`ToValue`].
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn new<T: ToValue>(v: T) -> Self {
         v.to_value()
     }

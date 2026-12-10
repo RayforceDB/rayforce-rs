@@ -4,7 +4,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{eval, Runtime, Table, Value};
+use rayforce::{Runtime, Table, Value};
 
 fn sample_table() -> Table {
     // 3 rows: sym, price (f64), size (i64)
@@ -90,12 +90,12 @@ fn value_table_interop() {
 
 #[test]
 fn matches_engine_table() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // Build the same table the engine builds via a literal, compare formatting.
         let t = sample_table();
-        let engine =
-            eval("(table 'sym (list 'AAPL 'MSFT 'GOOG) 'price 101.5 202.0 303.25 'size 10 20 30)")
-                .ok();
+        let engine = rt
+            .eval("(table 'sym (list 'AAPL 'MSFT 'GOOG) 'price 101.5 202.0 303.25 'size 10 20 30)")
+            .ok();
         // The exact literal syntax may differ across engine versions; only assert
         // our table renders non-empty and has the expected shape-derived header.
         let rendered = format!("{t}");
@@ -110,7 +110,7 @@ fn matches_engine_table() {
 
 #[test]
 fn csv_roundtrip() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = sample_table();
 
         let dir = std::env::temp_dir();
@@ -120,7 +120,7 @@ fn csv_roundtrip() {
         t.write_csv(path_str).unwrap();
         assert!(path.exists());
 
-        let loaded = Table::read_csv(&["SYMBOL", "F64", "I64"], path_str).unwrap();
+        let loaded = Table::read_csv(rt, &["SYMBOL", "F64", "I64"], path_str).unwrap();
         assert_eq!(loaded.ncols(), 3);
         assert_eq!(loaded.nrows(), 3);
         assert_eq!(
@@ -135,8 +135,8 @@ fn csv_roundtrip() {
 }
 
 /// The bytes the core's heap holds, as `.sys.mem` reports them.
-fn bytes_allocated() -> i64 {
-    eval("(at (.sys.mem) 'bytes-allocated)")
+fn bytes_allocated(rt: &Runtime) -> i64 {
+    rt.eval("(at (.sys.mem) 'bytes-allocated)")
         .unwrap()
         .as_i64()
         .unwrap()
@@ -144,7 +144,7 @@ fn bytes_allocated() -> i64 {
 
 #[test]
 fn write_csv_leaks_nothing() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = sample_table();
         let path =
             std::env::temp_dir().join(format!("rayforce_rs_csv_leak_{}.csv", std::process::id()));
@@ -152,12 +152,12 @@ fn write_csv_leaks_nothing() {
 
         // The first write warms whatever the writer keeps for the process.
         t.write_csv(path_str).unwrap();
-        let before = bytes_allocated();
+        let before = bytes_allocated(rt);
         for _ in 0..100 {
             t.write_csv(path_str).unwrap();
         }
         assert_eq!(
-            bytes_allocated(),
+            bytes_allocated(rt),
             before,
             "each write left its answer behind"
         );
@@ -194,7 +194,7 @@ fn save_splayed_keeps_no_reference_to_the_table() {
 
 #[test]
 fn splayed_roundtrip() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = sample_table();
 
         let base = std::env::temp_dir().join(format!("rayforce_rs_splay_{}", std::process::id()));
@@ -207,7 +207,7 @@ fn splayed_roundtrip() {
         let sym_str = sym.to_str().unwrap();
 
         t.save_splayed(dir_str, Some(sym_str)).unwrap();
-        let loaded = Table::load_splayed(dir_str, Some(sym_str)).unwrap();
+        let loaded = Table::load_splayed(rt, dir_str, Some(sym_str)).unwrap();
         assert_eq!(loaded.shape(), (3, 3));
         assert_eq!(
             loaded.column("size").unwrap().as_slice::<i64>().unwrap(),
@@ -227,7 +227,7 @@ fn splayed_sym_values_roundtrip() {
     // resolving them against the runtime domain (the pre-fix behaviour) yields
     // garbage (e.g. "+"). `splayed_roundtrip` above only checks an i64 column,
     // so it never exercised symbol resolution.
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = Table::new(
             &["k", "v"],
             &[
@@ -246,7 +246,7 @@ fn splayed_sym_values_roundtrip() {
 
         // <dir>/.sym dotfile convention (no explicit sym path).
         t.save_splayed(dir_str, None).unwrap();
-        let loaded = Table::load_splayed(dir_str, None).unwrap();
+        let loaded = Table::load_splayed(rt, dir_str, None).unwrap();
 
         assert_eq!(loaded.shape(), (2, 2));
         let k = loaded.column("k").unwrap();

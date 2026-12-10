@@ -121,9 +121,13 @@ thread's stack comes from the process stack limit, up to 1 GiB, or from
 [`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope),
 and the teardown order under *Teardown* beside it.
 
-Calling `eval` or a constructor with no scope open panics rather than working
-against a runtime nobody owns, and a nested `Runtime::scope` returns an error
-rather than starting a second runtime.
+Evaluating, binding a handler, decoding a q response and loading a table from
+files all take the `&Runtime` the closure receives, which cannot reach another
+thread, so calling one from a thread spawned inside the scope does not
+compile. A value constructor such as `Value::i64` takes no runtime: called on
+a thread with no live runtime, it panics rather than working against a
+runtime nobody owns. A nested `Runtime::scope` returns an error rather than
+starting a second runtime.
 
 !!! note "Why single-thread?"
     The engine's VM state is thread-local. Rather than hide this behind locks,
@@ -135,7 +139,7 @@ rather than starting a second runtime.
 
 Some operations — aggregations in particular — produce results lazily inside the
 engine. The safe API always materializes them for you before handing back a
-`Value`: by the time `execute()` or `eval()` returns, you hold a concrete value.
+`Value`: by the time `execute()` or `rt.eval()` returns, you hold a concrete value.
 You never observe an unmaterialized result.
 
 ## :material-content-copy: Zero-copy reads

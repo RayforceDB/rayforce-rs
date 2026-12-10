@@ -21,8 +21,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rayforce::env::{bind_unary, UnaryFn};
-use rayforce::{q, Poll, Runtime};
+use rayforce::env::UnaryFn;
+use rayforce::{q, Poll, Runtime, Value};
 
 use wire::{frame, RESPONSE};
 
@@ -229,6 +229,13 @@ pub(crate) fn install_recording_sync_hook(rt: &Runtime) -> rayforce::Result<()> 
     .map(drop)
 }
 
+/// Does this thread own a live runtime? Read through the public API alone: a
+/// value constructor panics on any other thread, so this builds one and
+/// reports whether it got it back.
+pub(crate) fn runtime_on_this_thread() -> bool {
+    std::panic::catch_unwind(|| drop(Value::i64(0))).is_ok()
+}
+
 /// Bind `H` as the native function `name`, and set `.ipc.on.close` to a hook
 /// that calls it with `arg`, Rayfall in which `h` is the closing handle.
 pub(crate) fn set_close_hook<H: UnaryFn>(
@@ -236,7 +243,7 @@ pub(crate) fn set_close_hook<H: UnaryFn>(
     name: &str,
     arg: &str,
 ) -> rayforce::Result<()> {
-    bind_unary::<H>(name)?;
+    rt.bind_unary::<H>(name)?;
     rt.eval(&format!("(set .ipc.on.close (fn [h] ({name} {arg})))"))
         .map(drop)
 }
@@ -276,10 +283,10 @@ pub(crate) fn with_client<T: Send + 'static>(
 }
 
 /// The error a q peer read in `reply`, or a panic naming the value it read.
-pub(crate) fn refusal(reply: Option<(u8, Vec<u8>)>) -> String {
+pub(crate) fn refusal(rt: &Runtime, reply: Option<(u8, Vec<u8>)>) -> String {
     let (msgtype, body) = reply.expect("the request should be answered");
     assert_eq!(msgtype, RESPONSE);
-    q::decode_response(&frame(RESPONSE, &body))
+    q::decode_response(rt, &frame(RESPONSE, &body))
         .expect_err("an error, not a value")
         .to_string()
 }

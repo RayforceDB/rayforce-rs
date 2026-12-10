@@ -35,7 +35,7 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::UnaryFn;
-use rayforce::{Poll, Runtime, TcpClient, Value};
+use rayforce::{Runtime, TcpClient, Value};
 use support::ipc::silent_peer;
 use support::{panic_message, run_child, set_close_hook};
 
@@ -178,7 +178,7 @@ impl Drop for Kept {
         for v in &self.0 {
             let n = v.len_raw();
             let sum: i64 = v.as_slice::<i64>().map_or(-1, |s| s.iter().sum());
-            if !rayforce::on_runtime_thread() || sum != n * (n - 1) / 2 {
+            if !support::runtime_on_this_thread() || sum != n * (n - 1) / 2 {
                 KEPT_WRONG.fetch_add(1, Ordering::SeqCst);
             }
         }
@@ -188,7 +188,7 @@ impl Drop for Kept {
 struct Keep;
 
 impl UnaryFn for Keep {
-    fn call(arg: Value) -> Value {
+    fn call(_rt: &Runtime, arg: Value) -> Value {
         KEPT.with(|k| k.borrow_mut().0.push(arg));
         Value::null()
     }
@@ -200,11 +200,11 @@ static SENT_WRONG: AtomicUsize = AtomicUsize::new(0);
 struct SendKept;
 
 impl UnaryFn for SendKept {
-    fn call(_: Value) -> Value {
+    fn call(rt: &Runtime, _: Value) -> Value {
         // With the loop open the hook runs for a client the closure dropped,
         // and a send is allowed: it would wait out its timeout on the silent
         // peer. The refusal is teardown's, so the hook sends only then.
-        if Poll::install().is_ok() {
+        if rt.poll().is_ok() {
             return Value::null();
         }
         let _ = CLIENTS.try_with(|clients| {

@@ -29,7 +29,7 @@ own constructors — see [Boolean](boolean.md), [Symbol](symbol.md),
 element-by-element loop.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
@@ -50,7 +50,7 @@ copied. The element type is checked at the boundary, so a mismatch is an error
 rather than a reinterpretation of bytes.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
@@ -65,7 +65,7 @@ assert!(v.as_slice::<i32>().is_err()); // wrong element type rejected
 When you want owned values or per-element `Value`s:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[10i64, 20, 30]);
@@ -89,7 +89,7 @@ need `Value`s or a `Vec<T>`.
 ## Mutation — `set`, `push`
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::vec(&[1i64, 2, 3]);
@@ -106,7 +106,7 @@ Both are type-checked. A failed `set` or `push` leaves the value as it was,
 without corrupting or leaking it:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::vec(&[1i64, 2, 3]);
@@ -126,7 +126,7 @@ assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]); // unchanged
 ## Slicing and concatenation
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
@@ -152,7 +152,7 @@ marking an element, and a `slice` inherits its parent's. Symbol and string
 vectors need no hint: the empty value *is* the null.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 // A buffer carrying a sentinel is null from construction:
@@ -177,7 +177,7 @@ back the empty atom rather than the null singleton, so plain `String` extraction
 keeps working and `Option<String>` sees the null:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let strs = Value::str_vec(&["hello", ""]);
@@ -204,12 +204,11 @@ assert_eq!(
 ## Constructed vectors match the engine
 
 ```rust
-# use rayforce::{avg, col, count, distinct, eval, first, last, lit, max, median, min, sum,
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-use rayforce::eval;
 let v = Value::vec(&[0i64, 1, 2, 3, 4]);
-assert_eq!(v.format(), eval("(til 5)")?.format()); // "0 1 2 3 4"
+assert_eq!(v.format(), rt.eval("(til 5)")?.format()); // "0 1 2 3 4"
 # Ok(())
 # }).unwrap();
 ```

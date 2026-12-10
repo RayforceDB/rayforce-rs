@@ -15,7 +15,7 @@
 
 mod support;
 
-use rayforce::{eval, ErrorCode, Runtime, Value};
+use rayforce::{ErrorCode, Runtime, Value};
 use support::panic_message;
 
 #[test]
@@ -49,8 +49,8 @@ fn a_failed_push_releases_its_reference() {
 }
 
 /// The bytes the core's heap holds, as `.sys.mem` reports them.
-fn bytes_allocated() -> i64 {
-    eval("(at (.sys.mem) 'bytes-allocated)")
+fn bytes_allocated(rt: &Runtime) -> i64 {
+    rt.eval("(at (.sys.mem) 'bytes-allocated)")
         .unwrap()
         .as_i64()
         .unwrap()
@@ -58,7 +58,7 @@ fn bytes_allocated() -> i64 {
 
 #[test]
 fn a_builder_that_panics_releases_what_it_built() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // A string past u32::MAX bytes is the one append failure that needs
         // no memory pressure: ray_str_vec_append answers `range` before it
         // reads a byte. `vec!` of zeros is calloc, so the 4 GiB are reserved
@@ -69,12 +69,12 @@ fn a_builder_that_panics_releases_what_it_built() {
         let mut items = vec!["a string long enough to need a pool block"; 1000];
         items.push(huge);
 
-        let before = bytes_allocated();
+        let before = bytes_allocated(rt);
         let built = std::panic::catch_unwind(|| Value::str_vec(&items));
         let panic = built.expect_err("the append past u32::MAX did not fail");
         let msg = panic_message(&*panic);
         assert!(msg.starts_with("rayforce: Value::str_vec: range"), "{msg}");
-        assert_eq!(bytes_allocated(), before, "the half-built vector leaked");
+        assert_eq!(bytes_allocated(rt), before, "the half-built vector leaked");
         Ok(())
     })
     .unwrap();

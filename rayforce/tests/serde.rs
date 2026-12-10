@@ -6,8 +6,8 @@
 
 use std::cell::RefCell;
 
-use rayforce::env::{bind_unary, UnaryFn};
-use rayforce::{get_global, sys, ErrorCode, Runtime, Table, Value};
+use rayforce::env::UnaryFn;
+use rayforce::{sys, ErrorCode, Runtime, Table, Value};
 
 fn roundtrip(v: &Value) -> Value {
     let bytes = v.serialize().unwrap();
@@ -249,8 +249,11 @@ thread_local! {
 /// Reads the global `v` from inside a running lambda and sizes it.
 struct PeekV;
 impl UnaryFn for PeekV {
-    fn call(_arg: Value) -> Value {
-        let seen = get_global("v").map(|v| (i64::from(v.type_code()), v.frame_len()));
+    fn call(rt: &Runtime, _arg: Value) -> Value {
+        let seen = rt.get_global("v").and_then(|v| {
+            let v = v.ok_or_else(|| rayforce::Error::other("v is unbound"))?;
+            Ok((i64::from(v.type_code()), v.frame_len()))
+        });
         PEEKED.with(|p| *p.borrow_mut() = Some(seen));
         Value::i64(1)
     }
@@ -261,7 +264,7 @@ impl UnaryFn for PeekV {
 #[test]
 fn frame_len_refuses_a_lazy_value() {
     Runtime::scope(|rt| {
-        bind_unary::<PeekV>("peekv")?;
+        rt.bind_unary::<PeekV>("peekv")?;
         rt.eval("((fn [v] (do (eval (quote (peekv 0))) (count v))) (distinct [1 2 1]))")?;
         let seen = PEEKED.with(|p| p.borrow_mut().take()).expect("peekv ran");
         let (before, len) = seen.expect("get_global resolves the lambda's parameter v");

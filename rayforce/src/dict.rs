@@ -15,6 +15,10 @@ impl Value {
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when the two sides
     /// differ in length, or either is not a vector or a list; the core's `oom`
     /// when it cannot allocate the dict.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn dict(keys: Self, values: Self) -> Result<Self> {
         assert_on_runtime_thread("Value::dict");
         // SAFETY: on the runtime's thread (asserted above); `into_raw` hands

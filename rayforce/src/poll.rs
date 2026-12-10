@@ -6,13 +6,14 @@
 //! dispatched. See [`crate::q::Subscription`].
 //!
 //! There is one poll per runtime, owned by the runtime and torn down with it.
-//! [`Poll::install`] returns a handle to it, creating it on first use, so a
-//! [`crate::TcpClient`] and a subscription never fight over it.
+//! [`Runtime::poll`](crate::Runtime::poll) returns a handle to it, creating it
+//! on first use, so a [`crate::TcpClient`] and a subscription never fight over
+//! it.
 //!
 //! ```no_run
-//! use rayforce::{Poll, Runtime};
-//! Runtime::scope(|_rt| {
-//!     let poll = Poll::install()?;
+//! use rayforce::Runtime;
+//! Runtime::scope(|rt| {
+//!     let poll = rt.poll()?;
 //!     poll.run_for(200)?;   // one 200 ms slice
 //!     Ok(())
 //! })?;
@@ -49,7 +50,8 @@ use crate::error::{Error, ErrorCode, Result};
 /// It can still outlive the loop by a little, until the scope's thread drops
 /// its thread-locals. From step 1 of teardown on, [`Poll::is_current`] is
 /// false, every method returns an error, [`Poll::exit`] does nothing, and
-/// [`Poll::install`] refuses, so nothing starts a loop during teardown. The
+/// [`Runtime::poll`](crate::Runtime::poll) refuses, so nothing starts a loop
+/// during teardown. The
 /// check is safe to trust because it happens before the pointer is
 /// dereferenced, and nothing on another thread can close the loop in between.
 ///
@@ -88,27 +90,14 @@ impl std::fmt::Debug for Poll {
 }
 
 impl Poll {
-    /// Return the runtime's poll, creating and installing one if it has none.
-    ///
-    /// Requires a live [`crate::Runtime`] with its loop open: it refuses from
-    /// step 1 of [teardown](crate::Runtime::scope) on. Calling it any number
-    /// of times is safe: every call after the first returns a handle to the
-    /// same loop, so it composes with [`crate::TcpClient`], whose `connect`
-    /// installs one the same way. Since the runtime owns the loop, no handle
-    /// destroys it.
-    pub fn install() -> Result<Self> {
-        Self::install_for("Poll::install")
-    }
-
-    /// [`Poll::install`] for the public function `api`, which a refusal names.
+    /// The runtime's poll, created and installed if it has none: what
+    /// [`Runtime::poll`](crate::Runtime::poll) returns. A refusal names the
+    /// public function `api`.
     pub(crate) fn install_for(api: &str) -> Result<Self> {
         if !crate::runtime::loop_open() {
             return Err(Error::msg(
                 ErrorCode::Other,
-                format!(
-                    "{api} requires a live rayforce runtime on this thread, \
-                 its event loop still open"
-                ),
+                format!("{api}: the runtime's event loop is closed"),
             ));
         }
         // SAFETY: the loop is open, so this is the runtime's thread with a

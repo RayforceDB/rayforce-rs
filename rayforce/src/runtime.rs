@@ -37,11 +37,14 @@
 //! checking that order there.
 //!
 //! A thread spawned inside the scope captures nothing engine-backed, so it is
-//! `Send`, but it has no runtime. Calls from it are refused at run time:
-//! [`on_runtime_thread`] is asserted at every entry point that reaches the
-//! engine.
+//! `Send`, but it has no runtime. An engine call that holds no handle takes
+//! the [runtime token](Runtime#the-runtime-token), which cannot reach that
+//! thread, so the call does not compile there. A value constructor takes no
+//! token and panics there instead, by [the panic rule](Runtime#the-panic-rule).
 
+use crate::env::{UnaryFn, VaryFn};
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
+use crate::poll::Poll;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::cell::{Cell, OnceCell};
@@ -137,6 +140,52 @@ impl Phase {
 ///
 /// All evaluation and object construction must happen on the thread that created
 /// the runtime; `Runtime` is `!Send`/`!Sync` to enforce this.
+///
+/// # The runtime token
+///
+/// The engine's entry points that hold no handle take a `&Runtime`, as a
+/// method here or as an `rt` argument: evaluating, reading or setting a global,
+/// binding a handler ([`crate::env`]), fetching the event loop, decoding a q
+/// response ([`crate::q::decode_response`]) and loading a table from files
+/// ([`crate::Table::read_csv`]). A `&Runtime` cannot reach another thread, so
+/// such a call from a thread spawned inside the scope does not compile. A few
+/// still take none and follow the panic rule below instead:
+/// [`crate::Fn::new`], [`crate::Fn::from_global`], [`crate::Expr::execute`],
+/// [`crate::TcpClient::connect`] and [`crate::QConnection::connect`] with its
+/// siblings.
+///
+/// ```compile_fail
+/// rayforce::Runtime::scope(|rt| {
+///     std::thread::scope(|s| {
+///         s.spawn(|| rt.eval("(+ 1 1)").map(drop));
+///     });
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+/// Control — the same call on the scope's own thread compiles:
+/// ```
+/// rayforce::Runtime::scope(|rt| {
+///     std::thread::scope(|s| {
+///         s.spawn(|| 1 + 1);
+///         rt.eval("(+ 1 1)").map(drop)
+///     })
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # The panic rule
+///
+/// A value constructor such as [`Value::i64`] takes no token. Called on a
+/// thread with no live runtime, it panics, and the message names the call:
+/// "requires a live Runtime" when the process has none, "called off the
+/// runtime's thread" when one is live on another thread. So do the few other
+/// functions that reach the engine with no token and no handle; each says so
+/// in a `# Panics` section that links here. A function that takes the token,
+/// or a handle made on the runtime's thread, never panics this way.
+/// `Value::format`, `Value::serialize` and `Value::frame_len` are the
+/// exception: a `Value` does not prove the thread, since [`Value::null`] is
+/// made without a runtime, so these, which allocate, keep the check.
 ///
 /// # Safety
 ///
@@ -278,12 +327,11 @@ impl Runtime {
     /// # What the bounds do not cover
     ///
     /// The bounds are about values *leaving* the closure, so they say nothing
-    /// about a thread spawned *inside* it. Such a closure captures nothing, so
-    /// it is `Send`, and it can call [`eval`] or a constructor directly. The
-    /// engine's VM and heap are thread-local, so that call has no runtime to
-    /// reach. It is refused at the boundary (see [`on_runtime_thread`]) with a
-    /// panic rather than a compile error, because the type system does not
-    /// track which thread a call happens on.
+    /// about a thread spawned *inside* it. Such a closure captures nothing
+    /// engine-backed, so it is `Send`. It cannot capture `rt`, as `&Runtime`
+    /// is not `Send`, so it cannot evaluate. It can still call a value
+    /// constructor, which finds no runtime on that thread and panics, by
+    /// [the panic rule](Runtime#the-panic-rule).
     ///
     /// A closure that keeps a value in a `thread_local!` captures nothing
     /// either, so it compiles. That is safe: the thread-local is the scope
@@ -369,8 +417,25 @@ impl Runtime {
     }
 
     /// Evaluate a Rayfall source string against the global environment.
+    ///
+    /// A void or null result becomes [`Value::null`]; a core error becomes
+    /// `Err`.
     pub fn eval(&self, source: &str) -> Result<Value> {
         eval(source)
+    }
+
+    /// Evaluate an already-built expression [`Value`], a parsed or compiled
+    /// query for one, as [`Runtime::eval`] evaluates source.
+    pub fn eval_value(&self, ast: &Value) -> Result<Value> {
+        eval_value(ast)
+    }
+
+    /// The value bound to the global `name`, or `None` when nothing is bound
+    /// to it.
+    ///
+    /// A binding that holds an error is `Err`.
+    pub fn get_global(&self, name: &str) -> Result<Option<Value>> {
+        get_global(name)
     }
 
     /// Bind `value` to the global name `name` (the core retains it). The value
@@ -379,13 +444,43 @@ impl Runtime {
         set_global(name, value)
     }
 
-    /// Look up a global binding by name.
-    pub fn get_global(&self, name: &str) -> Result<Value> {
-        get_global(name)
+    /// Bind the Native handler `H` under the global `name`, callable with any
+    /// number of arguments. See [`crate::env`].
+    pub fn bind_vary<H: VaryFn>(&self, name: &str) -> Result<()> {
+        crate::env::bind_vary::<H>(name)
+    }
+
+    /// Bind the Native handler `H` under the global `name`, called with one
+    /// argument. See [`crate::env`].
+    pub fn bind_unary<H: UnaryFn>(&self, name: &str) -> Result<()> {
+        crate::env::bind_unary::<H>(name)
+    }
+
+    /// The runtime's event loop, created on first use.
+    ///
+    /// Every call returns a handle to the same loop, so it composes with
+    /// [`crate::TcpClient`], whose `connect` creates it the same way. The
+    /// runtime owns the loop, and no handle destroys it. Refused from step 1
+    /// of [teardown](Runtime::scope) on, once the loop is closed.
+    pub fn poll(&self) -> Result<Poll> {
+        Poll::install_for("Runtime::poll")
     }
 }
 
 impl Runtime {
+    /// Run `f` with this thread's runtime token, for a Native handler's
+    /// trampoline: `None`, and `f` not run, on a thread that owns no live
+    /// runtime, a pool worker of the core's parallel map for one. Borrowed
+    /// from the scope's thread-local, never built: a `Runtime` destroys the
+    /// engine when it drops. `None` too while that thread-local is being
+    /// destroyed, at step 3 of [teardown](Runtime::scope).
+    pub(crate) fn lend<T>(f: impl FnOnce(&Self) -> T) -> Option<T> {
+        if !on_runtime_thread() {
+            return None;
+        }
+        RUNTIME.try_with(|slot| slot.get().map(f)).ok().flatten()
+    }
+
     /// Step 1 of [teardown](Runtime::scope): close the event loop, close hooks
     /// included. The runtime owns the poll, but `ray_runtime_destroy` leaves
     /// it be.
@@ -508,7 +603,7 @@ fn scope_stack() -> usize {
 ///
 /// A `false` result does **not** mean a runtime can be created here — one may be
 /// live on another thread, in which case [`Runtime::scope`] refuses.
-pub fn on_runtime_thread() -> bool {
+pub(crate) fn on_runtime_thread() -> bool {
     PHASE.get().owns_runtime()
 }
 
@@ -538,8 +633,21 @@ pub(crate) fn assert_on_runtime_thread(what: &str) {
     panic!("rayforce: {what} requires a live Runtime");
 }
 
-/// Bind `value` to a global name. Requires a live [`Runtime`] on this thread.
-pub fn set_global(name: &str, value: &Value) -> Result<()> {
+/// [`assert_on_runtime_thread`], in debug builds only: for a method whose
+/// receiver, a connection or a handle on the event loop, was made on the
+/// runtime's thread and cannot leave it, so release builds check once, where
+/// the receiver was made. The token's entry points keep the release check, a
+/// second line behind the token.
+#[inline]
+pub(crate) fn debug_assert_on_runtime_thread(what: &str) {
+    if cfg!(debug_assertions) {
+        assert_on_runtime_thread(what);
+    }
+}
+
+/// [`Runtime::set_global`], for the crate's own callers. Requires a live
+/// [`Runtime`] on this thread.
+pub(crate) fn set_global(name: &str, value: &Value) -> Result<()> {
     assert_on_runtime_thread("set_global");
     // SAFETY: on the runtime's thread (asserted above); the core reads
     // `name.len()` bytes at `name`, during the call.
@@ -550,8 +658,9 @@ pub fn set_global(name: &str, value: &Value) -> Result<()> {
     Error::check_code(e, || format!("set_global({name})"))
 }
 
-/// Look up a global binding. Requires a live [`Runtime`] on this thread.
-pub fn get_global(name: &str) -> Result<Value> {
+/// [`Runtime::get_global`], for the crate's own callers. Requires a live
+/// [`Runtime`] on this thread.
+pub(crate) fn get_global(name: &str) -> Result<Option<Value>> {
     assert_on_runtime_thread("get_global");
     // SAFETY: on the runtime's thread (asserted above); the core reads
     // `name.len()` bytes at `name`, during the call.
@@ -560,10 +669,7 @@ pub fn get_global(name: &str) -> Result<Value> {
     // binding's own value, borrowed, or NULL.
     let v = unsafe { sys::ray_env_get(id) };
     if v.is_null() {
-        return Err(Error::msg(
-            ErrorCode::Other,
-            format!("global not found: {name}"),
-        ));
+        return Ok(None);
     }
     // SAFETY: `v` is not null, and live while the binding is unchanged.
     if unsafe { crate::raw::is_err(v) } {
@@ -577,13 +683,12 @@ pub fn get_global(name: &str) -> Result<Value> {
     // SAFETY: the binding's value, live until the name is rebound, which no
     // code runs to do before this retain; on the runtime's thread (asserted
     // above).
-    Ok(unsafe { Value::from_borrowed(v) })
+    Ok(Some(unsafe { Value::from_borrowed(v) }))
 }
 
-/// Evaluate a Rayfall source string. Requires a live [`Runtime`] on this thread.
-///
-/// A void / null result becomes [`Value::null`]; a core error becomes `Err`.
-pub fn eval(source: &str) -> Result<Value> {
+/// [`Runtime::eval`], for the crate's own callers. Requires a live [`Runtime`]
+/// on this thread.
+pub(crate) fn eval(source: &str) -> Result<Value> {
     assert_on_runtime_thread("eval");
     let c = CString::new(source).map_err(|e| Error::nul("source contains a NUL byte", e))?;
     // SAFETY: on the runtime's thread (asserted above); `c` is NUL-terminated.
@@ -594,9 +699,9 @@ pub fn eval(source: &str) -> Result<Value> {
     unsafe { owned_materialized(r) }
 }
 
-/// Evaluate an already-compiled AST [`Value`] (e.g. a query). Requires a live
+/// [`Runtime::eval_value`], for the crate's own callers. Requires a live
 /// [`Runtime`] on this thread.
-pub fn eval_value(obj: &Value) -> Result<Value> {
+pub(crate) fn eval_value(obj: &Value) -> Result<Value> {
     assert_on_runtime_thread("eval_value");
     // SAFETY: on the runtime's thread (asserted above); `obj` is live and
     // borrowed. The answer is owned.

@@ -73,7 +73,7 @@ static UPD_LAST_ARITY: AtomicI64 = AtomicI64::new(-1);
 
 struct OnUpd;
 impl env::VaryFn for OnUpd {
-    fn call(args: env::Args<'_>) -> Value {
+    fn call(_rt: &Runtime, args: &[Value]) -> Value {
         UPD_CALLS.fetch_add(1, Ordering::SeqCst);
         UPD_LAST_ARITY.store(i64::try_from(args.len()).unwrap(), Ordering::SeqCst);
         Value::null()
@@ -84,7 +84,7 @@ static UNARY_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 struct OnEod;
 impl env::UnaryFn for OnEod {
-    fn call(_arg: Value) -> Value {
+    fn call(_rt: &Runtime, _arg: Value) -> Value {
         UNARY_CALLS.fetch_add(1, Ordering::SeqCst);
         Value::null()
     }
@@ -98,12 +98,12 @@ fn pump_until_holds(poll: &Poll, mut f: impl FnMut() -> bool) -> bool {
 // --- Tests ----------------------------------------------------------------
 
 #[test]
-fn install_adopts_an_existing_poll() {
-    Runtime::scope(|_rt| {
-        let first = Poll::install().unwrap();
+fn a_second_poll_adopts_the_first() {
+    Runtime::scope(|rt| {
+        let first = rt.poll().unwrap();
         // A second handle must adopt the runtime's poll, not replace it — otherwise
         // it would strand every selector already registered on the first.
-        let second = Poll::install().unwrap();
+        let second = rt.poll().unwrap();
         second.run_for(1).unwrap();
         first.run_for(1).unwrap();
         Ok(())
@@ -112,16 +112,16 @@ fn install_adopts_an_existing_poll() {
 }
 
 #[test]
-fn a_second_install_survives_the_first_being_dropped() {
+fn a_second_poll_survives_the_first_being_dropped() {
     // Both handles name the runtime's poll; neither owns it. The first handle
     // used to run `ray_poll_destroy` on the way out, leaving the second
     // pointing at freed memory. `Poll` has no `Drop` at all now, which is what
     // makes that unreachable rather than merely unlikely.
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let second = {
-            let first = Poll::install()?;
+            let first = rt.poll()?;
             assert!(first.run_for(1).is_ok());
-            Poll::install()?
+            rt.poll()?
         };
         assert!(second.run_for(1).is_ok());
         Ok(())
@@ -141,8 +141,8 @@ fn a_poll_stashed_in_a_thread_local_stays_on_its_scope_thread() {
     // Returning a `Poll` from the closure does not compile: that is the
     // `compile_fail` doctest on `Poll`. A `thread_local!` is the route the type
     // system cannot see, and it ends with the scope's thread.
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         STASHED.with(|s| *s.borrow_mut() = Some(poll));
         Ok(())
     })
@@ -156,25 +156,19 @@ fn a_poll_stashed_in_a_thread_local_stays_on_its_scope_thread() {
 }
 
 #[test]
-fn install_needs_a_live_runtime() {
-    assert!(!rayforce::on_runtime_thread());
-    assert!(Poll::install().is_err());
-}
-
-#[test]
 fn bound_functions_are_callable_by_name() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         UPD_CALLS.store(0, Ordering::SeqCst);
         UNARY_CALLS.store(0, Ordering::SeqCst);
 
-        env::bind_vary::<OnUpd>("t_upd").unwrap();
-        env::bind_unary::<OnEod>("t_eod").unwrap();
+        rt.bind_vary::<OnUpd>("t_upd").unwrap();
+        rt.bind_unary::<OnEod>("t_eod").unwrap();
 
-        rayforce::eval("(t_upd 1 2 3)").unwrap();
+        rt.eval("(t_upd 1 2 3)").unwrap();
         assert_eq!(UPD_CALLS.load(Ordering::SeqCst), 1);
         assert_eq!(UPD_LAST_ARITY.load(Ordering::SeqCst), 3);
 
-        rayforce::eval("(t_eod 1)").unwrap();
+        rt.eval("(t_eod 1)").unwrap();
         assert_eq!(UNARY_CALLS.load(Ordering::SeqCst), 1);
         Ok(())
     })
@@ -183,7 +177,7 @@ fn bound_functions_are_callable_by_name() {
 
 #[test]
 fn subscription_receives_pushed_frames() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         UPD_CALLS.store(0, Ordering::SeqCst);
         UPD_LAST_ARITY.store(-1, Ordering::SeqCst);
 
@@ -193,8 +187,8 @@ fn subscription_receives_pushed_frames() {
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
         let port = spawn_publisher(&ack, vec![push.clone(), push.clone(), push], None);
 
-        let poll = Poll::install().unwrap();
-        env::bind_vary::<OnUpd>("upd").unwrap();
+        let poll = rt.poll().unwrap();
+        rt.bind_vary::<OnUpd>("upd").unwrap();
 
         let sub = QConnection::connect("127.0.0.1", port)
             .unwrap()
@@ -225,7 +219,7 @@ fn subscription_receives_pushed_frames() {
 
 #[test]
 fn subscription_notices_the_peer_going_away() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         UPD_CALLS.store(0, Ordering::SeqCst);
 
         let push = list(&[sym_atom("upd"), long_vec(&[1])]);
@@ -236,8 +230,8 @@ fn subscription_notices_the_peer_going_away() {
             Some(std::time::Duration::from_millis(300)),
         );
 
-        let poll = Poll::install().unwrap();
-        env::bind_vary::<OnUpd>("upd").unwrap();
+        let poll = rt.poll().unwrap();
+        rt.bind_vary::<OnUpd>("upd").unwrap();
 
         let sub = QConnection::connect("127.0.0.1", port)
             .unwrap()
@@ -265,8 +259,8 @@ fn subscription_notices_the_peer_going_away() {
 /// same `io` as every later call, and as a `TcpClient`'s timed-out send.
 #[test]
 fn a_timed_out_send_fails_with_io() {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         let opts = ConnectOpts {
             timeout: Some(Duration::from_millis(200)),
             ..ConnectOpts::default()
@@ -288,8 +282,8 @@ fn a_stale_subscription_does_not_close_its_successor() {
     // and its `Drop` would then close the live connection that inherited the
     // slot. Deliberately *not* calling `first.is_alive()` before the second
     // attach: that is the reconnect loop this bug is reachable from.
-    Runtime::scope(|_rt| {
-        let poll = Poll::install().unwrap();
+    Runtime::scope(|rt| {
+        let poll = rt.poll().unwrap();
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
 
         let port1 = spawn_publisher(&ack, vec![], Some(Duration::from_millis(50)));
@@ -323,16 +317,9 @@ fn a_stale_subscription_does_not_close_its_successor() {
 }
 
 #[test]
-fn binding_a_handler_needs_a_live_runtime() {
-    assert!(!rayforce::on_runtime_thread());
-    assert!(env::bind_vary::<OnUpd>("upd_no_rt").is_err());
-    assert!(env::bind_unary::<OnEod>("eod_no_rt").is_err());
-}
-
-#[test]
 fn an_empty_binding_name_is_rejected() {
-    Runtime::scope(|_rt| {
-        assert!(env::bind_vary::<OnUpd>("").is_err());
+    Runtime::scope(|rt| {
+        assert!(rt.bind_vary::<OnUpd>("").is_err());
         Ok(())
     })
     .unwrap();
@@ -340,10 +327,10 @@ fn an_empty_binding_name_is_rejected() {
 
 #[test]
 fn a_refused_binding_reports_the_cores_code() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // `ns` holds a number, so the dotted bind cannot nest `f` under it.
-        rayforce::set_global("ns", &Value::i64(1))?;
-        let err = env::bind_unary::<OnEod>("ns.f").unwrap_err();
+        rt.set_global("ns", &Value::i64(1))?;
+        let err = rt.bind_unary::<OnEod>("ns.f").unwrap_err();
         assert_eq!(err.code(), rayforce::ErrorCode::Type, "{err}");
         assert_eq!(err.code().as_str(), "type");
         assert!(err.to_string().contains("ns.f"), "{err}");
@@ -354,9 +341,9 @@ fn a_refused_binding_reports_the_cores_code() {
 
 #[test]
 fn dropping_a_subscription_leaves_the_poll_usable() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let port = spawn_publisher(&long_vec(&[]), vec![], None);
-        let poll = Poll::install().unwrap();
+        let poll = rt.poll().unwrap();
         let sub = QConnection::connect("127.0.0.1", port)
             .unwrap()
             .attach(&poll)
@@ -377,8 +364,8 @@ fn attaching_leaves_the_next_scope_startable() {
     // fd outlives the scope, and the teardown on the way out — the poll first,
     // then the heap — leaves the engine unusable. Nothing reports it at the
     // time; it surfaces as the *next* scope failing to start.
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
         let ack = dict(sym_vec(&["trade"]), list(&[long_vec(&[])]));
         let port = spawn_publisher(&ack, vec![], Some(Duration::from_millis(50)));
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
@@ -404,9 +391,9 @@ fn a_restricted_subscription_refuses_pushed_source_and_takes_calls() {
         let call = list(&[sym_atom("upd"), long_vec(&[1])]);
         let port = spawn_publisher(&long_vec(&[]), vec![source, call], None);
 
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        env::bind_vary::<OnUpd>("upd")?;
+        rt.bind_vary::<OnUpd>("upd")?;
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
@@ -469,7 +456,7 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
         // Nothing binds `upd`, so evaluating the push would fail with `name`.
         let call = list(&[sym_atom("upd"), long_vec(&[1, 2, 3])]);
         let port = spawn_publisher(&long_vec(&[]), vec![call], None);
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
@@ -498,7 +485,7 @@ fn a_sync_frame_reaches_the_sync_hook_on_a_restricted_poll() {
 
         let request = list(&[sym_atom("eod"), long_vec(&[7])]);
         let (port, reply) = spawn_sync_publisher(request, None, None);
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
@@ -543,7 +530,7 @@ fn landed() -> Vec<u8> {
 /// dispatched in order, so the request before it has been answered too.
 struct OnLanded;
 impl env::VaryFn for OnLanded {
-    fn call(_args: env::Args<'_>) -> Value {
+    fn call(_rt: &Runtime, _args: &[Value]) -> Value {
         LANDED.store(true, Ordering::SeqCst);
         Value::null()
     }
@@ -562,11 +549,11 @@ static IPC_REPLY: Mutex<Option<Reply>> = Mutex::new(None);
 /// same frame as the q one.
 struct Pump;
 impl env::UnaryFn for Pump {
-    fn call(_arg: Value) -> Value {
+    fn call(rt: &Runtime, _arg: Value) -> Value {
         if let Some(cue) = CUE.lock().unwrap().take() {
             let _ = cue.send(());
         }
-        let poll = Poll::install().unwrap();
+        let poll = rt.poll().unwrap();
         pump_until_holds(&poll, || LANDED.load(Ordering::SeqCst));
         let port = IPC_PORT.load(Ordering::SeqCst);
         if port != 0 {
@@ -597,17 +584,17 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
         let bind = evaluated(&[sym_atom("let"), sym_atom("k"), long_atom(99)]);
         let (port, reply) = spawn_sync_publisher(bind, Some(cue_from_pump()), Some(landed()));
 
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
-        env::bind_vary::<OnLanded>("landed")?;
-        env::bind_unary::<Pump>("pump")?;
+        rt.bind_vary::<OnLanded>("landed")?;
+        rt.bind_unary::<Pump>("pump")?;
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
         let k = rt.eval("(do (let k 1) (pump 0) k)")?;
         assert!(LANDED.load(Ordering::SeqCst), "the request was answered");
         assert_eq!(k.as_i64()?, 1, "the embedder's k is its own");
-        let refused = refusal(reply.try_recv().ok());
+        let refused = refusal(rt, reply.try_recv().ok());
         assert!(refused.contains("access"), "the let was refused: {refused}");
         assert!(rt.eval("k").is_err(), "nothing bound globally");
         Ok(())
@@ -631,15 +618,15 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
         ]);
         let (port, reply) = spawn_sync_publisher(shadow, Some(cue_from_pump()), Some(landed()));
 
-        let poll = Poll::install()?;
+        let poll = rt.poll()?;
         poll.set_restricted(true)?;
         let server = poll
             .serve_ipc(free_port(Q_SUBSCRIBE_PORTS))
             .budget(Duration::from_secs(10))
             .start()?;
         IPC_PORT.store(server.port(), Ordering::SeqCst);
-        env::bind_vary::<OnLanded>("landed")?;
-        env::bind_unary::<Pump>("pump")?;
+        rt.bind_vary::<OnLanded>("landed")?;
+        rt.bind_unary::<Pump>("pump")?;
         let sub = QConnection::connect("127.0.0.1", port)?.attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
 
@@ -650,7 +637,7 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
         let ends = server.drain();
         assert_eq!(ends.len(), 1, "the guard saw the request: {ends:?}");
         assert_eq!(ends[0].text, "(+ 1 2)");
-        let refused = refusal(reply.try_recv().ok());
+        let refused = refusal(rt, reply.try_recv().ok());
         assert!(refused.contains("access"), "the let was refused: {refused}");
         Ok(())
     })

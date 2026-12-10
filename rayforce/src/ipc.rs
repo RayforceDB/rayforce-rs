@@ -143,8 +143,7 @@ impl std::fmt::Debug for TcpClient {
 }
 
 impl TcpClient {
-    /// Connect to `host:port`, optionally authenticating. Requires a live
-    /// [`crate::Runtime`].
+    /// Connect to `host:port`, optionally authenticating.
     ///
     /// A failure names its cause, and its [`ErrorCode`](crate::ErrorCode)
     /// sorts it:
@@ -179,6 +178,10 @@ impl TcpClient {
     /// the core raises it when handed a null password, and an empty `password`
     /// still arrives as a valid pointer to an empty string, which the server
     /// rejects as a bad credential instead.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<Self> {
         assert_on_runtime_thread("TcpClient::connect");
         let host_c = CString::new(host).map_err(|e| Error::nul("host contains NUL", e))?;
@@ -417,9 +420,9 @@ mod tests {
         // is gone, the caller connects again, and the next connection takes
         // the freed slot before the stale client drops. Copying the stamp
         // over stands in for a coarse clock, as above.
-        Runtime::scope(|_rt| {
+        Runtime::scope(|rt| {
             let mut stale = TcpClient::connect("127.0.0.1", handshake_peer(drop), "", "")?;
-            let poll = Poll::install()?;
+            let poll = rt.poll()?;
             let deadline = Instant::now() + Duration::from_secs(5);
             while opened_ns(stale.handle).is_some() {
                 assert!(Instant::now() < deadline, "the loop never read the hang-up");

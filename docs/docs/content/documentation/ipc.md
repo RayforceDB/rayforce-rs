@@ -216,16 +216,16 @@ use rayforce::{env, q::QConnection, Poll, Runtime, Value};
 struct OnUpd;
 
 impl env::VaryFn for OnUpd {
-    fn call(args: env::Args<'_>) -> Value {
+    fn call(_rt: &Runtime, args: &[Value]) -> Value {
         println!("batch with {} argument(s)", args.len());
         Value::null()        // an async push expects no reply
     }
 }
 
 fn main() -> rayforce::Result<()> {
-    Runtime::scope(|_rt| {
-        let poll = Poll::install()?;
-        env::bind_vary::<OnUpd>("upd")?;
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        rt.bind_vary::<OnUpd>("upd")?;
 
         let sub = QConnection::connect("127.0.0.1", 5010)?.attach(&poll)?;
         sub.execute(".u.sub[`trade;`]")?;
@@ -280,9 +280,10 @@ that — each handler gets its own monomorphized trampoline, so the function
 address carries the identity a data pointer normally would. State a handler
 needs lives in statics.
 
-The trampoline owns what is easy to get wrong: it borrows the argument
-array without taking ownership, and catches a panic before it can unwind
-into C, replying null instead. So one malformed frame cannot wedge the
+The trampoline owns what is easy to get wrong: it lends the argument
+array as a `&[Value]` without taking ownership, hands the handler the
+runtime token, and catches a panic before it can unwind into C, replying
+null instead. So one malformed frame cannot wedge the
 stream, and implementors write ordinary safe Rust.
 ///
 
@@ -317,14 +318,14 @@ loop. Each peer that connects is served for as long as the loop runs: a string
 sent synchronously is evaluated as Rayfall and answered, and a call pushed
 asynchronously, `(upd; payload)`, is dispatched to whatever `upd` names in the
 global environment, a function defined in Rayfall or one bound with
-`env::bind_vary`. That is an RDB a q publisher can write into:
+`rt.bind_vary`. That is an RDB a q publisher can write into:
 
 ```rust no_run
 use rayforce::{Poll, Runtime};
 
 Runtime::scope(|rt| {
     rt.eval("(set upd (fn [p] (set last p)))")?;
-    let poll = Poll::install()?;
+    let poll = rt.poll()?;
     let _listener = poll.serve_q(5010)?;
     loop {
         poll.run_for(200)?;   // peers are accepted and served in here
@@ -351,7 +352,7 @@ use rayforce::{Poll, Runtime};
 Runtime::scope(|rt| {
     rt.eval("(set seen (table [head n] (list ['none] [0])))")?;
     rt.eval("(.q.on 'async (fn [r] (insert 'seen (list (first r) (count r)))))")?;
-    let poll = Poll::install()?;
+    let poll = rt.poll()?;
     poll.set_restricted(true)?;   // before the first accept or attach
     let _listener = poll.serve_q(5010)?;
     loop {
@@ -379,8 +380,8 @@ bounds it. A client's own cancel works as before.
 use std::time::Duration;
 use rayforce::{Poll, Runtime};
 
-Runtime::scope(|_rt| {
-    let poll = Poll::install()?;
+Runtime::scope(|rt| {
+    let poll = rt.poll()?;
     let ipc = poll.serve_ipc(5011).budget(Duration::from_secs(10)).start()?;
     loop {
         poll.run_for(100)?;   // requests are served in here
