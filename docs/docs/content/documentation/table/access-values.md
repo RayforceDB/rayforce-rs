@@ -30,6 +30,10 @@ Runtime::scope(|_rt| {
 | `len()` | `usize` | number of rows, as `nrows()` |
 | `column_names()` | `Vec<&Text>` | column names, in order, borrowed as they are |
 
+The API reference for each method is on docs.rs, under
+[`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html)'s
+`Value<Table>` methods.
+
 ```rust
 # use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
 Runtime::scope(|_rt| {

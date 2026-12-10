@@ -105,6 +105,9 @@ Remember that comparisons are **methods**, not Rust operators (see
 | `.lt(x)` / `.le(x)` | less than / less-or-equal |
 | `.gt(x)` / `.ge(x)` | greater than / greater-or-equal |
 
+The API reference for each method is on docs.rs:
+[`Expr`](https://docs.rs/rayforce/2/rayforce/expr/struct.Expr.html).
+
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
 # use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
