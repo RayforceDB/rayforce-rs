@@ -13,10 +13,11 @@
               re-enables what lib.rs allows; the release removes both"
 )]
 
-use crate::error::{owned, Error, Result};
+use crate::error::{owned, owned_materialized, Error, ErrorCode, Result};
 use crate::kinds::Dict;
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
+use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
@@ -24,7 +25,8 @@ use std::iter::FusedIterator;
 impl Value<Dict> {
     /// Build a dict from a keys vector or list and a values vector or list,
     /// each anything that converts into a value, by [the argument
-    /// rule](Value#the-argument-rule). Keys are not checked for duplicates.
+    /// rule](Value#the-argument-rule). A key used twice is refused, equal by
+    /// the core's own rule, as `distinct` judges it.
     ///
     /// Consumes both arguments (the core takes ownership of each); a borrowed
     /// handle is cloned first, one reference-count increment.
@@ -46,9 +48,9 @@ impl Value<Dict> {
     /// # Errors
     /// The conversion's error, such as [`ErrorCode::Range`](crate::ErrorCode::Range)
     /// for a value the core would read as null;
-    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when the two sides
-    /// differ in length, or either is not a vector or a list; the core's `oom`
-    /// when it cannot allocate the dict.
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when a key is used
+    /// twice, when the two sides differ in length, or either is not a vector
+    /// or a list; the core's `oom` when it cannot allocate the dict.
     ///
     /// # Panics
     ///
@@ -60,6 +62,9 @@ impl Value<Dict> {
         assert_on_runtime_thread("Value::dict");
         let keys: Value = keys.try_into().map_err(Into::into)?;
         let values: Value = values.try_into().map_err(Into::into)?;
+        if keys.has_duplicates()? {
+            return Err(Error::msg(ErrorCode::Domain, "dict: a key is used twice"));
+        }
         // SAFETY: on the runtime's thread (asserted above); `into_raw` hands
         // over each argument's owned reference, which `ray_dict_new` consumes,
         // and it answers an owned dict or an owned error.
@@ -230,6 +235,30 @@ impl Value<Dict> {
         }
         // SAFETY: an owned, non-error value, whose reference the `Value` takes.
         Ok(Some(unsafe { Value::from_owned(r) }))
+    }
+}
+
+impl Value {
+    /// Whether this vector or list holds an item twice, equal by the core's
+    /// own rule: fewer items come out of its `distinct`. `false` for any
+    /// other value, which `ray_dict_new` refuses as keys itself.
+    ///
+    /// The core keeps a repeated key, a read finds the first and `concat`
+    /// replaces only it (RayforceDB/rayforce#2607); drop this check at the
+    /// core bump that refuses them (#89).
+    fn has_duplicates(&self) -> Result<bool> {
+        if !self.is_vec() && self.ty() != Type::List {
+            return Ok(false);
+        }
+        // SAFETY: `self` is a live vector or list on the runtime's thread (a
+        // `Value`'s invariant); the builtin borrows its argument, as the
+        // evaluator calls it, and answers an owned value, lazy for a vector,
+        // or an owned error.
+        let d = unsafe { sys::ray_distinct_fn(self.as_ptr()) };
+        // SAFETY: the builtin's owned answer, not yet used, on this thread:
+        // what `owned_materialized` takes.
+        let distinct = unsafe { owned_materialized(d) }?;
+        Ok(distinct.count() < self.count())
     }
 }
 

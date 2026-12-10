@@ -334,6 +334,32 @@ fn dict_with_a_count_mismatch_is_a_domain_error() {
     .unwrap();
 }
 
+/// A key used twice is refused: the core keeps both, a read finds the first
+/// and `concat` replaces only it (RayforceDB/rayforce#2607). Equal by the
+/// core's own rule, so two nulls and two equal items of a list count.
+#[test]
+fn dict_refuses_a_duplicate_key() {
+    Runtime::scope(|rt| {
+        for (keys, n) in [
+            (Value::try_from([sym("a"), sym("b"), sym("a")])?, 3),
+            (Value::try_from([1i64, 2, 1])?, 3),
+            (
+                Value::<Vector<F64>>::from([F64::NULL, F64::NULL]).into_any(),
+                2,
+            ),
+            (Value::try_from([string("x"), string("x")])?, 2),
+            (rt.eval("(list 'a 1 'a)")?, 3),
+        ] {
+            let err = Value::dict(keys, vec![1i64; n]).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        }
+        let d = Value::dict(rt.eval("(list 'a 1 \"a\")")?, [1i64, 2, 3])?;
+        assert_eq!(d.len(), 3);
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn dict_construction_and_lookup() {
     Runtime::scope(|_rt| {

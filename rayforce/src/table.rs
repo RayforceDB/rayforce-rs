@@ -33,8 +33,7 @@ impl Value<Table> {
     /// list, all of one length.
     ///
     /// Each column is retained by the table; the caller's `Value`s remain valid.
-    /// Names are not checked: an empty name, or one used twice, builds a
-    /// table with that name. No column builds an empty table.
+    /// No column builds an empty table.
     ///
     /// ```
     /// use rayforce::{sym, Runtime, Value, Vector, Sym};
@@ -57,7 +56,8 @@ impl Value<Table> {
     /// # Errors
     ///
     /// [`ErrorCode::Type`] for a column that is neither a vector nor a list;
-    /// [`ErrorCode::Domain`] when the counts of names and columns differ, or
+    /// [`ErrorCode::Domain`] for an empty name or one used twice, when the
+    /// counts of names and columns differ, or
     /// a column's length differs from the first's, as the core's own
     /// `table` answers; the core's error, such as [`ErrorCode::Oom`], when
     /// it cannot build the table.
@@ -72,6 +72,21 @@ impl Value<Table> {
                 ErrorCode::Domain,
                 format!("table: {} names but {} columns", names.len(), columns.len()),
             ));
+        }
+        // The core keeps an empty or repeated name: a read finds the first
+        // column of a name, `update` writes every one, and the empty name
+        // has no literal to read it by (RayforceDB/rayforce#2607). Drop this
+        // check at the core bump that refuses them (#89).
+        let mut seen = std::collections::HashSet::with_capacity(names.len());
+        for name in names.iter().map(AsRef::as_ref) {
+            let refused = if name.is_empty() {
+                "a column name is empty".to_owned()
+            } else if !seen.insert(name) {
+                format!("the column name {name:?} is used twice")
+            } else {
+                continue;
+            };
+            return Err(Error::msg(ErrorCode::Domain, format!("table: {refused}")));
         }
         for (i, c) in columns.iter().enumerate() {
             if !c.is_vec() && c.ty() != Type::List {

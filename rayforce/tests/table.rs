@@ -49,6 +49,22 @@ fn rejects_non_vector_columns() {
     .unwrap();
 }
 
+/// An empty column name or one used twice is refused: the core keeps them,
+/// a read finds the first of a name and `update` writes every one, and the
+/// empty name has no literal to read it by (RayforceDB/rayforce#2607).
+#[test]
+fn table_refuses_an_empty_or_repeated_column_name() {
+    Runtime::scope(|_rt| {
+        let col = || Value::try_from([1i64]).unwrap();
+        for names in [["a", "a"], ["", "b"]] {
+            let err = Value::table(&names, &[col(), col()]).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{names:?}: {err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A count mismatch is `domain`, the code the core's own `table` gives
 /// `(table [a b] (list [1 2] [3]))`.
 #[test]

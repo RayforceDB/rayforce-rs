@@ -1161,6 +1161,14 @@ else, which the compiler will not point out.
   23:59:60.500 was stored as 24:00:00.500, which no time of day reads
   back. Its docs said the conversion never fails.
 
+- **Breaking: `Value::table` refuses an empty or repeated column name, and
+  `Value::dict` a repeated key, with `ErrorCode::Domain`.** The core kept
+  them: a read found the first column or key of a name, `update` wrote
+  every column of it and `concat` replaced only the first key, and an empty
+  name has no literal to read it by. Keys are equal by the core's own rule,
+  as `distinct` judges them, so two nulls are a repeat. The checks go once
+  the core refuses them (RayforceDB/rayforce#2607).
+
 ### Fixed
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
