@@ -5,6 +5,7 @@
 //! process — the property the whole test suite relies on.
 
 mod env;
+mod error;
 mod lifecycle;
 
 use crate::support;
