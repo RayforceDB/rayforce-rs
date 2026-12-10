@@ -43,7 +43,7 @@ ones, and a pull request merges only when they pass:
 ```sh
 make check    # rustfmt, clippy and rustdoc, warnings denied
 make test     # the whole suite, against a real server
-make ci       # both, plus the MSRV, vendored-pin, packaging and cargo-deny checks
+make ci       # both, plus the MSRV, Miri, vendored-pin, packaging and cargo-deny checks
 ```
 
 Four things about the tests are worth knowing:

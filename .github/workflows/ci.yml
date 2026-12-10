@@ -183,6 +183,26 @@ jobs:
       - name: Check with the minimum supported Rust
         run: make msrv
 
+  # The reference casts behind downcast_ref and as_any, under Miri. It needs
+  # the native build: Miri compiles the crate, whose build script builds the
+  # core, though the test calls none of it.
+  miri:
+    runs-on: ubuntu-latest
+    env:
+      RAY_MARCH: x86-64-v3
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Set up the native build
+        uses: ./.github/actions/setup-build
+
+      # Installs the dated nightly the Makefile names if the runner lacks it.
+      - name: Miri
+        run: make miri
+
   # How much of the rayforce crate the tests run, as a table in this job's log.
   # A report, not a gate: no threshold fails it. Not on a release or the
   # weekly run, which would only repeat dev's number.
