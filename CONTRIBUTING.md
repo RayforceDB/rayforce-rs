@@ -38,15 +38,17 @@ pull request it takes is `dev` → `master`, and merging it publishes a version.
 ## Before you open a pull request
 
 The Makefile is the one entry point; `make` alone lists its targets. CI runs the same
-ones, and a pull request merges only when they pass:
+ones, and a pull request merges only when they pass. `make ci` runs every target CI
+requires in one go, so it is the gate to pass before you push; `make check` and
+`make test` are the shorter loops while you work:
 
 ```sh
+make ci       # the gate: everything CI requires of a pull request
 make check    # rustfmt, clippy and rustdoc, warnings denied
 make test     # the whole suite, against a real server
-make ci       # both, plus the MSRV, Miri, vendored-pin, packaging and cargo-deny checks
 ```
 
-Four things about the tests are worth knowing:
+Worth knowing about the tests:
 
 - **They run on one thread.** The runtime is a process-wide singleton, so the Makefile
   and `.cargo/config.toml` set `RUST_TEST_THREADS=1`. Do not override it.
@@ -54,10 +56,11 @@ Four things about the tests are worth knowing:
   real `rayforce` process. `make test` builds it from the vendored core and fails if a
   test cannot find it. A bare `cargo test` has no binary, and those tests then return
   early and report as passed.
-- **CI runs the suite twice**, against a release and a debug build of the core. The debug
-  build arms the core's detector for a stale retain or release, the bug class a binding
-  is most likely to introduce. Run `make test CORE=debug` when you touch ownership:
-  `Value`, `raw.rs`, anything that calls `ray_retain` or `ray_release`.
+- **The suite runs against a release and a debug build of the core**, in CI and in
+  `make ci`. The debug build arms the core's detector for a stale retain or release, the
+  bug class a binding is most likely to introduce. `make test CORE=debug` runs that leg
+  alone, the quick check when you touch ownership: `Value`, `raw.rs`, anything that
+  calls `ray_retain` or `ray_release`.
 - **A property test shuffles the runtime's lifecycle.** `rayforce/tests/lifecycle_fuzz.rs`
   runs random orderings of scopes, caches, close hooks, connections, panics and threads,
   each case in a child process, a few hundred of them in `make test`. The weekly run takes

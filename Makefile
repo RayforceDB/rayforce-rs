@@ -140,13 +140,17 @@ vendored-pin: ## Check the vendored core submodule matches the pin in rayforce-s
 packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; ALLOW_DIRTY=1 for a working tree
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
-# The second and third `test` are CI's two feature legs. Without default
-# features, no time library is built; with chrono alone, chrono's code is,
-# which no other build compiles. The default build is jiff's.
+# The gate: every leg ci.yml and docs.yml require of a pull request, in one
+# run. The recipe's first two `test` calls are CI's feature legs. Without
+# default features, no time library is built; with chrono alone, chrono's code
+# is, which no other build compiles. The default build is jiff's. The debug
+# core's leg runs last: build.rs rebuilds the archive when the flavour changes,
+# so after every release build it switches once.
 ci: ALLOW_DIRTY = 1
-ci: check test msrv miri vendored-pin packaged-crate deny ## Everything CI requires of a pull request
+ci: check test msrv miri vendored-pin packaged-crate deny docs-build ## The gate: everything CI requires of a pull request
 	$(MAKE) test ARGS=--no-default-features
 	$(MAKE) test ARGS="--no-default-features --features chrono"
+	$(MAKE) test CORE=debug
 
 # mkdocs runs from docs/.venv, which scripts/docs-venv.sh makes from
 # docs/requirements.txt and keeps until that file or the Python changes.
