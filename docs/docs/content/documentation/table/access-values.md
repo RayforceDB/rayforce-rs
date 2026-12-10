@@ -28,7 +28,7 @@ Runtime::scope(|_rt| {
 | `nrows()` | `usize` | number of rows |
 | `shape()` | `(usize, usize)` | `(rows, cols)` |
 | `len()` | `usize` | number of rows, as `nrows()` |
-| `column_names()` | `Vec<TextBuf>` | column names, in order, copied as they are; each compares with `&str` |
+| `column_names()` | `Result<Vec<TextBuf>>` | column names, in order, copied as they are; each compares with `&str`; `oom` when the core cannot make a name's text |
 
 The API reference for each method is on docs.rs, under
 [`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html)'s
@@ -41,7 +41,7 @@ Runtime::scope(|_rt| {
     assert_eq!(t.ncols(), 3);
     assert_eq!(t.nrows(), 3);
     assert_eq!(t.shape(), (3, 3));
-    assert_eq!(t.column_names(), vec!["sym", "price", "size"]);
+    assert_eq!(t.column_names()?, vec!["sym", "price", "size"]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

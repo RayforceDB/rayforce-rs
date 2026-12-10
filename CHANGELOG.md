@@ -145,8 +145,9 @@ else, which the compiler will not point out.
   call `.into_string()` for a `String`, or `.to_string_lossy()` for the old
   replacement. `with_text(i, |t| ..)` lends the element's bytes.
 - `column_names()`, a `Vec<String>` decoded with U+FFFD → a
-  `Vec<TextBuf>` of the exact bytes: `name.into_string()` or
-  `name.to_string_lossy()` for a `String`. It still compares with `&str`.
+  `Result<Vec<TextBuf>>` of the exact bytes: add `?`, then
+  `name.into_string()` or `name.to_string_lossy()` for a `String`. It
+  still compares with `&str`.
 - `Str<S>` → gone: `Str` is the string vector's marker.
 - `sym("")` and `string("")` fail with `range`: write `Sym::NULL` or
   `Str::NULL` for the null.
@@ -598,9 +599,10 @@ else, which the compiler will not point out.
     `None` past the end and `Some(None)` for the empty value, where it boxed
     an atom; `iter()` and `for t in &v` yield `Option<TextBuf>`, know their
     length and run from both ends. `with_text(i, f)` lends element `i`.
-  - `column_names()` answers `Vec<TextBuf>`, where it decoded each name
-    lossily into a `String`; a `TextBuf` compares with `&str`, so
-    `assert_eq!(t.column_names(), ["a", "b"])` still holds.
+  - `column_names()` answers `Result<Vec<TextBuf>>`, where it decoded each
+    name lossily into a `String`, `Err` with `ErrorCode::Oom` where it
+    panicked; a `TextBuf` compares with `&str`, so
+    `assert_eq!(t.column_names()?, ["a", "b"])` holds.
   - `ipc::RequestEnd::text` is a `TextBuf` of the bytes the client sent,
     where it was a `String` that replaced a byte that is not UTF-8; a log
     writes `end.text.to_string_lossy()`.
@@ -1126,6 +1128,17 @@ else, which the compiler will not point out.
   refused with `ErrorCode::Domain` by all four of `bind_vary`,
   `bind_unary`, `set_global` and `get_global`, where the binders refused it
   with `ErrorCode::Other` and `set_global` bound a global to it.
+
+- **Breaking: running out of memory is an error, not a panic, wherever a
+  function answers a `Result`.** A query's `execute`, `Expr::execute`,
+  `insert_row`, `insert_columns`, `upsert_columns`, `head`, `tail`,
+  `take`, the joins, `Lambda::call`, `execute` on a native or q
+  connection, the file functions and `List::get` panicked when the core
+  could not allocate the form, the path or the atom they build; they
+  answer `ErrorCode::Oom`. `column_names()` answers
+  `Result<Vec<TextBuf>>` for the same reason. What still panics on it is
+  what has no `Result` to answer, as `Vec` does: `From` and `FromIterator`,
+  `Extend`, `with_capacity` and the iterators.
 
 ### Fixed
 

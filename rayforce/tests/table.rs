@@ -32,7 +32,7 @@ fn construct_and_shape() {
         assert_eq!(t.ncols(), 3);
         assert_eq!(t.nrows(), 3);
         assert_eq!(t.shape(), (3, 3));
-        assert_eq!(t.column_names(), vec!["sym", "price", "size"]);
+        assert_eq!(t.column_names()?, vec!["sym", "price", "size"]);
         Ok(())
     })
     .unwrap();

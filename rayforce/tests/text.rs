@@ -202,13 +202,13 @@ fn column_names_are_copied_text() {
                 Value::try_from([1i64, 2])?,
             ],
         )?;
-        let names: Vec<TextBuf> = t.column_names();
+        let names: Vec<TextBuf> = t.column_names()?;
         assert_eq!(names, ["sym", "px"]);
         assert_eq!(names[0], *"sym");
         // Keys of a hashed or an ordered set, looked up by `&Text` too.
-        let hashed: HashSet<TextBuf> = t.column_names().into_iter().collect();
+        let hashed: HashSet<TextBuf> = t.column_names()?.into_iter().collect();
         assert!(hashed.contains(&*names[1]));
-        let ordered: BTreeSet<TextBuf> = t.column_names().into_iter().collect();
+        let ordered: BTreeSet<TextBuf> = t.column_names()?.into_iter().collect();
         assert_eq!(ordered.into_iter().collect::<Vec<_>>(), ["px", "sym"]);
         assert!(names[1] < names[0], "byte order: px before sym");
         Ok(())
@@ -229,7 +229,7 @@ fn a_column_name_that_is_not_utf8_reads_raw() {
         let at = frame.windows(2).position(|w| w == b"qz");
         frame[at.expect("the frame holds `qz`") + 1] = 0xff;
         let back: Value<Table> = Value::deserialize(&frame)?.try_into()?;
-        let names = back.column_names();
+        let names = back.column_names()?;
         assert_eq!(names[0].as_bytes(), b"q\xff");
         assert!(names[0].as_str().is_err());
         assert_eq!(names[0].to_string_lossy(), "q\u{fffd}");

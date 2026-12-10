@@ -457,7 +457,7 @@ fn decode_response_cols_keeps_the_named_columns_in_order() {
         let v = q::decode_response_cols(rt, &full, &["px", "note", "seq", "sym"]).unwrap();
         let t: Value<Table> = v.try_into().unwrap();
         assert_eq!(t.shape(), (3, 4));
-        assert_eq!(t.column_names(), ["px", "note", "seq", "sym"]);
+        assert_eq!(t.column_names()?, ["px", "note", "seq", "sym"]);
         assert_eq!(
             col::<Vector<F64>>(&t, "px")
                 .iter()
@@ -505,7 +505,7 @@ fn decode_response_cols_equals_decoding_the_projection() {
         let got = q::decode_response_cols(rt, &msg(&wide_table()), &names).unwrap();
         let got: Value<Table> = got.try_into().unwrap();
 
-        assert_eq!(got.column_names(), want.column_names());
+        assert_eq!(got.column_names()?, want.column_names()?);
         for (g, w) in got.columns().unwrap().iter().zip(want.columns().unwrap()) {
             assert_eq!(wire(g), wire(&w));
         }
@@ -549,7 +549,7 @@ fn decode_response_decodes_a_timespan_column() {
 
 /// Each column of `a` and `b` has the same name, type and wire form.
 fn same_columns(a: &Value<Table>, b: &Value<Table>) {
-    assert_eq!(a.column_names(), b.column_names());
+    assert_eq!(a.column_names().unwrap(), b.column_names().unwrap());
     for (x, y) in a.columns().unwrap().iter().zip(b.columns().unwrap()) {
         assert_eq!(x.ty(), y.ty());
         assert_eq!(wire(x), wire(&y));
@@ -568,8 +568,8 @@ fn a_decoded_keyed_table_is_a_keyed_table_and_not_a_list() {
         ));
         let v = q::decode_response(rt, &kt)?;
         let keyed = v.downcast_ref::<q::KeyedTable>().expect("a keyed table");
-        assert_eq!(keyed.keys().column_names(), ["k"]);
-        assert_eq!(keyed.values().column_names(), ["a"]);
+        assert_eq!(keyed.keys().column_names()?, ["k"]);
+        assert_eq!(keyed.values().column_names()?, ["a"]);
         assert!(v.downcast_ref::<List>().is_none());
         let err = Value::<List>::try_from(v.clone()).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type);
@@ -691,7 +691,7 @@ fn decode_response_cols_without_a_table_or_names_is_decode_response() {
             .unwrap()
             .try_into()
             .unwrap();
-        assert_eq!(t.column_names(), ["seq", "sym"]);
+        assert_eq!(t.column_names()?, ["seq", "sym"]);
 
         // A server error is an error either way.
         let mut body = vec![(-128i8).to_le_bytes()[0]];
@@ -729,9 +729,9 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
         );
         let v: Value<q::KeyedTable> = v.try_into().unwrap();
         let (key, val) = (v.keys(), v.values());
-        assert_eq!(key.column_names(), ["k"]);
+        assert_eq!(key.column_names()?, ["k"]);
         assert_eq!(col::<Vector<Sym>>(&key, "k").get(1).flatten().unwrap(), "y");
-        assert_eq!(val.column_names(), ["c", "a"]);
+        assert_eq!(val.column_names()?, ["c", "a"]);
         assert_eq!(
             col::<Vector<F64>>(&val, "c")
                 .iter()

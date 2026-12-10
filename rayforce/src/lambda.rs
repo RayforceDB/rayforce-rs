@@ -212,12 +212,11 @@ impl Value<Lambda> {
     /// # .unwrap();
     /// ```
     ///
-    /// # Panics
-    ///
-    /// When the core cannot allocate the call's form (out of memory).
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot allocate
+    /// the call's form.
     pub fn call(&self, args: impl IntoArgs<Value>) -> Result<Value> {
         let args = args.into_args()?;
-        let quote = Value::name_ref(Operation::Quote.as_str());
+        let quote = Value::name_ref(Operation::Quote.as_str())?;
         let mut items = Vec::with_capacity(args.len() + 1);
         items.push(self.as_any().clone());
         for a in args {

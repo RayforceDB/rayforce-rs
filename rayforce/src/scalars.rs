@@ -17,7 +17,7 @@
               re-enables what lib.rs allows; the release removes both"
 )]
 
-use crate::error::{owned, owned_or_panic, Result};
+use crate::error::{owned, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::types::Elem;
@@ -28,24 +28,15 @@ impl Value {
     // ---- constructors ----
 
     /// A 64-bit signed integer atom (`-RAY_I64`), `i64::MIN` included:
-    /// `Value::try_from(x)` refuses that one.
+    /// `Value::try_from(x)` refuses that one. `Err` with
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot
+    /// allocate it.
     ///
     /// # Panics
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-    /// and when the core cannot allocate the atom.
-    #[expect(
-        clippy::panic,
-        reason = "a constructor has no Result: failing to allocate panics, as Box's does"
-    )]
-    pub(crate) fn i64(v: i64) -> Self {
-        Self::try_i64(v).unwrap_or_else(|e| panic!("rayforce: failed to construct atom: {e}"))
-    }
-
-    /// [`Value::i64`], `Err` with [`ErrorCode::Oom`](crate::ErrorCode::Oom)
-    /// where that panics: for a conversion, which answers a `Result`.
-    pub(crate) fn try_i64(v: i64) -> Result<Self> {
-        assert_on_runtime_thread("Value::try_from");
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+    pub(crate) fn i64(v: i64) -> Result<Self> {
+        assert_on_runtime_thread("Value::i64");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
         // constructor answers an owned atom or an owned error.
         let p = unsafe { sys::ray_i64(v) };
@@ -57,30 +48,33 @@ impl Value {
     /// A string atom holding `bytes` exactly, UTF-8 or not: strings in the
     /// core are bytes. Empty `bytes` build the empty string, the core's
     /// null, with no refusal: for the text the crate sends the core itself.
+    /// `Err` with [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core
+    /// cannot allocate it.
     ///
     /// # Panics
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-    /// and when the core cannot allocate the atom.
-    pub(crate) fn string_bytes(bytes: &[u8]) -> Self {
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+    pub(crate) fn string_bytes(bytes: &[u8]) -> Result<Self> {
         assert_on_runtime_thread("Value::string_bytes");
         // SAFETY: on the runtime's thread (asserted above); `bytes` is valid for
         // its `len()` bytes, which the core copies, and the constructor answers
         // an owned atom or an owned error.
         let p = unsafe { sys::ray_str(bytes.as_ptr().cast(), bytes.len()) };
         // SAFETY: `ray_str`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        unsafe { owned_or_panic(p, "construct atom") }
+        // not yet used, on this thread: what `owned` takes.
+        unsafe { owned(p) }
     }
 
     /// A symbol atom used as a **name reference** (column / global-env lookup):
     /// the `ATTR_QUOTED` flag is cleared so the query compiler resolves it by
-    /// name rather than treating it as a literal symbol.
+    /// name rather than treating it as a literal symbol. `Err` with
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot
+    /// allocate it.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub(crate) fn name_ref(name: &str) -> Self {
+    pub(crate) fn name_ref(name: &str) -> Result<Self> {
         assert_on_runtime_thread("Value::name_ref");
         // SAFETY: on the runtime's thread (asserted above); the core reads the
         // `name.len()` bytes of `name` during the call and copies them.
@@ -88,12 +82,12 @@ impl Value {
         // SAFETY: takes a plain id, and answers an owned atom or an owned error.
         let p = unsafe { sys::ray_sym(id) };
         // SAFETY: `ray_sym`'s answer, an owned atom or error (never NULL),
-        // not yet used: what `owned_or_panic` takes.
-        let v = unsafe { owned_or_panic(p, "construct atom") };
+        // not yet used, on this thread: what `owned` takes.
+        let v = unsafe { owned(p) }?;
         // SAFETY: `v` is the fresh atom `ray_sym` allocated, live, and its only
         // reference is `v`'s, so no other handle sees the attribute change.
         unsafe { raw::set_attrs(v.as_ptr(), 0) };
-        v
+        Ok(v)
     }
 
     /// The typed null atom of `elem`: `0Nl` for [`Elem::I64`], and for

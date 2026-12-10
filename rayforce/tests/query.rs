@@ -41,7 +41,7 @@ fn select_columns() {
         let r = t.select().cols(["sym", "price"]).execute().unwrap();
         assert_eq!(r.ncols(), 2);
         assert_eq!(r.nrows(), 5);
-        assert_eq!(r.column_names(), vec!["sym", "price"]);
+        assert_eq!(r.column_names()?, vec!["sym", "price"]);
         Ok(())
     })
     .unwrap();
@@ -98,7 +98,7 @@ fn select_aggregate_by() {
             .execute()
             .unwrap();
         assert_eq!(r.nrows(), 3);
-        assert!(r.column_names().iter().any(|n| *n == "total"));
+        assert!(r.column_names()?.iter().any(|n| *n == "total"));
         Ok(())
     })
     .unwrap();
@@ -176,7 +176,7 @@ fn update_adds_column() {
             .set("notional", col("price") * col("size"))
             .execute()
             .unwrap();
-        assert!(r.column_names().iter().any(|n| *n == "notional"));
+        assert!(r.column_names()?.iter().any(|n| *n == "notional"));
         let n0 = column::<F64>(&r, "notional").get(0).unwrap().get().unwrap();
         assert_eq!(n0, 1000.0);
         Ok(())
@@ -213,7 +213,7 @@ fn join_tables() {
             Value::table(&["sym", "sector"], &[syms.into_any(), sector.into_any()]).unwrap();
 
         let joined = t.inner_join(&ref_tbl, &["sym"]).unwrap();
-        assert!(joined.column_names().iter().any(|n| *n == "sector"));
+        assert!(joined.column_names()?.iter().any(|n| *n == "sector"));
         assert_eq!(joined.nrows(), 5);
         Ok(())
     })

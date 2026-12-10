@@ -503,7 +503,7 @@ impl Runtime {
     ///         let s: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
     ///         let element = s.get(0).flatten();
     ///         let t: Value<Table> = rt.eval("(table [a] (list [1]))")?.try_into()?;
-    ///         let names = Box::leak(Box::new(t)).column_names();
+    ///         let names = Box::leak(Box::new(t)).column_names()?;
     ///         Ok((cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names))
     ///     })?;
     /// assert_eq!((cells.as_slice(), leaked.as_slice()), ([I64::try_from(7)?].as_slice(), cells.as_slice()));

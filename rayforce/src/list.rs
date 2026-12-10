@@ -26,19 +26,17 @@ use std::iter::FusedIterator;
 
 impl Value<List> {
     /// Build a list from values (each is retained by the list), for the
-    /// crate's own builders; `Value::<List>::try_from(items)` for a caller.
+    /// crate's own builders: `Value::<List>::try_from(items)`, shorter.
+    ///
+    /// # Errors
+    /// The core's error, such as [`ErrorCode::Oom`](crate::ErrorCode::Oom),
+    /// when it cannot allocate or grow the list.
     ///
     /// # Panics
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-    /// and when the core cannot grow the list.
-    #[expect(
-        clippy::panic,
-        reason = "the crate's own expression and query builders have no Result to return; \
-                  a failed append is an allocation failure"
-    )]
-    pub(crate) fn list(items: &[Value]) -> Self {
-        Self::try_from(items).unwrap_or_else(|e| panic!("rayforce: {e}"))
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+    pub(crate) fn list(items: &[Value]) -> Result<Self> {
+        Self::try_from(items)
     }
 
     /// An empty list with room for `capacity` values.

@@ -817,34 +817,34 @@ impl Value {
         // Each fixed-width arm reads cell `idx` of a payload whose cells are
         // the element type its tag names (`ray_type_sizes`), `idx` below the
         // length, and boxes it as an atom of that type, a null as the typed
-        // null.
-        let v = match t {
+        // null, `Err` when the core cannot allocate the atom.
+        match t {
             // SAFETY: a bool vector's cells are one byte each.
-            sys::RAY_BOOL => Self::from(unsafe { cell::<B8>(base, idx) }),
+            sys::RAY_BOOL => Self::try_atom(unsafe { cell::<B8>(base, idx) }),
             // SAFETY: a u8 vector's cells are one byte each.
-            sys::RAY_U8 => Self::from(unsafe { cell::<U8>(base, idx) }),
+            sys::RAY_U8 => Self::try_atom(unsafe { cell::<U8>(base, idx) }),
             // SAFETY: an i16 vector's cells are i16.
-            sys::RAY_I16 => Self::from(unsafe { cell::<I16>(base, idx) }),
+            sys::RAY_I16 => Self::try_atom(unsafe { cell::<I16>(base, idx) }),
             // SAFETY: an i32 vector's cells are i32.
-            sys::RAY_I32 => Self::from(unsafe { cell::<I32>(base, idx) }),
+            sys::RAY_I32 => Self::try_atom(unsafe { cell::<I32>(base, idx) }),
             // SAFETY: an i64 vector's cells are i64.
-            sys::RAY_I64 => Self::from(unsafe { cell::<I64>(base, idx) }),
+            sys::RAY_I64 => Self::try_atom(unsafe { cell::<I64>(base, idx) }),
             // SAFETY: an f32 vector's cells are f32.
-            sys::RAY_F32 => Self::from(unsafe { cell::<F32>(base, idx) }),
+            sys::RAY_F32 => Self::try_atom(unsafe { cell::<F32>(base, idx) }),
             // SAFETY: an f64 vector's cells are f64.
-            sys::RAY_F64 => Self::from(unsafe { cell::<F64>(base, idx) }),
+            sys::RAY_F64 => Self::try_atom(unsafe { cell::<F64>(base, idx) }),
             // SAFETY: a date vector's cells are i32 days.
-            sys::RAY_DATE => Self::from(unsafe { cell::<Date>(base, idx) }),
+            sys::RAY_DATE => Self::try_atom(unsafe { cell::<Date>(base, idx) }),
             // SAFETY: a time vector's cells are i32 milliseconds.
-            sys::RAY_TIME => Self::from(unsafe { cell::<Time>(base, idx) }),
+            sys::RAY_TIME => Self::try_atom(unsafe { cell::<Time>(base, idx) }),
             // SAFETY: a timestamp vector's cells are i64 nanoseconds.
-            sys::RAY_TIMESTAMP => Self::from(unsafe { cell::<Timestamp>(base, idx) }),
+            sys::RAY_TIMESTAMP => Self::try_atom(unsafe { cell::<Timestamp>(base, idx) }),
             // SAFETY: a timespan vector's cells are i64 nanoseconds.
-            sys::RAY_TIMESPAN => Self::from(unsafe { cell::<Timespan>(base, idx) }),
+            sys::RAY_TIMESPAN => Self::try_atom(unsafe { cell::<Timespan>(base, idx) }),
             // SAFETY: a GUID vector's cells are 16 bytes.
-            sys::RAY_GUID => Self::from(unsafe { cell::<Guid>(base, idx) }),
+            sys::RAY_GUID => Self::try_atom(unsafe { cell::<Guid>(base, idx) }),
             // SAFETY: `self` is a symbol vector and `idx` is below its length.
-            sys::RAY_SYM => unsafe { self.sym_at(idx) }?,
+            sys::RAY_SYM => unsafe { self.sym_at(idx) },
             sys::RAY_STR => {
                 let mut len: usize = 0;
                 // SAFETY: `self` is a live string vector, which the core
@@ -861,14 +861,11 @@ impl Value {
                     Self::string_bytes(unsafe { std::slice::from_raw_parts(p, len) })
                 }
             }
-            other => {
-                return Err(Error::msg(
-                    ErrorCode::Type,
-                    format!("get: unsupported vector element type {other}"),
-                ))
-            }
-        };
-        Ok(v)
+            other => Err(Error::msg(
+                ErrorCode::Type,
+                format!("get: unsupported vector element type {other}"),
+            )),
+        }
     }
 
     /// Box symbol element `idx`.
