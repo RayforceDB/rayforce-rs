@@ -654,7 +654,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   parallel map never runs on its workers; the global keeps the name you
   bound. Where the core prints the function itself, it shows the `.`: the
   value of `upper` displays as `<.upper>`, and a call with the wrong number
-  of arguments fails with `.upper: takes 1 argument, got 2`. This is a
+  of arguments fails with `.upper: takes 1 argument, got 2`. The core keeps
+  13 bytes of that name, so a longer one shows a byte shorter. This is a
   workaround until the core decides by the function
   (RayforceDB/rayforce#2577), and it goes with the core update (#89).
 

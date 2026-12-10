@@ -230,12 +230,8 @@ fn guard(name: &str, f: impl FnOnce() -> Value) -> *mut sys::ray_t {
 }
 
 // The SAFETY comments below rest on the engine calling a handler on the
-// runtime's thread with no pool dispatch running. `pmap` is the caller known
-// to break that for a builtin: it trusts a builtin by the name stored in
-// its function object (`pmap_fnobj_ok` in src/ops/query.c), and during a
-// dispatch the runtime's thread runs as worker 0 beside workers 1..n. A
-// handler's function object is named with a leading `.`, which `pmap` refuses
-// (`bind_name`), so it calls the handler as `map` does (#114).
+// runtime's thread with no pool dispatch running. `pmap` would break that,
+// and `bind_name` says why it does not.
 //
 // Each trampoline still borrows the token first, so a call that reaches it on
 // a pool worker anyway, with no token there, is refused with an error before
@@ -350,10 +346,16 @@ fn bind_obj(name: &str, f: *mut sys::ray_t) -> Result<()> {
 /// [`Runtime::bind_vary`]'s implementation. Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
-    let own = bind_name("Runtime::bind_vary", name)?;
-    // SAFETY: on the runtime's thread (`bind_name` asserted it); `own` is
+    let obj_name = bind_name("Runtime::bind_vary", name)?;
+    // SAFETY: on the runtime's thread (`bind_name` asserted it); `obj_name` is
     // NUL-terminated, and the core copies at most 13 bytes of it.
-    let f = unsafe { sys::ray_fn_vary(own.as_ptr(), sys::RAY_FN_NONE, Some(vary_trampoline::<H>)) };
+    let f = unsafe {
+        sys::ray_fn_vary(
+            obj_name.as_ptr(),
+            sys::RAY_FN_NONE,
+            Some(vary_trampoline::<H>),
+        )
+    };
     bind_obj(name, f)
 }
 
@@ -361,11 +363,16 @@ pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
 /// Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
-    let own = bind_name("Runtime::bind_unary", name)?;
-    // SAFETY: on the runtime's thread (`bind_name` asserted it); `own` is
+    let obj_name = bind_name("Runtime::bind_unary", name)?;
+    // SAFETY: on the runtime's thread (`bind_name` asserted it); `obj_name` is
     // NUL-terminated, and the core copies at most 13 bytes of it.
-    let f =
-        unsafe { sys::ray_fn_unary(own.as_ptr(), sys::RAY_FN_NONE, Some(unary_trampoline::<H>)) };
+    let f = unsafe {
+        sys::ray_fn_unary(
+            obj_name.as_ptr(),
+            sys::RAY_FN_NONE,
+            Some(unary_trampoline::<H>),
+        )
+    };
     bind_obj(name, f)
 }
 
@@ -380,9 +387,10 @@ pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
 /// The `.` is for `pmap`, which decides that a builtin may run on its worker
 /// threads by the name stored in the function object (`pmap_fnobj_ok` in
 /// src/ops/query.c), not by the function: a handler named `upper` would pass
-/// as the core's `upper`. It refuses every name that starts with `.`, the
-/// core's own system and I/O builtins, so it runs a handler as `map` does,
-/// on this thread. The global the caller binds keeps `name`. A workaround
+/// as the core's `upper` and run during a dispatch, where this thread runs
+/// as worker 0 beside workers 1..n. It refuses every name that starts with
+/// `.`, the core's own system and I/O builtins, so it runs a handler as `map`
+/// does, on this thread. The global the caller binds keeps `name`. A workaround
 /// until the core decides by the function itself (RayforceDB/rayforce#2577),
 /// to drop with the core bump (#89).
 fn bind_name(api: &str, name: &str) -> Result<CString> {
@@ -390,12 +398,13 @@ fn bind_name(api: &str, name: &str) -> Result<CString> {
     if name.is_empty() {
         return Err(Error::msg(ErrorCode::Other, "function name is empty"));
     }
+    // Checked on `name` itself, so the `NulError` counts its position there.
     let nul = |e| Error::nul("function name contains NUL", e);
     let c = CString::new(name).map_err(nul)?;
     if name.starts_with('.') {
         return Ok(c);
     }
-    let mut own = c.into_bytes();
-    own.insert(0, b'.');
-    CString::new(own).map_err(nul)
+    let mut obj_name = c.into_bytes();
+    obj_name.insert(0, b'.');
+    CString::new(obj_name).map_err(nul)
 }

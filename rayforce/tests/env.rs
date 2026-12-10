@@ -55,16 +55,20 @@ fn a_handler_sees_its_arguments_as_a_slice_and_evaluates_through_its_token() {
     .unwrap();
 }
 
-/// The thread of each call [`Slow`] and [`SlowVary`] took, in order.
-static CALLS: Mutex<Vec<ThreadId>> = Mutex::new(Vec::new());
+/// The thread and the argument of each call [`Slow`] and [`SlowVary`] took,
+/// in the order they came.
+static CALLS: Mutex<Vec<(ThreadId, Option<i64>)>> = Mutex::new(Vec::new());
 
 /// Spin long enough that the core's parallel map judges each call worth
-/// handing to its pool workers (`PMAP_MIN_CALL_NS` is 4 us), and record the
-/// call's thread.
-fn slow_call() {
+/// handing to its pool workers (`PMAP_MIN_CALL_NS` in src/ops/collection.c is
+/// 4 us), and record the call.
+fn slow_call(arg: &Value) {
     let start = Instant::now();
     while start.elapsed() < Duration::from_micros(50) {}
-    CALLS.lock().unwrap().push(thread::current().id());
+    CALLS
+        .lock()
+        .unwrap()
+        .push((thread::current().id(), i64::try_from(arg).ok()));
 }
 
 /// Answers its argument, slowly.
@@ -72,7 +76,7 @@ struct Slow;
 
 impl UnaryFn for Slow {
     fn call(_rt: &Runtime, arg: Value) -> Value {
-        slow_call();
+        slow_call(&arg);
         arg
     }
 }
@@ -82,34 +86,52 @@ struct SlowVary;
 
 impl VaryFn for SlowVary {
     fn call(_rt: &Runtime, args: &[Value]) -> Value {
-        slow_call();
-        args.first().cloned().unwrap_or_else(Value::null)
+        let arg = args.first().cloned().unwrap_or_else(Value::null);
+        slow_call(&arg);
+        arg
     }
 }
 
-/// Run `expr`, a `pmap` over `xs` (0..2000) reaching the handler bound under
-/// `name`, and check it ran as `map` would: once per element, on this
-/// thread, with no pool worker running beside it.
-fn pmap_runs_as_map(rt: &Runtime, name: &str, expr: &str) -> rayforce::Result<()> {
-    const LEN: usize = 2000;
-    CALLS.lock().unwrap().clear();
+/// The elements each `pmap` below maps over.
+const LEN: usize = 2000;
+
+/// The pool workers that ran a task during `expr`, by `.mem.ts`, and its
+/// result. `xs` is built outside, so only the map counts.
+fn measure(rt: &Runtime, expr: &str) -> rayforce::Result<(i64, Value)> {
     rt.eval(&format!("(set xs (til {LEN}))"))?;
-    // `.mem.ts` counts the pool workers that ran a task during `expr`; `xs`
-    // is built outside, so only the map counts.
     rt.eval(&format!("(set measured (.mem.ts {expr}))"))?;
     let workers = i64::try_from(&rt.eval("(at measured 'workers)")?)?;
-    let mapped: Value<Vector<I64>> = rt.eval("(at measured 'result)")?.try_into()?;
+    Ok((workers, rt.eval("(at measured 'result)")?))
+}
+
+/// Run `expr`, a `pmap` over `xs` (0..2000) reaching the handler bound under
+/// `name`, and check it ran as `map` would: once per element, in order, on
+/// this thread, with no pool worker running beside it.
+fn pmap_runs_as_map(rt: &Runtime, name: &str, expr: &str) -> rayforce::Result<()> {
+    // Control: a pure lambda as slow per call goes to the pool here, so the
+    // check below is not met only because this machine's pool never goes
+    // parallel.
+    let (control, _) = measure(rt, "(pmap (fn [x] (count (til 50000))) xs)")?;
+    assert!(control > 1, "a pure pmap ran on {control} pool worker(s)");
+
+    CALLS.lock().unwrap().clear();
+    let (workers, mapped) = measure(rt, expr)?;
+    let elements: Vec<i64> = (0_i64..).take(LEN).collect();
+    let mapped: Value<Vector<I64>> = mapped.try_into()?;
     assert_eq!(
         mapped.iter().map(I64::get).collect::<Vec<_>>(),
-        (0_i64..).take(LEN).map(Some).collect::<Vec<_>>()
+        elements.iter().copied().map(Some).collect::<Vec<_>>()
     );
     let calls = std::mem::take(&mut *CALLS.lock().unwrap());
     let here = thread::current().id();
-    let elsewhere = calls.iter().filter(|&&t| t != here).count();
+    let elsewhere = calls.iter().filter(|&&(t, _)| t != here).count();
+    let args: Vec<Option<i64>> = calls.iter().map(|&(_, a)| a).collect();
+    let in_order = args == elements.iter().copied().map(Some).collect::<Vec<_>>();
     assert!(
-        calls.len() == LEN && elsewhere == 0 && workers <= 1,
-        "{expr} with `{name}` bound: {} call(s) for {LEN} elements, {elsewhere} off the \
-         scope thread, {workers} pool worker(s) ran during the map",
+        in_order && elsewhere == 0 && workers <= 1,
+        "{expr} with `{name}` bound: {} call(s) for {LEN} elements (one per element in \
+         order: {in_order}), {elsewhere} off the scope thread, {workers} pool worker(s) \
+         ran during the map",
         calls.len()
     );
     Ok(())
