@@ -194,9 +194,9 @@ impl sealed::Sealed for List {
     }
     fn refusal(v: &Value) -> Error {
         if crate::q::is_keyed_table(v) {
-            // A literal, not `Self::NAME` formatted in: a refusal allocates
-            // nothing (tests/mismatch_alloc.rs).
-            return Error::msg(ErrorCode::Type, "expected LIST, found keyed table");
+            // A fixed message, held inline: a refusal allocates nothing
+            // (tests/mismatch_alloc.rs).
+            return Error::fixed(ErrorCode::Type, &"expected LIST, found keyed table");
         }
         Error::mismatch(const { &Self::NAME }, v.ty())
     }
