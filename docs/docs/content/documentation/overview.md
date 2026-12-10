@@ -32,7 +32,7 @@ The value model: atoms, vectors, lists, dicts, and tables, plus `ToValue` /
 
 ### :material-table: [Table](table/overview.md)
 
-Build columnar tables with [`Table::new`](table/create.md), read columns and rows
+Build columnar tables with [`Value::table`](table/create.md), read columns and rows
 back, transform them, and round-trip them through
 [CSV and splayed/parted on-disk formats](table/save-and-fetch.md).
 

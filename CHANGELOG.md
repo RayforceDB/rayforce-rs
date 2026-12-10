@@ -33,7 +33,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   - `Value::typed_null(code)` to `Value::typed_null(Elem::I64)`, which
     fails only when the core cannot build the atom;
   - `Value::empty_vec(code, capacity)` to
-    `Value::empty_vec(Elem::Date, capacity)`.
+    `Value::<Vector<Date>>::with_capacity(capacity)` (see the kinds entry
+    below).
 
   `VecElem::RAY_TYPE` is gone, with nothing in its place. `rayforce::sys`
   is gone too. Code that needs the raw bindings depends on
@@ -52,7 +53,73 @@ All notable changes to `rayforce` are documented here. This project adheres to
   Use `v.to_string()` or `{v}`. A value the core cannot format prints
   `<unprintable: code>`, naming the error's code, where `format()` gave an
   empty string. The untyped null prints `null` on any thread, with no
-  runtime. `Debug` prints the type and the text: `Value(type=i64, 7)`.
+  runtime.
+
+- **Breaking: a handle names its kind, `Value<K>`.** `Value` alone is
+  `Value<Any>`, a value whose kind is not known, such as an eval result or
+  an IPC reply. The typed handles are `Value<Table>`, `Value<Dict>`,
+  `Value<List>`, `Value<Lambda>`, `Value<Vector<E>>` over the element
+  markers `B8`, `U8`, `I16`, `I32`, `I64`, `F32`, `F64`, `Date`, `Time`,
+  `Timestamp`, `Timespan`, `Guid`, `Sym` and `Str`, and
+  `Value<q::KeyedTable>`. Each is the same one pointer. A method lives on
+  the kind it applies to, so calling it on another kind does not compile:
+
+  - narrow with `TryFrom`: `let t: Value<Table> = rt.eval(src)?.try_into()?;`,
+    or `<&Value<Table>>::try_from(&v)` for a borrow. A miss is a `Type`
+    error, `expected TABLE, found DICT`. An empty untyped list narrows into
+    an empty typed vector by value, not by reference;
+  - try one kind with `v.downcast_ref::<Table>()`, an `Option`;
+  - widen with `into_any()`, `Value::from(&t)` (a clone), or `as_any()` for
+    a borrow. A function that took `&Value` and only reads it, such as
+    `set_global`, `eval_value`, the IPC and q sends and `q::encode`, takes
+    a handle of any kind; one that takes `&[Value]` needs `into_any()`.
+
+  The constructors return typed handles: `Value::vec(&[1i64, 2])` is a
+  `Value<Vector<I64>>`, `Value::list` a `Value<List>`, `Value::dict` a
+  `Value<Dict>`. Move each call:
+
+  - `len()`, `is_empty()`, `get()` and `iter()` to the vector, list, dict
+    (entry count) or table (row count) that has them;
+  - `as_slice::<T>()?` and the `*_slice` readers (`bool_slice`,
+    `date_days_slice`, `guid_slice` and the rest) to `as_slice()` on the
+    vector, which returns the cells and cannot fail: `&[i32]` of days for
+    `Vector<Date>`, `&[u8]` for `Vector<B8>`;
+  - `set`, `push`, `set_null`, `is_null_at`, `to_vec`, `slice` and `concat`
+    to `Value<Vector<E>>`; a `push` of the wrong element type no longer
+    compiles;
+  - `Value::empty_vec(elem, n)` to `Value::<Vector<E>>::with_capacity(n)`,
+    whose `usize` capacity cannot be negative, and `Value::empty_list(n)`
+    to `Value::<List>::with_capacity(n)`;
+  - `list_push` to `push`, which takes a handle of any kind;
+  - `dict_keys`, `dict_values`, `dict_len` and `dict_get` to `keys()`,
+    `values()`, `len()` and `get()`. `keys()` and `values()` return a new
+    reference, not a borrowed view;
+  - `is_atom`, `is_vec`, `is_list`, `is_dict` and `is_table` to `ty()` or
+    `downcast_ref`.
+
+  `len_raw` and `name_ref` are no longer public.
+
+- **Breaking: `Table` is `Value<Table>`.** `Table::new(names, cols)` is
+  `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()`
+  are `v.try_into()`, `as_value()` is `as_any()`, `into_value()` is
+  `into_any()`, and `Table::read_csv` and the other file loaders are
+  `Value::read_csv` and so on. The query builders, joins, `head`, `tail`
+  and `take` are on `Value<Table>` and return one.
+
+- **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
+  where it was an error, and interns nothing to find out.
+  `Value<Dict>::get` answers `Ok(None)` for a missing key too.
+
+- **Breaking: a keyed table from a q peer is `Value<q::KeyedTable>`, and
+  `attrs()` is gone.** `keys()` and `values()` give its key and value
+  tables. It does not narrow to `Value<List>`, which refuses it with
+  `expected LIST, found keyed table`. `decode_response_cols` keeps a keyed
+  table keyed when it converts a text column of the value table, where it
+  returned a plain list of the two tables.
+
+- **Breaking: `Debug` prints the kind, the type, the length and at most 80
+  characters of the text**: `Value<Vector<I64>>(I64, len 3, "[1 2 3]")`,
+  `Value(i64, "7")`. A million-row table stays one short line.
 
 - **A type mismatch names what it found as `Type` prints it.** The untyped
   null reads `expected i64, found null`, where it read `found type 126`,

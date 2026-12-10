@@ -70,16 +70,17 @@ assert!(none.to_value().is_null());
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let f = Value::vec(&[1.0f64, 2.0, 3.0]);
-assert_eq!(f.as_slice::<f64>()?, &[1.0, 2.0, 3.0]);
+assert_eq!(f.as_slice(), &[1.0, 2.0, 3.0]);
 
 let g = Value::vec(&[1.5f32, 2.5]);
-assert_eq!(g.as_slice::<f32>()?, &[1.5, 2.5]);
+assert_eq!(g.as_slice(), &[1.5, 2.5]);
 # Ok(())
 # }).unwrap();
 ```
 
-`as_slice::<T>()` is zero-copy and enforces the element type, so an `F64` vector
-cannot be read as `F32`. A literal like `1.0` defaults to `f64`; write `1.0f32`
+`as_slice()` is zero-copy and its element type comes from the vector's kind:
+`f` is a `Value<Vector<F64>>` and reads as `&[f64]`, so an `F64` vector cannot
+be read as `F32`. A literal like `1.0` defaults to `f64`; write `1.0f32`
 for single precision.
 
 See [Vectors](vector.md) for the full set of vector operations.

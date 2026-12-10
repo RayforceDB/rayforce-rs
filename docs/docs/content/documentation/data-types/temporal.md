@@ -3,12 +3,12 @@
 Rayforce has three temporal types measured against a **2000-01-01** epoch, and
 a timespan, a signed duration:
 
-| Type | Unit | Atom constructor | Reader | Slice reader |
+| Type | Unit | Atom constructor | Reader | Vector kind |
 |------|------|------------------|--------|--------------|
-| `Date` | days since 2000-01-01 | `Value::date_days(i32)` | `as_date_days` | `date_days_slice` |
-| `Time` | milliseconds since midnight | `Value::time_millis(i32)` | `as_time_millis` | `time_millis_slice` |
-| `Timestamp` | nanoseconds since 2000-01-01 UTC | `Value::timestamp_nanos(i64)` | `as_timestamp_nanos` | `timestamp_nanos_slice` |
-| `Timespan` | nanoseconds, signed | `Value::timespan_nanos(i64)` | `as_timespan_nanos` | `timespan_nanos_slice` |
+| `Date` | days since 2000-01-01 | `Value::date_days(i32)` | `as_date_days` | `Vector<Date>` |
+| `Time` | milliseconds since midnight | `Value::time_millis(i32)` | `as_time_millis` | `Vector<Time>` |
+| `Timestamp` | nanoseconds since 2000-01-01 UTC | `Value::timestamp_nanos(i64)` | `as_timestamp_nanos` | `Vector<Timestamp>` |
+| `Timespan` | nanoseconds, signed | `Value::timespan_nanos(i64)` | `as_timespan_nanos` | `Vector<Timespan>` |
 
 /// note | Assume a live runtime
 ```rust
@@ -80,24 +80,32 @@ The mapping is `NaiveDate` ↔ `Date`, `NaiveTime` ↔ `Time`,
 `chrono::Duration` past the ±~292 years an i64 of nanoseconds holds
 saturates to that limit.
 
-## Slice readers
+## Vectors
 
-For vectors there are dedicated zero-copy slice readers returning the raw offset
-buffers. They reject non-temporal vectors:
+A temporal vector is a `Value<Vector<Date>>`, `Value<Vector<Time>>`,
+`Value<Vector<Timestamp>>` or `Value<Vector<Timespan>>`, and its zero-copy
+`as_slice()` returns the raw offset buffer. A value of another kind is rejected
+when it is narrowed to one:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Date, Timestamp, Vector};
 # Runtime::scope(|rt| {
-let v = Value::vec(&[1i64, 2, 3]);
-assert!(v.date_days_slice().is_err());
-assert!(v.timestamp_nanos_slice().is_err());
+let mut days = Value::<Vector<Date>>::with_capacity(2);
+days.push(0)?; // 2000-01-01
+days.push(1)?;
+assert_eq!(days.as_slice(), &[0, 1]);
+
+let v = Value::vec(&[1i64, 2, 3]).into_any();
+assert!(Value::<Vector<Date>>::try_from(v.clone()).is_err());
+assert!(Value::<Vector<Timestamp>>::try_from(v).is_err());
 # Ok(())
 # }).unwrap();
 ```
 
-- `date_days_slice()` and `time_millis_slice()` return `&[i32]`.
-- `timestamp_nanos_slice()` and `timespan_nanos_slice()` return `&[i64]`.
+- `Vector<Date>` and `Vector<Time>` read as `&[i32]`.
+- `Vector<Timestamp>` and `Vector<Timespan>` read as `&[i64]`.
 
 !!! tip "Everything is relative to 2000-01-01"
     Unlike Unix time (epoch 1970), Rayforce dates and timestamps count from

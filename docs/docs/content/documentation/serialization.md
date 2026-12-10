@@ -74,14 +74,14 @@ Runtime::scope(|_rt| {
 Vectors round-trip element-for-element; numeric vectors read back zero-copy:
 
 ```rust
-use rayforce::{Runtime, Value};
+use rayforce::{Runtime, Sym, Value, Vector, I64};
 Runtime::scope(|_rt| {
     let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-    let back = Value::deserialize(&v.serialize()?)?;
-    assert_eq!(back.as_slice::<i64>()?, &[1, 2, 3, 4, 5]);
+    let back: Value<Vector<I64>> = Value::deserialize(&v.serialize()?)?.try_into()?;
+    assert_eq!(back.as_slice(), &[1, 2, 3, 4, 5]);
 
     let syms = Value::sym_vec(&["a", "bb", "ccc"]);
-    let back = Value::deserialize(&syms.serialize()?)?;
+    let back: Value<Vector<Sym>> = Value::deserialize(&syms.serialize()?)?.try_into()?;
     assert_eq!(back.len(), 3);
     assert_eq!(back.get(1)?.as_sym()?, "bb");
     Ok(())
@@ -91,25 +91,26 @@ Runtime::scope(|_rt| {
 
 ## :material-table: Tables
 
-Tables (and lists and dicts) round-trip just the same. Serialize through the
-table's underlying value and rebuild it on the other side:
+Tables (and lists and dicts) round-trip just the same. `deserialize` returns a
+value of unknown kind; narrow it back to a table on the other side:
 
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::{Runtime, Table, Value, Vector, F64};
 Runtime::scope(|_rt| {
-    let t = Table::new(
+    let t = Value::table(
         &["sym", "px"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT"]),
-            Value::vec(&[100.0f64, 200.0]),
+            Value::sym_vec(&["AAPL", "MSFT"]).into_any(),
+            Value::vec(&[100.0f64, 200.0]).into_any(),
         ],
     )?;
 
-    let bytes = t.as_value().serialize()?;
-    let restored = Value::deserialize(&bytes)?.as_table()?;
+    let bytes = t.serialize()?;
+    let restored: Value<Table> = Value::deserialize(&bytes)?.try_into()?;
 
     assert_eq!(restored.shape(), (2, 2));
-    assert_eq!(restored.column("px")?.as_slice::<f64>()?, &[100.0, 200.0]);
+    let px: Value<Vector<F64>> = restored.column("px")?.expect("a px column").try_into()?;
+    assert_eq!(px.as_slice(), &[100.0, 200.0]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

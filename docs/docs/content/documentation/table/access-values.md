@@ -7,12 +7,12 @@ shape, pull out whole columns, or read individual cells.
 use rayforce::{Runtime, Table, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
+    let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]),
-            Value::vec(&[101.5f64, 202.0, 303.25]),
-            Value::vec(&[10i64, 20, 30]),
+            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
+            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
+            Value::vec(&[10i64, 20, 30]).into_any(),
         ],
     )?;
     Ok(())
@@ -27,12 +27,13 @@ Runtime::scope(|_rt| {
 | `ncols()` | `usize` | number of columns |
 | `nrows()` | `usize` | number of rows |
 | `shape()` | `(usize, usize)` | `(rows, cols)` |
+| `len()` | `usize` | number of rows, as `nrows()` |
 | `column_names()` | `Vec<String>` | column names, in order |
 
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
     assert_eq!(t.ncols(), 3);
     assert_eq!(t.nrows(), 3);
     assert_eq!(t.shape(), (3, 3));
@@ -42,26 +43,27 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-!!! warning "Row count"
-    Use `nrows()` for the number of rows. `Value::len()` on a table returns the
-    number of internal slots (`2`), not the row count.
+!!! note "Row count"
+    `len()` and `nrows()` both count rows on a `Value<Table>`.
 
 ## Whole columns
 
 Get a column by name with `column(name)`, by position with `column_at(idx)`, or
-grab them all with `columns()`. Each returns the column as a `Value` vector.
-Lookups that miss return an `Err`.
+grab them all with `columns()`. Each returns the column as a plain `Value`, a
+new reference to it. A name the table lacks gives `Ok(None)` (and interns
+nothing); a position past the last column is an `Err`.
 
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
-    let price = t.column("price")?;        // by name
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    let price = t.column("price")?;        // by name: Option<Value>
     let size  = t.column_at(2)?;           // by index
     let all   = t.columns()?;              // Vec<Value>, in column order
 
+    assert!(price.is_some());
     assert_eq!(all.len(), 3);
-    assert!(t.column("nope").is_err());    // unknown name -> Err
+    assert!(t.column("nope")?.is_none());  // unknown name -> None
     assert!(t.column_at(9).is_err());      // out of range -> Err
     Ok(())
 })?;
@@ -70,20 +72,20 @@ Runtime::scope(|_rt| {
 
 ## Reading a column (zero-copy)
 
-For numeric columns, `as_slice::<T>()` borrows the column's storage directly as
-a `&[T]` — no allocation, no copy. The element type `T` must match the column's
-type (one of `u8 / i16 / i32 / i64 / f32 / f64`).
+A column comes back as a plain `Value`; narrow it to its vector kind with
+`try_into`, which fails if the column holds another type. A fixed-width column's
+`as_slice()` then borrows its storage directly — no allocation, no copy.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::{Runtime, Table, Value, Vector, F64, I64};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
-    let price_col = t.column("price")?;
-    let price: &[f64] = price_col.as_slice()?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    let price_col: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;
+    let price: &[f64] = price_col.as_slice();
     assert_eq!(price, &[101.5, 202.0, 303.25]);
 
-    let size_col = t.column_at(2)?;
-    let size: &[i64] = size_col.as_slice()?;
+    let size_col: Value<Vector<I64>> = t.column_at(2)?.try_into()?;
+    let size: &[i64] = size_col.as_slice();
     assert_eq!(size, &[10, 20, 30]);
     Ok(())
 })?;
@@ -91,24 +93,25 @@ Runtime::scope(|_rt| {
 ```
 
 !!! tip "Symbol and other columns"
-    `as_slice::<T>()` only applies to the fixed-width numeric types. For symbol,
-    boolean, or temporal columns, use the per-type accessors documented under
-    [Data Types](../data-types/overview.md) (e.g. read each element with `get`,
-    below, or `bool_slice()` for booleans).
+    `as_slice()` applies to the fixed-width types: the numeric, boolean,
+    temporal and GUID vectors. A symbol or string column has no slice; read
+    each element with `get`, below, or copy it out with `to_vec`.
 
 ## A single element
 
-`get(i)` returns the element at row `i` of a column as a `Value`, which you can
-then read with the matching `as_*` accessor.
+On a narrowed column, `get(i)` returns the element at row `i` as a `Value`,
+which you can then read with the matching `as_*` accessor.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::{Runtime, Sym, Table, Value, Vector, F64};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
-    let sym0 = t.column("sym")?.get(0)?.as_sym()?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    let sym: Value<Vector<Sym>> = t.column("sym")?.expect("a sym column").try_into()?;
+    let sym0 = sym.get(0)?.as_sym()?;
     assert_eq!(sym0, "AAPL");
 
-    let price1 = t.column("price")?.get(1)?.as_f64()?;
+    let price: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;
+    let price1 = price.get(1)?.as_f64()?;
     assert_eq!(price1, 202.0);
     Ok(())
 })?;

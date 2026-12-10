@@ -35,16 +35,16 @@ Start from a small keyed table:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let k = Value::sym_vec(&["a", "b"]);
 let v = Value::vec(&[1i64, 2]);
-let kt = Table::new(&["k", "v"], &[k, v])?;
+let kt = Value::table(&["k", "v"], &[k.into_any(), v.into_any()])?;
 # Ok(())
 # }).unwrap();
 ```
@@ -56,17 +56,17 @@ updated to `9`); key `c` is new (so it is appended). Key `b` is untouched:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-# let kt = Table::new(&["k", "v"], &[Value::sym_vec(&["a", "b"]), Value::vec(&[1i64, 2])])?;
+# let kt = Value::table(&["k", "v"], &[Value::sym_vec(&["a", "b"]).into_any(), Value::vec(&[1i64, 2]).into_any()])?;
 let r = kt.upsert_columns(1, &[
-    Value::sym_vec(&["a", "c"]),
-    Value::vec(&[9i64, 3]),
+    Value::sym_vec(&["a", "c"]).into_any(),
+    Value::vec(&[9i64, 3]).into_any(),
 ])?;
 println!("{r}");
 # Ok(())

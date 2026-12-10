@@ -27,7 +27,7 @@ Runtime::scope(|rt| {
 let v = Value::i64(42);
 assert_eq!(v.ty(), Type::Atom(Elem::I64));
 assert_eq!(v.ty().to_string(), "i64"); // the engine's name for the type
-v.is_atom();   // true
+assert!(matches!(v.ty(), Type::Atom(_))); // an atom, not a vector
 v.is_null();   // false
 v.ref_count(); // current handle count
 println!("{v}"); // engine's textual form

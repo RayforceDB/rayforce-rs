@@ -5,6 +5,7 @@
 //! it, and surface an [`Error`]. Errors the bindings raise themselves carry the
 //! core code that names the failure.
 
+use crate::kinds::Kind;
 use crate::raw::{self, Raw};
 use crate::types::Type;
 use crate::value::Value;
@@ -516,8 +517,8 @@ pub(crate) unsafe fn owned_materialized(v: Raw) -> Result<Value> {
 }
 
 /// As [`owned`], panicking on an error: for a constructor that has no
-/// `Result` to answer, whose failures are allocation and, for `empty_vec` and
-/// `empty_list`, a type or capacity the core refuses.
+/// `Result` to answer, whose failures are allocation and, for the
+/// `with_capacity` constructors, a capacity the core refuses.
 ///
 /// # Safety
 /// As for [`owned`].
@@ -532,6 +533,18 @@ pub(crate) unsafe fn owned_or_panic(v: Raw, what: &str) -> Value {
         Ok(v) => v,
         Err(e) => panic!("rayforce: failed to {what}: {e}"),
     }
+}
+
+/// [`owned_or_panic`] for a constructor whose answer is of kind `K`.
+///
+/// # Safety
+/// As for [`owned`], and a value `v` is of kind `K`.
+pub(crate) unsafe fn owned_kind_or_panic<K: Kind>(v: Raw, what: &str) -> Value<K> {
+    // SAFETY: as for `owned`, part of this function's contract.
+    let v = unsafe { owned_or_panic(v, what) };
+    // SAFETY: a value the constructor answers is of kind `K` (this
+    // function's contract).
+    unsafe { v.into_kind() }
 }
 
 #[cfg(test)]

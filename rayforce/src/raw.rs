@@ -56,6 +56,13 @@ pub(crate) fn to_i64(n: usize) -> i64 {
     i64::try_from(n).unwrap_or(i64::MAX)
 }
 
+/// A capacity a caller asked for, as the core's `i64`. One past `i64::MAX`
+/// saturates, so the core refuses it as it refuses any room it cannot
+/// allocate, where [`to_i64`] would take it for a bug.
+pub(crate) fn capacity_i64(n: usize) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
+}
+
 /// A length or position the core reports, as a `usize`. The core reports
 /// none below 0, so a negative one is a core bug: a debug build panics on it,
 /// and a release build reads it as 0.
@@ -226,13 +233,6 @@ pub(crate) unsafe fn abs_type(v: Raw) -> i8 {
     } else {
         t
     }
-}
-
-#[inline]
-pub(crate) unsafe fn is_atom(v: Raw) -> bool {
-    // SAFETY: `v` is live (the module's contract), which is all `type_code` needs.
-    let t = unsafe { type_code(v) };
-    t < 0 || t >= type_id(sys::RAY_LAMBDA)
 }
 
 /// Mirrors the header's `ray_is_vec`.

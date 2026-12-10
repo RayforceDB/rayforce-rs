@@ -23,9 +23,8 @@ Runtime::scope(|rt| {
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let items = [Value::i64(42), Value::sym("x"), Value::f64(3.5)];
-let l = Value::list(&items);
+let l = Value::list(&items); // a Value<List>
 
-assert!(l.is_list());
 assert_eq!(l.len(), 3);
 # Ok(())
 # }).unwrap();
@@ -64,15 +63,17 @@ assert_eq!(l.get(2)?.as_f64()?, 3.5);
 
 ## Building incrementally
 
-Start from `empty_list(capacity)` and append with `list_push`:
+Start from `Value::<List>::with_capacity(capacity)` and append with `push`,
+which takes any value or a reference to one:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     List};
 # Runtime::scope(|rt| {
-let mut l = Value::empty_list(2);
-l.list_push(&Value::i64(1))?;
-l.list_push(&Value::sym("two"))?;
+let mut l = Value::<List>::with_capacity(2);
+l.push(&Value::i64(1))?;
+l.push(&Value::sym("two"))?;
 assert_eq!(l.len(), 2);
 assert_eq!(l.get(1)?.as_sym()?, "two");
 # Ok(())

@@ -8,6 +8,7 @@
 //! is what [`crate::Runtime::scope`] leans on to keep them inside their scope.
 
 use crate::error::{self, Result};
+use crate::kinds::{Any, Kind};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::types::Type;
@@ -44,6 +45,27 @@ fn refcount_overflow() -> ! {
 
 /// A handle to a RayforceDB object (atom, vector, list, dict, table, …).
 ///
+/// # Kinds
+///
+/// A handle carries its object's kind in its type: [`Value<Table>`](crate::Table),
+/// [`Value<Dict>`](crate::Dict), [`Value<List>`](crate::List),
+/// [`Value<Lambda>`](crate::Lambda), [`Value<Vector<E>>`](crate::Vector),
+/// [`Value<q::KeyedTable>`](crate::q::KeyedTable), and `Value` alone,
+/// [`Value<Any>`](crate::Any), when the kind is not known. The kind costs nothing:
+/// every handle is the same one pointer. Each kind's methods are on its own
+/// impl block below, so calling a table method on a dict does not compile.
+///
+/// - **Narrowing** checks the engine's type once: `let t: Value<Table> =
+///   rt.eval(src)?.try_into()?;`, or `<&Value<Table>>::try_from(&v)` for a
+///   borrow. A miss is an [`ErrorCode::Type`](crate::ErrorCode::Type) error
+///   naming what was expected and what was found.
+/// - **Trying a kind**, when the kind of an incoming value is unknown:
+///   [`Value::downcast_ref`] answers `Option<&Value<K>>`.
+/// - **Widening**: [`into_any`](Value::into_any), `Value::from(handle)`
+///   (which the compiler cannot infer in expression position, so write
+///   `into_any()` there), and [`as_any`](Value::as_any) for a borrow. No
+///   `&mut` widening exists.
+///
 /// # Confined to its scope
 ///
 /// A `Value` points into the engine heap, and tearing the runtime down unmaps
@@ -75,19 +97,25 @@ fn refcount_overflow() -> ! {
 /// fn assert_sync<T: Sync>() {}
 /// assert_sync::<rayforce::Value>();
 /// ```
+/// A typed handle is no more `Send` than the plain one:
+/// ```compile_fail
+/// fn assert_send<T: Send>() {}
+/// assert_send::<rayforce::Value<rayforce::Table>>();
+/// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
 /// assert_exists::<rayforce::Value>();
+/// assert_exists::<rayforce::Value<rayforce::Table>>();
 /// ```
 #[repr(transparent)]
-pub struct Value {
+pub struct Value<K: Kind = Any> {
     ptr: Raw,
-    /// Makes `Value` `!Send` + `!Sync`.
-    _not_send: PhantomData<*mut ()>,
+    /// The kind, and `*mut ()` makes every handle `!Send` + `!Sync`.
+    _kind: PhantomData<(K, *mut ())>,
 }
 
-impl Value {
+impl<K: Kind> Value<K> {
     /// Wrap a pointer whose reference this `Value` now owns (the common case for
     /// values returned by core constructors and `eval`).
     ///
@@ -101,7 +129,7 @@ impl Value {
         let ptr = if ptr.is_null() { raw::null_obj() } else { ptr };
         Self {
             ptr,
-            _not_send: PhantomData,
+            _kind: PhantomData,
         }
     }
 
@@ -131,71 +159,57 @@ impl Value {
         unsafe { sys::ray_retain(ptr) };
         Self {
             ptr,
-            _not_send: PhantomData,
+            _kind: PhantomData,
         }
     }
 
-    /// Lend an array of the core's object pointers to `f` as values, for the
-    /// call alone: a Native handler's arguments.
-    ///
-    /// The core's contract says no argument is a C NULL, but only its debug
-    /// and hardened builds assert it. So the array is scanned first: with no
-    /// null in it, it is lent as it is, without a copy or a count changed;
-    /// with one, `f` gets an owned copy with the null singleton in that place.
+    /// This handle as one of kind `K2`, its reference passed on.
     ///
     /// # Safety
-    /// Every non-null pointer must be a valid core pointer its owner holds live
-    /// until `f` returns, and the call made on the runtime's thread.
-    pub(crate) unsafe fn lend_slice(raw: &[Raw], f: impl FnOnce(&[Self]) -> Self) -> Self {
-        if raw.iter().all(|p| !p.is_null()) {
-            // SAFETY: `Value` is `repr(transparent)` over `Raw`, its one
-            // non-zero-sized field, so a slice of one is laid out as a slice
-            // of the other; `raw` is valid for its length, and `f`, which the
-            // borrow cannot outlive, ends before the owner lets go of any
-            // pointer. A shared borrow of a `Value` never drops it, so no
-            // count changes.
-            let lent =
-                unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<Self>(), raw.len()) };
-            return f(lent);
+    /// The object is of kind `K2`: `K2::holds` is true of it.
+    pub(crate) unsafe fn into_kind<K2: Kind>(self) -> Value<K2> {
+        Value {
+            ptr: self.into_raw(),
+            _kind: PhantomData,
         }
-        let owned: Vec<Self> = raw
-            .iter()
-            .map(|&p| {
-                if p.is_null() {
-                    Self::null()
-                } else {
-                    // SAFETY: a live pointer on the runtime's thread (this
-                    // function's contract); the `Value` takes a reference of
-                    // its own, released when `owned` drops.
-                    unsafe { Self::from_borrowed(p) }
-                }
-            })
-            .collect();
-        f(&owned)
     }
 
-    /// The value's attribute byte.
+    /// This handle, borrowed as one of kind `K2`: the one reference cast,
+    /// behind [`Value::downcast_ref`] and [`Value::as_any`].
     ///
-    /// Rarely needed — the typed accessors cover the normal cases. The
-    /// exception is telling a *keyed table* apart from a plain list: it decodes
-    /// as a 2-element list carrying `RAY_ATTR_DICT`, which no type code
-    /// distinguishes.
-    pub fn attrs(&self) -> u8 {
-        // SAFETY: a `Value` holds a reference and never outlives its scope or
-        // leaves its thread, so `self` is live on the runtime's thread.
-        unsafe { raw::attrs(self.as_ptr()) }
+    /// # Safety
+    /// The object is of kind `K2`: `K2::holds` is true of it.
+    pub(crate) unsafe fn cast_ref<K2: Kind>(&self) -> &Value<K2> {
+        // SAFETY: `Value<K>` is `repr(transparent)` over its pointer, the one
+        // field that is not zero-sized, for every `K`, so `Value<K>` and
+        // `Value<K2>` have one layout and the cast reads the same pointer. The
+        // borrow keeps `self`'s lifetime, and the object is of kind `K2`
+        // (this function's contract), so every method of `Value<K2>` holds
+        // for it. No `&mut` is made: a `&mut Value<K2>` could store an object
+        // of another kind in `self`.
+        unsafe { &*std::ptr::from_ref(self).cast::<Value<K2>>() }
     }
 
-    /// The untyped null singleton (`RAY_NULL_OBJ`).
+    /// Lend this handle as a value of unknown kind, for code that takes any
+    /// value. There is no `&mut` form: through one, a dict could be stored in
+    /// a handle that claims to be a list.
     ///
-    /// `__ray_null` is a static in the C library, not a pool block, so it is
-    /// unaffected by the heap's teardown. Retain and release are no-ops for it
-    /// in the core too.
-    pub fn null() -> Self {
-        Self {
-            ptr: raw::null_obj(),
-            _not_send: PhantomData,
-        }
+    /// ```compile_fail
+    /// # use rayforce::{Dict, Value};
+    /// fn widen(v: &mut Value<Dict>) -> &mut Value {
+    ///     v
+    /// }
+    /// ```
+    /// Control — `compile_fail` passes on *any* build failure:
+    /// ```
+    /// # use rayforce::{Dict, Value};
+    /// fn widen(v: &Value<Dict>) -> &Value {
+    ///     v.as_any()
+    /// }
+    /// ```
+    pub fn as_any(&self) -> &Value {
+        // SAFETY: every object is of kind `Any`.
+        unsafe { self.cast_ref() }
     }
 
     /// Borrow the underlying raw pointer (does not transfer ownership).
@@ -250,22 +264,6 @@ impl Value {
         Type::of_code(self.type_code())
     }
 
-    /// True for atoms (scalars and function objects).
-    #[inline]
-    pub fn is_atom(&self) -> bool {
-        // SAFETY: a `Value` holds a reference and never outlives its scope or
-        // leaves its thread, so `self` is live on the runtime's thread.
-        unsafe { raw::is_atom(self.as_ptr()) }
-    }
-
-    /// True for homogeneous vectors (bool…str, and timespan).
-    #[inline]
-    pub fn is_vec(&self) -> bool {
-        // SAFETY: a `Value` holds a reference and never outlives its scope or
-        // leaves its thread, so `self` is live on the runtime's thread.
-        unsafe { raw::is_vec(self.as_ptr()) }
-    }
-
     /// True for a missing atom as the core's atom null test
     /// (`ray_atom_is_null_fn`) has it, and so also for an empty string or
     /// symbol: the core keeps `""` and symbol 0 as those types' null. The
@@ -311,7 +309,7 @@ impl Value {
     /// Element / pair count for vectors, lists, and dicts; for other objects the
     /// raw `len` field (not meaningful for atoms).
     #[inline]
-    pub fn len_raw(&self) -> i64 {
+    pub(crate) fn len_raw(&self) -> i64 {
         // SAFETY: a `Value` holds a reference and never outlives its scope or
         // leaves its thread, so `self` is live on the runtime's thread.
         unsafe { raw::len(self.as_ptr()) }
@@ -440,6 +438,67 @@ impl Value {
         // the copy is made.
         Ok(unsafe { std::slice::from_raw_parts(p, n) }.to_vec())
     }
+}
+
+impl Value {
+    /// Lend an array of the core's object pointers to `f` as values, for the
+    /// call alone: a Native handler's arguments.
+    ///
+    /// The core's contract says no argument is a C NULL, but only its debug
+    /// and hardened builds assert it. So the array is scanned first: with no
+    /// null in it, it is lent as it is, without a copy or a count changed;
+    /// with one, `f` gets an owned copy with the null singleton in that place.
+    ///
+    /// # Safety
+    /// Every non-null pointer must be a valid core pointer its owner holds live
+    /// until `f` returns, and the call made on the runtime's thread.
+    pub(crate) unsafe fn lend_slice(raw: &[Raw], f: impl FnOnce(&[Self]) -> Self) -> Self {
+        if raw.iter().all(|p| !p.is_null()) {
+            // SAFETY: `Value` is `repr(transparent)` over `Raw`, its one
+            // non-zero-sized field, so a slice of one is laid out as a slice
+            // of the other; `raw` is valid for its length, and `f`, which the
+            // borrow cannot outlive, ends before the owner lets go of any
+            // pointer. A shared borrow of a `Value` never drops it, so no
+            // count changes.
+            let lent =
+                unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<Self>(), raw.len()) };
+            return f(lent);
+        }
+        let owned: Vec<Self> = raw
+            .iter()
+            .map(|&p| {
+                if p.is_null() {
+                    Self::null()
+                } else {
+                    // SAFETY: a live pointer on the runtime's thread (this
+                    // function's contract); the `Value` takes a reference of
+                    // its own, released when `owned` drops.
+                    unsafe { Self::from_borrowed(p) }
+                }
+            })
+            .collect();
+        f(&owned)
+    }
+
+    /// The untyped null singleton (`RAY_NULL_OBJ`).
+    ///
+    /// `__ray_null` is a static in the C library, not a pool block, so it is
+    /// unaffected by the heap's teardown. Retain and release are no-ops for it
+    /// in the core too.
+    pub fn null() -> Self {
+        Self {
+            ptr: raw::null_obj(),
+            _kind: PhantomData,
+        }
+    }
+
+    /// True for homogeneous vectors (bool…str, and timespan).
+    #[inline]
+    pub(crate) fn is_vec(&self) -> bool {
+        // SAFETY: a `Value` holds a reference and never outlives its scope or
+        // leaves its thread, so `self` is live on the runtime's thread.
+        unsafe { raw::is_vec(self.as_ptr()) }
+    }
 
     /// Deserialize a value from bytes previously produced by [`Value::serialize`]
     /// (or another Rayforce wire-format encoder).
@@ -465,7 +524,7 @@ impl Value {
     }
 }
 
-impl Clone for Value {
+impl<K: Kind> Clone for Value<K> {
     fn clone(&self) -> Self {
         // SAFETY: `self` is live and on the runtime's thread (a `Value`'s
         // invariant), what `from_borrowed` takes.
@@ -473,7 +532,7 @@ impl Clone for Value {
     }
 }
 
-impl Drop for Value {
+impl<K: Kind> Drop for Value<K> {
     fn drop(&mut self) {
         // SAFETY: ends the reference this `Value` owns, while its heap is still
         // mapped (a `Value` never outlives its scope); the pointer is not used after.
@@ -486,7 +545,7 @@ impl Drop for Value {
 /// `<unprintable: oom>`, and the result still `Ok`: `to_string()` and
 /// `format!` panic on an `Err`. The null singleton, the one value made
 /// without a runtime, prints `null` on any thread.
-impl fmt::Display for Value {
+impl<K: Kind> fmt::Display for Value<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         // The one value made with no runtime: printed without the core, so
         // printing it needs no thread.
@@ -535,12 +594,28 @@ unsafe fn write_formatted(out: &mut impl fmt::Write, s: Raw) -> fmt::Result {
     out.write_str(&String::from_utf8_lossy(bytes))
 }
 
-/// `Value(type=i64, 7)`: the [`Type`] and the [`Display`](fmt::Display) text.
-impl fmt::Debug for Value {
+/// The handle's kind, the [`Type`], the length of a vector, list, dict or
+/// table, and the start of the [`Display`](fmt::Display) text, at most 80
+/// characters of it: `Value<Vector<I64>>(I64, len 3, "[1 2 3]")`,
+/// `Value(i64, "7")`. So `{:?}` of a million-row table stays one short line.
+impl<K: Kind> fmt::Debug for Value<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Value(type={}, {self})", self.ty())
+        K::write_handle(f)?;
+        let ty = self.ty();
+        write!(f, "({ty}, ")?;
+        if let Some(n) = self.as_any().debug_len() {
+            write!(f, "len {n}, ")?;
+        }
+        let text = self.to_string();
+        match text.char_indices().nth(PREVIEW) {
+            Some((cut, _)) => write!(f, "{:?}…)", &text[..cut]),
+            None => write!(f, "{text:?})"),
+        }
     }
 }
+
+/// The most characters of a value's text `Debug` shows.
+const PREVIEW: usize = 80;
 
 #[cfg(test)]
 mod tests {

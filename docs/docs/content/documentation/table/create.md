@@ -3,21 +3,22 @@
 Build a [:octicons-table-24: Table](overview.md) from a list of column names and
 a matching list of typed column [:material-vector-line: Vectors](../data-types/vector.md).
 
-## `Table::new`
+## `Value::table`
 
-`Table::new(&[names], &[columns])` takes the column names and one `Value` vector
-per column. The columns are matched to names by position.
+`Value::table(&[names], &[columns])` takes the column names and one vector per
+column, each widened to a plain `Value` with `into_any()`, and returns a
+`Value<Table>`. The columns are matched to names by position.
 
 ```rust
 use rayforce::{Runtime, Table, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
+    let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]),  // symbol column
-            Value::vec(&[101.5f64, 202.0, 303.25]),     // f64 column
-            Value::vec(&[10i64, 20, 30]),               // i64 column
+            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),  // symbol column
+            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),     // f64 column
+            Value::vec(&[10i64, 20, 30]).into_any(),               // i64 column
         ],
     )?;
 
@@ -32,8 +33,12 @@ Runtime::scope(|_rt| {
 Columns are ordinary vectors. The two you'll reach for most are:
 
 - `Value::vec(&[T])` for numeric columns, where `T` is one of
-  `u8 / i16 / i32 / i64 / f32 / f64`.
+  `u8 / i16 / i32 / i64 / f32 / f64`; it returns a `Value<Vector<..>>` of the
+  matching element type.
 - `Value::sym_vec(&[S])` for interned symbol columns (e.g. tickers, tags).
+
+The vectors differ in their Rust types, so they go into `Value::table`'s slice
+as plain values: `into_any()` widens each one.
 
 ```rust
 # use rayforce::Value;
@@ -54,7 +59,7 @@ let syms   = Value::sym_vec(&["a", "b", "c"]);
 
 ## Validation
 
-`Table::new` validates the inputs and returns a `Result`. It fails if:
+`Value::table` validates the inputs and returns a `Result`. It fails if:
 
 - the number of names does not equal the number of columns, or
 - the columns do not all have the same number of rows.
@@ -63,9 +68,9 @@ let syms   = Value::sym_vec(&["a", "b", "c"]);
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
     // mismatched row counts -> Err
-    let bad = Table::new(
+    let bad = Value::table(
         &["a", "b"],
-        &[Value::vec(&[1i64, 2, 3]), Value::vec(&[10i64, 20])],
+        &[Value::vec(&[1i64, 2, 3]).into_any(), Value::vec(&[10i64, 20]).into_any()],
     );
     assert!(bad.is_err());
     Ok(())
@@ -75,28 +80,28 @@ Runtime::scope(|_rt| {
 
 ## Interoperating with `Value`
 
-`Table` is a newtype over [`Value`](../data-types/values.md), so you can convert
-freely in both directions:
+A `Value<Table>` is a [`Value`](../data-types/values.md) whose kind is known,
+so you can convert freely in both directions:
 
 | Method | Direction | Notes |
 |--------|-----------|-------|
-| `Table::from_value(v)` | `Value` → `Table` | `Err` if `v` is not a table |
-| `value.as_table()` | `Value` → `Table` | same check, called on the value |
-| `table.as_value()` | `Table` → `&Value` | borrow the inner handle |
-| `table.into_value()` | `Table` → `Value` | take ownership |
+| `Value::<Table>::try_from(v)` / `v.try_into()` | `Value` → `Value<Table>` | `Err` if `v` is not a table |
+| `value.downcast_ref::<Table>()` | `&Value` → `Option<&Value<Table>>` | borrow; `None` if not a table |
+| `table.as_any()` | `Value<Table>` → `&Value` | borrow as a plain value |
+| `table.into_any()` | `Value<Table>` → `Value` | take ownership |
 
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["x"], &[Value::vec(&[1i64, 2, 3])])?;
-    let v: Value = t.clone().into_value();
-    assert!(v.is_table());
+    # let t = Value::table(&["x"], &[Value::vec(&[1i64, 2, 3]).into_any()])?;
+    let v: Value = t.clone().into_any();
+    assert!(v.downcast_ref::<Table>().is_some());
 
-    let back: Table = v.as_table()?;             // or Table::from_value(v)
+    let back: Value<Table> = v.try_into()?;      // or Value::<Table>::try_from(v)
     assert_eq!(back.nrows(), 3);
 
     // non-table values cannot become a Table
-    assert!(Value::i64(5).as_table().is_err());
+    assert!(Value::<Table>::try_from(Value::i64(5)).is_err());
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

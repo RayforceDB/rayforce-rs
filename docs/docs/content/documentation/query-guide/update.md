@@ -1,17 +1,17 @@
 # :material-table-sync: Update
 
-`Table::update()` returns an `Update` builder for adding or rewriting columns.
+`update()` on a `Value<Table>` returns an `Update` builder for adding or rewriting columns.
 Set a column to the result of an [expression](expressions.md) with `.set`,
 optionally restrict the rows touched with `.filter`, and run with `.execute()`.
 
 /// note | Assume a live runtime and the trades table
 ```rust
 use rayforce::{col, Runtime, Table, Value};
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 Runtime::scope(|_rt| {
     let t = trades(); // sym / price / size — see the Overview
@@ -27,7 +27,7 @@ Runtime::scope(|_rt| {
 |--------|---------|
 | `.set(name, expr)` | set/add a column from an expression |
 | `.filter(pred)` | restrict the update to matching rows |
-| `.execute()` | compile and run, returning `Result<Table>` |
+| `.execute()` | compile and run, returning `Result<Value<Table>>` |
 
 ## Add a computed column
 
@@ -38,11 +38,11 @@ Runtime::scope(|_rt| {
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t
@@ -78,11 +78,11 @@ markup to `price`:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t.update().set("price", col("price") * 1.1f64).execute()?;
@@ -99,11 +99,11 @@ value:
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
-# fn trades() -> Table {
+# fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
 #     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
 #     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
-#     Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t

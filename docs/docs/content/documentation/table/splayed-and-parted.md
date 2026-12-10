@@ -15,12 +15,12 @@ enumerated symbol columns are written against.
 use rayforce::{Runtime, Table, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
+    let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]),
-            Value::vec(&[101.5f64, 202.0, 303.25]),
-            Value::vec(&[10i64, 20, 30]),
+            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
+            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
+            Value::vec(&[10i64, 20, 30]).into_any(),
         ],
     )?;
 
@@ -41,9 +41,9 @@ Runtime::scope(|_rt| {
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
     // numeric-only table: no symfile required
-    let nums = Table::new(
+    let nums = Value::table(
         &["a", "b"],
-        &[Value::vec(&[1i64, 2, 3]), Value::vec(&[1.0f64, 2.0, 3.0])],
+        &[Value::vec(&[1i64, 2, 3]).into_any(), Value::vec(&[1.0f64, 2.0, 3.0]).into_any()],
     )?;
     nums.save_splayed("/tmp/db/nums", None)?;
     Ok(())
@@ -51,37 +51,38 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-## Load splayed — `Table::load_splayed`
+## Load splayed — `Value::load_splayed`
 
-`Table::load_splayed(rt, dir, sym_path)` reads a splayed table back. Pass the
+`Value::load_splayed(rt, dir, sym_path)` reads a splayed table back. Pass the
 same `sym_path` you saved with (or `None` for numeric-only tables).
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::{Runtime, Table, Value, Vector, I64};
 Runtime::scope(|rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
     # t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
-    let loaded = Table::load_splayed(rt, "/tmp/db/trades", Some("/tmp/db/sym"))?;
+    let loaded = Value::load_splayed(rt, "/tmp/db/trades", Some("/tmp/db/sym"))?;
 
     assert_eq!(loaded.shape(), (3, 3));
-    assert_eq!(loaded.column("size")?.as_slice::<i64>()?, &[10, 20, 30]);
+    let size: Value<Vector<I64>> = loaded.column("size")?.expect("a size column").try_into()?;
+    assert_eq!(size.as_slice(), &[10, 20, 30]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
 
-## Load parted — `Table::load_parted`
+## Load parted — `Value::load_parted`
 
 A *parted* (partitioned) table is a directory whose top level is split into
 partitions (for example, one subdirectory per date), each holding a splayed copy
-of the table. `Table::load_parted(rt, root, name)` loads the named table across
+of the table. `Value::load_parted(rt, root, name)` loads the named table across
 all partitions under `root` into a single table.
 
 ```rust
-# use rayforce::{Runtime, Table};
+# use rayforce::{Runtime, Table, Value};
 Runtime::scope(|rt| {
     # let _ = || -> rayforce::Result<()> {
-    let trades = Table::load_parted(rt, "/tmp/pdb", "trades")?;
+    let trades = Value::load_parted(rt, "/tmp/pdb", "trades")?;
     println!("{} rows across all partitions", trades.nrows());
     # Ok(()) };
     Ok(())

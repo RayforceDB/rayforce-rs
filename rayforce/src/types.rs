@@ -8,8 +8,7 @@ use std::fmt;
 /// `Bool`.
 ///
 /// It names the type where a function takes one, such as
-/// [`Value::typed_null`](crate::Value::typed_null) and
-/// [`Value::empty_vec`](crate::Value::empty_vec). The core adds types, so a
+/// [`Value::typed_null`](crate::Value::typed_null). The core adds types, so a
 /// `match` on this outside the crate needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]

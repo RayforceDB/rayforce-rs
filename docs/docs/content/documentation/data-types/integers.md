@@ -86,7 +86,7 @@ Annotate the element type — a bare literal defaults to `i32`.
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
 assert_eq!(v.len(), 5);
-assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3, 4, 5]);
+assert_eq!(v.as_slice(), &[1, 2, 3, 4, 5]);
 
 let bytes = Value::vec(&[1u8, 2, 3]);
 let shorts = Value::vec(&[-1i16, 0, 1]);
@@ -95,14 +95,17 @@ let words = Value::vec(&[10i32, 20]);
 # }).unwrap();
 ```
 
-`as_slice::<T>()` is zero-copy and rejects a mismatched element type:
+`as_slice()` is zero-copy. The element type is part of the vector's kind, so
+reading a value of unknown kind narrows it first, and a mismatched element type
+is rejected there:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Vector, I32};
 # Runtime::scope(|rt| {
-let v = Value::vec(&[1i64, 2, 3]);
-assert!(v.as_slice::<i32>().is_err());
+let v = Value::vec(&[1i64, 2, 3]).into_any();
+assert!(Value::<Vector<I32>>::try_from(v).is_err());
 # Ok(())
 # }).unwrap();
 ```

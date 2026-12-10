@@ -6,6 +6,7 @@
 //! the crate.
 
 use crate::error::{check, materialize, Error, ErrorCode, Result};
+use crate::kinds::Kind;
 use crate::poll::Poll;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -236,7 +237,7 @@ impl TcpClient {
     ///
     /// If the server goes away mid-exchange, this fails and the client is
     /// closed, as after a [`send_timeout`](Self::send_timeout) expiry.
-    pub fn send(&self, msg: &Value) -> Result<Value> {
+    pub fn send<K: Kind>(&self, msg: &Value<K>) -> Result<Value> {
         self.round_trip(msg, 0)
     }
 
@@ -252,12 +253,12 @@ impl TcpClient {
     ///
     /// `timeout` is rounded up to whole milliseconds. Zero is refused with a
     /// [`ErrorCode::Other`] error before anything is sent.
-    pub fn send_timeout(&self, msg: &Value, timeout: Duration) -> Result<Value> {
+    pub fn send_timeout<K: Kind>(&self, msg: &Value<K>, timeout: Duration) -> Result<Value> {
         self.round_trip(msg, timeout_ms(timeout)?)
     }
 
     /// One synchronous exchange; `timeout_ms` 0 waits as long as it takes.
-    fn round_trip(&self, msg: &Value, timeout_ms: i64) -> Result<Value> {
+    fn round_trip<K: Kind>(&self, msg: &Value<K>, timeout_ms: i64) -> Result<Value> {
         let handle = self.live_handle()?;
         // SAFETY: `msg` is live on the runtime's thread (a `Value`'s
         // invariant), and the send borrows it; `handle` is this client's open
@@ -317,7 +318,7 @@ impl TcpClient {
     }
 
     /// Fire-and-forget send (no response).
-    pub fn send_async(&self, msg: &Value) -> Result<()> {
+    pub fn send_async<K: Kind>(&self, msg: &Value<K>) -> Result<()> {
         let handle = self.live_handle()?;
         // SAFETY: `msg` is live on the runtime's thread (a `Value`'s
         // invariant), and the send borrows it; `handle` is this client's open

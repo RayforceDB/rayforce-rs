@@ -8,6 +8,7 @@
 //! return `bool`; arithmetic uses real operator overloads (`col("p") + 1`).
 
 use crate::convert::ToValue;
+use crate::kinds::Kind;
 use crate::ops::Operation;
 use crate::runtime::eval_value;
 use crate::value::Value;
@@ -48,9 +49,9 @@ impl IntoExpr for &Expr {
         self.clone()
     }
 }
-impl IntoExpr for Value {
+impl<K: Kind> IntoExpr for Value<K> {
     fn into_expr(self) -> Expr {
-        Expr::Lit(self)
+        Expr::Lit(Value::from(&self))
     }
 }
 
@@ -217,7 +218,7 @@ impl Expr {
                 for o in operands {
                     items.push(o.compile());
                 }
-                Value::list(&items)
+                Value::list(&items).into_any()
             }
             Self::Call(name, operands) => {
                 // Same shape as `Op`, but the head is a reference to a named
@@ -227,7 +228,7 @@ impl Expr {
                 for o in operands {
                     items.push(o.compile());
                 }
-                Value::list(&items)
+                Value::list(&items).into_any()
             }
         }
     }

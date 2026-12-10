@@ -12,12 +12,12 @@ column up front.
 use rayforce::{Runtime, Table, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
+    let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]),
-            Value::vec(&[101.5f64, 202.0, 303.25]),
-            Value::vec(&[10i64, 20, 30]),
+            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
+            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
+            Value::vec(&[10i64, 20, 30]).into_any(),
         ],
     )?;
 
@@ -27,21 +27,22 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-## Reading — `Table::read_csv`
+## Reading — `Value::read_csv`
 
-`Table::read_csv(rt, &[type_tokens], path)` reads a CSV, parsing each column
+`Value::read_csv(rt, &[type_tokens], path)` reads a CSV, parsing each column
 according to the type token at the same position. There must be one token per
 column.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::{Runtime, Table, Value, Vector, F64};
 Runtime::scope(|rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
     # t.write_csv("/tmp/trades.csv")?;
-    let loaded = Table::read_csv(rt, &["SYMBOL", "F64", "I64"], "/tmp/trades.csv")?;
+    let loaded = Value::read_csv(rt, &["SYMBOL", "F64", "I64"], "/tmp/trades.csv")?;
 
     assert_eq!(loaded.shape(), (3, 3));
-    assert_eq!(loaded.column("price")?.as_slice::<f64>()?, &[101.5, 202.0, 303.25]);
+    let price: Value<Vector<F64>> = loaded.column("price")?.expect("a price column").try_into()?;
+    assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -77,12 +78,12 @@ case-insensitive (`"i64"` works as well as `"I64"`).
 | `BOOL`, `BOOLEAN` | `B8` |
 
 ```rust
-# use rayforce::{Runtime, Table};
+# use rayforce::{Runtime, Table, Value};
 Runtime::scope(|rt| {
     // these schemas are equivalent
     # let _ = || -> rayforce::Result<()> {
-    let a = Table::read_csv(rt, &["SYM", "F64", "I64"], "/tmp/trades.csv")?;
-    let b = Table::read_csv(rt, &["symbol", "f64", "i64"], "/tmp/trades.csv")?;
+    let a = Value::read_csv(rt, &["SYM", "F64", "I64"], "/tmp/trades.csv")?;
+    let b = Value::read_csv(rt, &["symbol", "f64", "i64"], "/tmp/trades.csv")?;
     # let _ = (a, b); Ok(()) };
     Ok(())
 })?;

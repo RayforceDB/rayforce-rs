@@ -48,10 +48,10 @@ assert!(Value::guid(&[0u8; 16]).is_null());
 
 ## Vectors { #vectors }
 
-A GUID vector is contiguous 16-byte cells, so `[u8; 16]` is a `VecElem`:
-`Value::guid_vec(&[[u8; 16]])` builds one with a single `memcpy` (it is
-`Value::vec` for that element), and `guid_slice()` borrows the engine buffer as
-`&[[u8; 16]]` without copying — the way to move a column of keys in and out in
+A GUID vector, a `Value<Vector<Guid>>`, is contiguous 16-byte cells:
+`Value::guid_vec(&[[u8; 16]])` builds a `Value<Vector<Guid>>` with a single
+`memcpy` (it is `Value::vec` for that element), and its `as_slice()` borrows the
+engine buffer as `&[[u8; 16]]` without copying — the way to move a column of keys in and out in
 bulk.
 
 ```rust
@@ -62,7 +62,7 @@ let a = [0x11u8; 16];
 let b = [0x22u8; 16];
 let v = Value::guid_vec(&[a, [0u8; 16], b]);
 assert_eq!(v.len(), 3);
-assert_eq!(v.guid_slice()?, &[a, [0u8; 16], b]);
+assert_eq!(v.as_slice(), &[a, [0u8; 16], b]);
 # Ok(())
 # }).unwrap();
 ```
@@ -94,7 +94,7 @@ assert_eq!(v.to_vec::<Option<Guid>>()?, vec![Some(Guid(a)), None, Some(Guid(b))]
 # let b = [0x22u8; 16];
 let mut v = Value::guid_vec(&[a]);
 v.push(b)?;
-assert_eq!(v.guid_slice()?, &[a, b]);
+assert_eq!(v.as_slice(), &[a, b]);
 # Ok(())
 # }).unwrap();
 ```

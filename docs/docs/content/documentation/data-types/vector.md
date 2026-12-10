@@ -17,11 +17,14 @@ Runtime::scope(|rt| {
 ```
 ///
 
-The fixed-width element types are captured by the `VecElem` trait:
-`u8`, `i16`, `i32`, `i64`, `f32`, `f64`, and `[u8; 16]` for a GUID (see
-[GUID](guid.md#vectors)). (Booleans, symbols, strings, and temporals have their
-own constructors — see [Boolean](boolean.md), [Symbol](symbol.md),
-[String](string.md), [Temporal](temporal.md).)
+A vector's element type is part of its Rust type: `Value::vec(&[1i64, 2, 3])`
+is a `Value<Vector<I64>>`. `Value::vec` takes the native types `u8`, `i16`,
+`i32`, `i64`, `f32`, `f64`, and `[u8; 16]` for a GUID (see
+[GUID](guid.md#vectors)), giving `Vector<U8>`, `Vector<I16>`, `Vector<I32>`,
+`Vector<I64>`, `Vector<F32>`, `Vector<F64>` and `Vector<Guid>`. (Booleans,
+symbols, strings, and temporals have their own constructors — see
+[Boolean](boolean.md), [Symbol](symbol.md), [String](string.md),
+[Temporal](temporal.md).)
 
 ## Construction — a single memcpy
 
@@ -45,17 +48,25 @@ assert_eq!(v.len(), 5);
 
 ## Zero-copy reads — `as_slice`
 
-`as_slice::<T>()` borrows the engine buffer directly as `&[T]`; nothing is
-copied. The element type is checked at the boundary, so a mismatch is an error
-rather than a reinterpretation of bytes.
+`as_slice()` borrows the engine buffer directly as a slice of the element's
+cell type (`&[i64]` for a `Vector<I64>`); nothing is copied. The element type
+is already known from the vector's kind, so the read cannot fail. A value of
+unknown kind, say one returned by `eval`, is narrowed first with `try_into`,
+and that is where a wrong element type is rejected rather than its bytes
+reinterpreted.
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
+#     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value,
+#     Vector, I32, I64};
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3, 4, 5]);
-assert!(v.as_slice::<i32>().is_err()); // wrong element type rejected
+assert_eq!(v.as_slice(), &[1, 2, 3, 4, 5]);
+
+let any: Value = v.into_any();
+assert!(Value::<Vector<I32>>::try_from(any.clone()).is_err()); // wrong element type rejected
+let back: Value<Vector<I64>> = any.try_into()?;
+assert_eq!(back.as_slice(), &[1, 2, 3, 4, 5]);
 # Ok(())
 # }).unwrap();
 ```
@@ -93,35 +104,35 @@ need `Value`s or a `Vec<T>`.
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::vec(&[1i64, 2, 3]);
-v.set(1, 99i64)?;
-assert_eq!(v.as_slice::<i64>()?, &[1, 99, 3]);
+v.set(1, 99)?;
+assert_eq!(v.as_slice(), &[1, 99, 3]);
 
-v.push(4i64)?;
-assert_eq!(v.as_slice::<i64>()?, &[1, 99, 3, 4]);
+v.push(4)?;
+assert_eq!(v.as_slice(), &[1, 99, 3, 4]);
 # Ok(())
 # }).unwrap();
 ```
 
-Both are type-checked. A failed `set` or `push` leaves the value as it was,
-without corrupting or leaking it:
+Both take the vector's cell type, so a value of the wrong type does not
+compile. A failed `set` or `push` leaves the value as it was, without
+corrupting or leaking it:
 
 ```rust
 # use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
 #     Expr, FromValue, Guid, IntoExpr, Operation, Runtime, Str, Table, ToValue, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::vec(&[1i64, 2, 3]);
-assert!(v.set(0, 1.0f64).is_err()); // wrong element type
-assert!(v.set(5, 9i64).is_err());   // out of range
-assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]); // unchanged
+assert!(v.set(5, 9).is_err());   // out of range
+assert_eq!(v.as_slice(), &[1, 2, 3]); // unchanged
 # Ok(())
 # }).unwrap();
 ```
 
-!!! warning "The `i64` literal-suffix gotcha"
-    `set` and `push` infer the element type from the literal you pass. On an
-    `I64` vector, `v.push(4)` passes an `i32` and fails the type check — you must
-    write `v.push(4i64)` and `v.set(1, 99i64)`. The same applies to `i16`,
-    `f32`, etc.
+!!! note "No literal suffix on `set` and `push`"
+    The vector's kind fixes the cell type, so on a `Vector<I64>` the literal in
+    `v.push(4)` is inferred as `i64`. Passing an `f64` there is a compile
+    error, not a runtime one. The suffix is still needed where the vector is
+    built: `Value::vec(&[1i64, 2, 3])`.
 
 ## Slicing and concatenation
 
@@ -131,12 +142,12 @@ assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]); // unchanged
 # Runtime::scope(|rt| {
 let v = Value::vec(&[1i64, 2, 3, 4, 5]);
 let s = v.slice(1, 3)?; // offset 1, length 3
-assert_eq!(s.as_slice::<i64>()?, &[2, 3, 4]);
+assert_eq!(s.as_slice(), &[2, 3, 4]);
 
 let a = Value::vec(&[1i64, 2]);
 let b = Value::vec(&[3i64, 4]);
 let c = a.concat(&b)?;
-assert_eq!(c.as_slice::<i64>()?, &[1, 2, 3, 4]);
+assert_eq!(c.as_slice(), &[1, 2, 3, 4]);
 # Ok(())
 # }).unwrap();
 ```
@@ -159,7 +170,7 @@ vectors need no hint: the empty value *is* the null.
 let raw = Value::vec(&[1i64, i64::MIN, 3]);
 assert!(raw.is_null_at(1));
 assert!(raw.get(1)?.is_null());
-assert_eq!(raw.as_slice::<i64>()?, &[1, i64::MIN, 3]); // payload untouched
+assert_eq!(raw.as_slice(), &[1, i64::MIN, 3]); // payload untouched
 assert_eq!(raw.to_vec::<Option<i64>>()?, vec![Some(1), None, Some(3)]);
 
 // Marking an element null writes the sentinel and raises the hint:

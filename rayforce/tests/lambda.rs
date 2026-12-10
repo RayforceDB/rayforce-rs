@@ -1,6 +1,6 @@
 //! Lambda functions (`Fn`) — direct calls, query application, introspection.
 
-use rayforce::{col, sum, Fn, Runtime, Table, Value};
+use rayforce::{col, sum, Fn, Runtime, Value, Vector, I64};
 
 #[test]
 fn direct_call_scalar() {
@@ -46,8 +46,10 @@ fn direct_call_multiple_args() {
 fn call_over_vector() {
     Runtime::scope(|_rt| {
         let square = Fn::new("(fn [x] (* x x))").unwrap();
-        let r = square.call(&[Value::vec(&[2i64, 3, 4])]).unwrap();
-        assert_eq!(r.as_slice::<i64>().unwrap(), &[4, 9, 16]);
+        let r: Value<Vector<I64>> = square
+            .call(&[Value::vec(&[2i64, 3, 4]).into_any()])?
+            .try_into()?;
+        assert_eq!(r.as_slice(), &[4, 9, 16]);
         Ok(())
     })
     .unwrap();
@@ -65,9 +67,12 @@ fn rejects_non_fn_source() {
 #[test]
 fn apply_in_select() {
     Runtime::scope(|_rt| {
-        let table = Table::new(
+        let table = Value::table(
             &["id", "value"],
-            &[Value::sym_vec(&["a", "b", "c"]), Value::vec(&[2i64, 3, 4])],
+            &[
+                Value::sym_vec(&["a", "b", "c"]).into_any(),
+                Value::vec(&[2i64, 3, 4]).into_any(),
+            ],
         )
         .unwrap();
 
@@ -79,8 +84,11 @@ fn apply_in_select() {
             .execute()
             .unwrap();
 
-        let squared = out.column("squared").unwrap();
-        assert_eq!(squared.as_slice::<i64>().unwrap(), &[4, 9, 16]);
+        let squared: Value<Vector<I64>> = out
+            .column("squared")?
+            .expect("the squared column")
+            .try_into()?;
+        assert_eq!(squared.as_slice(), &[4, 9, 16]);
         Ok(())
     })
     .unwrap();
@@ -89,11 +97,11 @@ fn apply_in_select() {
 #[test]
 fn apply_with_aggregation() {
     Runtime::scope(|_rt| {
-        let table = Table::new(
+        let table = Value::table(
             &["id", "value"],
             &[
-                Value::sym_vec(&["a", "b", "c", "d"]),
-                Value::vec(&[2i64, 3, 4, 5]),
+                Value::sym_vec(&["a", "b", "c", "d"]).into_any(),
+                Value::vec(&[2i64, 3, 4, 5]).into_any(),
             ],
         )
         .unwrap();
@@ -107,8 +115,10 @@ fn apply_with_aggregation() {
 
         // 4 + 9 + 16 + 25 = 54
         assert_eq!(
-            out.column("sum_sq")
-                .unwrap()
+            out.column("sum_sq")?
+                .expect("the sum_sq column")
+                .downcast_ref::<Vector<I64>>()
+                .expect("an i64 column")
                 .get(0)
                 .unwrap()
                 .as_i64()

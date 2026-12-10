@@ -17,14 +17,15 @@
 //! # Direct call
 //!
 //! ```no_run
-//! use rayforce::{Fn, Runtime, Value};
+//! use rayforce::{Fn, Runtime, Value, Vector, I64};
 //! Runtime::scope(|_rt| {
 //!     let square = Fn::new("(fn [x] (* x x))").unwrap();
 //!     // On a scalar…
 //!     assert_eq!(square.call(&[Value::i64(5)]).unwrap().as_i64().unwrap(), 25);
 //!     // …or element-wise over a vector.
-//!     let v = square.call(&[Value::vec(&[2i64, 3, 4])]).unwrap();
-//!     assert_eq!(v.as_slice::<i64>().unwrap(), &[4, 9, 16]);
+//!     let v = square.call(&[Value::vec(&[2i64, 3, 4]).into_any()]).unwrap();
+//!     let v: Value<Vector<I64>> = v.try_into().unwrap();
+//!     assert_eq!(v.as_slice(), &[4, 9, 16]);
 //!     Ok(())
 //! })
 //! # .unwrap();
@@ -33,11 +34,14 @@
 //! # Applying inside a query
 //!
 //! ```no_run
-//! use rayforce::{col, Fn, Runtime, Table, Value};
+//! use rayforce::{col, Fn, Runtime, Value, Vector, I64};
 //! Runtime::scope(|_rt| {
-//!     let t = Table::new(
+//!     let t = Value::table(
 //!         &["id", "value"],
-//!         &[Value::sym_vec(&["a", "b", "c"]), Value::vec(&[2i64, 3, 4])],
+//!         &[
+//!             Value::sym_vec(&["a", "b", "c"]).into_any(),
+//!             Value::vec(&[2i64, 3, 4]).into_any(),
+//!         ],
 //!     )
 //!     .unwrap();
 //!
@@ -48,7 +52,8 @@
 //!         .agg("squared", square.apply([col("value")]).unwrap())
 //!         .execute()
 //!         .unwrap();
-//!     assert_eq!(out.column("squared").unwrap().as_slice::<i64>().unwrap(), &[4, 9, 16]);
+//!     let squared: Value<Vector<I64>> = out.column("squared").unwrap().unwrap().try_into().unwrap();
+//!     assert_eq!(squared.as_slice(), &[4, 9, 16]);
 //!     Ok(())
 //! })
 //! # .unwrap();

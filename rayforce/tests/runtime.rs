@@ -6,7 +6,7 @@
 
 mod support;
 
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::{Elem, ErrorCode, Runtime, Type, Value};
 
 #[test]
 fn eval_arithmetic() {
@@ -66,8 +66,7 @@ fn eval_error_is_surfaced() {
 fn value_type_inspection() {
     Runtime::scope(|rt| {
         let v = rt.eval("(+ 2 3)").unwrap();
-        assert!(v.is_atom());
-        assert!(!v.is_vec());
+        assert_eq!(v.ty(), Type::Atom(Elem::I64));
         assert!(!v.is_null());
         Ok(())
     })

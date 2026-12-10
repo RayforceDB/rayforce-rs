@@ -160,7 +160,7 @@ impl Value {
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn name_ref(name: &str) -> Self {
+    pub(crate) fn name_ref(name: &str) -> Self {
         assert_on_runtime_thread("Value::name_ref");
         // SAFETY: on the runtime's thread (asserted above); the core reads the
         // `name.len()` bytes of `name` during the call and copies them.
