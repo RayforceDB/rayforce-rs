@@ -144,8 +144,8 @@ Runtime::scope(|_rt| {
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG"]).into_any(),
-            Value::vec(&[100.0f64, 200.0, 110.0, 300.0]).into_any(),
-            Value::vec(&[10i64, 20, 30, 40]).into_any(),
+            Value::try_from([100.0f64, 200.0, 110.0, 300.0])?,
+            Value::try_from([10i64, 20, 30, 40])?,
         ],
     )?;
 

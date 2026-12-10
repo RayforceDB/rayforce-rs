@@ -77,12 +77,14 @@ tools: ## Install the cargo tools the Pins block names, at their pinned versions
 tool-spec: ## Print a pinned tool's install spec, name@version: TOOL=cargo-deny
 	@$(if $(PIN_$(TOOL)),echo '$(TOOL)@$(PIN_$(TOOL))',echo "TOOL is '$(TOOL)', expected one of: $(TOOLS)" >&2; exit 1)
 
-# clippy runs with and without default features: the lint table must hold
-# in both builds, and chrono gates code only one of them compiles.
+# clippy runs with default features, with none, and with chrono alone: the
+# lint table must hold in each build, and chrono gates code only its build
+# compiles.
 check: ## Formatting, clippy and rustdoc, with warnings denied
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
+	cargo clippy --workspace --all-targets --no-default-features --features chrono --locked -- -D warnings
 	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 
 test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go to cargo test
@@ -136,11 +138,13 @@ vendored-pin: ## Check the vendored core submodule matches the pin in rayforce-s
 packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; ALLOW_DIRTY=1 for a working tree
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
-# The second `test` is CI's leg without default features, which nothing
-# else compiles the crate in (chrono is the one feature).
+# The second and third `test` are CI's legs without default features (the
+# default build while no feature is on by default) and with chrono alone, the
+# one build that compiles chrono's code.
 ci: ALLOW_DIRTY = 1
 ci: check test msrv miri vendored-pin packaged-crate deny ## Everything CI requires of a pull request
 	$(MAKE) test ARGS=--no-default-features
+	$(MAKE) test ARGS="--no-default-features --features chrono"
 
 docs: ## Serve the docs site locally (pip install -r docs/requirements.txt)
 	mkdocs serve -f docs/mkdocs.yml

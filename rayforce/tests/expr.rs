@@ -6,9 +6,12 @@ use rayforce::{col, lit, sum, Expr, List, Operation, Runtime, Value, Vector, B8,
 fn literal_arithmetic() {
     Runtime::scope(|_rt| {
         // (+ [1 2 3] 10) -> [11 12 13]
-        let e = lit(Value::vec(&[1i64, 2, 3])) + 10i64;
+        let e = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3])?) + 10i64;
         let r: Value<Vector<I64>> = e.execute()?.try_into()?;
-        assert_eq!(r.as_slice(), &[11, 12, 13]);
+        assert_eq!(
+            r.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(11), Some(12), Some(13)]
+        );
         Ok(())
     })
     .unwrap();
@@ -18,10 +21,13 @@ fn literal_arithmetic() {
 fn chained_arithmetic() {
     Runtime::scope(|_rt| {
         // (* (- v 1) 2) over [1 2 3] -> [0 2 4]
-        let v = lit(Value::vec(&[1i64, 2, 3]));
+        let v = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3])?);
         let e = (v - 1i64) * 2i64;
         let r: Value<Vector<I64>> = e.execute()?.try_into()?;
-        assert_eq!(r.as_slice(), &[0, 2, 4]);
+        assert_eq!(
+            r.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(0), Some(2), Some(4)]
+        );
         Ok(())
     })
     .unwrap();
@@ -30,14 +36,17 @@ fn chained_arithmetic() {
 #[test]
 fn aggregation_free_and_method() {
     Runtime::scope(|_rt| {
-        let data = Value::vec(&[1i64, 2, 3, 4]);
+        let data = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?;
         // free function form
         assert_eq!(
-            sum(lit(data.clone())).execute().unwrap().as_i64().unwrap(),
+            i64::try_from(&sum(lit(data.clone())).execute().unwrap()).unwrap(),
             10
         );
         // method form
-        assert_eq!(lit(data).sum().execute().unwrap().as_i64().unwrap(), 10);
+        assert_eq!(
+            i64::try_from(&lit(data).sum().execute().unwrap()).unwrap(),
+            10
+        );
         Ok(())
     })
     .unwrap();
@@ -47,12 +56,12 @@ fn aggregation_free_and_method() {
 fn comparison_produces_mask() {
     Runtime::scope(|_rt| {
         // (> [1 2 3 4] 2) -> [0 0 1 1] (bool vector)
-        let e = lit(Value::vec(&[1i64, 2, 3, 4])).gt(2i64);
+        let e = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?).gt(2i64);
         let r: Value<Vector<B8>> = e.execute()?.try_into()?;
         assert_eq!(r.len(), 4);
         // formatting check (engine bool vec)
-        assert!(!r.get(0).unwrap().as_bool().unwrap());
-        assert!(r.get(3).unwrap().as_bool().unwrap());
+        assert_eq!(r[0].get(), Some(false));
+        assert_eq!(r[3].get(), Some(true));
         Ok(())
     })
     .unwrap();
@@ -62,14 +71,20 @@ fn comparison_produces_mask() {
 fn column_reference_resolves_from_global() {
     Runtime::scope(|rt| {
         // Bind a global vector `xs`, then reference it by name in an expression.
-        let xs = Value::vec(&[10i64, 20, 30]);
+        let xs = Value::<Vector<I64>>::try_from([10i64, 20, 30])?;
         rt.set_global("xs", &xs).unwrap();
 
         let e = col("xs") + 5i64;
         let r: Value<Vector<I64>> = e.execute()?.try_into()?;
-        assert_eq!(r.as_slice(), &[15, 25, 35]);
+        assert_eq!(
+            r.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(15), Some(25), Some(35)]
+        );
 
-        assert_eq!(sum(col("xs")).execute().unwrap().as_i64().unwrap(), 60);
+        assert_eq!(
+            i64::try_from(&sum(col("xs")).execute().unwrap()).unwrap(),
+            60
+        );
         Ok(())
     })
     .unwrap();
@@ -82,10 +97,8 @@ fn logical_combination() {
         // (and (> v 2) (< v 12)) -> [0 1 1 0]
         let e = col("v").gt(2i64).and(col("v").lt(12i64));
         let r: Value<Vector<B8>> = e.execute()?.try_into()?;
-        let bits: Vec<bool> = (0..4)
-            .map(|i| r.get(i).unwrap().as_bool().unwrap())
-            .collect();
-        assert_eq!(bits, vec![false, true, true, false]);
+        let bits: Vec<Option<bool>> = r.iter().map(B8::get).collect();
+        assert_eq!(bits, [Some(false), Some(true), Some(true), Some(false)]);
         Ok(())
     })
     .unwrap();
@@ -98,8 +111,8 @@ fn operator_overload_bitand() {
         // same as logical_combination but using `&`
         let e = col("w").gt(2i64) & col("w").lt(12i64);
         let r: Value<Vector<B8>> = e.execute()?.try_into()?;
-        assert!(!r.get(0).unwrap().as_bool().unwrap());
-        assert!(r.get(1).unwrap().as_bool().unwrap());
+        assert_eq!(r[0].get(), Some(false));
+        assert_eq!(r[1].get(), Some(true));
         Ok(())
     })
     .unwrap();
@@ -133,7 +146,7 @@ fn sum_of_filter() {
         rt.set_global("m", [true, false, true, false]).unwrap();
         // sum(filter(c, m)) keeps [10, 30] -> 40
         let e = Expr::op(Operation::Sum, vec![col("c").filter(col("m"))]);
-        assert_eq!(e.execute().unwrap().as_i64().unwrap(), 40);
+        assert_eq!(i64::try_from(&e.execute().unwrap()).unwrap(), 40);
         Ok(())
     })
     .unwrap();

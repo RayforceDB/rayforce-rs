@@ -10,8 +10,8 @@ use rayforce::{col, sum, ErrorCode, Runtime, Sym, Table, Value, VecElem, Vector,
 fn trades() -> Value<Table> {
     // 5 rows
     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]).into_any();
-    let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]).into_any();
-    let size = Value::vec(&[10i64, 20, 30, 40, 50]).into_any();
+    let price = Value::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+    let size = Value::try_from([10i64, 20, 30, 40, 50]).unwrap();
     Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
 }
 
@@ -48,7 +48,10 @@ fn select_where() {
             .unwrap();
         // prices > 150 -> 200, 300, 210
         assert_eq!(r.nrows(), 3);
-        let prices = column::<F64>(&r, "price").as_slice().to_vec();
+        let prices = column::<F64>(&r, "price")
+            .iter()
+            .filter_map(F64::get)
+            .collect::<Vec<_>>();
         assert_eq!(prices, vec![200.0, 300.0, 210.0]);
         Ok(())
     })
@@ -96,10 +99,7 @@ fn select_aggregate_only_collapses_to_one_row() {
         let t = trades();
         let r = t.select().agg("total", sum(col("size"))).execute().unwrap();
         assert_eq!(r.nrows(), 1);
-        assert_eq!(
-            column::<I64>(&r, "total").get(0).unwrap().as_i64().unwrap(),
-            150
-        );
+        assert_eq!(column::<I64>(&r, "total")[0].get().unwrap(), 150);
         Ok(())
     })
     .unwrap();
@@ -115,7 +115,10 @@ fn select_order_by() {
             .order_by(["price"], true) // descending
             .execute()
             .unwrap();
-        let prices = column::<F64>(&r, "price").as_slice().to_vec();
+        let prices = column::<F64>(&r, "price")
+            .iter()
+            .filter_map(F64::get)
+            .collect::<Vec<_>>();
         assert_eq!(prices, vec![300.0, 210.0, 200.0, 110.0, 100.0]);
         Ok(())
     })
@@ -132,10 +135,7 @@ fn count_of_filter_in_select_counts_matching_rows() {
             .execute()
             .unwrap();
         assert_eq!(r.nrows(), 1);
-        assert_eq!(
-            column::<I64>(&r, "large").get(0).unwrap().as_i64().unwrap(),
-            3
-        );
+        assert_eq!(column::<I64>(&r, "large")[0].get().unwrap(), 3);
         Ok(())
     })
     .unwrap();
@@ -152,11 +152,7 @@ fn update_adds_column() {
             .execute()
             .unwrap();
         assert!(r.column_names().contains(&"notional".to_string()));
-        let n0 = column::<F64>(&r, "notional")
-            .get(0)
-            .unwrap()
-            .as_f64()
-            .unwrap();
+        let n0 = column::<F64>(&r, "notional")[0].get().unwrap();
         assert_eq!(n0, 1000.0);
         Ok(())
     })
@@ -209,21 +205,18 @@ fn head_tail_take() {
         assert_eq!(t.tail(3).unwrap().nrows(), 3);
         // head keeps first rows
         let h = t.head(1).unwrap();
-        assert_eq!(
-            column::<I64>(&h, "size").get(0).unwrap().as_i64().unwrap(),
-            10
-        );
+        assert_eq!(column::<I64>(&h, "size")[0].get().unwrap(), 10);
         // tail keeps last rows
         let tl = t.tail(1).unwrap();
-        assert_eq!(
-            column::<I64>(&tl, "size").get(0).unwrap().as_i64().unwrap(),
-            50
-        );
+        assert_eq!(column::<I64>(&tl, "size")[0].get().unwrap(), 50);
         let all = t.nrows();
         assert_eq!(t.head(all).unwrap().nrows(), all, "a count is a usize");
         let take_neg = t.take(-2).unwrap();
         assert_eq!(
-            column::<I64>(&take_neg, "size").as_slice().to_vec(),
+            column::<I64>(&take_neg, "size")
+                .iter()
+                .filter_map(I64::get)
+                .collect::<Vec<_>>(),
             vec![40, 50]
         );
         for err in [

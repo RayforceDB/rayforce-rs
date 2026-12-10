@@ -32,6 +32,7 @@ mod convert;
 mod dict;
 #[cfg(doctest)]
 mod docs_site;
+mod elem;
 pub mod env;
 mod error;
 mod expr;
@@ -52,7 +53,8 @@ mod types;
 mod value;
 mod vector;
 
-pub use convert::{Guid, Str};
+pub use convert::Str;
+pub use dict::DictIter;
 pub use error::{Error, ErrorCode, Result};
 pub use expr::{
     avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, IntoExpr,
@@ -60,6 +62,7 @@ pub use expr::{
 pub use ipc::TcpClient;
 pub use kinds::{Any, Dict, Kind, Lambda, List, Table, Typed, Vector};
 pub use lambda::Fn;
+pub use list::ListIter;
 pub use ops::Operation;
 pub use poll::Poll;
 pub use q::{ConnectOpts, Keepalive, QConnection, QListener, Subscription};
@@ -69,6 +72,5 @@ pub use serve::{By, Clock, Ended, IpcServer, Monotonic, RequestEnd, ServeIpc};
 pub use types::{Elem, Type};
 pub use value::Value;
 pub use vector::{
-    Date, FixedElem, Sym, Time, Timespan, Timestamp, VecElem, VecIter, B8, F32, F64, I16, I32, I64,
-    U8,
+    Date, FixedElem, Guid, Sym, Time, Timespan, Timestamp, VecElem, B8, F32, F64, I16, I32, I64, U8,
 };

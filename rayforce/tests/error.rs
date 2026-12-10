@@ -4,7 +4,7 @@ use std::error::Error as _;
 use std::ffi::NulError;
 use std::fmt;
 
-use rayforce::{env, Error, ErrorCode, Runtime, Value, Vector, F64};
+use rayforce::{env, Error, ErrorCode, Runtime, Value, Vector, F64, I64};
 
 /// An error of the caller's own, with a cause of its own.
 #[derive(Debug)]
@@ -37,10 +37,12 @@ fn display_is_the_code_then_the_message() {
         assert_eq!(core.code(), ErrorCode::Name, "{core}");
         assert!(core.to_string().starts_with("name: "), "{core}");
         // An error the bindings raise.
-        let binding = Value::vec(&[1i64]).get(3).unwrap_err();
+        let binding = Value::<Vector<I64>>::try_from([1i64])?
+            .set(3, I64::NULL)
+            .unwrap_err();
         assert_eq!(
             binding.to_string(),
-            "range: index 3 out of range for length 1"
+            "range: set: index 3 out of range for length 1"
         );
         Ok(())
     })
@@ -59,7 +61,7 @@ fn a_type_mismatch_names_what_was_expected_and_what_was_found() {
         assert_eq!(err.to_string(), "type: expected sym, found i64");
         let err = Value::<Vector<F64>>::try_from(Value::sym("x")).unwrap_err();
         assert_eq!(err.to_string(), "type: expected F64, found sym");
-        let err = Value::null().as_i64().unwrap_err();
+        let err = i64::try_from(&Value::null()).unwrap_err();
         assert_eq!(err.to_string(), "type: expected i64, found null");
         Ok(())
     })
@@ -69,9 +71,9 @@ fn a_type_mismatch_names_what_was_expected_and_what_was_found() {
 #[test]
 fn a_read_past_the_end_is_range() {
     Runtime::scope(|_rt| {
-        let mut v = Value::vec(&[1i64, 2]);
-        assert_eq!(v.get(2).unwrap_err().code(), ErrorCode::Range);
-        assert_eq!(v.set(2, 0i64).unwrap_err().code(), ErrorCode::Range);
+        let mut v = Value::<Vector<I64>>::try_from([1i64, 2])?;
+        assert_eq!(v.get(2), None);
+        assert_eq!(v.set(2, I64::NULL).unwrap_err().code(), ErrorCode::Range);
         Ok(())
     })
     .unwrap();

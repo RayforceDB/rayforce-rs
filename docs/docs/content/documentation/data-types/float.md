@@ -1,7 +1,8 @@
 # :material-decimal: Float
 
 Rayforce provides two IEEE-754 floating-point types: single-precision `F32` and
-double-precision `F64`.
+double-precision `F64`. Each is a Rust type of the same name, the core's value
+with its null.
 
 /// note | Assume a live runtime
 ```rust
@@ -17,72 +18,70 @@ Runtime::scope(|rt| {
 
 ## Atoms
 
+An `f64` converts into a value directly; an `f32` goes through its type,
+`F32::try_from(x)?`.
+
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Runtime, Value, F32};
 # Runtime::scope(|rt| {
-let a = Value::f32(1.25);
+let a = Value::from(F32::try_from(1.25)?);
 let b = Value::try_from(3.5)?;
 
-assert_eq!(a.as_f32()?, 1.25);
-assert_eq!(b.as_f64()?, 3.5);
+assert_eq!(f32::try_from(&a)?, 1.25);
+assert_eq!(f64::try_from(&b)?, 3.5);
 # Ok(())
 # }).unwrap();
 ```
 
-Readers are type-checked: an `F64` will not read back as an `F32` or an `I64`.
+Reads are type-checked: an `F64` will not read back as an `F32` or an `I64`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
-assert!(Value::try_from(5.0)?.as_i64().is_err());
+assert!(i64::try_from(&Value::try_from(5.0)?).is_err());
 # Ok(())
 # }).unwrap();
 ```
 
 ## NaN is null
 
-The float null is `NaN`, so `Value::try_from(f64::NAN)` is refused with a
-`range` error. `Value::typed_null(Elem::F64)` builds the null, which reads as
-`None` through `Option<f64>`:
+The float null is NaN — every NaN — so `Value::try_from(f64::NAN)` and
+`F64::try_from(f64::NAN)` are refused with a `range` error. `F64::NULL` names
+the null, which reads as `None` through `get()` and `Option<f64>`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
-# use rayforce::Elem;
+# use rayforce::{Runtime, Value, F64};
 # Runtime::scope(|rt| {
-let null = Value::typed_null(Elem::F64)?;
+let null = Value::from(F64::NULL);
 assert!(null.is_null());
 assert_eq!(Option::<f64>::try_from(&null)?, None);
+assert_eq!(F64::try_from(&null)?.get(), None);
 assert!(Value::try_from(f64::NAN).is_err());
 # Ok(())
 # }).unwrap();
 ```
 
-!!! note "Comparisons follow IEEE semantics"
-    Because the null *is* `NaN`, it is never equal to itself. Use
-    `is_null()` (atoms) or `is_null_at(idx)` (vectors) to test for nulls
-    rather than an equality check.
+!!! note "Two nulls are equal"
+    `F64` compares what `get()` answers, so `F64::NULL == F64::NULL` holds,
+    where `f64::NAN == f64::NAN` does not. `F32` and `F64` are `PartialEq` and
+    `PartialOrd` only.
 
 ## Vectors
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Runtime, Value, Vector, F32, F64};
 # Runtime::scope(|rt| {
-let f = Value::vec(&[1.0f64, 2.0, 3.0]);
-assert_eq!(f.as_slice(), &[1.0, 2.0, 3.0]);
+let f = Value::<Vector<F64>>::try_from([1.0f64, 2.0, 3.0])?;
+assert_eq!(f.iter().map(F64::get).collect::<Vec<_>>(), [Some(1.0), Some(2.0), Some(3.0)]);
 
-let g = Value::vec(&[1.5f32, 2.5]);
-assert_eq!(g.as_slice(), &[1.5, 2.5]);
+let g = Value::<Vector<F32>>::from([F32::try_from(1.5)?, F32::NULL]);
+assert_eq!(g.iter().map(F32::get).collect::<Vec<_>>(), [Some(1.5), None]);
 # Ok(())
 # }).unwrap();
 ```
 
 `as_slice()` is zero-copy and its element type comes from the vector's kind:
-`f` is a `Value<Vector<F64>>` and reads as `&[f64]`, so an `F64` vector cannot
-be read as `F32`. A literal like `1.0` defaults to `f64`; write `1.0f32`
-for single precision.
+`f` is a `Value<Vector<F64>>` and reads as `&[F64]`, so an `F64` vector cannot
+be read as `F32`.
 
 See [Vectors](vector.md) for the full set of vector operations.

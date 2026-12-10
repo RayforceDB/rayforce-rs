@@ -1,14 +1,15 @@
 //! Phase 3: vectors (zero-copy), lists, dicts.
 
 use rayforce::{
-    Date, Dict, ErrorCode, Guid, List, Runtime, Sym, Timestamp, Value, Vector, I32, I64,
+    Date, Dict, ErrorCode, Guid, List, Runtime, Sym, Timestamp, Value, Vector, B8, F32, F64, I16,
+    I32, I64, U8,
 };
 
 #[test]
 fn vector_zero_copy_slice() {
     Runtime::scope(|_rt| {
-        let data = [1i64, 2, 3, 4, 5];
-        let v = Value::vec(&data);
+        let data = [1i64, 2, 3, 4, 5].map(|x| I64::try_from(x).unwrap());
+        let v = Value::<Vector<I64>>::from(&data);
         assert_eq!(v.len(), 5);
         assert_eq!(v.as_slice(), &data);
         // a vector of another element type is refused
@@ -23,12 +24,42 @@ fn vector_zero_copy_slice() {
 #[test]
 fn vector_all_numeric_types() {
     Runtime::scope(|_rt| {
-        assert_eq!(Value::vec(&[1u8, 2, 3]).as_slice(), &[1, 2, 3]);
-        assert_eq!(Value::vec(&[-1i16, 0, 1]).as_slice(), &[-1, 0, 1]);
-        assert_eq!(Value::vec(&[10i32, 20]).as_slice(), &[10, 20]);
-        assert_eq!(Value::vec(&[1.5f32, 2.5]).as_slice(), &[1.5, 2.5]);
-        assert_eq!(Value::vec(&[1.0f64, 2.0]).as_slice(), &[1.0, 2.0]);
-        assert_eq!(Value::bool_vec(&[true, false, true]).len(), 3);
+        assert_eq!(
+            Value::<Vector<U8>>::from([U8::from(1), U8::from(2), U8::from(3)])
+                .iter()
+                .map(U8::get)
+                .collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
+        assert_eq!(
+            Value::<Vector<I16>>::from([I16::try_from(-1)?, I16::try_from(0)?, I16::try_from(1)?])
+                .iter()
+                .map(I16::get)
+                .collect::<Vec<_>>(),
+            [Some(-1), Some(0), Some(1)]
+        );
+        assert_eq!(
+            Value::<Vector<I32>>::from([I32::try_from(10)?, I32::try_from(20)?])
+                .iter()
+                .map(I32::get)
+                .collect::<Vec<_>>(),
+            [Some(10), Some(20)]
+        );
+        assert_eq!(
+            Value::<Vector<F32>>::from([F32::try_from(1.5)?, F32::try_from(2.5)?])
+                .iter()
+                .map(F32::get)
+                .collect::<Vec<_>>(),
+            [Some(1.5), Some(2.5)]
+        );
+        assert_eq!(
+            Value::<Vector<F64>>::try_from([1.0f64, 2.0])?
+                .iter()
+                .map(F64::get)
+                .collect::<Vec<_>>(),
+            [Some(1.0), Some(2.0)]
+        );
+        assert_eq!(Value::<Vector<B8>>::from([true, false, true]).len(), 3);
         Ok(())
     })
     .unwrap();
@@ -37,14 +68,12 @@ fn vector_all_numeric_types() {
 #[test]
 fn vector_get_and_iter() {
     Runtime::scope(|_rt| {
-        let v = Value::vec(&[10i64, 20, 30]);
-        assert_eq!(v.get(0).unwrap().as_i64().unwrap(), 10);
-        assert_eq!(v.get(2).unwrap().as_i64().unwrap(), 30);
-        assert!(v.get(3).is_err());
-        let collected: Vec<i64> = v.to_vec().unwrap();
-        assert_eq!(collected, vec![10, 20, 30]);
-        let via_iter: Vec<i64> = v.iter().map(|r| r.unwrap().as_i64().unwrap()).collect();
-        assert_eq!(via_iter, vec![10, 20, 30]);
+        let v = Value::<Vector<I64>>::try_from([10i64, 20, 30])?;
+        assert_eq!(v.get(0).and_then(I64::get), Some(10));
+        assert_eq!(v[2].get(), Some(30));
+        assert_eq!(v.get(3), None, "past the end");
+        let via_iter: Vec<Option<i64>> = (&v).into_iter().map(I64::get).collect();
+        assert_eq!(via_iter, [Some(10), Some(20), Some(30)]);
         Ok(())
     })
     .unwrap();
@@ -66,11 +95,17 @@ fn an_atom_narrows_to_no_collection() {
 #[test]
 fn vector_mutation() {
     Runtime::scope(|_rt| {
-        let mut v = Value::vec(&[1i64, 2, 3]);
-        v.set(1, 99).unwrap();
-        assert_eq!(v.as_slice(), &[1, 99, 3]);
-        v.push(4).unwrap();
-        assert_eq!(v.as_slice(), &[1, 99, 3, 4]);
+        let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+        v.set(1, I64::try_from(99)?).unwrap();
+        assert_eq!(
+            v.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(99), Some(3)]
+        );
+        v.push(I64::try_from(4)?).unwrap();
+        assert_eq!(
+            v.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(99), Some(3), Some(4)]
+        );
         Ok(())
     })
     .unwrap();
@@ -79,20 +114,47 @@ fn vector_mutation() {
 #[test]
 fn vector_slice_and_concat() {
     Runtime::scope(|_rt| {
-        let v = Value::vec(&[1i64, 2, 3, 4, 5]);
+        let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
         let sliced = v.slice(1..4).unwrap();
-        assert_eq!(sliced.as_slice(), &[2, 3, 4]);
-        assert_eq!(v.slice(..).unwrap().as_slice(), &[1, 2, 3, 4, 5]);
-        assert_eq!(v.slice(3..=4).unwrap().as_slice(), &[4, 5]);
-        assert_eq!(v.slice(..2).unwrap().as_slice(), &[1, 2]);
+        assert_eq!(
+            sliced.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(2), Some(3), Some(4)]
+        );
+        assert_eq!(
+            v.slice(..)
+                .unwrap()
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3), Some(4), Some(5)]
+        );
+        assert_eq!(
+            v.slice(3..=4)
+                .unwrap()
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(4), Some(5)]
+        );
+        assert_eq!(
+            v.slice(..2)
+                .unwrap()
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(1), Some(2)]
+        );
         assert!(
             v.slice(5..).unwrap().is_empty(),
             "an empty range at the end"
         );
-        let a = Value::vec(&[1i64, 2]);
-        let b = Value::vec(&[3i64, 4]);
+        let a = Value::<Vector<I64>>::try_from([1i64, 2])?;
+        let b = Value::<Vector<I64>>::try_from([3i64, 4])?;
         let joined = a.concat(&b).unwrap();
-        assert_eq!(joined.as_slice(), &[1, 2, 3, 4]);
+        assert_eq!(
+            joined.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3), Some(4)]
+        );
         Ok(())
     })
     .unwrap();
@@ -101,7 +163,7 @@ fn vector_slice_and_concat() {
 #[test]
 fn a_slice_past_the_end_is_a_range_error() {
     Runtime::scope(|_rt| {
-        let v = Value::vec(&[1i64, 2, 3, 4, 5]);
+        let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
         for err in [
             v.slice(3..6).unwrap_err(),
             v.slice(..=5).unwrap_err(),
@@ -121,7 +183,7 @@ fn a_slice_past_the_end_is_a_range_error() {
 #[test]
 fn a_slice_whose_start_exceeds_its_end_is_a_range_error() {
     Runtime::scope(|_rt| {
-        let v = Value::vec(&[1i64, 2, 3, 4, 5]);
+        let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
         #[expect(
             clippy::reversed_empty_ranges,
             reason = "the reversed range is the case under test"
@@ -139,37 +201,42 @@ fn a_slice_whose_start_exceeds_its_end_is_a_range_error() {
 
 #[test]
 fn vector_nulls() {
-    Runtime::scope(|_rt| {
-        // A raw buffer carrying a sentinel is null from construction: the core
-        // scans the payload once in ray_vec_from_raw and raises HAS_NULLS.
-        let raw = Value::vec(&[1i64, i64::MIN, 3]);
-        assert!(raw.is_null_at(1));
-        assert!(!raw.is_null_at(0) && !raw.is_null_at(2));
-        assert!(raw.get(1).unwrap().is_null());
-        assert_eq!(raw.get(2).unwrap().as_i64().unwrap(), 3);
-        // The payload itself is untouched.
-        assert_eq!(raw.as_slice(), &[1, i64::MIN, 3]);
+    Runtime::scope(|rt| {
+        // A vector built from newtypes stores I64::NULL as the core's null,
+        // with its flag raised: the engine's sum skips it.
+        let raw = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL, I64::try_from(3)?]);
         assert_eq!(
-            raw.to_vec::<Option<i64>>().unwrap(),
-            vec![Some(1), None, Some(3)]
+            raw.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), None, Some(3)]
         );
+        assert_eq!(raw[1], I64::NULL);
+        rt.set_global("vector_nulls_raw", &raw)?;
+        assert_eq!(i64::try_from(&rt.eval("(sum vector_nulls_raw)")?)?, 4);
 
-        // Explicitly marking an element null is still the supported path.
-        let mut v = Value::vec(&[1i64, 2, 3]);
-        assert!(!v.is_null_at(1));
+        // Marking an element null through set_null.
+        let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+        assert_eq!(v[1].get(), Some(2));
         v.set_null(1, true).unwrap();
-        assert!(v.is_null_at(1));
-        assert!(v.get(1).unwrap().is_null());
-        // set_null writes the sentinel; neighbours are untouched.
-        assert_eq!(v.as_slice(), &[1, i64::MIN, 3]);
-        assert_eq!(v.get(0).unwrap().as_i64().unwrap(), 1);
+        assert_eq!(
+            v.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), None, Some(3)]
+        );
 
         // Clearing is a no-op in the core; overwriting the element un-nulls it.
         v.set_null(1, false).unwrap();
-        assert!(v.is_null_at(1));
-        v.set(1, 2).unwrap();
-        assert!(!v.is_null_at(1));
-        assert_eq!(v.get(1).unwrap().as_i64().unwrap(), 2);
+        assert_eq!(v[1].get(), None);
+        v.set(1, I64::try_from(2)?).unwrap();
+        assert_eq!(v[1].get(), Some(2));
+
+        // set and push of the null go through the core's set-null call too.
+        v.set(0, I64::NULL).unwrap();
+        v.push(I64::NULL).unwrap();
+        assert_eq!(
+            v.iter().map(I64::get).collect::<Vec<_>>(),
+            [None, Some(2), Some(3), None]
+        );
+        rt.set_global("vector_nulls_v", &v)?;
+        assert_eq!(i64::try_from(&rt.eval("(sum vector_nulls_v)")?)?, 5);
         Ok(())
     })
     .unwrap();
@@ -191,36 +258,30 @@ fn symbol_and_string_vectors() {
         );
 
         // The empty symbol / empty string is the type's in-band null (core
-        // 2.6.0): is_null_at reports it, get() still hands back the empty atom
+        // 2.6.0): get() hands back the empty atom, which is_null reports,
         // so String extraction works and Option<String> sees None.
         let syms = Value::sym_vec(&["a", ""]);
-        assert!(!syms.is_null_at(0));
-        assert!(syms.is_null_at(1));
+        assert!(!syms.get(0)?.is_null());
         let e = syms.get(1).unwrap();
         assert!(e.is_null());
         assert_eq!(e.as_sym().unwrap(), "");
         assert_eq!(
-            syms.to_vec::<String>().unwrap(),
-            vec!["a".to_string(), String::new()]
-        );
-        assert_eq!(
-            syms.to_vec::<Option<String>>().unwrap(),
-            vec![Some("a".to_string()), None]
+            syms.iter()
+                .map(|e| Option::<String>::try_from(&e?))
+                .collect::<rayforce::Result<Vec<_>>>()?,
+            [Some("a".to_string()), None]
         );
 
         let strs = Value::str_vec(&["hello", ""]);
-        assert!(!strs.is_null_at(0));
-        assert!(strs.is_null_at(1));
+        assert!(!strs.get(0)?.is_null());
         let e = strs.get(1).unwrap();
         assert!(e.is_null());
         assert_eq!(e.as_string().unwrap(), "");
         assert_eq!(
-            strs.to_vec::<String>().unwrap(),
-            vec!["hello".to_string(), String::new()]
-        );
-        assert_eq!(
-            strs.to_vec::<Option<String>>().unwrap(),
-            vec![Some("hello".to_string()), None]
+            strs.iter()
+                .map(|e| String::try_from(&e?))
+                .collect::<rayforce::Result<Vec<_>>>()?,
+            ["hello".to_string(), String::new()]
         );
         Ok(())
     })
@@ -233,12 +294,12 @@ fn list_heterogeneous() {
         let items = [Value::try_from(42)?, Value::sym("x"), Value::try_from(3.5)?];
         let l = Value::<List>::try_from(&items[..])?;
         assert_eq!(l.len(), 3);
-        assert_eq!(l.get(0).unwrap().as_i64().unwrap(), 42);
+        assert_eq!(i64::try_from(&l.get(0).unwrap()).unwrap(), 42);
         assert_eq!(l.get(1).unwrap().as_sym().unwrap(), "x");
-        assert_eq!(l.get(2).unwrap().as_f64().unwrap(), 3.5);
+        assert_eq!(f64::try_from(&l.get(2).unwrap()).unwrap(), 3.5);
 
         // source values keep their own reference (list retained them)
-        assert_eq!(items[0].as_i64().unwrap(), 42);
+        assert_eq!(i64::try_from(&items[0]).unwrap(), 42);
         Ok(())
     })
     .unwrap();
@@ -251,11 +312,11 @@ fn list_push() {
         l.push(Value::try_from(1)?).unwrap();
         l.push(Value::sym("two")).unwrap();
         // a typed handle goes in as it is
-        l.push(Value::vec(&[3i64])).unwrap();
+        l.push(Value::<Vector<I64>>::try_from([3i64])?).unwrap();
         assert_eq!(l.len(), 3);
         assert_eq!(l.get(1).unwrap().as_sym().unwrap(), "two");
         let third: Value<Vector<I64>> = l.get(2)?.try_into()?;
-        assert_eq!(third.as_slice(), &[3]);
+        assert_eq!(third.iter().map(I64::get).collect::<Vec<_>>(), [Some(3)]);
         Ok(())
     })
     .unwrap();
@@ -266,11 +327,19 @@ fn list_push() {
 #[test]
 fn dict_with_a_count_mismatch_is_a_domain_error() {
     Runtime::scope(|_rt| {
-        let err = Value::dict(Value::vec(&[1i64, 2, 3]), Value::vec(&[1i64, 2])).unwrap_err();
+        let err = Value::dict(
+            Value::<Vector<I64>>::try_from([1i64, 2, 3])?,
+            Value::<Vector<I64>>::try_from([1i64, 2])?,
+        )
+        .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
-        let err = Value::dict(Value::try_from(1)?, Value::vec(&[1i64])).unwrap_err();
+        let err =
+            Value::dict(Value::try_from(1)?, Value::<Vector<I64>>::try_from([1i64])?).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Domain, "{err}");
-        let d = Value::dict(Value::vec(&[1i64, 2]), Value::vec(&[1i64, 2]))?;
+        let d = Value::dict(
+            Value::<Vector<I64>>::try_from([1i64, 2])?,
+            Value::<Vector<I64>>::try_from([1i64, 2])?,
+        )?;
         assert_eq!(d.len(), 2);
         Ok(())
     })
@@ -281,16 +350,19 @@ fn dict_with_a_count_mismatch_is_a_domain_error() {
 fn dict_construction_and_lookup() {
     Runtime::scope(|_rt| {
         let keys = Value::sym_vec(&["a", "b", "c"]);
-        let vals = Value::vec(&[1i64, 2, 3]);
+        let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let d = Value::dict(keys, vals).unwrap();
         assert_eq!(d.len(), 3);
         let keys: Value<Vector<Sym>> = d.keys().try_into()?;
         assert_eq!(keys.get(0).unwrap().as_sym().unwrap(), "a");
         let values: Value<Vector<I64>> = d.values().try_into()?;
-        assert_eq!(values.as_slice(), &[1, 2, 3]);
+        assert_eq!(
+            values.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
 
         let got = d.get(&Value::sym("b")).unwrap();
-        assert_eq!(got.unwrap().as_i64().unwrap(), 2);
+        assert_eq!(i64::try_from(&got.unwrap()).unwrap(), 2);
         assert!(d.get(&Value::sym("missing")).unwrap().is_none());
         // a dict narrows from a value of unknown kind
         let any = d.into_any();
@@ -303,13 +375,16 @@ fn dict_construction_and_lookup() {
 #[test]
 fn bool_and_temporal_slices() {
     Runtime::scope(|_rt| {
-        let b = Value::bool_vec(&[true, false, true]);
-        assert_eq!(b.as_slice(), &[1u8, 0, 1]);
+        let b = Value::<Vector<B8>>::from([true, false, true]);
+        assert_eq!(
+            b.iter().map(B8::get).collect::<Vec<_>>(),
+            [Some(true), Some(false), Some(true)]
+        );
 
         let dates = Value::<Vector<Date>>::with_capacity(0);
-        assert_eq!(dates.as_slice(), &[] as &[i32]);
+        assert_eq!(dates.as_slice(), &[] as &[Date]);
         // a plain i64 vector is no date or timestamp vector
-        let v = Value::vec(&[1i64, 2, 3]).into_any();
+        let v = Value::try_from([1i64, 2, 3])?;
         assert!(v.downcast_ref::<Vector<Date>>().is_none());
         assert!(v.downcast_ref::<Vector<Timestamp>>().is_none());
         Ok(())
@@ -332,10 +407,13 @@ fn sym_get_is_lossless() {
 #[test]
 fn set_out_of_range_errors_no_leak() {
     Runtime::scope(|_rt| {
-        let mut v = Value::vec(&[1i64, 2, 3]);
-        assert!(v.set(5, 9).is_err());
+        let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+        assert!(v.set(5, I64::try_from(9)?).is_err());
         // vector is still usable and unchanged
-        assert_eq!(v.as_slice(), &[1, 2, 3]);
+        assert_eq!(
+            v.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
         Ok(())
     })
     .unwrap();
@@ -345,37 +423,44 @@ fn set_out_of_range_errors_no_leak() {
 fn vector_matches_engine() {
     Runtime::scope(|rt| {
         // A constructed i64 vector formats like the engine's `(til 5)` (0 1 2 3 4).
-        let v = Value::vec(&[0i64, 1, 2, 3, 4]);
+        let v = Value::<Vector<I64>>::try_from([0i64, 1, 2, 3, 4])?;
         assert_eq!(v.to_string(), rt.eval("(til 5)").unwrap().to_string());
         Ok(())
     })
     .unwrap();
 }
 
-/// Two GUIDs and the null between them, as 16-byte cells.
+/// Two GUIDs, as 16 bytes each.
 const G1: [u8; 16] = [
     0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10,
 ];
 const G2: [u8; 16] = [0xA5; 16];
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper outside #[test], which clippy.toml's test allowances do not reach"
+)]
+fn guid(bytes: [u8; 16]) -> Guid {
+    Guid::try_from(bytes).unwrap()
+}
+
 #[test]
 fn guid_vector_construction_and_zero_copy_slice() {
     Runtime::scope(|_rt| {
-        let data = [G1, [0u8; 16], G2];
-        let v = Value::guid_vec(&data);
+        let data = [guid(G1), Guid::NULL, guid(G2)];
+        let v = Value::<Vector<Guid>>::from(&data);
         assert_eq!(v.len(), 3);
         assert_eq!(v.as_slice(), &data);
-        // the generic path is the same call
-        assert_eq!(Value::vec(&data).as_slice(), &data);
         // a GUID vector is not an i64 one, nor the other way round
         assert!(v.as_any().downcast_ref::<Vector<I64>>().is_none());
-        assert!(Value::vec(&[1i64, 2])
+        assert!(Value::<Vector<I64>>::try_from([1i64, 2])?
             .as_any()
             .downcast_ref::<Vector<Guid>>()
             .is_none());
         // the empty vector
-        assert_eq!(Value::guid_vec(&[]).len(), 0);
-        assert_eq!(Value::guid_vec(&[]).as_slice(), &[] as &[[u8; 16]]);
+        let empty = Value::<Vector<Guid>>::from(Vec::new());
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty.as_slice(), &[] as &[Guid]);
         Ok(())
     })
     .unwrap();
@@ -384,19 +469,12 @@ fn guid_vector_construction_and_zero_copy_slice() {
 #[test]
 fn guid_vector_nulls_and_boxed_access() {
     Runtime::scope(|_rt| {
-        // The all-zero cell is the null from construction (HAS_NULLS raised
-        // by the core's scan in ray_vec_from_raw); its payload is untouched.
-        let v = Value::guid_vec(&[G1, [0u8; 16], G2]);
-        assert!(!v.is_null_at(0) && v.is_null_at(1) && !v.is_null_at(2));
-        assert!(v.get(1).unwrap().is_null());
-        assert_eq!(v.get(0).unwrap().as_guid().unwrap(), G1);
+        // The all-zero cell is the null, and reads None.
+        let v = Value::<Vector<Guid>>::from([guid(G1), Guid::NULL, guid(G2)]);
         assert_eq!(
-            v.to_vec::<Option<Guid>>().unwrap(),
-            vec![Some(Guid(G1)), None, Some(Guid(G2))]
+            v.iter().map(Guid::get).collect::<Vec<_>>(),
+            [Some(G1), None, Some(G2)]
         );
-        // A vector with no zero cell carries no null.
-        let clean = Value::guid_vec(&[G1, G2]);
-        assert!(!clean.is_null_at(0) && !clean.is_null_at(1));
         Ok(())
     })
     .unwrap();
@@ -405,14 +483,16 @@ fn guid_vector_nulls_and_boxed_access() {
 #[test]
 fn guid_vector_mutation() {
     Runtime::scope(|_rt| {
-        let mut v = Value::guid_vec(&[G1]);
-        v.push(G2).unwrap();
-        v.set(0, G2).unwrap();
-        assert_eq!(v.as_slice(), &[G2, G2]);
-        assert!(v.set(2, G1).is_err(), "out of range");
+        let mut v = Value::<Vector<Guid>>::from([guid(G1)]);
+        v.push(guid(G2)).unwrap();
+        v.set(0, guid(G2)).unwrap();
+        assert_eq!(
+            v.iter().map(Guid::get).collect::<Vec<_>>(),
+            [Some(G2), Some(G2)]
+        );
+        assert!(v.set(2, guid(G1)).is_err(), "out of range");
         v.set_null(1, true).unwrap();
-        assert!(v.is_null_at(1));
-        assert_eq!(v.as_slice()[1], [0u8; 16]);
+        assert_eq!(v[1], Guid::NULL);
         Ok(())
     })
     .unwrap();
@@ -423,19 +503,25 @@ fn guid_vector_matches_engine() {
     Runtime::scope(|rt| {
         // The engine's own GUID vector of the same two values, built from
         // their text: a vector built from bytes is the same vector.
-        let ours = Value::guid_vec(&[G1, G2]);
+        let ours = Value::<Vector<Guid>>::from([guid(G1), guid(G2)]);
         let theirs: Value<Vector<Guid>> = rt
             .eval(
                 "(concat (enlist (as 'guid \"01234567-89ab-cdef-fedc-ba9876543210\")) \
                      (enlist (as 'guid \"a5a5a5a5-a5a5-a5a5-a5a5-a5a5a5a5a5a5\")))",
             )?
             .try_into()?;
-        assert_eq!(theirs.as_slice(), &[G1, G2]);
+        assert_eq!(
+            theirs.iter().map(Guid::get).collect::<Vec<_>>(),
+            [Some(G1), Some(G2)]
+        );
         assert_eq!(ours.to_string(), theirs.to_string());
         // and it travels through the engine's serialization whole
         rt.set_global("guid_vec_test", &ours).unwrap();
         let back: Value<Vector<Guid>> = rt.eval("(de (ser guid_vec_test))")?.try_into()?;
-        assert_eq!(back.as_slice(), &[G1, G2]);
+        assert_eq!(
+            back.iter().map(Guid::get).collect::<Vec<_>>(),
+            [Some(G1), Some(G2)]
+        );
         Ok(())
     })
     .unwrap();
@@ -444,11 +530,11 @@ fn guid_vector_matches_engine() {
 #[test]
 fn set_null_reports_the_cores_code() {
     Runtime::scope(|_rt| {
-        let mut v = Value::vec(&[1i64, 2, 3]);
+        let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let err = v.set_null(3, true).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert_eq!(err.code().as_str(), "range");
-        let mut b = Value::bool_vec(&[true]);
+        let mut b = Value::<Vector<B8>>::from([true]);
         let err = b.set_null(0, true).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");
         Ok(())
@@ -459,12 +545,15 @@ fn set_null_reports_the_cores_code() {
 #[test]
 fn set_null_on_a_clone_leaves_the_original() {
     Runtime::scope(|_rt| {
-        let a = Value::vec(&[1i64, 2, 3]);
+        let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let mut b = a.clone();
         b.set_null(0, true)?;
-        assert!(b.is_null_at(0));
-        assert!(!a.is_null_at(0), "the original changed with its clone");
-        assert_eq!(a.as_slice(), &[1, 2, 3]);
+        assert_eq!(b[0].get(), None);
+        assert_eq!(a[0].get(), Some(1), "the original changed with its clone");
+        assert_eq!(
+            a.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
         Ok(())
     })
     .unwrap();
@@ -473,7 +562,7 @@ fn set_null_on_a_clone_leaves_the_original() {
 #[test]
 fn a_refused_set_null_on_a_clone_copies_nothing() {
     Runtime::scope(|_rt| {
-        let a = Value::vec(&[1i64, 2, 3]);
+        let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let mut b = a.clone();
         let err = b.set_null(3, true).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
@@ -486,7 +575,7 @@ fn a_refused_set_null_on_a_clone_copies_nothing() {
 #[test]
 fn set_null_past_the_end_of_a_shared_slice_answers_type() {
     Runtime::scope(|_rt| {
-        let v = Value::vec(&[1i64, 2, 3, 4]);
+        let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?;
         let s = v.slice(1..3)?;
         let mut t = s.clone();
         let err = t.set_null(5, true).unwrap_err();
@@ -506,10 +595,13 @@ fn set_null_on_a_global_leaves_the_environment() {
             .expect("bound")
             .try_into()?;
         g.set_null(1, true)?;
-        assert!(g.is_null_at(1));
+        assert_eq!(g[1].get(), None);
         let bound: Value<Vector<I64>> = rt.eval("set_null_cow_gx")?.try_into()?;
-        assert!(!bound.is_null_at(1), "the global changed with its copy");
-        assert_eq!(bound.as_slice(), &[1, 2, 3]);
+        assert_eq!(bound[1].get(), Some(2), "the global changed with its copy");
+        assert_eq!(
+            bound.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3)]
+        );
         Ok(())
     })
     .unwrap();

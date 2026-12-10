@@ -8,10 +8,11 @@
 //! is what [`crate::Runtime::scope`] leans on to keep them inside their scope.
 
 use crate::error::{self, Result};
-use crate::kinds::{Any, Kind};
+use crate::kinds::{Any, Kind, Vector};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::types::Type;
+use crate::vector::U8;
 use rayforce_sys as sys;
 use std::ffi::{CStr, CString};
 use std::fmt;
@@ -69,30 +70,36 @@ fn refcount_overflow() -> ! {
 /// # Conversions
 ///
 /// Values are built from Rust data and read back through the std traits.
+/// The core's element types are newtypes ([`I64`](crate::I64),
+/// [`Date`](crate::Date), ...): each is the core's value, null included,
+/// with `get()` the only way out and `TryFrom` the only way in.
 ///
-/// - `Value::try_from(42i64)` and `Value::try_from(4.5)` build an `i64` and
-///   an `f64` atom. Each refuses the bits the core reads as its null,
-///   `i64::MIN` and NaN, with [`ErrorCode::Range`](crate::ErrorCode::Range), so
-///   a number meant as data is never stored as a missing value;
-///   [`Value::typed_null`] builds a null. `Value::from(true)` builds a
-///   boolean atom.
-/// - `Value::<Vector<I64>>::try_from(vec![1, 2, 3])` builds a vector from a
-///   `Vec`, array or slice of `i64`, scanning it once for `i64::MIN`; `f64`
-///   builds a `Vector<F64>` the same way, refusing NaN, and `bool` a
-///   `Vector<B8>`, with `From`. A bulk build names its kind: both `Value` and
-///   `Value<Vector<I64>>` accept a `Vec<i64>`, so `Value::try_from(xs)` alone
-///   does not compile.
-/// - `i64::try_from(&value)` reads an atom, and `Option::<i64>::try_from(&value)`
-///   reads [`Value::null`] or a null `i64` atom as `None`; a null atom of
+/// - `Value::from(x)` builds an atom from any element newtype, its `NULL`
+///   building the typed null. `Value::try_from(42i64)` and
+///   `Value::try_from(4.5)` build an `i64` and an `f64` atom, refusing the bits
+///   the core reads as its null, `i64::MIN` and NaN, with
+///   [`ErrorCode::Range`](crate::ErrorCode::Range), so a number meant as data
+///   is never stored as a missing value. `Value::from(true)` builds a boolean
+///   atom.
+/// - `Value::<Vector<I64>>::from(xs)` builds a vector from a `Vec`, array or
+///   slice of newtypes with no scan, an `I64::NULL` in it stored as the core's
+///   null: this is how a column with missing values is built.
+///   `Value::<Vector<I64>>::try_from(vec![1, 2, 3])` builds one from `i64`s,
+///   scanning once for `i64::MIN`; `f64` builds a `Vector<F64>` the same way,
+///   refusing NaN, and `bool` a `Vector<B8>`, with `From`. A bulk build names
+///   its kind: both `Value` and `Value<Vector<I64>>` accept a `Vec<i64>`, so
+///   `Value::try_from(xs)` alone does not compile.
+/// - `I64::try_from(&value)` reads an atom, null included, and fails only on
+///   another type. `i64::try_from(&value)` reads it as a number and fails on a
+///   null with "expected i64, found null"; `Option::<i64>::try_from(&value)`
+///   reads [`Value::null`] or a null `i64` atom as `None`. A null atom of
 ///   another type is a type mismatch, as a value of it is. Likewise `bool`,
-///   `u8`, `i16`, `i32`, `f32`, `f64`, `Guid`, and `String` from a symbol or a
-///   string atom. A plain read of a typed null answers the bits the core
-///   stores, `i64::MIN` for an `i64`: read through `Option` where a null may
-///   come.
+///   `u8`, `i16`, `i32`, `f32` and `f64`; `String` reads a symbol or a string
+///   atom.
 ///
 /// No other native number converts into a value: an `i16`, `i32`, `u8` or
-/// `f32` atom is built with its own constructor, such as [`Value::i32`], and
-/// text with [`Value::sym`] or [`Value::string`].
+/// `f32` atom goes through its newtype, `Value::from(I32::try_from(x)?)`, and
+/// text through [`Value::sym`] or [`Value::string`].
 ///
 /// # The argument rule
 ///
@@ -100,8 +107,9 @@ fn refcount_overflow() -> ! {
 /// the sends of [`TcpClient`](crate::TcpClient) and
 /// [`Subscription`](crate::Subscription), `push` on a [`Value<List>`](crate::List)
 /// and [`Value::dict`], takes `impl TryInto<Value, Error: Into<Error>>`: a
-/// handle of any kind, by value or by reference, an `i64`, `f64` or `bool`,
-/// or a `Vec`, array, slice, `&Vec` or `&[T; N]` of them. An unsuffixed
+/// handle of any kind, by value or by reference, an element newtype, an
+/// `i64`, `f64` or `bool`, or a `Vec`, array, slice, `&Vec` or `&[T; N]` of
+/// them. An unsuffixed
 /// integer is an `i64` atom, as the engine's own `42` is, and an unsuffixed
 /// float an `f64` one. Any other width, and bare text, does not compile:
 ///
@@ -127,11 +135,11 @@ fn refcount_overflow() -> ! {
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```no_run
-/// # use rayforce::Value;
+/// # use rayforce::{Value, I32};
 /// # rayforce::Runtime::scope(|rt| {
 /// let x: i64 = 7;
 /// rt.set_global("x", x)?;
-/// rt.set_global("x", Value::i32(7))?;
+/// rt.set_global("x", Value::from(I32::try_from(7)?))?;
 /// rt.set_global("x", Value::sym("AAPL"))?;
 /// # Ok(())
 /// # }).unwrap();
@@ -595,10 +603,15 @@ impl Value {
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
+        assert_on_runtime_thread("Value::deserialize");
         // Wrap the bytes in a U8 vector for ray_de.
-        let buf = Self::vec(bytes);
-        // SAFETY: `buf` is a live U8 vector on the runtime's thread (`Value::vec`
-        // asserts it); `ray_de` borrows it and answers an owned value or error.
+        // SAFETY: `U8` is `#[repr(transparent)]` over a byte, so the same
+        // memory is `bytes.len()` valid elements, borrowed for as long as
+        // `bytes`.
+        let elems = unsafe { std::slice::from_raw_parts(bytes.as_ptr().cast::<U8>(), bytes.len()) };
+        let buf = Value::<Vector<U8>>::try_from_elems(elems)?;
+        // SAFETY: `buf` is a live U8 vector on the runtime's thread (asserted
+        // above); `ray_de` borrows it and answers an owned value or error.
         let de = unsafe { sys::ray_de(buf.ptr) };
         if de.is_null() {
             return Err(crate::error::Error::msg(
@@ -708,7 +721,7 @@ const PREVIEW: usize = 80;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Runtime;
+    use crate::{Runtime, I64};
     use std::os::unix::process::ExitStatusExt;
     use std::process::Command;
 
@@ -742,7 +755,7 @@ mod tests {
         const TEST: &str = "value::tests::a_clone_at_the_reference_limit_aborts";
         if std::env::var(CHILD).is_ok_and(|child| child == TEST) {
             Runtime::scope(|_rt| {
-                let v = Value::vec(&[1i64, 2, 3]);
+                let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
                 // SAFETY: `v` is live and this test holds its only reference.
                 unsafe { raw::set_rc(v.as_ptr(), MAX_REFCOUNT - 1) };
                 let below = v.clone();

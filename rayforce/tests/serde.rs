@@ -22,11 +22,11 @@ fn roundtrip<K: Kind>(v: &Value<K>) -> Value {
 fn scalar_roundtrips() {
     Runtime::scope(|_rt| {
         assert_eq!(
-            roundtrip(&Value::try_from(123_456_789)?).as_i64().unwrap(),
+            i64::try_from(&roundtrip(&Value::try_from(123_456_789)?)).unwrap(),
             123_456_789
         );
         assert_eq!(
-            roundtrip(&Value::try_from(123.456)?).as_f64().unwrap(),
+            f64::try_from(&roundtrip(&Value::try_from(123.456)?)).unwrap(),
             123.456
         );
         assert_eq!(roundtrip(&Value::sym("hello")).as_sym().unwrap(), "hello");
@@ -36,7 +36,7 @@ fn scalar_roundtrips() {
                 .unwrap(),
             "a string value"
         );
-        assert!(roundtrip(&Value::from(true)).as_bool().unwrap());
+        assert!(bool::try_from(&roundtrip(&Value::from(true))).unwrap());
         Ok(())
     })
     .unwrap();
@@ -45,13 +45,19 @@ fn scalar_roundtrips() {
 #[test]
 fn vector_roundtrips() {
     Runtime::scope(|_rt| {
-        let v = Value::vec(&[1i64, 2, 3, 4, 5]);
+        let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
         let back: Value<Vector<I64>> = roundtrip(&v).try_into().unwrap();
-        assert_eq!(back.as_slice(), &[1, 2, 3, 4, 5]);
+        assert_eq!(
+            back.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(3), Some(4), Some(5)]
+        );
 
-        let f = Value::vec(&[1.5f64, 2.5, 3.5]);
+        let f = Value::<Vector<F64>>::try_from([1.5f64, 2.5, 3.5])?;
         let back: Value<Vector<F64>> = roundtrip(&f).try_into().unwrap();
-        assert_eq!(back.as_slice(), &[1.5, 2.5, 3.5]);
+        assert_eq!(
+            back.iter().map(F64::get).collect::<Vec<_>>(),
+            [Some(1.5), Some(2.5), Some(3.5)]
+        );
 
         let syms = Value::sym_vec(&["a", "bb", "ccc"]);
         let back: Value<Vector<Sym>> = roundtrip(&syms).try_into().unwrap();
@@ -102,7 +108,7 @@ fn list_roundtrip() {
         ])?;
         let back: Value<List> = roundtrip(&l).try_into().unwrap();
         assert_eq!(back.len(), 3);
-        assert_eq!(back.get(0).unwrap().as_i64().unwrap(), 1);
+        assert_eq!(i64::try_from(&back.get(0).unwrap()).unwrap(), 1);
         assert_eq!(back.get(1).unwrap().as_sym().unwrap(), "two");
         Ok(())
     })
@@ -112,15 +118,15 @@ fn list_roundtrip() {
 #[test]
 fn dict_roundtrip() {
     Runtime::scope(|_rt| {
-        let d = Value::dict(Value::sym_vec(&["x", "y"]), Value::vec(&[10i64, 20])).unwrap();
+        let d = Value::dict(
+            Value::sym_vec(&["x", "y"]),
+            Value::<Vector<I64>>::try_from([10i64, 20])?,
+        )
+        .unwrap();
         let back: Value<Dict> = roundtrip(&d).try_into().unwrap();
         assert_eq!(back.len(), 2);
         assert_eq!(
-            back.get(&Value::sym("y"))
-                .unwrap()
-                .unwrap()
-                .as_i64()
-                .unwrap(),
+            i64::try_from(&back.get(&Value::sym("y")).unwrap().unwrap()).unwrap(),
             20
         );
         Ok(())
@@ -135,14 +141,17 @@ fn table_roundtrip() {
             &["sym", "px"],
             &[
                 Value::sym_vec(&["AAPL", "MSFT"]).into_any(),
-                Value::vec(&[100.0f64, 200.0]).into_any(),
+                Value::try_from([100.0f64, 200.0])?,
             ],
         )
         .unwrap();
         let bt: Value<Table> = roundtrip(&t).try_into().unwrap();
         assert_eq!(bt.shape(), (2, 2));
         let px: Value<Vector<F64>> = bt.column("px").unwrap().unwrap().try_into().unwrap();
-        assert_eq!(px.as_slice(), &[100.0, 200.0]);
+        assert_eq!(
+            px.iter().map(F64::get).collect::<Vec<_>>(),
+            [Some(100.0), Some(200.0)]
+        );
         Ok(())
     })
     .unwrap();
@@ -151,7 +160,7 @@ fn table_roundtrip() {
 #[test]
 fn roundtrip_preserves_formatting() {
     Runtime::scope(|_rt| {
-        let v = Value::vec(&[7i64, 8, 9]);
+        let v = Value::<Vector<I64>>::try_from([7i64, 8, 9])?;
         assert_eq!(v.to_string(), roundtrip(&v).to_string());
         Ok(())
     })
@@ -182,9 +191,9 @@ fn frame_len_matches_serialize() {
             Value::string(""),
             Value::string("a string value"),
             Value::string(&"x".repeat(1 << 16)),
-            Value::vec(&[1i64, 2, 3]).into_any(),
-            Value::vec::<i64>(&[]).into_any(),
-            Value::vec(&[1.5f64, 2.5]).into_any(),
+            Value::try_from([1i64, 2, 3])?,
+            Value::<Vector<I64>>::with_capacity(0).into_any(),
+            Value::try_from([1.5f64, 2.5])?,
             Value::<List>::try_from([
                 Value::try_from(1)?,
                 Value::string("two"),
@@ -297,7 +306,7 @@ fn frame_len_refuses_a_lazy_value() {
 
 /// Bytes of the encoded columns' whole-column decodes the core keeps (`.sys.mem`).
 fn decode_cache_bytes(rt: &Runtime) -> rayforce::Result<i64> {
-    rt.eval("(at (.sys.mem) 'decode-cache-bytes)")?.as_i64()
+    i64::try_from(&rt.eval("(at (.sys.mem) 'decode-cache-bytes)")?)
 }
 
 /// A size pass that fails on a transient `oom` while materializing an encoded column fails

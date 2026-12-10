@@ -99,7 +99,10 @@ fn an_async_push_reaches_a_rayfall_function() {
         assert_eq!(keys.get(0)?.as_sym()?, "trade");
         let values: Value<List> = got.values().try_into()?;
         let column: Value<Vector<I64>> = values.get(0)?.try_into()?;
-        assert_eq!(column.as_slice(), &[10, 11, 12]);
+        assert_eq!(
+            column.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(10), Some(11), Some(12)]
+        );
         Ok(())
     })
     .unwrap();
@@ -186,7 +189,7 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
         assert_eq!(body, long_atom(42), "the hook answered");
         let head = rt.eval("(last (at seen 'head))")?;
         assert_eq!(head.as_sym()?, ".q.dispatch_sync", "the whole request");
-        assert_eq!(rt.eval("(last (at seen 'n))")?.as_i64()?, 2);
+        assert_eq!(i64::try_from(&rt.eval("(last (at seen 'n))")?)?, 2);
         Ok(())
     })
     .unwrap();

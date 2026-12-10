@@ -22,10 +22,7 @@ use support::panic_message;
 
 /// The bytes the core's heap holds, as `.sys.mem` reports them.
 fn bytes_allocated(rt: &Runtime) -> i64 {
-    rt.eval("(at (.sys.mem) 'bytes-allocated)")
-        .unwrap()
-        .as_i64()
-        .unwrap()
+    i64::try_from(&rt.eval("(at (.sys.mem) 'bytes-allocated)").unwrap()).unwrap()
 }
 
 #[test]

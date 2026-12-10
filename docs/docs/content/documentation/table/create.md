@@ -10,15 +10,15 @@ column, each widened to a plain `Value` with `into_any()`, and returns a
 `Value<Table>`. The columns are matched to names by position.
 
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::{Runtime, Table, Value, Vector, I64};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),  // symbol column
-            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),     // f64 column
-            Value::vec(&[10i64, 20, 30]).into_any(),               // i64 column
+            Value::try_from([101.5f64, 202.0, 303.25])?,     // f64 column
+            Value::try_from([10i64, 20, 30])?,               // i64 column
         ],
     )?;
 
@@ -32,7 +32,7 @@ Runtime::scope(|_rt| {
 
 Columns are ordinary vectors. The two you'll reach for most are:
 
-- `Value::vec(&[T])` for numeric columns, where `T` is one of
+- `Value::<Vector<I64>>::try_from([T])?` for numeric columns, where `T` is one of
   `u8 / i16 / i32 / i64 / f32 / f64`; it returns a `Value<Vector<..>>` of the
   matching element type.
 - `Value::sym_vec(&[S])` for interned symbol columns (e.g. tickers, tags).
@@ -41,10 +41,10 @@ The vectors differ in their Rust types, so they go into `Value::table`'s slice
 as plain values: `into_any()` widens each one.
 
 ```rust
-# use rayforce::Value;
+# use rayforce::{Value, Vector, F64, I64};
 # rayforce::Runtime::scope(|_rt| {
-let ints   = Value::vec(&[1i64, 2, 3]);
-let floats = Value::vec(&[1.5f64, 2.5, 3.5]);
+let ints   = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+let floats = Value::<Vector<F64>>::try_from([1.5f64, 2.5, 3.5])?;
 let syms   = Value::sym_vec(&["a", "b", "c"]);
 # Ok(())
 # }).unwrap();
@@ -52,7 +52,7 @@ let syms   = Value::sym_vec(&["a", "b", "c"]);
 
 !!! warning "Annotate integer literals"
     Integer literals default to `i32` in Rust. For an `i64` column, write
-    `Value::vec(&[1i64, 2, 3])` — otherwise you get an `I32` column. See
+    `Value::<Vector<I64>>::try_from([1i64, 2, 3])?` — otherwise you get an `I32` column. See
     [Integers](../data-types/integers.md) for the full type list, and
     [Strings](../data-types/string.md) for `Value::str_vec` if you need real
     string columns rather than symbols.
@@ -70,7 +70,7 @@ Runtime::scope(|_rt| {
     // mismatched row counts -> Err
     let bad = Value::table(
         &["a", "b"],
-        &[Value::vec(&[1i64, 2, 3]).into_any(), Value::vec(&[10i64, 20]).into_any()],
+        &[Value::try_from([1i64, 2, 3])?, Value::try_from([10i64, 20])?],
     );
     assert!(bad.is_err());
     Ok(())
@@ -93,7 +93,7 @@ so you can convert freely in both directions:
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["x"], &[Value::vec(&[1i64, 2, 3]).into_any()])?;
+    # let t = Value::table(&["x"], &[Value::try_from([1i64, 2, 3])?])?;
     let v: Value = t.clone().into_any();
     assert!(v.downcast_ref::<Table>().is_some());
 

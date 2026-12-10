@@ -5,11 +5,11 @@ predicate is any [expression](expressions.md) that evaluates to a boolean mask.
 
 /// note | Assume a live runtime and the trades table
 ```rust
-use rayforce::{col, Runtime, Table, Value};
+use rayforce::{col, Runtime, Table, Value, Vector, F64, I64};
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 Runtime::scope(|_rt| {
@@ -23,13 +23,12 @@ Runtime::scope(|_rt| {
 ## A single filter
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -62,13 +61,12 @@ Each `.filter` call narrows the result further — they combine with logical
 **and**. The following keeps rows where `price > 150` **and** `sym == MSFT`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -106,13 +104,12 @@ Remember that comparisons are **methods**, not Rust operators (see
 | `.gt(x)` / `.ge(x)` | greater than / greater-or-equal |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -130,13 +127,12 @@ let cheap = t.select().filter(col("price").le(150.0)).execute()?;
 Keep rows whose value appears in a set:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -167,13 +163,12 @@ println!("{r}");
 Glob-match symbol or string columns. `*` matches any run of characters:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -188,17 +183,16 @@ let r = t.select().filter(col("sym").like("M*")).execute()?;
 `.within([lo, hi])` produces an inclusive in-range mask:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let mask = col("price").within(Value::vec(&[150.0f64, 250.0]));
+let mask = col("price").within(Value::<Vector<F64>>::try_from([150.0f64, 250.0])?);
 # Ok(())
 # }).unwrap();
 ```
@@ -210,13 +204,12 @@ WHERE compiler behind `select().filter(..)` does not lower it yet. To filter
 a numeric range in a `select`, combine two comparisons:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -235,13 +228,12 @@ Combine predicates inside one `.filter` with `.and` / `.or` (or the `&` / `|`
 operators). These two are equivalent:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -257,13 +249,12 @@ t.select().filter(col("price").gt(150.0) & col("sym").eq("MSFT"));
 Use `.or` / `|` for disjunctions:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();

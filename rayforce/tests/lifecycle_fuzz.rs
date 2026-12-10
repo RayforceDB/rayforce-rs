@@ -177,7 +177,7 @@ impl Drop for Kept {
     fn drop(&mut self) {
         for v in &self.0 {
             let read_back = v.downcast_ref::<Vector<I64>>().is_some_and(|s| {
-                let sum: i64 = s.as_slice().iter().sum();
+                let sum: i64 = s.iter().filter_map(I64::get).sum();
                 i64::try_from(s.len()).is_ok_and(|n| sum == n * (n - 1) / 2)
             });
             if !support::runtime_on_this_thread() || !read_back {
@@ -240,7 +240,11 @@ impl Model {
             for held in self.held.iter().chain(cache.borrow().iter()) {
                 let Group { contents, handles } = &self.groups[held.group];
                 let value = &held.value;
-                assert_eq!(value.as_slice(), contents, "contents");
+                assert_eq!(
+                    value.iter().map(I64::get).collect::<Vec<_>>(),
+                    contents.map(Some),
+                    "contents"
+                );
                 assert_eq!(value.ref_count(), *handles, "refcount of {contents:?}");
             }
         });
@@ -299,7 +303,7 @@ impl Scope {
                 Step::Make(n) => {
                     let contents = [*n, n + 1, n + 2];
                     model.held.push(Held {
-                        value: Value::vec(&contents),
+                        value: Value::<Vector<I64>>::try_from(contents).expect("no reserved value"),
                         group: model.groups.len(),
                     });
                     model.groups.push(Group {
@@ -391,7 +395,7 @@ impl Case {
             "a close hook's send was not refused while the loop closed"
         );
         assert_eq!(
-            Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64()).unwrap(),
+            Runtime::scope(|rt| i64::try_from(&rt.eval("(+ 1 1)")?)).unwrap(),
             2
         );
     }

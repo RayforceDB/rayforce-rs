@@ -5,11 +5,11 @@ A `Value<Table>` offers two append operations: `insert_row` for a single record 
 
 /// note | Assume a live runtime and the trades table
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::{Runtime, Table, Value, Vector, F64, I64};
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 Runtime::scope(|_rt| {
@@ -26,13 +26,12 @@ Runtime::scope(|_rt| {
 in column order, with matching types (`SYM`, `F64`, `I64` here):
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
@@ -73,20 +72,19 @@ println!("{r}");
 new rows):
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-#     let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-#     let size = Value::vec(&[10i64, 20, 30, 40, 50]);
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t.insert_columns(&[
     Value::sym_vec(&["TSLA", "NVDA"]).into_any(),
-    Value::vec(&[250.0f64, 400.0]).into_any(),
-    Value::vec(&[60i64, 70]).into_any(),
+    Value::try_from([250.0f64, 400.0])?,
+    Value::try_from([60i64, 70])?,
 ])?;
 println!("{r}");
 # Ok(())

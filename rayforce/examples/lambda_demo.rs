@@ -16,11 +16,11 @@ fn main() {
 
         // 2. Прямой вызов на скаляре — режим `call` (немедленное вычисление).
         let r = square.call(&[Value::try_from(5)?]).unwrap();
-        println!("square(5)    = {}", r.as_i64().unwrap());
+        println!("square(5)    = {}", i64::try_from(&r).unwrap());
 
         // 3. Прямой вызов на векторе (лямбда применяется поэлементно).
         let r: Value<Vector<I64>> = square
-            .call(&[Value::vec(&[2i64, 3, 4]).into_any()])
+            .call(&[Value::try_from([2i64, 3, 4])?])
             .unwrap()
             .try_into()
             .unwrap();
@@ -31,7 +31,7 @@ fn main() {
         let r = add
             .call(&[Value::try_from(10)?, Value::try_from(32)?])
             .unwrap();
-        println!("add(10, 32)  = {}", r.as_i64().unwrap());
+        println!("add(10, 32)  = {}", i64::try_from(&r).unwrap());
 
         // 5. Применение внутри запроса — режим `apply`.
         //    Лямбда биндится в глобальный env под уникальным именем, чтобы
@@ -40,7 +40,7 @@ fn main() {
             &["id", "value"],
             &[
                 Value::sym_vec(&["a", "b", "c"]).into_any(),
-                Value::vec(&[2i64, 3, 4]).into_any(),
+                Value::try_from([2i64, 3, 4])?,
             ],
         )
         .unwrap();
@@ -65,10 +65,8 @@ fn main() {
                 .unwrap()
                 .unwrap()
                 .downcast_ref::<Vector<I64>>()
-                .unwrap()
-                .get(0)
-                .unwrap()
-                .as_i64()
+                .unwrap()[0]
+                .get()
                 .unwrap()
         );
         Ok(())

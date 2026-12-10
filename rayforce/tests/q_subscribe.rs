@@ -373,7 +373,7 @@ fn attaching_leaves_the_next_scope_startable() {
     })
     .unwrap();
 
-    Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap();
+    Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)).unwrap();
 }
 
 /// A q connection copies the poll's restricted flag when it is attached
@@ -463,11 +463,11 @@ fn an_async_hook_takes_a_pushed_call_as_data_on_a_restricted_poll() {
         assert!(
             pump_until_holds(&poll, || rt
                 .eval("(count seen)")
-                .is_ok_and(|n| n.as_i64().is_ok_and(|n| n == 2))),
+                .is_ok_and(|n| i64::try_from(&n).is_ok_and(|n| n == 2))),
             "the hook should have inserted the push"
         );
         assert_eq!(rt.eval("(at (at seen 'head) 1)")?.as_sym()?, "upd");
-        assert_eq!(rt.eval("(at (at seen 'n) 1)")?.as_i64()?, 2);
+        assert_eq!(i64::try_from(&rt.eval("(at (at seen 'n) 1)")?)?, 2);
         Ok(())
     })
     .unwrap();
@@ -592,7 +592,7 @@ fn a_restricted_q_request_cannot_bind_into_a_frame_the_embedder_has_open() {
 
         let k = rt.eval("(do (let k 1) (pump 0) k)")?;
         assert!(LANDED.load(Ordering::SeqCst), "the request was answered");
-        assert_eq!(k.as_i64()?, 1, "the embedder's k is its own");
+        assert_eq!(i64::try_from(&k)?, 1, "the embedder's k is its own");
         let refused = refusal(rt, reply.try_recv().ok());
         assert!(refused.contains("access"), "the let was refused: {refused}");
         assert!(rt.eval("k").is_err(), "nothing bound globally");
@@ -631,7 +631,7 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
 
         let z = rt.eval("(do (let z 1) (pump 0) z)");
         IPC_PORT.store(0, Ordering::SeqCst);
-        assert_eq!(z?.as_i64()?, 1);
+        assert_eq!(i64::try_from(&z?)?, 1);
         assert_eq!(IPC_REPLY.lock().unwrap().take(), Some(Reply::Long(3)));
         let ends = server.drain();
         assert_eq!(ends.len(), 1, "the guard saw the request: {ends:?}");

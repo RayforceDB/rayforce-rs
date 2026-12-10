@@ -1,8 +1,8 @@
 # :material-numeric: Integers
 
 Rayforce has four integer types: the unsigned byte `U8` plus three signed widths
-`I16`, `I32`, and `I64`. Each has an atom constructor, a typed reader, and a
-contiguous vector form.
+`I16`, `I32`, and `I64`. Each is a Rust type of the same name, the core's value
+with its null, and each has an atom and a contiguous vector form.
 
 /// note | Assume a live runtime
 ```rust
@@ -18,102 +18,91 @@ Runtime::scope(|rt| {
 
 ## Atoms
 
+An `i64` converts into a value directly. Every other width goes through its
+type: `U8::from(x)`, which cannot fail, or `I32::try_from(x)?`, which refuses
+the width's null. A value reads back into the native type with `TryFrom`.
+
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Runtime, Value, I16, I32, U8};
 # Runtime::scope(|rt| {
-let a = Value::u8(255);
-let b = Value::i16(-12345);
-let c = Value::i32(2_000_000_000);
+let a = Value::from(U8::from(255));
+let b = Value::from(I16::try_from(-12345)?);
+let c = Value::from(I32::try_from(2_000_000_000)?);
 let d = Value::try_from(i64::MAX)?;
 
-assert_eq!(a.as_u8()?, 255);
-assert_eq!(b.as_i16()?, -12345);
-assert_eq!(c.as_i32()?, 2_000_000_000);
-assert_eq!(d.as_i64()?, i64::MAX);
+assert_eq!(u8::try_from(&a)?, 255);
+assert_eq!(i16::try_from(&b)?, -12345);
+assert_eq!(i32::try_from(&c)?, 2_000_000_000);
+assert_eq!(i64::try_from(&d)?, i64::MAX);
 # Ok(())
 # }).unwrap();
 ```
 
-Readers are type-checked and return `rayforce::Result<T>`; asking for the wrong
-width is an error rather than a silent cast:
+Reads are type-checked; asking for the wrong width is an error rather than a
+silent cast:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
-assert!(Value::try_from(5)?.as_i32().is_err());
+assert!(i32::try_from(&Value::try_from(5)?).is_err());
 # Ok(())
 # }).unwrap();
 ```
 
-## Null sentinels
+## Nulls
 
-The null of each signed integer is its `MIN` value. There is no unsigned null.
-
-```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
-# use rayforce::Elem;
-# Runtime::scope(|rt| {
-assert!(Value::i16(i16::MIN).is_null());
-assert!(Value::i32(i32::MIN).is_null());
-assert!(Value::typed_null(Elem::I64)?.is_null());
-assert!(!Value::try_from(0)?.is_null());
-# Ok(())
-# }).unwrap();
-```
-
-Pair this with `Option<T>` for ergonomic null handling (see
-[Values & Conversions](values.md)):
+The null of each signed integer is its `MIN` value, named `I16::NULL`,
+`I32::NULL` and `I64::NULL`. `TryFrom` refuses the `MIN` value, so a number
+meant as data never turns into a null. `U8` has no null.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
-# use rayforce::Elem;
+# use rayforce::{Runtime, Value, Vector, I16, I32, I64};
 # Runtime::scope(|rt| {
-assert_eq!(Option::<i64>::try_from(&Value::typed_null(Elem::I64)?)?, None);
+assert!(Value::from(I16::NULL).is_null());
+assert!(Value::from(I32::NULL).is_null());
+assert_eq!(
+    Value::try_from(i64::MIN).unwrap_err().to_string(),
+    "range: i64::MIN is the core's I64 null; write I64::NULL to store a null"
+);
+
+let null = Value::from(I64::NULL);
+assert_eq!(I64::try_from(&null)?.get(), None);
+assert_eq!(Option::<i64>::try_from(&null)?, None);
+assert!(i64::try_from(&null).is_err()); // "expected i64, found null"
 # Ok(())
 # }).unwrap();
 ```
 
 ## Vectors
 
-`Value::vec(&[T])` builds a homogeneous integer vector with a single bulk copy.
-Annotate the element type — a bare literal defaults to `i32`.
+`Value::<Vector<I64>>::try_from(xs)?` builds an i64 vector from `i64`s with a
+single bulk copy. The other widths build from their own type with `From`.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{Runtime, Value, Vector, I16, I32, I64, U8};
 # Runtime::scope(|rt| {
-let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-assert_eq!(v.len(), 5);
-assert_eq!(v.as_slice(), &[1, 2, 3, 4, 5]);
+let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
+assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3), Some(4), Some(5)]);
 
-let bytes = Value::vec(&[1u8, 2, 3]);
-let shorts = Value::vec(&[-1i16, 0, 1]);
-let words = Value::vec(&[10i32, 20]);
+let bytes = Value::<Vector<U8>>::from([U8::from(1), U8::from(2), U8::from(3)]);
+let shorts = Value::<Vector<I16>>::from([I16::try_from(-1)?, I16::NULL, I16::try_from(1)?]);
+let words: Value<Vector<I32>> = (1..=3).map(I32::try_from).collect::<rayforce::Result<_>>()?;
+assert_eq!(shorts.iter().map(I16::get).collect::<Vec<_>>(), [Some(-1), None, Some(1)]);
+assert_eq!((bytes.len(), words.len()), (3, 3));
 # Ok(())
 # }).unwrap();
 ```
 
-`as_slice()` is zero-copy. The element type is part of the vector's kind, so
-reading a value of unknown kind narrows it first, and a mismatched element type
-is rejected there:
+The element type is part of the vector's kind, so reading a value of unknown
+kind narrows it first, and a mismatched element type is rejected there:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value,
-#     Vector, I32};
+# use rayforce::{Runtime, Value, Vector, I32};
 # Runtime::scope(|rt| {
-let v = Value::vec(&[1i64, 2, 3]).into_any();
+let v: Value = Value::try_from([1i64, 2, 3])?;
 assert!(Value::<Vector<I32>>::try_from(v).is_err());
 # Ok(())
 # }).unwrap();
 ```
-
-!!! tip "Annotate non-`i32` vectors"
-    `Value::vec(&[1, 2, 3])` is an `I32` vector. For `I64` write
-    `Value::vec(&[1i64, 2, 3])`; for `I16` write `Value::vec(&[1i16, 2, 3])`.
 
 See [Vectors](vector.md) for indexing, mutation, slicing, and nulls.

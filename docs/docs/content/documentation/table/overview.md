@@ -13,8 +13,8 @@ Runtime::scope(|_rt| {
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
-            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
-            Value::vec(&[10i64, 20, 30]).into_any(),
+            Value::try_from([101.5f64, 202.0, 303.25])?,
+            Value::try_from([10i64, 20, 30])?,
         ],
     )?;
     Ok(())
@@ -62,7 +62,7 @@ before handing a table off to a transform or query.
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["x"], &[Value::vec(&[1i64, 2, 3]).into_any()])?;
+    # let t = Value::table(&["x"], &[Value::try_from([1i64, 2, 3])?])?;
     let snapshot = t.clone();
     let trimmed = t.head(2)?;        // original is untouched
     assert_eq!(snapshot.nrows(), 3);

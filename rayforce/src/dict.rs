@@ -7,6 +7,7 @@ use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
 use rayforce_sys as sys;
+use std::iter::FusedIterator;
 
 impl Value<Dict> {
     /// Build a dict from a keys vector or list and a values vector or list,
@@ -79,6 +80,17 @@ impl Value<Dict> {
         self.len() == 0
     }
 
+    /// The entries as key and value pairs, each a new value, whether the
+    /// dict keeps its keys or values in a typed vector or in a list.
+    pub fn iter(&self) -> DictIter {
+        DictIter {
+            keys: self.keys(),
+            values: self.values(),
+            front: 0,
+            back: self.len(),
+        }
+    }
+
     /// The value at `key`: `Ok(None)` for a key the dict does not hold, and
     /// an error when the core fails to produce the value.
     pub fn get(&self, key: &Value) -> Result<Option<Value>> {
@@ -96,5 +108,73 @@ impl Value<Dict> {
         }
         // SAFETY: an owned, non-error value, whose reference the `Value` takes.
         Ok(Some(unsafe { Value::from_owned(r) }))
+    }
+}
+
+/// The entries of a [`Value<Dict>`] as key and value pairs:
+/// `for (k, v) in &dict`. It holds its own references to the dict's keys and
+/// values.
+///
+/// # Panics
+///
+/// When the core cannot box an element: a symbol read from a file whose
+/// symbol table could not be built (out of memory), or that lies outside it
+/// (a corrupt file).
+#[derive(Debug, Clone)]
+pub struct DictIter {
+    keys: Value,
+    values: Value,
+    front: usize,
+    back: usize,
+}
+
+impl DictIter {
+    #[expect(
+        clippy::panic,
+        reason = "Iterator has no Result; boxing an element in range fails only when the core cannot allocate or reads a corrupt symbol"
+    )]
+    fn entry(&self, idx: usize) -> (Value, Value) {
+        let pair = self
+            .keys
+            .element(idx)
+            .and_then(|k| self.values.element(idx).map(|v| (k, v)));
+        pair.unwrap_or_else(|e| panic!("rayforce: dict entry {idx}: {e}"))
+    }
+}
+
+impl Iterator for DictIter {
+    type Item = (Value, Value);
+    fn next(&mut self) -> Option<(Value, Value)> {
+        if self.front == self.back {
+            return None;
+        }
+        let entry = self.entry(self.front);
+        self.front += 1;
+        Some(entry)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = self.back - self.front;
+        (n, Some(n))
+    }
+}
+
+impl DoubleEndedIterator for DictIter {
+    fn next_back(&mut self) -> Option<(Value, Value)> {
+        if self.front == self.back {
+            return None;
+        }
+        self.back -= 1;
+        Some(self.entry(self.back))
+    }
+}
+
+impl ExactSizeIterator for DictIter {}
+impl FusedIterator for DictIter {}
+
+impl IntoIterator for &Value<Dict> {
+    type Item = (Value, Value);
+    type IntoIter = DictIter;
+    fn into_iter(self) -> DictIter {
+        self.iter()
     }
 }

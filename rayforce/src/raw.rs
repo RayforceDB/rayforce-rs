@@ -295,6 +295,16 @@ pub(crate) unsafe fn as_f64(v: Raw) -> f64 {
     // every type, and is the atom's value for the types that store an f64.
     unsafe { val(v).f64_ }
 }
+/// An f32 atom's value, which the core keeps widened in its f64 arm.
+#[inline]
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "the core widened the f32 into the arm, so narrowing it back is exact"
+)]
+pub(crate) unsafe fn as_f32(v: Raw) -> f32 {
+    // SAFETY: `v` is live (the module's contract), which is all `as_f64` needs.
+    unsafe { as_f64(v) as f32 }
+}
 /// Child object pointer (long strings / GUID payload).
 #[inline]
 pub(crate) unsafe fn child_obj(v: Raw) -> Raw {

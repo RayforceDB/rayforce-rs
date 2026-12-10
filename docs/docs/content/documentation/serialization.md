@@ -30,7 +30,7 @@ Runtime::scope(|_rt| {
     let bytes = v.serialize()?;
     let restored = Value::deserialize(&bytes)?;
 
-    assert_eq!(restored.as_i64()?, 123456789);
+    assert_eq!(i64::try_from(&restored)?, 123456789);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -39,9 +39,9 @@ Runtime::scope(|_rt| {
 A round-trip preserves the value exactly — including its formatting:
 
 ```rust
-use rayforce::{Runtime, Value};
+use rayforce::{Runtime, Value, Vector, I64};
 Runtime::scope(|_rt| {
-    let v = Value::vec(&[7i64, 8, 9]);
+    let v = Value::<Vector<I64>>::try_from([7i64, 8, 9])?;
     let back = Value::deserialize(&v.serialize()?)?;
     assert_eq!(v.to_string(), back.to_string());
     Ok(())
@@ -60,10 +60,10 @@ Runtime::scope(|_rt| {
         Value::deserialize(&v.serialize()?)
     }
 
-    assert_eq!(roundtrip(&Value::try_from(123.456)?)?.as_f64()?, 123.456);
+    assert_eq!(f64::try_from(&roundtrip(&Value::try_from(123.456)?)?)?, 123.456);
     assert_eq!(roundtrip(&Value::sym("hello"))?.as_sym()?, "hello");
     assert_eq!(roundtrip(&Value::string("a string"))?.as_string()?, "a string");
-    assert!(roundtrip(&Value::from(true))?.as_bool()?);
+    assert!(bool::try_from(&roundtrip(&Value::from(true))?)?);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -76,9 +76,9 @@ Vectors round-trip element-for-element; numeric vectors read back zero-copy:
 ```rust
 use rayforce::{Runtime, Sym, Value, Vector, I64};
 Runtime::scope(|_rt| {
-    let v = Value::vec(&[1i64, 2, 3, 4, 5]);
+    let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
     let back: Value<Vector<I64>> = Value::deserialize(&v.serialize()?)?.try_into()?;
-    assert_eq!(back.as_slice(), &[1, 2, 3, 4, 5]);
+    assert_eq!(back.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3), Some(4), Some(5)]);
 
     let syms = Value::sym_vec(&["a", "bb", "ccc"]);
     let back: Value<Vector<Sym>> = Value::deserialize(&syms.serialize()?)?.try_into()?;
@@ -101,7 +101,7 @@ Runtime::scope(|_rt| {
         &["sym", "px"],
         &[
             Value::sym_vec(&["AAPL", "MSFT"]).into_any(),
-            Value::vec(&[100.0f64, 200.0]).into_any(),
+            Value::try_from([100.0f64, 200.0])?,
         ],
     )?;
 
@@ -110,7 +110,7 @@ Runtime::scope(|_rt| {
 
     assert_eq!(restored.shape(), (2, 2));
     let px: Value<Vector<F64>> = restored.column("px")?.expect("a px column").try_into()?;
-    assert_eq!(px.as_slice(), &[100.0, 200.0]);
+    assert_eq!(px.iter().map(F64::get).collect::<Vec<_>>(), [Some(100.0), Some(200.0)]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

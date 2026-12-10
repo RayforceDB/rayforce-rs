@@ -11,8 +11,8 @@ Runtime::scope(|_rt| {
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
-            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
-            Value::vec(&[10i64, 20, 30]).into_any(),
+            Value::try_from([101.5f64, 202.0, 303.25])?,
+            Value::try_from([10i64, 20, 30])?,
         ],
     )?;
     Ok(())
@@ -33,7 +33,7 @@ Runtime::scope(|_rt| {
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     assert_eq!(t.ncols(), 3);
     assert_eq!(t.nrows(), 3);
     assert_eq!(t.shape(), (3, 3));
@@ -56,7 +56,7 @@ nothing); a position past the last column is an `Err`.
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let price = t.column("price")?;        // by name: Option<Value>
     let size  = t.column_at(2)?;           // by index
     let all   = t.columns()?;              // Vec<Value>, in column order
@@ -74,19 +74,21 @@ Runtime::scope(|_rt| {
 
 A column comes back as a plain `Value`; narrow it to its vector kind with
 `try_into`, which fails if the column holds another type. A fixed-width column's
-`as_slice()` then borrows its storage directly — no allocation, no copy.
+`as_slice()` then borrows its storage directly — no allocation, no copy — as a
+slice of the element type, `&[F64]` for an `F64` column. Each element's `get()`
+reads it, `None` for a null.
 
 ```rust
 # use rayforce::{Runtime, Table, Value, Vector, F64, I64};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let price_col: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;
-    let price: &[f64] = price_col.as_slice();
-    assert_eq!(price, &[101.5, 202.0, 303.25]);
+    let price: &[F64] = price_col.as_slice();
+    assert_eq!(price.iter().map(|x| x.get()).collect::<Vec<_>>(), [Some(101.5), Some(202.0), Some(303.25)]);
 
     let size_col: Value<Vector<I64>> = t.column_at(2)?.try_into()?;
-    let size: &[i64] = size_col.as_slice();
-    assert_eq!(size, &[10, 20, 30]);
+    let total: i64 = size_col.iter().filter_map(I64::get).sum();
+    assert_eq!(total, 60);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -95,24 +97,27 @@ Runtime::scope(|_rt| {
 !!! tip "Symbol and other columns"
     `as_slice()` applies to the fixed-width types: the numeric, boolean,
     temporal and GUID vectors. A symbol or string column has no slice; read
-    each element with `get`, below, or copy it out with `to_vec`.
+    each element with `get`, below, or walk them with `iter`.
 
 ## A single element
 
-On a narrowed column, `get(i)` returns the element at row `i` as a `Value`,
-which you can then read with the matching `as_*` accessor.
+On a narrowed fixed-width column, `get(i)` returns the element at row `i`, or
+`None` past the last row, and `column[i]` returns it or panics. On a symbol or
+string column, `get(i)` returns the element as a `Value`, read with `as_sym` or
+`as_string`.
 
 ```rust
 # use rayforce::{Runtime, Sym, Table, Value, Vector, F64};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let sym: Value<Vector<Sym>> = t.column("sym")?.expect("a sym column").try_into()?;
     let sym0 = sym.get(0)?.as_sym()?;
     assert_eq!(sym0, "AAPL");
 
     let price: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;
-    let price1 = price.get(1)?.as_f64()?;
-    assert_eq!(price1, 202.0);
+    assert_eq!(price.get(1).and_then(F64::get), Some(202.0));
+    assert_eq!(price[1].get(), Some(202.0));
+    assert_eq!(price.get(9), None); // past the last row
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

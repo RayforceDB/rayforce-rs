@@ -27,3 +27,10 @@ fn a_symbol_cannot_be_built_without_a_runtime() {
     assert!(!support::runtime_on_this_thread());
     let _ = rayforce::Value::sym("hello");
 }
+
+#[test]
+#[should_panic(expected = "Value::deserialize requires a live Runtime")]
+fn bytes_cannot_be_read_back_without_a_runtime() {
+    assert!(!support::runtime_on_this_thread());
+    let _ = rayforce::Value::deserialize(&[0u8; 16]);
+}

@@ -7,15 +7,15 @@ with idiomatic Rust and run them inside the RayforceDB runtime with little-to-no
 practical overhead.
 
 ```rust
-use rayforce::{col, sum, Runtime, Table, Value};
+use rayforce::{col, sum, Runtime, Table, Value, Vector, I64};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG"]).into_any(),
-            Value::vec(&[100.0f64, 200.0, 110.0, 300.0]).into_any(),
-            Value::vec(&[10i64, 20, 30, 40]).into_any(),
+            Value::try_from([100.0f64, 200.0, 110.0, 300.0])?,
+            Value::try_from([10i64, 20, 30, 40])?,
         ],
     )?;
 
@@ -42,7 +42,7 @@ between your Rust code and the engine for in-process work.
 !!! note "Zero-copy where it counts"
     A `Value` is a thin, reference-counted handle onto memory owned by the
     engine. Building a numeric column is a single `memcpy`
-    (`Value::vec(&[T])`), and reading it back is zero-copy: a numeric column is
+    (`Value::<Vector<I64>>::try_from([T])?`), and reading it back is zero-copy: a numeric column is
     exposed as a `&[T]` slice via `as_slice()` on its `Value<Vector<..>>` rather than copied
     element-by-element. Cloning a `Value` only bumps a refcount.
 
@@ -63,8 +63,8 @@ Runtime::scope(|_rt| {
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "AAPL"]).into_any(),
-            Value::vec(&[100.0f64, 200.0, 110.0]).into_any(),
-            Value::vec(&[10i64, 20, 30]).into_any(),
+            Value::try_from([100.0f64, 200.0, 110.0])?,
+            Value::try_from([10i64, 20, 30])?,
         ],
     )?;
 
@@ -82,7 +82,7 @@ Runtime::scope(|_rt| {
 
 !!! tip "Integer literals default to `i32`"
     A bare literal like `42` is `i32` in Rust. Annotate the element type when you
-    build non-`i32` vectors or atoms — `Value::vec(&[1i64, 2, 3])`,
+    build non-`i32` vectors or atoms — `Value::<Vector<I64>>::try_from([1i64, 2, 3])?`,
     `col("size").gt(15i64)`.
 
 ## :material-arrow-right: Next steps

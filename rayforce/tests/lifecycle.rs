@@ -26,8 +26,8 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::UnaryFn;
-use rayforce::{col, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription};
-use rayforce::{TcpClient, Value, Vector, I64};
+use rayforce::{col, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription, Vector, I64};
+use rayforce::{TcpClient, Value};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{
@@ -53,7 +53,7 @@ impl Drop for Kept {
             .iter()
             .map(|v| {
                 let v = v.downcast_ref::<Vector<I64>>().unwrap();
-                v.as_slice().iter().sum::<i64>()
+                v.iter().filter_map(I64::get).sum::<i64>()
             })
             .sum();
         KEPT_SUM.store(sum, Ordering::SeqCst);
@@ -95,7 +95,7 @@ thread_local! {
 }
 
 fn square(x: i64) -> rayforce::Result<i64> {
-    SQUARE.with(|f| f.call(&[Value::try_from(x)?])?.as_i64())
+    SQUARE.with(|f| i64::try_from(&f.call(&[Value::try_from(x)?])?))
 }
 
 #[test]
@@ -120,11 +120,19 @@ fn a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends() {
         || {
             thread::spawn(|| {
                 Runtime::scope(|_| {
-                    CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
-                    let others: Vec<_> = (0..64i64).map(|i| Value::vec(&[i; 3])).collect();
+                    CACHED.with(|c| {
+                        *c.borrow_mut() =
+                            Some(Value::<Vector<I64>>::try_from([1i64, 2, 3]).unwrap());
+                    });
+                    let others: Vec<_> = (0..64i64)
+                        .map(|i| Value::<Vector<I64>>::try_from([i; 3]).unwrap())
+                        .collect();
                     CACHED.with(|c| {
                         let c = c.borrow();
-                        assert_eq!(c.as_ref().unwrap().as_slice(), &[1, 2, 3]);
+                        assert_eq!(
+                            c.as_ref().unwrap().iter().map(I64::get).collect::<Vec<_>>(),
+                            [Some(1), Some(2), Some(3)]
+                        );
                     });
                     drop(others);
                     Ok(())
@@ -135,8 +143,11 @@ fn a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends() {
             .join()
             .unwrap();
             let next = Runtime::scope(|_| {
-                let mine = Value::vec(&[7i64, 8, 9]);
-                Ok((mine.ref_count(), mine.as_slice().to_vec()))
+                let mine = Value::<Vector<I64>>::try_from([7i64, 8, 9])?;
+                Ok((
+                    mine.ref_count(),
+                    mine.iter().filter_map(I64::get).collect::<Vec<_>>(),
+                ))
             });
             assert_eq!(next.unwrap(), (1, vec![7, 8, 9]));
         },
@@ -147,12 +158,14 @@ fn a_value_cached_in_a_thread_local_reads_back_until_its_scope_ends() {
 fn a_value_cached_in_one_scope_is_gone_in_the_next() {
     in_child("a_value_cached_in_one_scope_is_gone_in_the_next", || {
         Runtime::scope(|_| {
-            CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
+            CACHED.with(|c| {
+                *c.borrow_mut() = Some(Value::<Vector<I64>>::try_from([1i64, 2, 3]).unwrap());
+            });
             Ok(())
         })
         .unwrap();
         Runtime::scope(|_| {
-            let mine = Value::vec(&[7i64, 8, 9]);
+            let mine = Value::<Vector<I64>>::try_from([7i64, 8, 9])?;
             let stale = CACHED.with(|c| c.borrow_mut().take());
             assert!(
                 stale.is_none(),
@@ -160,7 +173,10 @@ fn a_value_cached_in_one_scope_is_gone_in_the_next() {
             );
             drop(stale);
             assert_eq!(mine.ref_count(), 1);
-            assert_eq!(mine.as_slice(), &[7, 8, 9]);
+            assert_eq!(
+                mine.iter().map(I64::get).collect::<Vec<_>>(),
+                [Some(7), Some(8), Some(9)]
+            );
             Ok(())
         })
         .unwrap();
@@ -187,7 +203,7 @@ fn a_close_hook_can_keep_its_argument_in_a_thread_local() {
             assert_eq!(KEPT_SUM.load(Ordering::SeqCst), HOOK_ARG_SUM);
             assert!(KEPT_ON_RUNTIME_THREAD.load(Ordering::SeqCst));
             assert_eq!(
-                Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64()).unwrap(),
+                Runtime::scope(|rt| i64::try_from(&rt.eval("(+ 1 1)")?)).unwrap(),
                 2
             );
         },
@@ -216,7 +232,7 @@ fn a_panic_in_the_closure_closes_its_connections_and_propagates() {
             assert_eq!(CLOSES.load(Ordering::SeqCst), 1, "the close hook ran once");
             assert_eq!(KEPT_SUM.load(Ordering::SeqCst), HOOK_ARG_SUM);
             assert_eq!(
-                Runtime::scope(|rt| rt.eval("(+ 2 2)")?.as_i64()).unwrap(),
+                Runtime::scope(|rt| i64::try_from(&rt.eval("(+ 2 2)")?)).unwrap(),
                 4
             );
         },
@@ -226,9 +242,9 @@ fn a_panic_in_the_closure_closes_its_connections_and_propagates() {
 #[test]
 fn the_next_scope_starts_on_another_thread_as_soon_as_one_returns() {
     for i in 0..200 {
-        let here = Runtime::scope(|rt| rt.eval("(+ 1 1)")?.as_i64());
+        let here = Runtime::scope(|rt| i64::try_from(&rt.eval("(+ 1 1)")?));
         assert_eq!(here.unwrap(), 2, "round {i}, this thread");
-        let there = thread::spawn(|| Runtime::scope(|rt| rt.eval("(+ 2 2)")?.as_i64()))
+        let there = thread::spawn(|| Runtime::scope(|rt| i64::try_from(&rt.eval("(+ 2 2)")?)))
             .join()
             .unwrap();
         assert_eq!(there.unwrap(), 4, "round {i}, another thread");
@@ -333,7 +349,10 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             assert_eq!(seen.len(), 9, "the kept handles were dropped: {seen:?}");
             let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
             assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
-            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
+            assert_eq!(
+                Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)).unwrap(),
+                1
+            );
         },
     );
 }
@@ -502,7 +521,10 @@ fn a_subscription_kept_in_a_thread_local_does_not_abort_at_thread_exit() {
             for (api, result) in sent {
                 assert!(refused_by(&result, api), "{api}: {result:?}");
             }
-            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
+            assert_eq!(
+                Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)).unwrap(),
+                1
+            );
         },
     );
 }
@@ -539,7 +561,9 @@ fn process_exit_inside_a_scope_exits_without_teardown() {
     let Some(out) = in_child("process_exit_inside_a_scope_exits_without_teardown", || {
         let peer = silent_peer();
         let _ = Runtime::scope(|rt| -> rayforce::Result<()> {
-            CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
+            CACHED.with(|c| {
+                *c.borrow_mut() = Some(Value::<Vector<I64>>::try_from([1i64, 2, 3]).unwrap());
+            });
             std::mem::forget(hooked_client(rt, peer)?);
             println!("exiting from inside the scope");
             std::process::exit(0);
@@ -585,7 +609,9 @@ fn process_exit_from_a_close_hook_exits_without_teardown() {
         || {
             let peer = silent_peer();
             let _ = Runtime::scope(|rt| {
-                CACHED.with(|c| *c.borrow_mut() = Some(Value::vec(&[1i64, 2, 3])));
+                CACHED.with(|c| {
+                    *c.borrow_mut() = Some(Value::<Vector<I64>>::try_from([1i64, 2, 3]).unwrap());
+                });
                 set_close_hook::<ExitOnClose>(rt, "exitonclose", "h")?;
                 // Closed by teardown, so the hook runs while the loop is
                 // being destroyed.
@@ -897,7 +923,10 @@ fn a_close_hook_cannot_send_on_a_kept_client_while_the_loop_closes() {
                 .expect("the close hook ran");
             let refusal = sent.expect_err("the send was refused");
             assert!(refusal.contains("event loop is closed"), "{refusal}");
-            assert_eq!(Runtime::scope(|rt| rt.eval("1")?.as_i64()).unwrap(), 1);
+            assert_eq!(
+                Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)).unwrap(),
+                1
+            );
         },
     );
 }

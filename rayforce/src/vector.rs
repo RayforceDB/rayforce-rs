@@ -1,27 +1,29 @@
 //! Typed homogeneous vectors: `Value<Vector<E>>`.
 //!
 //! The performance-critical path: [`Value::as_slice`] exposes a fixed-width
-//! vector's storage as a zero-copy slice of its cells, and [`Value::vec`]
-//! builds one from a slice in a single `memcpy` (`ray_vec_from_raw`) — both
-//! avoiding the element-by-element FFI loop the Python bindings pay. A GUID is
-//! a fixed-width element too: 16 raw bytes, `[u8; 16]` ([`Value::guid_vec`]).
+//! vector's storage as a zero-copy slice of its elements, the core's own
+//! values ([`I64`], [`F64`], ...), and `From<&[E]>` builds one from a slice in
+//! a single `memcpy` (`ray_vec_from_raw`); both avoid the element-by-element
+//! FFI loop the Python bindings pay.
 //!
 //! Mutators (`set`/`push`) follow the core's copy-on-write move semantics: they
 //! consume the current buffer and install the (possibly relocated) result. A
 //! write that fails leaves the value as it was.
 
+pub use crate::elem::{Date, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8};
 use crate::error::{check, owned, owned_kind_or_panic, Error, ErrorCode, Result};
 use crate::kinds::{Kind, Vector};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::types::Elem;
 use crate::value::Value;
-use crate::{Guid, Str};
+use crate::Str;
 use core::ffi::c_void;
-use core::ops::{Bound, Range, RangeBounds};
+use core::ops::{Bound, Index, Range, RangeBounds};
 use rayforce_sys as sys;
 
 pub(crate) mod sealed {
+    use crate::raw::Raw;
     use crate::types::Elem;
 
     pub trait Sealed {
@@ -31,76 +33,125 @@ pub(crate) mod sealed {
         const MARKER: &'static str;
     }
 
-    /// A Rust type laid out as a vector's cell, and the element marker of
-    /// the vector whose cells it is.
-    pub trait Native: Copy {
-        type Elem: super::FixedElem<Cell = Self>;
+    /// A fixed-width element: its atom and its null.
+    pub trait Fixed: Copy {
+        /// Whether this is the core's null; never for `B8` and `U8`.
+        fn is_null(self) -> bool;
+
+        /// A new atom holding `self`, the constructor's owned answer (an
+        /// atom or an owned error, never NULL).
+        ///
+        /// # Safety
+        /// On the runtime's thread.
+        unsafe fn atom(self) -> Raw;
+
+        /// The value an atom of this type holds.
+        ///
+        /// # Safety
+        /// `v` is a live atom of this type, on the runtime's thread.
+        unsafe fn read(v: Raw) -> Self;
     }
 }
 
-/// An element type of a vector, `E` in [`Vector<E>`]: the markers [`B8`],
-/// [`U8`], [`I16`], [`I32`], [`I64`], [`F32`], [`F64`], [`Date`], [`Time`],
-/// [`Timestamp`], [`Timespan`], [`Guid`], [`Sym`] and [`Str`], named after
-/// the core's types. Sealed.
+/// An element type of a vector, `E` in [`Vector<E>`]: [`B8`], [`U8`],
+/// [`I16`], [`I32`], [`I64`], [`F32`], [`F64`], [`Date`], [`Time`],
+/// [`Timestamp`], [`Timespan`], [`Guid`], and the text markers [`Sym`] and
+/// [`Str`], named after the core's types. Sealed.
 pub trait VecElem: sealed::Sealed {}
 
 /// A fixed-width element type: every [`VecElem`] but [`Sym`] and [`Str`].
-/// Its vector's storage is a slice of [`Cell`](FixedElem::Cell)s.
-pub trait FixedElem: VecElem {
-    /// The Rust type of one cell of the vector's storage: `i64` for [`I64`],
-    /// `i32` days for [`Date`], `u8` for [`B8`], `[u8; 16]` for [`Guid`].
-    type Cell: Copy;
-}
+/// Each is the core's value, null included, so a vector's storage is a slice
+/// of them. Sealed.
+///
+/// No element hands out its stored bits as a native number: `get()` answers
+/// an `Option`, so the core's null never reaches Rust as one.
+///
+/// ```compile_fail
+/// let n: i64 = rayforce::I64::NULL.get();
+/// ```
+/// ```compile_fail
+/// let n: i64 = rayforce::I64::NULL.0;
+/// ```
+/// Control:
+/// ```
+/// let n: Option<i64> = rayforce::I64::NULL.get();
+/// assert_eq!(n, None);
+/// ```
+///
+/// A text vector has no slice: its elements are of varying width.
+///
+/// ```compile_fail
+/// # rayforce::Runtime::scope(|_rt| {
+/// let s = rayforce::Value::sym_vec(&["a"]);
+/// let cells = s.as_slice();
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+/// Control:
+/// ```
+/// # use rayforce::{Value, Vector, I64};
+/// # rayforce::Runtime::scope(|_rt| {
+/// let v = Value::<Vector<I64>>::try_from([1i64, 2])?;
+/// let cells = v.as_slice();
+/// # Ok(())
+/// # }).unwrap();
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not convert into a value",
+    label = "no conversion from `{Self}`",
+    note = "`i64`, `f64` and `bool`, and a `Vec`, slice or array of them, convert directly",
+    note = "any other width goes through the core's type: `I32::try_from(x)?`, `U8::from(x)`",
+    note = "text is written `Value::sym(\"A\")` or `Value::string(\"A\")`"
+)]
+pub trait FixedElem: VecElem + sealed::Fixed {}
 
-/// Element markers, one per core type. Zero-sized, with a private field, so
-/// only the crate makes one; they appear in type position alone.
-macro_rules! elem_marker {
-    ($($name:ident: $what:literal),+ $(,)?) => {$(
-        #[doc = concat!("The element marker of ", $what, ": `Value<Vector<", stringify!($name), ">>`.")]
-        #[derive(Debug)]
-        pub struct $name(());
-    )+};
-}
-elem_marker!(
-    B8: "a boolean vector, one byte per element",
-    U8: "a byte vector",
-    I16: "an i16 vector",
-    I32: "an i32 vector",
-    I64: "an i64 vector",
-    F32: "an f32 vector",
-    F64: "an f64 vector",
-    Date: "a date vector, `i32` days since 2000-01-01",
-    Time: "a time vector, `i32` milliseconds since midnight",
-    Timestamp: "a timestamp vector, `i64` nanoseconds since 2000-01-01",
-    Timespan: "a timespan vector, signed `i64` nanoseconds",
-    Sym: "a symbol vector",
-);
+/// The element marker of a symbol vector: `Value<Vector<Sym>>`. Zero-sized,
+/// with a private field, so it appears in type position alone.
+#[derive(Debug)]
+pub struct Sym(());
 
+/// The sealed traits of a fixed-width element, with the constructor `$atom`
+/// and the reader `$read` of its atom.
 macro_rules! fixed_elem {
-    ($($marker:ty: $cell:ty = $elem:expr),+ $(,)?) => {$(
-        impl sealed::Sealed for $marker {
-            const ELEM: Elem = $elem;
-            const MARKER: &'static str = stringify!($marker);
+    ($($t:ident = $elem:ident, |$x:ident| $atom:expr, |$v:ident| $read:expr;)+) => {$(
+        impl sealed::Sealed for $t {
+            const ELEM: Elem = Elem::$elem;
+            const MARKER: &'static str = stringify!($t);
         }
-        impl VecElem for $marker {}
-        impl FixedElem for $marker {
-            type Cell = $cell;
+        impl VecElem for $t {}
+        impl FixedElem for $t {}
+        impl sealed::Fixed for $t {
+            fn is_null(self) -> bool {
+                self.get().is_none()
+            }
+            unsafe fn atom(self) -> Raw {
+                let $x = self.bits();
+                // SAFETY: on the runtime's thread (this function's contract);
+                // the constructor takes a plain value (a GUID's 16 bytes,
+                // which it copies) and answers an owned atom or error.
+                unsafe { $atom }
+            }
+            unsafe fn read($v: Raw) -> Self {
+                // SAFETY: `v` is a live atom of this type (this function's
+                // contract), whose value the arm reads.
+                Self::from_bits(unsafe { $read })
+            }
         }
     )+};
 }
 fixed_elem!(
-    B8: u8 = Elem::B8,
-    U8: u8 = Elem::U8,
-    I16: i16 = Elem::I16,
-    I32: i32 = Elem::I32,
-    I64: i64 = Elem::I64,
-    F32: f32 = Elem::F32,
-    F64: f64 = Elem::F64,
-    Date: i32 = Elem::Date,
-    Time: i32 = Elem::Time,
-    Timestamp: i64 = Elem::Timestamp,
-    Timespan: i64 = Elem::Timespan,
-    Guid: [u8; 16] = Elem::Guid,
+    B8 = B8, |x| sys::ray_bool(x != 0), |v| u8::from(raw::as_b8(v));
+    U8 = U8, |x| sys::ray_u8(x), |v| raw::as_u8(v);
+    I16 = I16, |x| sys::ray_i16(x), |v| raw::as_i16(v);
+    I32 = I32, |x| sys::ray_i32(x), |v| raw::as_i32(v);
+    I64 = I64, |x| sys::ray_i64(x), |v| raw::as_i64(v);
+    F32 = F32, |x| sys::ray_f32(x), |v| raw::as_f32(v);
+    F64 = F64, |x| sys::ray_f64(x), |v| raw::as_f64(v);
+    Date = Date, |x| sys::ray_date(i64::from(x)), |v| raw::as_i32(v);
+    Time = Time, |x| sys::ray_time(i64::from(x)), |v| raw::as_i32(v);
+    Timestamp = Timestamp, |x| sys::ray_timestamp(x), |v| raw::as_i64(v);
+    Timespan = Timespan, |x| sys::ray_timespan(x), |v| raw::as_i64(v);
+    Guid = Guid, |x| sys::ray_guid(x.as_ptr()), |v| raw::guid_bytes(v).unwrap_or([0; 16]);
 );
 
 impl sealed::Sealed for Sym {
@@ -114,15 +165,6 @@ impl sealed::Sealed for Str {
 }
 impl VecElem for Str {}
 
-macro_rules! native {
-    ($($cell:ty => $marker:ty),+ $(,)?) => {$(
-        impl sealed::Native for $cell {
-            type Elem = $marker;
-        }
-    )+};
-}
-native!(u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F32, f64 => F64, [u8; 16] => Guid);
-
 /// Cell `idx` of a vector payload whose cells are `T`.
 ///
 /// # Safety
@@ -135,84 +177,11 @@ unsafe fn cell<T: Copy>(base: *const u8, idx: usize) -> T {
     // SAFETY: `idx` is below the length, so the cell is inside the payload.
     let p = unsafe { base.cast::<T>().add(idx) };
     // SAFETY: an initialised, aligned cell of a live payload, and the callers'
-    // `T` (integers, floats, byte arrays) takes any bit pattern.
+    // `T` (the element newtypes) takes any bit pattern.
     unsafe { p.read() }
 }
 
 impl Value {
-    // ---- construction ----
-
-    /// Build a vector from a slice of fixed-width elements: a single `memcpy`,
-    /// followed by one pass over the payload that raises `HAS_NULLS` if it
-    /// already holds the type's sentinel — see [`Value::is_null_at`].
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-    /// and when the core cannot allocate the vector.
-    #[expect(
-        clippy::panic,
-        reason = "a constructor has no Result: failing to allocate panics, as Vec's do"
-    )]
-    pub fn vec<T: sealed::Native>(data: &[T]) -> Value<Vector<T::Elem>> {
-        Self::try_vec(data).unwrap_or_else(|e| panic!("rayforce: failed to build vector: {e}"))
-    }
-
-    /// [`Value::vec`], `Err` with [`ErrorCode::Oom`] where that panics: for a
-    /// conversion, which answers a `Result`.
-    pub(crate) fn try_vec<T: sealed::Native>(data: &[T]) -> Result<Value<Vector<T::Elem>>> {
-        assert_on_runtime_thread("Value::vec");
-        // SAFETY: on the runtime's thread (asserted above). The core copies
-        // `data.len()` cells of `T::Elem`'s width out of `data`, and each
-        // sealed `Native` cell is that width (`ray_type_sizes`).
-        let p = unsafe {
-            sys::ray_vec_from_raw(
-                <T::Elem as sealed::Sealed>::ELEM.code(),
-                data.as_ptr().cast::<c_void>(),
-                raw::to_i64(data.len()),
-            )
-        };
-        // SAFETY: the constructor's owned answer, just made on this thread.
-        let v = unsafe { owned(p) }?;
-        // SAFETY: not an error, so the vector of `T::Elem`s the core made.
-        Ok(unsafe { v.into_kind() })
-    }
-
-    /// Build a GUID vector (`RAY_GUID`) from 16-byte cells: one `memcpy` of
-    /// the whole slice, as [`Value::vec`] does — `Value::vec(data)` is the same
-    /// call. An all-zero cell is the GUID null and raises `HAS_NULLS` at
-    /// construction, so `is_null_at` reports it.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn guid_vec(data: &[[u8; 16]]) -> Value<Vector<Guid>> {
-        Self::vec(data)
-    }
-
-    /// Build a boolean vector (`RAY_BOOL`) from a slice of `bool`.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn bool_vec(data: &[bool]) -> Value<Vector<B8>> {
-        assert_on_runtime_thread("Value::bool_vec");
-        // bool is a 1-byte 0/1 value — reinterpret as the byte buffer.
-        // SAFETY: on the runtime's thread (asserted above). The core copies
-        // `data.len()` one-byte cells out of `data`, and a `bool` is one byte
-        // holding 0 or 1, as a `RAY_BOOL` cell does.
-        let p = unsafe {
-            sys::ray_vec_from_raw(
-                raw::type_id(sys::RAY_BOOL),
-                data.as_ptr().cast::<c_void>(),
-                raw::to_i64(data.len()),
-            )
-        };
-        // SAFETY: the constructor's owned answer, just made on this thread, a
-        // vector of `B8`s.
-        unsafe { owned_kind_or_panic(p, "build bool vector") }
-    }
-
     /// Build a symbol vector, interning each string.
     ///
     /// # Panics
@@ -309,67 +278,11 @@ impl<E: VecElem> Value<Vector<E>> {
         self.len() == 0
     }
 
-    /// True if element `idx` is null.
-    ///
-    /// Nulls are in-band. For the sentinel-encoded types (`i16`/`i32`/`i64`,
-    /// `f32`/`f64`, date/time/timestamp/timespan, GUID) the core first consults the
-    /// vector's `HAS_NULLS` attribute — raised by [`Value::vec`] when the raw
-    /// payload already holds a sentinel, and by `set_null` — and only
-    /// then compares the element against its sentinel (`i64::MIN`, `NaN`, the
-    /// all-zero GUID, ...). Symbol and string vectors skip the gate: the empty
-    /// symbol and the empty string *are* their nulls. `bool`/`u8` vectors are
-    /// never null.
-    ///
-    /// Because of the gate, a numeric sentinel written later through
-    /// `set` or `push` is not reported here; the boxed atom
-    /// still answers [`Value::is_null`], which is why
-    /// `to_vec::<Option<T>>()` maps it to `None` either way. Use `set_null` to
-    /// null an element.
-    pub fn is_null_at(&self, idx: usize) -> bool {
-        if idx >= self.len() {
-            return false;
-        }
-        // SAFETY: `self` is a live vector, which the core borrows; `idx` is
-        // below its length (checked above).
-        unsafe { sys::ray_vec_is_null(self.as_ptr(), raw::to_i64(idx)) }
-    }
-
-    /// Box element `idx` as a [`Value`]. Bounds-checked.
-    ///
-    /// Null elements of the sentinel-encoded types (integers, floats,
-    /// temporals, GUID) come back as the untyped null singleton
-    /// ([`Value::is_null`]). Symbol and string vectors carry their null
-    /// in-band, so an empty element comes back as the empty atom:
-    /// [`Value::is_null`] is true for it and an `Option<String>` read
-    /// yields `None`, while a plain `String` read still succeeds.
-    pub fn get(&self, idx: usize) -> Result<Value> {
-        self.as_any().element(idx)
-    }
-
-    /// Collect all elements, reading each with `T::try_from(&element)`:
-    /// `Vec<i64>`, or `Vec<Option<i64>>` to read nulls as `None`.
-    pub fn to_vec<T>(&self) -> Result<Vec<T>>
-    where
-        T: for<'a> TryFrom<&'a Value, Error = Error>,
-    {
-        let n = self.len();
-        let mut out = Vec::with_capacity(n);
-        for i in 0..n {
-            out.push(T::try_from(&self.get(i)?)?);
-        }
-        Ok(out)
-    }
-
-    /// Iterate over boxed elements.
-    pub fn iter(&self) -> VecIter<'_> {
-        VecIter::new(self.as_any(), self.len())
-    }
-
     /// Mark element `idx` as null: writes the type's sentinel into the payload
     /// (`i64::MIN`, `NaN`, symbol id 0, the empty string, the all-zero GUID)
-    /// and raises `HAS_NULLS` so `is_null_at` reports it. Rejected with `type`
-    /// for `bool`/`u8` vectors and for slices, and with `range` for an index
-    /// past the end.
+    /// and raises the core's null flag, as `set(idx, I64::NULL)` does. Rejected
+    /// with `type` for `bool`/`u8` vectors and for slices, and with `range`
+    /// for an index past the end.
     ///
     /// `is_null = false` is a no-op in the core — it cannot know the prior real
     /// value — so the sentinel stays and the element remains null until the
@@ -465,31 +378,79 @@ fn checked_range(range: impl RangeBounds<usize>, len: usize) -> Result<Range<usi
 }
 
 impl<E: FixedElem> Value<Vector<E>> {
-    /// Zero-copy view of the vector's storage as its cells: `&[i64]` for a
-    /// `Value<Vector<I64>>`, `&[i32]` days for a `Value<Vector<Date>>`, `&[u8]`
-    /// for a `Value<Vector<B8>>`. The slice borrows `self`, so it cannot
-    /// outlive the vector. A null reads as its sentinel (`i64::MIN`, `NaN`,
-    /// sixteen zero bytes).
-    pub fn as_slice(&self) -> &[E::Cell] {
+    /// A vector of `elems`, one copy: `Err` with [`ErrorCode::Oom`] when the
+    /// core cannot allocate it. The core scans the copy once and raises its
+    /// null flag if it holds a null.
+    pub(crate) fn try_from_elems(elems: &[E]) -> Result<Self> {
+        assert_on_runtime_thread("Value::from");
+        // SAFETY: on the runtime's thread (asserted above). The core copies
+        // `elems.len()` cells of `E`'s width out of `elems`, and each element
+        // newtype is that width (`#[repr(transparent)]` over the core's cell,
+        // `ray_type_sizes`).
+        let p = unsafe {
+            sys::ray_vec_from_raw(
+                E::ELEM.code(),
+                elems.as_ptr().cast::<c_void>(),
+                raw::to_i64(elems.len()),
+            )
+        };
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let v = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the vector of `E`s the core made.
+        Ok(unsafe { v.into_kind() })
+    }
+
+    /// [`try_from_elems`](Self::try_from_elems), panicking where it fails,
+    /// as `Vec`'s allocation does.
+    #[expect(
+        clippy::panic,
+        reason = "a conversion that cannot fail on its value has no Result: failing to allocate panics, as Vec's do"
+    )]
+    pub(crate) fn from_elems(elems: &[E]) -> Self {
+        Self::try_from_elems(elems)
+            .unwrap_or_else(|e| panic!("rayforce: failed to build vector: {e}"))
+    }
+
+    /// Zero-copy view of the vector's storage as its elements: `&[I64]` for a
+    /// `Value<Vector<I64>>`. No scan, no copy, no `Result`: a null is
+    /// [`I64::NULL`], whose `get()` is `None`. The slice borrows `self`, so it
+    /// cannot outlive the vector.
+    pub fn as_slice(&self) -> &[E] {
         let n = self.len();
         if n == 0 {
             return &[];
         }
         // SAFETY: `self` is a live vector, which `raw::data` reads.
-        let ptr = unsafe { raw::data(self.as_ptr()) }
-            .cast_const()
-            .cast::<E::Cell>();
-        // SAFETY: the payload holds `n` initialised cells of `E`, which
-        // `E::Cell` is laid out as (`ray_type_sizes`), aligned to that width by
-        // the allocator, and every bit pattern is a valid `E::Cell`. The slice
-        // borrows `self`, which keeps the vector alive, and every write through
-        // this crate takes `&mut self` or copies a shared vector first, so
-        // nothing changes it meanwhile.
+        let ptr = unsafe { raw::data(self.as_ptr()) }.cast_const().cast::<E>();
+        // SAFETY: the payload holds `n` initialised cells of `E`, which `E` is
+        // laid out as (`#[repr(transparent)]` over the cell, `ray_type_sizes`),
+        // aligned to that width by the allocator, and every bit pattern is a
+        // valid `E`. The slice borrows `self`, which keeps the vector alive,
+        // and every write through this crate takes `&mut self` or copies a
+        // shared vector first, so nothing changes it meanwhile.
         unsafe { std::slice::from_raw_parts(ptr, n) }
     }
 
-    /// Overwrite element `idx` with `elem`.
-    pub fn set(&mut self, idx: usize, elem: E::Cell) -> Result<()> {
+    /// Element `idx`, or `None` past the end only: a null element is
+    /// `Some(I64::NULL)`.
+    pub fn get(&self, idx: usize) -> Option<E> {
+        self.as_slice().get(idx).copied()
+    }
+
+    /// The elements, front to back or back to front.
+    pub fn iter(&self) -> std::iter::Copied<std::slice::Iter<'_, E>> {
+        self.as_slice().iter().copied()
+    }
+
+    /// Overwrite element `idx` with `elem`. A null, such as `I64::NULL`, is
+    /// then written through the core's set-null call, as
+    /// [`set_null`](Self::set_null) writes it, so the core counts it as null.
+    /// A slice is copied into a vector of its own first, whatever `elem` is.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Range`] past the end, and the core's error when it cannot
+    /// copy a shared vector or a slice.
+    pub fn set(&mut self, idx: usize, elem: E) -> Result<()> {
         // Bounds-check here, so the error names the index and the length.
         let n = self.len();
         if idx >= n {
@@ -498,9 +459,9 @@ impl<E: FixedElem> Value<Vector<E>> {
                 format!("set: index {idx} out of range for length {n}"),
             ));
         }
-        // SAFETY: `self` is a live vector of `E::Cell` cells whose reference is
-        // the one a growing write takes; the core copies one cell of
-        // `size_of::<E::Cell>()` bytes from `elem`, and `idx` is in range.
+        // SAFETY: `self` is a live vector of `E` cells whose reference is the
+        // one a growing write takes; the core copies one cell of `E`'s width
+        // from `elem`, and `idx` is in range.
         let r = unsafe {
             sys::ray_vec_set(
                 self.as_ptr(),
@@ -509,19 +470,104 @@ impl<E: FixedElem> Value<Vector<E>> {
             )
         };
         // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "set") }
+        unsafe { self.install_mutation(r, "set") }?;
+        if sealed::Fixed::is_null(elem) {
+            // The write left the null's bits in a vector of its own, never a
+            // slice; the set-null call raises the flag the core reads them by.
+            self.set_null(idx, true)?;
+        }
+        Ok(())
     }
 
-    /// Append `elem`.
-    pub fn push(&mut self, elem: E::Cell) -> Result<()> {
-        // SAFETY: `self` is a live vector of `E::Cell` cells whose reference is
-        // the one a growing write takes; the core copies
-        // `size_of::<E::Cell>()` bytes from `elem`.
+    /// Append `elem`. A null, such as `I64::NULL`, is written through the
+    /// core's set-null call, so the core counts it as null.
+    ///
+    /// # Errors
+    /// The core's error when it cannot grow the vector; the vector is left as
+    /// it was.
+    pub fn push(&mut self, elem: E) -> Result<()> {
+        // SAFETY: `self` is a live vector of `E` cells whose reference is the
+        // one a growing write takes; the core copies one cell of `E`'s width
+        // from `elem`.
         let r = unsafe { sys::ray_vec_append(self.as_ptr(), (&raw const elem).cast::<c_void>()) };
         // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "push") }
+        unsafe { self.install_mutation(r, "push") }?;
+        if sealed::Fixed::is_null(elem) {
+            // The append left the null's bits; the set-null call raises the
+            // flag the core reads them by.
+            self.set_null(self.len() - 1, true)?;
+        }
+        Ok(())
     }
 }
+
+/// Element `idx`, panicking past the end as a slice does.
+impl<E: FixedElem> Index<usize> for Value<Vector<E>> {
+    type Output = E;
+    fn index(&self, idx: usize) -> &E {
+        &self.as_slice()[idx]
+    }
+}
+
+impl<'a, E: FixedElem> IntoIterator for &'a Value<Vector<E>> {
+    type Item = E;
+    type IntoIter = std::iter::Copied<std::slice::Iter<'a, E>>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// A vector of the elements, nulls included.
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+/// and when the core cannot allocate the vector.
+impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
+    fn from_iter<I: IntoIterator<Item = E>>(iter: I) -> Self {
+        Self::from_elems(&iter.into_iter().collect::<Vec<E>>())
+    }
+}
+
+/// Appends each element, nulls included.
+///
+/// # Panics
+///
+/// When the core cannot grow the vector, as `Vec`'s `extend` panics.
+impl<E: FixedElem> Extend<E> for Value<Vector<E>> {
+    #[expect(
+        clippy::panic,
+        reason = "Extend has no Result; a push that fails on an element it accepts is an allocation failure"
+    )]
+    fn extend<I: IntoIterator<Item = E>>(&mut self, iter: I) {
+        for e in iter {
+            if let Err(err) = self.push(e) {
+                panic!("rayforce: extend: {err}");
+            }
+        }
+    }
+}
+
+/// Boxed reads of a text vector's elements, until text has a read type of
+/// its own.
+macro_rules! text_reads {
+    ($($t:ty),+) => {$(
+        impl Value<Vector<$t>> {
+            /// Box element `idx` as a [`Value`]. Bounds-checked. An empty
+            /// element, the core's null for text, comes back as the empty
+            /// atom, for which [`Value::is_null`] is true.
+            pub fn get(&self, idx: usize) -> Result<Value> {
+                self.as_any().element(idx)
+            }
+
+            /// Iterate over the boxed elements.
+            pub fn iter(&self) -> impl Iterator<Item = Result<Value>> + '_ {
+                VecIter::new(self.as_any(), self.len())
+            }
+        }
+    )+};
+}
+text_reads!(Sym, Str);
 
 impl Value {
     /// Box element `idx` of a vector or a list as a [`Value`]. Bounds-checked.
@@ -547,46 +593,37 @@ impl Value {
             return Ok(unsafe { Self::from_borrowed(e) });
         }
         let t = u32::from(self.abs_type().unsigned_abs());
-        // SYM/STR carry their null in-band (the empty symbol / empty string
-        // *is* the null): box it, so callers get an atom `is_null`
-        // recognises. Every other nullable type has a sentinel that would
-        // otherwise box as an ordinary value, so those collapse to the
-        // untyped null singleton.
-        // SAFETY: `self` is a live vector, which the core borrows; `idx` is
-        // below its length (checked above).
-        let null = unsafe { sys::ray_vec_is_null(self.as_ptr(), raw::to_i64(idx)) };
-        if !matches!(t, sys::RAY_SYM | sys::RAY_STR) && null {
-            return Ok(Self::null());
-        }
         // SAFETY: `self` is a live vector (checked above), which `raw::data` reads.
         let base = unsafe { raw::data(self.as_ptr()) }.cast_const();
         // Each fixed-width arm reads cell `idx` of a payload whose cells are
-        // the type its tag names (`ray_type_sizes`); `idx` is below the length.
+        // the element type its tag names (`ray_type_sizes`), `idx` below the
+        // length, and boxes it as an atom of that type, a null as the typed
+        // null.
         let v = match t {
             // SAFETY: a bool vector's cells are one byte each.
-            sys::RAY_BOOL => Self::bool(unsafe { cell::<u8>(base, idx) } != 0),
+            sys::RAY_BOOL => Self::from(unsafe { cell::<B8>(base, idx) }),
             // SAFETY: a u8 vector's cells are one byte each.
-            sys::RAY_U8 => Self::u8(unsafe { cell(base, idx) }),
+            sys::RAY_U8 => Self::from(unsafe { cell::<U8>(base, idx) }),
             // SAFETY: an i16 vector's cells are i16.
-            sys::RAY_I16 => Self::i16(unsafe { cell(base, idx) }),
+            sys::RAY_I16 => Self::from(unsafe { cell::<I16>(base, idx) }),
             // SAFETY: an i32 vector's cells are i32.
-            sys::RAY_I32 => Self::i32(unsafe { cell(base, idx) }),
+            sys::RAY_I32 => Self::from(unsafe { cell::<I32>(base, idx) }),
             // SAFETY: an i64 vector's cells are i64.
-            sys::RAY_I64 => Self::i64(unsafe { cell(base, idx) }),
+            sys::RAY_I64 => Self::from(unsafe { cell::<I64>(base, idx) }),
             // SAFETY: an f32 vector's cells are f32.
-            sys::RAY_F32 => Self::f32(unsafe { cell(base, idx) }),
+            sys::RAY_F32 => Self::from(unsafe { cell::<F32>(base, idx) }),
             // SAFETY: an f64 vector's cells are f64.
-            sys::RAY_F64 => Self::f64(unsafe { cell(base, idx) }),
+            sys::RAY_F64 => Self::from(unsafe { cell::<F64>(base, idx) }),
             // SAFETY: a date vector's cells are i32 days.
-            sys::RAY_DATE => Self::date_days(unsafe { cell(base, idx) }),
+            sys::RAY_DATE => Self::from(unsafe { cell::<Date>(base, idx) }),
             // SAFETY: a time vector's cells are i32 milliseconds.
-            sys::RAY_TIME => Self::time_millis(unsafe { cell(base, idx) }),
+            sys::RAY_TIME => Self::from(unsafe { cell::<Time>(base, idx) }),
             // SAFETY: a timestamp vector's cells are i64 nanoseconds.
-            sys::RAY_TIMESTAMP => Self::timestamp_nanos(unsafe { cell(base, idx) }),
+            sys::RAY_TIMESTAMP => Self::from(unsafe { cell::<Timestamp>(base, idx) }),
             // SAFETY: a timespan vector's cells are i64 nanoseconds.
-            sys::RAY_TIMESPAN => Self::timespan_nanos(unsafe { cell(base, idx) }),
+            sys::RAY_TIMESPAN => Self::from(unsafe { cell::<Timespan>(base, idx) }),
             // SAFETY: a GUID vector's cells are 16 bytes.
-            sys::RAY_GUID => Self::guid(&unsafe { cell::<[u8; 16]>(base, idx) }),
+            sys::RAY_GUID => Self::from(unsafe { cell::<Guid>(base, idx) }),
             // SAFETY: `self` is a symbol vector and `idx` is below its length.
             sys::RAY_SYM => unsafe { self.sym_at(idx) }?,
             sys::RAY_STR => {
@@ -729,7 +766,7 @@ impl<K: Kind> Value<K> {
 
 /// Iterator over a vector's or a list's boxed elements.
 #[derive(Debug)]
-pub struct VecIter<'a> {
+pub(crate) struct VecIter<'a> {
     value: &'a Value,
     idx: usize,
     len: usize,
@@ -783,11 +820,37 @@ mod tests {
         .unwrap();
     }
 
+    // RayforceDB/rayforce#2520: the core's vector null test counts its
+    // minimum as null only while the vector's null flag is raised, and its
+    // append does not raise it. The crate never appends a null that way (a
+    // push of `I64::NULL` goes through the set-null call), so the case is
+    // built with the core's append here. The newtype reads the minimum as
+    // null always, the atom rule; when the core keeps a validity mask the two
+    // agree, and this test is to revisit.
+    #[test]
+    fn a_minimum_appended_with_the_flag_clear_reads_none() {
+        Runtime::scope(|_rt| {
+            let mut v = Value::<Vector<I64>>::try_from([1i64])?;
+            let min = i64::MIN;
+            // SAFETY: `v` is a live i64 vector whose reference is the one a
+            // growing write takes; the core copies 8 bytes from `min`.
+            let r = unsafe { sys::ray_vec_append(v.as_ptr(), (&raw const min).cast::<c_void>()) };
+            // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
+            unsafe { v.install_mutation(r, "append") }?;
+            assert_eq!(v[1].get(), None);
+            // SAFETY: `v` is a live vector and 1 is below its length.
+            let core_null = unsafe { sys::ray_vec_is_null(v.as_ptr(), 1) };
+            assert!(!core_null, "the core now counts it as null: revisit #2520");
+            Ok(())
+        })
+        .unwrap();
+    }
+
     // ray_cow answers NULL when its copy fails to allocate.
     #[test]
     fn a_null_answer_is_oom_and_keeps_the_value() {
         Runtime::scope(|_rt| {
-            let mut v = Value::vec(&[1i64, 2, 3]);
+            let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
             let held = v.as_ptr();
             // SAFETY: NULL is `ray_cow`'s answer for a failed copy.
             let r = unsafe { v.try_install(std::ptr::null_mut()) };
@@ -801,7 +864,10 @@ mod tests {
             assert!(kept, "try_install(NULL) replaced the value");
             assert_eq!(err.code(), ErrorCode::Oom, "{err}");
             assert_eq!(err.to_string(), "oom");
-            assert_eq!(v.as_slice(), &[1, 2, 3]);
+            assert_eq!(
+                v.iter().map(I64::get).collect::<Vec<_>>(),
+                [Some(1), Some(2), Some(3)]
+            );
             Ok(())
         })
         .unwrap();

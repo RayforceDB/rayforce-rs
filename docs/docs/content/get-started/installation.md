@@ -112,8 +112,7 @@ Then edit `rayforce-sys/build.rs` to match — `CORE_VERSION` is the tag without
 its leading `v`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum,
-#     Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 const CORE_VERSION: &str = "3.5.0";
 const CORE_COMMIT: &str = "1a2b3c4";
@@ -168,18 +167,19 @@ or in `Cargo.toml`:
 rayforce = "1"
 ```
 
-### The `chrono` feature (default)
+### The `chrono` feature
 
-The `chrono` feature is enabled by default. It adds conversions between
-RayforceDB temporal types and [`chrono`](https://docs.rs/chrono) types —
-`NaiveDate` ↔ date, `NaiveTime` ↔ time, and `DateTime<Utc>` ↔ timestamp (the
-RayforceDB epoch is `2000-01-01`).
+The `chrono` feature is off by default. It adds conversions between the
+RayforceDB temporal types and [`chrono`](https://docs.rs/chrono) types:
+`NaiveDate` and `Date`, `NaiveTime` and `Time`, `DateTime<Utc>` and
+`Timestamp`, `chrono::Duration` and `Timespan` (the RayforceDB epoch is
+`2000-01-01`).
 
-To build without it, disable default features:
+To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "1", default-features = false }
+rayforce = { version = "1", features = ["chrono"] }
 ```
 
 ## :material-arrow-right: Next steps

@@ -12,8 +12,8 @@ Runtime::scope(|_rt| {
         &["sym", "price", "size"],
         &[
             Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
-            Value::vec(&[101.5f64, 202.0, 303.25]).into_any(),
-            Value::vec(&[10i64, 20, 30]).into_any(),
+            Value::try_from([101.5f64, 202.0, 303.25])?,
+            Value::try_from([10i64, 20, 30])?,
         ],
     )?;
     Ok(())
@@ -26,7 +26,7 @@ Runtime::scope(|_rt| {
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let top = t.head(2)?;
     assert_eq!(top.nrows(), 2);
     println!("{top}");
@@ -52,7 +52,7 @@ Runtime::scope(|_rt| {
 ```rust
 # use rayforce::{Runtime, Sym, Table, Value, Vector};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let bottom = t.tail(2)?;
     let sym: Value<Vector<Sym>> = bottom.column("sym")?.expect("a sym column").try_into()?;
     assert_eq!(sym.get(0)?.as_sym()?, "MSFT");
@@ -70,7 +70,7 @@ the front (like `head`), and a **negative** `n` takes from the end (like
 ```rust
 # use rayforce::{Runtime, Sym, Table, Value, Vector};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let first_two = t.take(2)?;     // same rows as head(2)
     let last_two  = t.take(-2)?;    // same rows as tail(2)
 

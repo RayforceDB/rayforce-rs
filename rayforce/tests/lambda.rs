@@ -7,19 +7,11 @@ fn direct_call_scalar() {
     Runtime::scope(|_rt| {
         let square = Fn::new("(fn [x] (* x x))").unwrap();
         assert_eq!(
-            square
-                .call(&[Value::try_from(5)?])
-                .unwrap()
-                .as_i64()
-                .unwrap(),
+            i64::try_from(&square.call(&[Value::try_from(5)?]).unwrap()).unwrap(),
             25
         );
         assert_eq!(
-            square
-                .call(&[Value::try_from(10)?])
-                .unwrap()
-                .as_i64()
-                .unwrap(),
+            i64::try_from(&square.call(&[Value::try_from(10)?]).unwrap()).unwrap(),
             100
         );
         Ok(())
@@ -32,11 +24,7 @@ fn accepts_whitespace_after_lambda_open_paren() {
     Runtime::scope(|_rt| {
         let square = Fn::new("( fn [x] (* x x))").unwrap();
         assert_eq!(
-            square
-                .call(&[Value::try_from(6)?])
-                .unwrap()
-                .as_i64()
-                .unwrap(),
+            i64::try_from(&square.call(&[Value::try_from(6)?]).unwrap()).unwrap(),
             36
         );
         Ok(())
@@ -49,10 +37,11 @@ fn direct_call_multiple_args() {
     Runtime::scope(|_rt| {
         let add = Fn::new("(fn [x y] (+ x y))").unwrap();
         assert_eq!(
-            add.call(&[Value::try_from(5)?, Value::try_from(3)?])
-                .unwrap()
-                .as_i64()
-                .unwrap(),
+            i64::try_from(
+                &add.call(&[Value::try_from(5)?, Value::try_from(3)?])
+                    .unwrap()
+            )
+            .unwrap(),
             8
         );
         Ok(())
@@ -64,10 +53,11 @@ fn direct_call_multiple_args() {
 fn call_over_vector() {
     Runtime::scope(|_rt| {
         let square = Fn::new("(fn [x] (* x x))").unwrap();
-        let r: Value<Vector<I64>> = square
-            .call(&[Value::vec(&[2i64, 3, 4]).into_any()])?
-            .try_into()?;
-        assert_eq!(r.as_slice(), &[4, 9, 16]);
+        let r: Value<Vector<I64>> = square.call(&[Value::try_from([2i64, 3, 4])?])?.try_into()?;
+        assert_eq!(
+            r.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(4), Some(9), Some(16)]
+        );
         Ok(())
     })
     .unwrap();
@@ -89,7 +79,7 @@ fn apply_in_select() {
             &["id", "value"],
             &[
                 Value::sym_vec(&["a", "b", "c"]).into_any(),
-                Value::vec(&[2i64, 3, 4]).into_any(),
+                Value::try_from([2i64, 3, 4])?,
             ],
         )
         .unwrap();
@@ -106,7 +96,10 @@ fn apply_in_select() {
             .column("squared")?
             .expect("the squared column")
             .try_into()?;
-        assert_eq!(squared.as_slice(), &[4, 9, 16]);
+        assert_eq!(
+            squared.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(4), Some(9), Some(16)]
+        );
         Ok(())
     })
     .unwrap();
@@ -119,7 +112,7 @@ fn apply_with_aggregation() {
             &["id", "value"],
             &[
                 Value::sym_vec(&["a", "b", "c", "d"]).into_any(),
-                Value::vec(&[2i64, 3, 4, 5]).into_any(),
+                Value::try_from([2i64, 3, 4, 5])?,
             ],
         )
         .unwrap();
@@ -136,12 +129,9 @@ fn apply_with_aggregation() {
             out.column("sum_sq")?
                 .expect("the sum_sq column")
                 .downcast_ref::<Vector<I64>>()
-                .expect("an i64 column")
-                .get(0)
-                .unwrap()
-                .as_i64()
-                .unwrap(),
-            54
+                .expect("an i64 column")[0]
+                .get(),
+            Some(54)
         );
         Ok(())
     })

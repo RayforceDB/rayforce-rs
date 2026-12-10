@@ -28,12 +28,12 @@ managed by Rust's RAII:
   when the last handle goes away.
 
 ```rust
-use rayforce::{Runtime, Value};
+use rayforce::{Runtime, Value, Vector, I64};
 Runtime::scope(|_rt| {
-    let a = Value::vec(&[1i64, 2, 3]);
+    let a = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     let b = a.clone();   // same payload, refcount += 1
     drop(b);             // refcount -= 1; `a` still valid
-    assert_eq!(a.as_slice(), &[1, 2, 3]);
+    assert_eq!(a.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3)]);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -97,10 +97,10 @@ Runtime::scope(|rt| { out = Some(rt.eval("1")?); Ok(()) })?;
 ```
 
 ```rust
-use rayforce::Runtime;
+use rayforce::{Runtime, Vector, I64};
 
 // Extracting plain data is the way through.
-let sum = Runtime::scope(|rt| Ok(rt.eval("(+ 1 1)")?.as_i64()?))?;
+let sum = Runtime::scope(|rt| Ok(i64::try_from(&rt.eval("(+ 1 1)")?)?))?;
 assert_eq!(sum, 2);
 # Ok::<(), rayforce::Error>(())
 ```
@@ -146,23 +146,25 @@ You never observe an unmaterialized result.
 
 Reading a numeric vector back into Rust is zero-copy. On a
 `Value<Vector<I64>>` (or any fixed-width element type), `as_slice()` returns a
-`&[i64]` that borrows directly from engine-owned memory — no per-element
-conversion, no intermediate `Vec`:
+`&[I64]` that borrows directly from engine-owned memory — no per-element
+conversion, no intermediate `Vec`. `I64` is the core's i64 as it is stored,
+null included, and its `get()` answers `None` for the null:
 
 ```rust
-use rayforce::{Runtime, Value};
+use rayforce::{Runtime, Value, Vector, F64};
 Runtime::scope(|_rt| {
-    let prices = Value::vec(&[100.0f64, 200.0, 110.0]);
-    let slice: &[f64] = prices.as_slice();   // borrows engine memory, no copy
-    assert_eq!(slice, &[100.0, 200.0, 110.0]);
+    let prices = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0])?;
+    let slice: &[F64] = prices.as_slice();   // borrows engine memory, no copy
+    let total: f64 = slice.iter().filter_map(|x| x.get()).sum();
+    assert_eq!(total, 410.0);
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
 
 The same applies to temporal, boolean and GUID vectors: `as_slice()` on a
-`Value<Vector<Date>>` is the `&[i32]` day offsets, on a `Value<Vector<B8>>` the
-`&[u8]` bytes.
+`Value<Vector<Date>>` is a `&[Date]`, on a `Value<Vector<B8>>` a `&[B8]`, one
+byte per element.
 
 ## :material-arrow-right: Next steps
 

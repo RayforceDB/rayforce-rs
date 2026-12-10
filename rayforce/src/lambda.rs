@@ -21,11 +21,11 @@
 //! Runtime::scope(|_rt| {
 //!     let square = Fn::new("(fn [x] (* x x))").unwrap();
 //!     // On a scalar…
-//!     assert_eq!(square.call(&[Value::try_from(5)?])?.as_i64()?, 25);
+//!     assert_eq!(i64::try_from(&square.call(&[Value::try_from(5)?])?)?, 25);
 //!     // …or element-wise over a vector.
-//!     let v = square.call(&[Value::vec(&[2i64, 3, 4]).into_any()]).unwrap();
+//!     let v = square.call(&[Value::try_from([2i64, 3, 4])?]).unwrap();
 //!     let v: Value<Vector<I64>> = v.try_into().unwrap();
-//!     assert_eq!(v.as_slice(), &[4, 9, 16]);
+//!     assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(4), Some(9), Some(16)]);
 //!     Ok(())
 //! })
 //! # .unwrap();
@@ -40,7 +40,7 @@
 //!         &["id", "value"],
 //!         &[
 //!             Value::sym_vec(&["a", "b", "c"]).into_any(),
-//!             Value::vec(&[2i64, 3, 4]).into_any(),
+//!             Value::try_from([2i64, 3, 4])?,
 //!         ],
 //!     )
 //!     .unwrap();
@@ -53,7 +53,7 @@
 //!         .execute()
 //!         .unwrap();
 //!     let squared: Value<Vector<I64>> = out.column("squared").unwrap().unwrap().try_into().unwrap();
-//!     assert_eq!(squared.as_slice(), &[4, 9, 16]);
+//!     assert_eq!(squared.iter().map(I64::get).collect::<Vec<_>>(), [Some(4), Some(9), Some(16)]);
 //!     Ok(())
 //! })
 //! # .unwrap();
@@ -66,7 +66,7 @@
 //! Runtime::scope(|rt| {
 //!     rt.eval("(load \"prelude.rfl\")").unwrap(); // defines e.g. a `sq` lambda
 //!     let sq = Fn::from_global("sq").unwrap();
-//!     assert_eq!(sq.call(&[Value::try_from(9)?])?.as_i64()?, 81);
+//!     assert_eq!(i64::try_from(&sq.call(&[Value::try_from(9)?])?)?, 81);
 //!     Ok(())
 //! })
 //! # .unwrap();
