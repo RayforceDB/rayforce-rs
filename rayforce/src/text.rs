@@ -449,8 +449,16 @@ impl sealed::TextCell for Str {
         // SAFETY: `v` is a live string vector, which the core borrows, and
         // `idx` is below its length; `len` is a live place for it to write.
         let p = unsafe { sys::ray_str_vec_get(v.as_ptr(), raw::to_i64(idx), &raw mut len) };
-        if p.is_null() || len == 0 {
+        if len == 0 {
             return Ok(None);
+        }
+        // A string of `len` bytes that resolves to nothing is pooled in a
+        // vector with no pool (`ray_str_vec_get`, src/vec/vec.c): corrupt,
+        // not the empty value.
+        if p.is_null() {
+            Error::check_code(sys::ray_err_t_RAY_ERR_CORRUPT, || {
+                format!("string {idx} has {len} bytes and no pool to hold them")
+            })?;
         }
         // SAFETY: `p` points at the `len` bytes of string `idx`, valid until
         // `v` is written or released; the borrow is `v`'s, and every write
