@@ -3,6 +3,7 @@
 
 mod containers;
 mod elements;
+mod failed_write;
 mod lambda;
 mod scalars;
 mod serde;

@@ -15,7 +15,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-mod support;
+use crate::support;
 
 use rayforce::text::string;
 use rayforce::types::{List, Str, Vector, WithCapacity, I64};
