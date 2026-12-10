@@ -315,8 +315,10 @@ impl<K: Kind> Value<K> {
     /// # Safety
     /// The object is of kind `K2`: `K2::holds` is true of it.
     pub(crate) unsafe fn into_kind<K2: Kind>(self) -> Value<K2> {
+        // The reference moves to the new handle, so this one must not drop.
+        let this = std::mem::ManuallyDrop::new(self);
         Value {
-            ptr: non_null(self.into_raw()),
+            ptr: this.ptr,
             _kind: PhantomData,
         }
     }
