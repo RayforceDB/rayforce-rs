@@ -446,13 +446,23 @@ mod chrono_impls {
 
     /// A time of day, in whole milliseconds since midnight: what is below a
     /// millisecond is truncated toward zero, never rounded, so 13:30:45.999999
-    /// becomes 13:30:45.999. A leap second reads as the second's last
-    /// millisecond plus its fraction, as chrono counts it. Never fails: every
-    /// `NaiveTime` fits the core's `i32` milliseconds.
+    /// becomes 13:30:45.999.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a leap second, which chrono writes as a
+    /// nanosecond count of a billion or more: the core has none, and would
+    /// hold 23:59:60.500 as 24:00:00.500, past the day's last millisecond.
     #[cfg_attr(docsrs, doc(cfg(feature = "chrono")))]
     impl TryFrom<NaiveTime> for Time {
         type Error = Error;
         fn try_from(t: NaiveTime) -> Result<Self> {
+            if t.nanosecond() >= 1_000_000_000 {
+                return Err(Error::msg(
+                    ErrorCode::Range,
+                    format!("time {t} is a leap second, which the core cannot hold"),
+                ));
+            }
             let ms = i64::from(t.num_seconds_from_midnight()) * 1000
                 + i64::from(t.nanosecond()) / 1_000_000;
             let ms = i32::try_from(ms).map_err(|_| out_of_range("time"))?;

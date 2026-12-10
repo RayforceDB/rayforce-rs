@@ -164,7 +164,8 @@ else, which the compiler will not point out.
   `Option::<NaiveDate>::try_from(Date::try_from(&v)?)?`; likewise
   `NaiveTime` with `Time`, `DateTime<Utc>` with `Timestamp` and
   `chrono::Duration` with `Timespan`. A timestamp or duration past the
-  core's range is a `range` error, where it saturated.
+  core's range is a `range` error, where it saturated, and so is a
+  `NaiveTime` leap second, which 1.x stored as a time past 24:00.
 - `Value::date_days(d)`, `time_millis(ms)`, `timestamp_nanos(ns)` and
   `timespan_nanos(ns)` → `Value::from(Date::try_from(d)?)`, and `Time`,
   `Timestamp` and `Timespan` the same; each refuses the null's raw value.
@@ -1153,6 +1154,12 @@ else, which the compiler will not point out.
   nothing, the core's documented no-op, as the core cannot know the value
   a null replaced, so the flag offered a call that could not work. Clear a
   null by writing the element with `set(i, value)`.
+
+- **`Time::try_from(NaiveTime)` refuses a chrono leap second with
+  `ErrorCode::Range`.** chrono writes one as a nanosecond count of a
+  billion or more, which became a millisecond past the day's last:
+  23:59:60.500 was stored as 24:00:00.500, which no time of day reads
+  back. Its docs said the conversion never fails.
 
 ### Fixed
 

@@ -521,3 +521,21 @@ fn chrono_time_truncates_below_a_millisecond() {
     })
     .unwrap();
 }
+
+/// chrono writes a leap second as a nanosecond count of 1e9 or more, which
+/// would read as a millisecond past the day's last: 23:59:60.500 became
+/// the core's 24:00:00.500, which no time of day reads back. It is refused,
+/// as jiff, which has no leap second, cannot make one.
+#[cfg(feature = "chrono")]
+#[test]
+fn chrono_time_refuses_a_leap_second() {
+    Runtime::scope(|_rt| {
+        let leap = chrono::NaiveTime::from_hms_milli_opt(23, 59, 59, 1_500).unwrap();
+        let err = Time::try_from(leap).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        let last = chrono::NaiveTime::from_hms_milli_opt(23, 59, 59, 999).unwrap();
+        assert_eq!(Time::try_from(last)?.get(), Some(86_399_999));
+        Ok(())
+    })
+    .unwrap();
+}
