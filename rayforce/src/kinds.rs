@@ -164,6 +164,8 @@ impl sealed::Sealed for List {
     }
     fn refusal(v: &Value) -> Error {
         if crate::q::is_keyed_table(v) {
+            // A literal, not `Self::NAME` formatted in: a refusal allocates
+            // nothing (tests/mismatch_alloc.rs).
             return Error::msg(ErrorCode::Type, "expected LIST, found keyed table");
         }
         Error::mismatch(Self::NAME, v.ty())
@@ -342,7 +344,8 @@ impl<'a, E: VecElem> TryFrom<&'a Value> for &'a Value<Vector<E>> {
 }
 
 // Miri cannot run the core, so the reference casts run over an object header
-// allocated here, which nothing releases: the handle is never dropped.
+// boxed here. The handle is never dropped, so the core never releases it; the
+// test frees the box itself.
 #[cfg(all(test, miri))]
 mod miri {
     use super::*;
@@ -362,7 +365,10 @@ mod miri {
     #[test]
     fn downcast_ref_and_as_any_cast_a_borrowed_handle() {
         let p = fake(sys::RAY_DICT);
-        // SAFETY: `p` is a header of a dict that the handle never releases.
+        // SAFETY: `from_owned` wants a core object carrying a reference. `p`
+        // is only a header, which serves: the handle is never dropped, so no
+        // release reaches the core, and the test reads the header alone (its
+        // type), through no core call.
         let v = ManuallyDrop::new(unsafe { Value::from_owned(p) });
         let d: &Value<Dict> = v.downcast_ref().expect("a dict");
         assert!(v.downcast_ref::<List>().is_none());
@@ -370,8 +376,8 @@ mod miri {
         assert_eq!(d.as_any().ty(), Type::Dict);
         let narrowed: &Value<Dict> = (&*v).try_into().expect("a dict");
         assert!(Value::ptr_eq(narrowed.as_any(), &v));
-        // SAFETY: the handle is not used again and never released, so the
-        // allocation is freed once.
+        // SAFETY: `p` came from `Box::into_raw`, and the handle, not used
+        // again and never dropped, does not free it, so it is freed once.
         drop(unsafe { Box::from_raw(p) });
     }
 }

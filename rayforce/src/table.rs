@@ -81,14 +81,14 @@ impl Value<Table> {
 
     /// Number of columns.
     pub fn ncols(&self) -> usize {
-        // SAFETY: `self.value` is live (a `Value`'s invariant), and the core
+        // SAFETY: `self` is live (a `Value`'s invariant), and the core
         // borrows it; it is total over any `ray_t`.
         raw::to_usize(unsafe { sys::ray_table_ncols(self.as_ptr()) })
     }
 
     /// Number of rows.
     pub fn nrows(&self) -> usize {
-        // SAFETY: `self.value` is live (a `Value`'s invariant), and the core
+        // SAFETY: `self` is live (a `Value`'s invariant), and the core
         // borrows it; it is total over any `ray_t`.
         raw::to_usize(unsafe { sys::ray_table_nrows(self.as_ptr()) })
     }
@@ -113,10 +113,10 @@ impl Value<Table> {
         let n = self.ncols();
         let mut out = Vec::with_capacity(n);
         for i in 0..n {
-            // SAFETY: `self.value` is live, and the core borrows it; an index
+            // SAFETY: `self` is live, and the core borrows it; an index
             // past the columns answers -1, not a read.
             let id = unsafe { sys::ray_table_col_name(self.as_ptr(), raw::to_i64(i)) };
-            // SAFETY: on the runtime's thread, where `self.value` lives.
+            // SAFETY: on the runtime's thread, where `self` lives.
             out.push(unsafe { sym_id_to_string(id) });
         }
         out
