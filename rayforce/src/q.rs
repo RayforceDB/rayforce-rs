@@ -450,7 +450,7 @@ impl Poll {
 ///
 /// # Safety
 ///
-/// `!Send`/`!Sync`, and must stay so: the id names a selector on a loop that
+/// `!Send`/`!Sync`, and must stay so: it names a listener on a loop that
 /// belongs to one thread, and `!Send` is also what confines the handle to its
 /// [`crate::Runtime::scope`]. It has both from the [`Poll`] it holds.
 ///

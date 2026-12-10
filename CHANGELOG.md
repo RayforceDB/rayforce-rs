@@ -9,7 +9,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 - **Every public type implements `Debug`.** `Runtime`, `Poll`, `TcpClient`,
   `QConnection`, `QListener`, `Subscription`, `IpcServer`, `ServeIpc`,
-  `Monotonic`, `Expr`, `Select` and `Update` had none, so a
+  `Expr`, `Select` and `Update` had none, so a
   type of yours that holds one could not derive it. A handle prints what it
   refers to, a host and port or a port, and whether its connection or loop
   is open, and never a pointer or a credential.
@@ -376,8 +376,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `thread_local!` can keep a `Subscription` without `Box::leak`. Drop the
   lifetime argument: `Subscription<'_>` is `Subscription`, and likewise
   `Listener`, `ServerBuilder` and `Server`. As before, the runtime's
-  teardown closes the loop whatever handles exist, and a call on one after
-  that is refused, naming itself.
+  teardown closes the loop whatever handles exist, and from then on every
+  call that would reach the loop is refused, naming itself.
 
   `Poll::run_for` takes a `Duration` and returns `Result<()>`:
   `run_for(200)` is `run_for(Duration::from_millis(200))`. The slice
@@ -397,11 +397,6 @@ All notable changes to `rayforce` are documented here. This project adheres to
   breaking change: a `match` on one from outside the crate needs a `_` arm,
   and only the server builds a `RequestEnd`, whose fields stay public to
   read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
-
-  `{:?}` on a connection, a `Subscription`, a `Listener` or a `Server` shows
-  the host and port or the port, and `open`: whether the connection is still
-  usable or the loop still runs. `Poll` shows `open`. None shows a pointer,
-  an fd, a slot or a credential.
 
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
