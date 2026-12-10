@@ -179,6 +179,10 @@ impl TcpClient {
     /// the core raises it when handed a null password, and an empty `password`
     /// still arrives as a valid pointer to an empty string, which the server
     /// rejects as a bad credential instead.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect(host: &str, port: u16, user: &str, password: &str) -> Result<Self> {
         assert_on_runtime_thread("TcpClient::connect");
         let host_c = CString::new(host).map_err(|e| Error::nul("host contains NUL", e))?;

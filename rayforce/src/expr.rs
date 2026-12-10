@@ -30,6 +30,10 @@ pub enum Expr {
 
 /// Anything convertible into an [`Expr`] operand: another `Expr`, a literal
 /// scalar, or a [`Value`].
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
 pub trait IntoExpr {
     fn into_expr(self) -> Expr;
 }
@@ -85,6 +89,10 @@ pub fn col(name: impl Into<String>) -> Expr {
 }
 
 /// A literal value from any [`ToValue`].
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
 pub fn lit(v: impl ToValue) -> Expr {
     Expr::Lit(v.to_value())
 }
@@ -192,6 +200,10 @@ impl Expr {
     }
 
     /// Lower this expression to a `Value` AST.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn compile(&self) -> Value {
         match self {
             Self::Col(name) => Value::name_ref(name),
@@ -221,6 +233,10 @@ impl Expr {
     }
 
     /// Compile and evaluate this expression.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn execute(&self) -> Result<Value> {
         eval_value(&self.compile())
     }

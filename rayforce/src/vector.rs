@@ -70,6 +70,10 @@ impl Value {
     /// Build a vector from a slice of fixed-width elements: a single `memcpy`,
     /// followed by one pass over the payload that raises `HAS_NULLS` if it
     /// already holds the type's sentinel — see [`Value::is_null_at`].
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn vec<T: VecElem>(data: &[T]) -> Self {
         assert_on_runtime_thread("Value::vec");
         // SAFETY: on the runtime's thread (asserted above). The core copies
@@ -91,11 +95,19 @@ impl Value {
     /// the whole slice, as [`Value::vec`] does — `Value::vec(data)` is the same
     /// call. An all-zero cell is the GUID null and raises `HAS_NULLS` at
     /// construction, so [`Value::is_null_at`] reports it.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn guid_vec(data: &[[u8; 16]]) -> Self {
         Self::vec(data)
     }
 
     /// Build a boolean vector (`RAY_BOOL`) from a slice of `bool`.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn bool_vec(data: &[bool]) -> Self {
         assert_on_runtime_thread("Value::bool_vec");
         // bool is a 1-byte 0/1 value — reinterpret as the byte buffer.
@@ -114,6 +126,10 @@ impl Value {
     }
 
     /// Build a symbol vector, interning each string.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn sym_vec<S: AsRef<str>>(items: &[S]) -> Self {
         assert_on_runtime_thread("Value::sym_vec");
         // SAFETY: on the runtime's thread (asserted above); answers an owned
@@ -136,6 +152,10 @@ impl Value {
     }
 
     /// Build a string vector (`RAY_STR`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn str_vec<S: AsRef<str>>(items: &[S]) -> Self {
         assert_on_runtime_thread("Value::str_vec");
         // SAFETY: on the runtime's thread (asserted above); answers an owned,
@@ -155,6 +175,10 @@ impl Value {
     }
 
     /// Allocate an empty vector of the given canonical type with `capacity`.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn empty_vec(abs_type: i8, capacity: i64) -> Self {
         assert_on_runtime_thread("Value::empty_vec");
         // SAFETY: on the runtime's thread (asserted above); the core checks

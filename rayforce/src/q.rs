@@ -33,7 +33,7 @@ use rayforce_sys as sys;
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::poll::Poll;
-use crate::runtime::{assert_on_runtime_thread, Runtime};
+use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::value::Value;
 
 /// How a [`QConnection`] notices a peer that vanished without closing, such as
@@ -164,6 +164,10 @@ impl std::fmt::Debug for QConnection {
 
 impl QConnection {
     /// Open a TCP connection and perform the Q login handshake (no auth).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect(host: &str, port: u16) -> Result<Self> {
         Self::connect_with(host, port, "", "", 0)
     }
@@ -172,6 +176,10 @@ impl QConnection {
     /// (`timeout_ms <= 0` blocks). Empty `user`/`password` degrade to the
     /// no-auth handshake. Keepalive is [`Keepalive::Auto`]; see
     /// [`QConnection::connect_opts`] to choose it.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect_with(
         host: &str,
         port: u16,
@@ -206,6 +214,10 @@ impl QConnection {
     /// the connect timed out, and [`ErrorCode::Access`] when the handshake
     /// failed: rayforce-q has one code for a rejected login and a peer that
     /// hung up during the handshake.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn connect_opts(host: &str, port: u16, opts: &ConnectOpts<'_>) -> Result<Self> {
         assert_on_runtime_thread("QConnection::connect");
         let timeout_ms = opts
@@ -371,7 +383,7 @@ impl QConnection {
     /// Consumes the `QConnection`: from here the poll owns the fd and closing
     /// it directly is illegal, so there is no way to hold both handles at once.
     pub fn attach(self, poll: &Poll) -> Result<Subscription<'_>> {
-        assert_on_runtime_thread("QConnection::attach");
+        debug_assert_on_runtime_thread("QConnection::attach");
         // Before the fd is handed over: refused here, `self` still closes it.
         let poll_ptr = poll.live_ptr("QConnection::attach")?;
         let fd = self.fd;
@@ -453,7 +465,7 @@ impl Poll {
     /// # Ok::<(), rayforce::Error>(())
     /// ```
     pub fn serve_q(&self, port: u16) -> Result<QListener<'_>> {
-        assert_on_runtime_thread("Poll::serve_q");
+        debug_assert_on_runtime_thread("Poll::serve_q");
         let poll = self.live_ptr("Poll::serve_q")?;
         // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
         // thread), which owns the listener the call registers.

@@ -254,6 +254,10 @@ impl Value {
     }
 
     /// Pretty-print via the core formatter (`ray_fmt`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn format(&self) -> String {
         // It allocates, and off the runtime's thread the core would map a
         // heap for this thread that nothing destroys.
@@ -299,6 +303,10 @@ impl Value {
     /// A lazy value fails with [`ErrorCode::Other`](crate::ErrorCode::Other) rather than being
     /// evaluated: [`get_global`](crate::Runtime::get_global), for example, can return one, and sizing
     /// it must not run its query. A total past `usize` fails with `Other` too.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn frame_len(&self) -> Result<usize> {
         assert_on_runtime_thread("Value::frame_len");
         // SAFETY: a live object, on the runtime's thread.
@@ -369,6 +377,10 @@ impl Value {
     }
 
     /// Serialize to a byte vector (core wire format with IPC header).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn serialize(&self) -> Result<Vec<u8>> {
         assert_on_runtime_thread("Value::serialize");
         // SAFETY: a live object, on the runtime's thread (asserted above); `ray_ser`
@@ -394,6 +406,10 @@ impl Value {
 
     /// Deserialize a value from bytes previously produced by [`Value::serialize`]
     /// (or another Rayforce wire-format encoder).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn deserialize(bytes: &[u8]) -> Result<Self> {
         // Wrap the bytes in a U8 vector for ray_de.
         let buf = Self::vec(bytes);

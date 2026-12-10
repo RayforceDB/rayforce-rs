@@ -12,14 +12,14 @@
 mod support;
 
 #[test]
-#[should_panic(expected = "requires a live Runtime")]
+#[should_panic(expected = "Value::i64 requires a live Runtime")]
 fn an_atom_cannot_be_built_without_a_runtime() {
     assert!(!support::runtime_on_this_thread());
     let _ = rayforce::Value::i64(41);
 }
 
 #[test]
-#[should_panic(expected = "requires a live Runtime")]
+#[should_panic(expected = "Value::sym requires a live Runtime")]
 fn a_symbol_cannot_be_built_without_a_runtime() {
     // The sharp case: symbols are runtime-scoped, so with no symbol table to
     // intern into this returned an *empty* symbol — "hello" silently dropped on

@@ -11,6 +11,10 @@ use rayforce_sys as sys;
 
 impl Value {
     /// Build a list from boxed values (each is retained by the list).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn list(items: &[Self]) -> Self {
         assert_on_runtime_thread("Value::list");
         // SAFETY: on the runtime's thread (asserted above); takes a plain
@@ -30,6 +34,10 @@ impl Value {
     }
 
     /// An empty list with the given capacity.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn empty_list(capacity: i64) -> Self {
         assert_on_runtime_thread("Value::empty_list");
         // SAFETY: on the runtime's thread (asserted above); takes a plain

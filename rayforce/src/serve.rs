@@ -57,7 +57,7 @@ use crate::env::{bind_unary, UnaryFn};
 use crate::error::{code_of, Error, ErrorCode, Result};
 use crate::poll::Poll;
 use crate::raw;
-use crate::runtime::{assert_on_runtime_thread, eval, on_runtime_thread, Runtime};
+use crate::runtime::{debug_assert_on_runtime_thread, eval, on_runtime_thread, Runtime};
 use crate::value::Value;
 
 /// The native function the hooks hand each payload to, and the hooks' own
@@ -231,7 +231,7 @@ impl<'p> ServeIpc<'p> {
     /// when the port is 0 or cannot be bound; and when this process already
     /// serves IPC through here, because the core's hooks are one per process.
     pub fn start(self) -> Result<IpcServer<'p>> {
-        assert_on_runtime_thread("ServeIpc::start");
+        debug_assert_on_runtime_thread("ServeIpc::start");
         self.poll.check_current_for("ServeIpc::start")?;
         if self.budget == Some(Duration::ZERO) {
             return Err(Error::msg(

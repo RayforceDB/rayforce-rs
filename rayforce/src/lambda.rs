@@ -105,6 +105,10 @@ impl Fn {
     ///
     /// Errors if the source is not a `(fn …)` expression or does not evaluate
     /// to a lambda. Requires a live [`crate::Runtime`].
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn new(source: &str) -> Result<Self> {
         if !starts_with_fn_form(source) {
             return Err(Error::msg(
@@ -122,6 +126,10 @@ impl Fn {
     ///
     /// Errors if the name is unbound or does not resolve to a lambda. Requires
     /// a live [`crate::Runtime`].
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn from_global(name: &str) -> Result<Self> {
         let bound = get_global(name)?
             .ok_or_else(|| Error::msg(ErrorCode::Other, format!("global not found: {name}")))?;

@@ -24,6 +24,10 @@ impl Table {
     ///
     /// Each column is retained by the table; the caller's `Value`s remain valid.
     /// Errors if the counts differ or a name/column is invalid.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn new<S: AsRef<str>>(names: &[S], columns: &[Value]) -> Result<Self> {
         assert_on_runtime_thread("Table::new");
         if names.len() != columns.len() {

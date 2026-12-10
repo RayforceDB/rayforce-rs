@@ -179,6 +179,8 @@ impl Phase {
 /// functions that reach the engine with no token and no handle; each says so
 /// in a `# Panics` section that links here. A function that takes the token,
 /// or a handle made on the runtime's thread, never panics this way.
+/// [`Value::null`] needs no runtime, so `Value::format`, `Value::serialize`
+/// and `Value::frame_len`, which allocate, keep the check too.
 ///
 /// # Safety
 ///
@@ -624,6 +626,16 @@ pub(crate) fn assert_on_runtime_thread(what: &str) {
         "rayforce: {what} called off the runtime's thread"
     );
     panic!("rayforce: {what} requires a live Runtime");
+}
+
+/// [`assert_on_runtime_thread`], in debug builds only: for a method whose
+/// receiver was made on the runtime's thread and cannot leave it, so release
+/// builds check once, where the receiver was made.
+#[inline]
+pub(crate) fn debug_assert_on_runtime_thread(what: &str) {
+    if cfg!(debug_assertions) {
+        assert_on_runtime_thread(what);
+    }
 }
 
 /// [`Runtime::set_global`], for the crate's own callers. Requires a live

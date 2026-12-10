@@ -46,6 +46,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   error naming it, and the map makes that element again on the scope's
   thread.
 
+  A value constructor such as `Value::i64` takes no token and still panics
+  on a thread with no live runtime. That rule is stated once, on
+  `Runtime`, and every function that can panic by it links there from a
+  `# Panics` section.
+
 - **Breaking: `RayError` is now `Error`, one opaque type shaped like
   `std::io::Error`.** Its fields are private: read the code with
   `err.code()`, the text with `Display`, and the cause with `source()`.

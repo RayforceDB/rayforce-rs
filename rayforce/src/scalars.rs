@@ -15,6 +15,10 @@ impl Value {
     // ---- constructors ----
 
     /// A boolean atom (`-RAY_BOOL`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn bool(v: bool) -> Self {
         assert_on_runtime_thread("Value::bool");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -25,6 +29,10 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
     /// An unsigned byte atom (`-RAY_U8`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn u8(v: u8) -> Self {
         assert_on_runtime_thread("Value::u8");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -35,6 +43,10 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 16-bit signed integer atom (`-RAY_I16`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn i16(v: i16) -> Self {
         assert_on_runtime_thread("Value::i16");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -45,6 +57,10 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 32-bit signed integer atom (`-RAY_I32`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn i32(v: i32) -> Self {
         assert_on_runtime_thread("Value::i32");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -55,6 +71,10 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 64-bit signed integer atom (`-RAY_I64`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn i64(v: i64) -> Self {
         assert_on_runtime_thread("Value::i64");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -65,6 +85,10 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 32-bit float atom (`-RAY_F32`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn f32(v: f32) -> Self {
         assert_on_runtime_thread("Value::f32");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -75,6 +99,10 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A 64-bit float atom (`-RAY_F64`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn f64(v: f64) -> Self {
         assert_on_runtime_thread("Value::f64");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -86,6 +114,10 @@ impl Value {
     }
 
     /// A symbol atom (`-RAY_SYM`): interns `s` in the global table.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn sym(s: &str) -> Self {
         assert_on_runtime_thread("Value::sym");
         // SAFETY: on the runtime's thread (asserted above); the core reads the
@@ -99,6 +131,10 @@ impl Value {
     }
 
     /// A string atom (`-RAY_STR`).
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn string(s: &str) -> Self {
         Self::string_bytes(s.as_bytes())
     }
@@ -119,6 +155,10 @@ impl Value {
     /// A symbol atom used as a **name reference** (column / global-env lookup):
     /// the `ATTR_QUOTED` flag is cleared so the query compiler resolves it by
     /// name rather than treating it as a literal symbol.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn name_ref(name: &str) -> Self {
         assert_on_runtime_thread("Value::name_ref");
         // SAFETY: on the runtime's thread (asserted above); the core reads the
@@ -136,6 +176,10 @@ impl Value {
     }
 
     /// A date atom: raw days since 2000-01-01.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn date_days(days: i32) -> Self {
         assert_on_runtime_thread("Value::date_days");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -146,6 +190,10 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A time atom: raw milliseconds since midnight.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn time_millis(ms: i32) -> Self {
         assert_on_runtime_thread("Value::time_millis");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -156,6 +204,10 @@ impl Value {
         unsafe { owned_or_panic(p, "construct atom") }
     }
     /// A timestamp atom: raw nanoseconds since 2000-01-01 UTC.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn timestamp_nanos(ns: i64) -> Self {
         assert_on_runtime_thread("Value::timestamp_nanos");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -168,6 +220,10 @@ impl Value {
     /// A timespan atom: a signed duration in raw nanoseconds, what subtracting
     /// two timestamps yields and how a q timespan decodes. `i64::MIN` is its
     /// null.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn timespan_nanos(ns: i64) -> Self {
         assert_on_runtime_thread("Value::timespan_nanos");
         // SAFETY: on the runtime's thread (asserted above); takes a plain value, and the
@@ -179,6 +235,10 @@ impl Value {
     }
 
     /// A GUID atom from 16 raw bytes.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn guid(bytes: &[u8; 16]) -> Self {
         assert_on_runtime_thread("Value::guid");
         // SAFETY: on the runtime's thread (asserted above); `bytes` is 16
@@ -196,6 +256,10 @@ impl Value {
     /// [`ErrorCode::Type`](crate::ErrorCode::Type), the core's code for it,
     /// when `abs_type` names no atom type, such as a list, a dict, a function
     /// or a negative code.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
     pub fn typed_null(abs_type: i8) -> Result<Self> {
         assert_on_runtime_thread("Value::typed_null");
         // An atom type is a vector type negated. The core refuses only a code

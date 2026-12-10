@@ -280,9 +280,10 @@ that — each handler gets its own monomorphized trampoline, so the function
 address carries the identity a data pointer normally would. State a handler
 needs lives in statics.
 
-The trampoline owns what is easy to get wrong: it borrows the argument
-array without taking ownership, and catches a panic before it can unwind
-into C, replying null instead. So one malformed frame cannot wedge the
+The trampoline owns what is easy to get wrong: it lends the argument
+array as a `&[Value]` without taking ownership, hands the handler the
+runtime token, and catches a panic before it can unwind into C, replying
+null instead. So one malformed frame cannot wedge the
 stream, and implementors write ordinary safe Rust.
 ///
 
