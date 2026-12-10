@@ -16,6 +16,8 @@
               release; the release removes both"
 )]
 
+use std::collections::HashSet;
+
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::expr::{col, Expr, Node};
 use crate::kinds::{Dict, Kind, List, Table, Vector};
@@ -73,6 +75,34 @@ fn dag_rewrite(e: &Expr) -> Expr {
         )),
         Node::Col(_) | Node::Lit(_) => e.clone(),
     }
+}
+
+/// The keys the core reads as a clause of a query dict rather than as a
+/// column: its `select` and `update` skip them among the outputs
+/// (src/ops/query.c).
+const CLAUSES: [&str; 7] = ["from", "where", "by", "take", "asc", "desc", "nearest"];
+
+/// Refuse with `Domain` a column name a query dict cannot carry: a clause
+/// word, whose column the core would skip or read as the clause, and a name
+/// used twice, which the core's dict keeps twice (RayforceDB/rayforce#2607;
+/// drop that half at the core bump that refuses it, #89).
+fn refuse_column_names<'a>(api: &str, names: impl IntoIterator<Item = &'a String>) -> Result<()> {
+    let mut seen = HashSet::new();
+    for name in names {
+        if CLAUSES.contains(&name.as_str()) {
+            return Err(Error::msg(
+                ErrorCode::Domain,
+                format!("{api}: {name:?} is a clause of the query, not a column name"),
+            ));
+        }
+        if !seen.insert(name) {
+            return Err(Error::msg(
+                ErrorCode::Domain,
+                format!("{api}: the column name {name:?} is used twice"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// `e` in the engine's form for the select/DAG path.
@@ -219,8 +249,9 @@ impl Select {
     /// An element-wise `expr` gives a value per row. An aggregate, such as
     /// [`Expr::sum`], gives one value: per group under [`by`](Self::by), and
     /// otherwise one row when every projection is an aggregate, or the value
-    /// repeated on each row when one is not. Nothing checks that `name` is
-    /// new: two projections of one name give two columns of that name.
+    /// repeated on each row when one is not. A `name` used twice, or one of
+    /// the query's clause words (`from`, `where`, `by`, `take`, `asc`,
+    /// `desc`, `nearest`), fails [`execute`](Self::execute).
     ///
     /// ```
     /// # use rayforce::{col, Runtime, Table, Value};
@@ -332,6 +363,8 @@ impl Select {
 
     /// Build the select dict AST.
     fn compile_dict(&self) -> Result<Value<Dict>> {
+        refuse_column_names("select", self.proj.iter().map(|(n, _)| n))?;
+        refuse_column_names("select", self.by.iter().map(|(n, _)| n))?;
         let mut keys: Vec<String> = Vec::new();
         let mut vals: Vec<Value> = Vec::new();
 
@@ -348,9 +381,8 @@ impl Select {
                 .map(|(_, e)| lower_query_expr(e))
                 .collect::<Result<_>>()?;
             keys.push("by".to_string());
-            vals.push(
-                Value::dict(Value::<Vector<Sym>>::names(&bk)?, Value::list(&bv)?)?.into_any(),
-            );
+            let by = Value::<Vector<Sym>>::names(&bk)?.into_any();
+            vals.push(Value::dict_of_distinct_keys(by, Value::list(&bv)?.into_any())?.into_any());
         }
 
         keys.push("from".to_string());
@@ -365,7 +397,8 @@ impl Select {
             vals.push(lower_query_expr(&combined)?);
         }
 
-        Value::dict(Value::<Vector<Sym>>::names(&keys)?, Value::list(&vals)?)
+        let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
+        Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
     }
 
     fn is_aggregation_only(&self) -> bool {
@@ -389,8 +422,10 @@ impl Select {
     ///   projection or a filter that neither the table nor the environment
     ///   has;
     /// - [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a
-    ///   [`by`](Self::by) column the table lacks, or an
-    ///   [`order_by`](Self::order_by) column the result lacks;
+    ///   [`by`](Self::by) column the table lacks, an
+    ///   [`order_by`](Self::order_by) column the result lacks, and an output
+    ///   or `by` name used twice or that is a clause word (`from`, `where`,
+    ///   `by`, `take`, `asc`, `desc`, `nearest`);
     /// - [`ErrorCode::Range`](crate::ErrorCode::Range) for a native
     ///   **Literal** the core would read as a **Null**, as
     ///   [`Expr::execute`] refuses it;
@@ -509,6 +544,7 @@ impl Update {
     }
 
     fn compile_dict(&self) -> Result<Value<Dict>> {
+        refuse_column_names("update", self.sets.iter().map(|(n, _)| n))?;
         let mut keys: Vec<String> = Vec::new();
         let mut vals: Vec<Value> = Vec::new();
         for (name, expr) in &self.sets {
@@ -525,7 +561,8 @@ impl Update {
             keys.push("where".to_string());
             vals.push(lower_query_expr(&combined)?);
         }
-        Value::dict(Value::<Vector<Sym>>::names(&keys)?, Value::list(&vals)?)
+        let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
+        Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
     }
 
     /// Run the update and return the new table; the source table is
@@ -536,7 +573,10 @@ impl Update {
     /// For a name neither the table nor the environment has,
     /// [`ErrorCode::Schema`](crate::ErrorCode::Schema) in a
     /// [`set`](Self::set) and [`ErrorCode::Name`](crate::ErrorCode::Name) in
-    /// a [`filter`](Self::filter); and the errors [`Select::execute`] lists
+    /// a [`filter`](Self::filter);
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a
+    /// [`set`](Self::set) name used twice or that is a clause word; and the
+    /// errors [`Select::execute`] lists
     /// for its expressions, [`ErrorCode::Oom`](crate::ErrorCode::Oom)
     /// included.
     ///

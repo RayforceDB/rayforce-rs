@@ -1174,6 +1174,12 @@ else, which the compiler will not point out.
   as `distinct` judges them, so two nulls are a repeat. The checks go once
   the core refuses them (RayforceDB/rayforce#2607).
 
+- **Breaking: the `Select` and `Update` builders refuse a column name given
+  twice, or one of the query's clause words (`from`, `where`, `by`, `take`,
+  `asc`, `desc`, `nearest`), with `ErrorCode::Domain`.** Two projections of
+  one name gave two columns of that name, and the core skipped a column
+  named for a clause, or read it as that clause.
+
 - **Breaking: a Native handler can fail.** `VaryFn::call` and
   `UnaryFn::call` answer `Result<Value>`, and an `Err` is raised in the
   core with its code and message: the Rayfall caller sees it, `try`

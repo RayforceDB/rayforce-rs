@@ -184,6 +184,67 @@ fn update_adds_column() {
     .unwrap();
 }
 
+/// A builder refuses a column name used twice, which the core's query dict
+/// would carry twice (RayforceDB/rayforce#2607), and a name the core reads
+/// as a clause of the query, whose column it would drop or misread.
+#[test]
+fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        let refused = [
+            (
+                "\"x\" is used twice",
+                t.select()
+                    .agg("x", col("size"))
+                    .agg("x", col("price"))
+                    .execute(),
+            ),
+            (
+                "\"sym\" is used twice",
+                t.select().col("sym").col("sym").execute(),
+            ),
+            (
+                "\"s\" is used twice",
+                t.select()
+                    .col("size")
+                    .by_expr("s", col("sym"))
+                    .by_expr("s", col("price"))
+                    .execute(),
+            ),
+            (
+                "\"take\" is a clause",
+                t.select().agg("take", col("size")).execute(),
+            ),
+            (
+                "\"from\" is a clause",
+                t.select().agg("from", col("size")).execute(),
+            ),
+            (
+                "\"by\" is a clause",
+                t.select().col("sym").by("by").execute(),
+            ),
+            (
+                "\"y\" is used twice",
+                t.update()
+                    .set("y", col("size"))
+                    .set("y", col("price"))
+                    .execute(),
+            ),
+            (
+                "\"nearest\" is a clause",
+                t.update().set("nearest", col("size")).execute(),
+            ),
+        ];
+        for (what, r) in refused {
+            let err = r.unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{what}: {err}");
+            assert!(err.to_string().contains(what), "{what}: {err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// Columns of different lengths are refused before the core sees them: its
 /// `insert` appends each as it is, leaving a table whose columns disagree on
 /// the row count (RayforceDB/rayforce#2606).

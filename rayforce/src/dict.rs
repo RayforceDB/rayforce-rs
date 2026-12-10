@@ -65,6 +65,14 @@ impl Value<Dict> {
         if keys.has_duplicates()? {
             return Err(Error::msg(ErrorCode::Domain, "dict: a key is used twice"));
         }
+        Self::dict_of_distinct_keys(keys, values)
+    }
+
+    /// [`Value::dict`] without its duplicate-key check, which evaluates the
+    /// core's `distinct`: for a caller whose keys are distinct already, as
+    /// the query builders check their column names.
+    pub(crate) fn dict_of_distinct_keys(keys: Value, values: Value) -> Result<Self> {
+        assert_on_runtime_thread("Value::dict");
         // SAFETY: on the runtime's thread (asserted above); `into_raw` hands
         // over each argument's owned reference, which `ray_dict_new` consumes,
         // and it answers an owned dict or an owned error.
