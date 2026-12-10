@@ -517,7 +517,7 @@ Runtime::scope(|rt| {
     loop {
         poll.run_for(Duration::from_millis(100))?;   // requests are served in here
         for end in ipc.drain() {
-            println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
+            println!("{:?} in {:?}: {}", end.ended, end.duration, end.text.to_string_lossy());
         }
     }
 })?;

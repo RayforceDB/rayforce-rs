@@ -69,7 +69,7 @@ use crate::error::{code_of, Error, ErrorCode, Result};
 use crate::poll::{Access, Poll};
 use crate::raw;
 use crate::runtime::{debug_assert_on_runtime_thread, eval, on_runtime_thread, Runtime};
-use crate::text::Text;
+use crate::text::{Text, TextBuf};
 use crate::value::Value;
 
 /// The native function the hooks hand each payload to, and the hooks' own
@@ -212,9 +212,10 @@ pub enum By {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RequestEnd {
-    /// The request as the client sent it, whole: verbatim when it was a
-    /// string, formatted back to source otherwise.
-    pub text: String,
+    /// The request as the client sent it, whole: its exact bytes when it
+    /// was a string, UTF-8 or not, and formatted back to source otherwise.
+    /// `end.text.to_string_lossy()` gives it for a log.
+    pub text: TextBuf,
     /// How long it was evaluated for, on the monotonic clock. The time it
     /// waited behind other requests is not in it.
     pub duration: Duration,
@@ -434,7 +435,7 @@ impl Wire<'_> {
     ///     for _ in 0..3 {
     ///         poll.run_for(Duration::from_millis(10))?; // requests are served in here
     ///         for end in server.drain() {
-    ///             println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
+    ///             println!("{:?} in {:?}: {}", end.ended, end.duration, end.text.to_string_lossy());
     ///         }
     ///     }
     ///     Ok(())
@@ -757,7 +758,7 @@ impl Shared {
     }
 
     /// Unregister the request and keep how it ended.
-    fn finish(&self, text: String, answer: &Value) {
+    fn finish(&self, text: TextBuf, answer: &Value) {
         let Some(run) = ({ lock(&self.running).take() }) else {
             return;
         };
@@ -892,17 +893,17 @@ fn evaluate(payload: &Value) -> Value {
     }
 }
 
-/// The request as its client sent it: the source when it was a string, the
-/// expression formatted back to source otherwise.
-fn text_of(payload: &Value) -> String {
+/// The request as its client sent it: the source's exact bytes when it was
+/// a string, the expression formatted back to source otherwise.
+fn text_of(payload: &Value) -> TextBuf {
     if is_source(payload) {
         payload
             .text()
             .ok()
             .flatten()
-            .map_or_else(String::new, |t| t.to_string_lossy().into_owned())
+            .map_or_else(|| TextBuf::from(Text::new(b"")), TextBuf::from)
     } else {
-        payload.to_string()
+        TextBuf::from(Text::new(payload.to_string().as_bytes()))
     }
 }
 

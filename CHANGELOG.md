@@ -260,6 +260,9 @@ else, which the compiler will not point out.
 - `Clock`, `Monotonic`, `ServeIpc::clock` and `QListener::selector_id` →
   gone.
 - A `match` on `Ended`, `By`, `RequestEnd` or `Keepalive` needs a `_` arm.
+- `end.text` of an `ipc::RequestEnd` → a `TextBuf`: `{}` of it →
+  `end.text.to_string_lossy()`, and a `String` → `end.text.into_string()`,
+  which hands the bytes back when they are not UTF-8.
 - A keyed table from a q peer is `Value<q::KeyedTable>`: `attrs()` → its
   `keys()` and `values()`.
 - Still compiles: `q::decode_response_cols` keeps a keyed table keyed, where
@@ -596,6 +599,9 @@ else, which the compiler will not point out.
   - `column_names()` answers `Vec<TextBuf>`, where it decoded each name
     lossily into a `String`; a `TextBuf` compares with `&str`, so
     `assert_eq!(t.column_names(), ["a", "b"])` still holds.
+  - `ipc::RequestEnd::text` is a `TextBuf` of the bytes the client sent,
+    where it was a `String` that replaced a byte that is not UTF-8; a log
+    writes `end.text.to_string_lossy()`.
 
 - **Breaking: an expression is plain data, built without a runtime, and a
   symbol literal compares as a value.** `col("p").gt(100)` no longer

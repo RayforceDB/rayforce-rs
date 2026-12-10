@@ -119,6 +119,30 @@ fn assert_cancelled_by_budget_with(
     Ok(())
 }
 
+/// The text handed back is the bytes the client sent, UTF-8 or not, where a
+/// `String` would have replaced a byte that is not with U+FFFD.
+#[test]
+fn a_request_is_handed_back_with_its_exact_bytes() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let ipc = poll.ipc().serve(
+            "127.0.0.1:0",
+            &rayforce::ipc::ServeOptions::default().budget(BUDGET),
+        )?;
+        let port = ipc.local_addr().port();
+        let sent: &[u8] = b"(+ 1 2) ;; \xff";
+        assert_eq!(
+            with_client(&poll, move || ipc::ask_bytes(port, sent)),
+            Reply::Long(3)
+        );
+        let ends = ipc.drain();
+        assert_eq!(ends.len(), 1);
+        assert_eq!(ends[0].text.as_bytes(), sent);
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_request_is_answered_and_handed_back_whole() {
     Runtime::scope(|rt| {
@@ -138,7 +162,7 @@ fn a_request_is_answered_and_handed_back_whole() {
 
         let ends = ipc.drain();
         assert_eq!(ends.len(), 1);
-        assert_eq!(ends[0].text, text);
+        assert_eq!(ends[0].text, text.as_str());
         assert_eq!(ends[0].ended, Ended::Answered);
         assert!(ipc.drain().is_empty(), "an end is handed back once");
         Ok(())
