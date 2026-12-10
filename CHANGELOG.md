@@ -151,7 +151,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `Value::read_csv` and so on. The query builders, joins, `head`, `tail`
   and `take` are on `Value<Table>` and return one.
 
-- **Breaking: counts are `usize`.** Move each call:
+- **Breaking: counts are `usize`, paths are path-like, and `read_csv` takes
+  element types.** Move each call:
 
   - `head(n)` and `tail(n)` take a `usize`, so `head(-2)` does not
     compile where it silently meant `head(2)`. `take(n)` stays an `i64`:
@@ -160,6 +161,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   - `slice(offset, len)` is `slice(range)` over any `usize` range:
     `v.slice(1, 3)` is `v.slice(1..4)`. A range that ends past the vector
     or starts after its end is a `range` error, never clamped.
+  - `read_csv`, `write_csv`, `save_splayed`, `load_splayed` and
+    `load_parted` take `impl AsRef<Path>`, so a `PathBuf` passes as is.
+    The symbol-file path of `save_splayed` and `load_splayed` has the
+    same type as the directory, so a bare `None` still compiles.
+  - `read_csv(rt, &["SYMBOL", "F64"], path)` is
+    `read_csv(rt, &[Elem::Sym, Elem::F64], path)`; a misspelled type is a
+    compile error, and the string aliases (`BOOL`, `STRING`, lower case)
+    are gone.
 
 - **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
   where it was an error, and interns nothing to find out.

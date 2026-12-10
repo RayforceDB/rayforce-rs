@@ -4,7 +4,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{Runtime, Sym, Table, Value, VecElem, Vector, F64, I64};
+use rayforce::{Elem, Runtime, Sym, Table, Type, Value, VecElem, Vector, F64, I64};
 
 fn sample_table() -> Value<Table> {
     // 3 rows: sym, price (f64), size (i64)
@@ -142,16 +142,56 @@ fn csv_roundtrip() {
 
         let dir = std::env::temp_dir();
         let path = dir.join(format!("rayforce_rs_csv_{}.csv", std::process::id()));
-        let path_str = path.to_str().unwrap();
 
-        t.write_csv(path_str).unwrap();
+        t.write_csv(&path).unwrap();
         assert!(path.exists());
 
-        let loaded = Value::read_csv(rt, &["SYMBOL", "F64", "I64"], path_str).unwrap();
+        let loaded = Value::read_csv(rt, &[Elem::Sym, Elem::F64, Elem::I64], &path).unwrap();
         assert_eq!(loaded.ncols(), 3);
         assert_eq!(loaded.nrows(), 3);
         let price: Value<Vector<F64>> = loaded.column_at(1).unwrap().try_into().unwrap();
         assert_eq!(price.as_slice(), &[101.5, 202.0, 303.25]);
+
+        let _ = std::fs::remove_file(&path);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn read_csv_takes_every_element_type() {
+    // Each `Elem` reaches the core's reader as a type name it knows: an
+    // unknown name fails the whole read. Empty cells read as nulls.
+    Runtime::scope(|rt| {
+        let elems = [
+            Elem::B8,
+            Elem::U8,
+            Elem::I16,
+            Elem::I32,
+            Elem::I64,
+            Elem::F32,
+            Elem::F64,
+            Elem::Date,
+            Elem::Time,
+            Elem::Timestamp,
+            Elem::Timespan,
+            Elem::Guid,
+            Elem::Sym,
+            Elem::Str,
+        ];
+        let header: Vec<String> = (0..elems.len()).map(|i| format!("c{i}")).collect();
+        let path =
+            std::env::temp_dir().join(format!("rayforce_rs_csv_elems_{}.csv", std::process::id()));
+        std::fs::write(
+            &path,
+            format!("{}\n{}\n", header.join(","), ",".repeat(elems.len() - 1)),
+        )
+        .unwrap();
+
+        let loaded = Value::read_csv(rt, &elems, &path).unwrap();
+        let types: Vec<Type> = loaded.columns().unwrap().iter().map(Value::ty).collect();
+        let expected: Vec<Type> = elems.iter().map(|&e| Type::Vector(e)).collect();
+        assert_eq!(types, expected);
 
         let _ = std::fs::remove_file(&path);
         Ok(())
@@ -173,13 +213,12 @@ fn write_csv_leaks_nothing() {
         let t = sample_table();
         let path =
             std::env::temp_dir().join(format!("rayforce_rs_csv_leak_{}.csv", std::process::id()));
-        let path_str = path.to_str().unwrap();
 
         // The first write warms whatever the writer keeps for the process.
-        t.write_csv(path_str).unwrap();
+        t.write_csv(&path).unwrap();
         let before = bytes_allocated(rt);
         for _ in 0..100 {
-            t.write_csv(path_str).unwrap();
+            t.write_csv(&path).unwrap();
         }
         assert_eq!(
             bytes_allocated(rt),
@@ -204,7 +243,7 @@ fn save_splayed_keeps_no_reference_to_the_table() {
         std::fs::create_dir_all(&dir).unwrap();
 
         let before = t.ref_count();
-        t.save_splayed(dir.to_str().unwrap(), None).unwrap();
+        t.save_splayed(&dir, None).unwrap();
         assert_eq!(
             t.ref_count(),
             before,
@@ -226,13 +265,11 @@ fn splayed_roundtrip() {
         let _ = std::fs::remove_dir_all(&base);
         let dir = base.join("t");
         std::fs::create_dir_all(&dir).unwrap();
-        let dir_str = dir.to_str().unwrap();
         // Symbol columns require a symfile; supply an explicit one for both ends.
         let sym = base.join("sym");
-        let sym_str = sym.to_str().unwrap();
 
-        t.save_splayed(dir_str, Some(sym_str)).unwrap();
-        let loaded = Value::load_splayed(rt, dir_str, Some(sym_str)).unwrap();
+        t.save_splayed(&dir, Some(&sym)).unwrap();
+        let loaded = Value::load_splayed(rt, &dir, Some(&sym)).unwrap();
         assert_eq!(loaded.shape(), (3, 3));
         assert_eq!(col::<I64>(&loaded, "size").as_slice(), &[10, 20, 30]);
 
@@ -264,11 +301,10 @@ fn splayed_sym_values_roundtrip() {
         let _ = std::fs::remove_dir_all(&base);
         let dir = base.join("t");
         std::fs::create_dir_all(&dir).unwrap();
-        let dir_str = dir.to_str().unwrap();
 
         // <dir>/.sym dotfile convention (no explicit sym path).
-        t.save_splayed(dir_str, None).unwrap();
-        let loaded = Value::load_splayed(rt, dir_str, None).unwrap();
+        t.save_splayed(&dir, None).unwrap();
+        let loaded = Value::load_splayed(rt, &dir, None).unwrap();
 
         assert_eq!(loaded.shape(), (2, 2));
         let k = col::<Sym>(&loaded, "k");

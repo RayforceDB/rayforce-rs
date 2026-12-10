@@ -29,16 +29,17 @@ Runtime::scope(|_rt| {
 
 ## Reading — `Value::read_csv`
 
-`Value::read_csv(rt, &[type_tokens], path)` reads a CSV, parsing each column
-according to the type token at the same position. There must be one token per
-column.
+`Value::read_csv(rt, &[Elem], path)` reads a CSV, parsing each column as the
+element type at the same position. There must be one type per column, in the
+CSV's column order. A path is anything path-like: a `&str`, a `Path` or a
+`PathBuf`.
 
 ```rust
-# use rayforce::{Runtime, Table, Value, Vector, F64};
+# use rayforce::{Elem, Runtime, Table, Value, Vector, F64};
 Runtime::scope(|rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::vec(&[101.5f64,202.0,303.25]).into_any(), Value::vec(&[10i64,20,30]).into_any()])?;
     # t.write_csv("/tmp/trades.csv")?;
-    let loaded = Value::read_csv(rt, &["SYMBOL", "F64", "I64"], "/tmp/trades.csv")?;
+    let loaded = Value::read_csv(rt, &[Elem::Sym, Elem::F64, Elem::I64], "/tmp/trades.csv")?;
 
     assert_eq!(loaded.shape(), (3, 3));
     let price: Value<Vector<F64>> = loaded.column("price")?.expect("a price column").try_into()?;
@@ -48,51 +49,8 @@ Runtime::scope(|rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-## Type tokens
-
-Tokens are conventionally written in UPPERCASE, but matching is
-case-insensitive (`"i64"` works as well as `"I64"`).
-
-| Token | Column type |
-|-------|-------------|
-| `B8` | boolean |
-| `U8` | byte |
-| `I16` | 16-bit integer |
-| `I32` | 32-bit integer |
-| `I64` | 64-bit integer |
-| `F32` | 32-bit float |
-| `F64` | 64-bit float |
-| `DATE` | date |
-| `TIME` | time |
-| `TIMESTAMP` | timestamp |
-| `SYMBOL` | symbol |
-| `STR` | string |
-| `GUID` | GUID |
-
-### Aliases
-
-| Alias | Resolves to |
-|-------|-------------|
-| `SYM` | `SYMBOL` |
-| `STRING` | `STR` |
-| `BOOL`, `BOOLEAN` | `B8` |
-
-```rust
-# use rayforce::{Runtime, Table, Value};
-Runtime::scope(|rt| {
-    // these schemas are equivalent
-    # let _ = || -> rayforce::Result<()> {
-    let a = Value::read_csv(rt, &["SYM", "F64", "I64"], "/tmp/trades.csv")?;
-    let b = Value::read_csv(rt, &["symbol", "f64", "i64"], "/tmp/trades.csv")?;
-    # let _ = (a, b); Ok(()) };
-    Ok(())
-})?;
-# Ok::<(), rayforce::Error>(())
-```
-
-!!! tip "Reading order"
-    `read_csv` matches tokens to columns by position, so the token order must
-    follow the CSV's column order. See [Data Types](../data-types/overview.md)
-    for what each token represents.
+Every [`Elem`](../data-types/overview.md) is a column type the reader takes,
+so a misspelled type is a compile error. The core's automatic integer type has
+no `Elem`, so a column's width is always stated.
 
 For columnar on-disk storage, see [Splayed and Parted](splayed-and-parted.md).
