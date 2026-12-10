@@ -19,7 +19,7 @@ use std::net::TcpStream;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use rayforce::{Dict, List, Runtime, Value, Vector, I64};
+use rayforce::{Dict, List, Runtime, Text, Value, Vector, I64};
 use support::wire::{
     char_vec, dict, frame, list, long_atom, long_vec, read_frame, sym_atom, sym_vec, ASYNC,
     RESPONSE, SYNC,
@@ -96,7 +96,7 @@ fn an_async_push_reaches_a_rayfall_function() {
         let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
         let got: Value<Dict> = got.try_into()?;
         let keys: Value<Vector<rayforce::Sym>> = got.keys().try_into()?;
-        assert_eq!(keys.get(0)?.as_sym()?, "trade");
+        assert_eq!(keys.get(0).flatten().unwrap(), "trade");
         let values: Value<List> = got.values().try_into()?;
         let column: Value<Vector<I64>> = values.get(0)?.try_into()?;
         assert_eq!(
@@ -188,7 +188,11 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
         assert_eq!(msgtype, RESPONSE);
         assert_eq!(body, long_atom(42), "the hook answered");
         let head = rt.eval("(last (at seen 'head))")?;
-        assert_eq!(head.as_sym()?, ".q.dispatch_sync", "the whole request");
+        assert_eq!(
+            <&Text>::try_from(&head)?,
+            ".q.dispatch_sync",
+            "the whole request"
+        );
         assert_eq!(i64::try_from(&rt.eval("(last (at seen 'n))")?)?, 2);
         Ok(())
     })

@@ -8,7 +8,8 @@ use std::cell::RefCell;
 
 use rayforce::env::UnaryFn;
 use rayforce::{
-    Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Type, Value, Vector, F64, I64,
+    string, sym, Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Text, Type, Value, Vector,
+    F64, I64,
 };
 use rayforce_sys as sys;
 
@@ -29,11 +30,12 @@ fn scalar_roundtrips() {
             f64::try_from(&roundtrip(&Value::try_from(123.456)?)).unwrap(),
             123.456
         );
-        assert_eq!(roundtrip(&Value::sym("hello")).as_sym().unwrap(), "hello");
         assert_eq!(
-            roundtrip(&Value::string("a string value"))
-                .as_string()
-                .unwrap(),
+            <&Text>::try_from(&roundtrip(&Value::try_from(sym("hello"))?))?,
+            "hello"
+        );
+        assert_eq!(
+            <&Text>::try_from(&roundtrip(&Value::try_from(string("a string value"))?))?,
             "a string value"
         );
         assert!(bool::try_from(&roundtrip(&Value::from(true))).unwrap());
@@ -59,10 +61,10 @@ fn vector_roundtrips() {
             [Some(1.5), Some(2.5), Some(3.5)]
         );
 
-        let syms = Value::sym_vec(&["a", "bb", "ccc"]);
+        let syms = Value::<Vector<Sym>>::try_from([sym("a"), sym("bb"), sym("ccc")])?;
         let back: Value<Vector<Sym>> = roundtrip(&syms).try_into().unwrap();
         assert_eq!(back.len(), 3);
-        assert_eq!(back.get(1).unwrap().as_sym().unwrap(), "bb");
+        assert_eq!(back.get(1).flatten().unwrap(), "bb");
         Ok(())
     })
     .unwrap();
@@ -82,17 +84,17 @@ fn break_utf8_in_ab(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes
 }
 
-// No public constructor builds a string that is not UTF-8, so the element's
-// bytes are patched in the frame. `get` copied them through
-// `String::from_utf8_lossy`, which writes U+FFFD in place of the 0xff.
+// A string that is not UTF-8 arrives from a peer, a file or a frame, so the
+// element's bytes are patched in the frame. `get` copied them through
+// `String::from_utf8_lossy`, which writes U+FFFD in place of the 0xff; the
+// read is the stored bytes now.
 #[test]
 fn a_string_element_keeps_bytes_that_are_not_utf8() {
     Runtime::scope(|_rt| {
-        let frame = break_utf8_in_ab(Value::str_vec(&["ab"]).serialize()?);
+        let frame = break_utf8_in_ab(Value::<Vector<Str>>::try_from([string("ab")])?.serialize()?);
         let back: Value<Vector<Str>> = Value::deserialize(&frame)?.try_into()?;
-        let element = back.get(0)?;
-        let expected = break_utf8_in_ab(Value::string("ab").serialize()?);
-        assert_eq!(element.serialize()?, expected);
+        let element = back.get(0).flatten().map(Text::as_bytes);
+        assert_eq!(element, Some(&b"a\xff"[..]));
         Ok(())
     })
     .unwrap();
@@ -103,13 +105,13 @@ fn list_roundtrip() {
     Runtime::scope(|_rt| {
         let l = Value::<List>::try_from([
             Value::try_from(1)?,
-            Value::sym("two"),
+            Value::try_from(sym("two"))?,
             Value::try_from(3.0)?,
         ])?;
         let back: Value<List> = roundtrip(&l).try_into().unwrap();
         assert_eq!(back.len(), 3);
         assert_eq!(i64::try_from(&back.get(0).unwrap()).unwrap(), 1);
-        assert_eq!(back.get(1).unwrap().as_sym().unwrap(), "two");
+        assert_eq!(<&Text>::try_from(&back.get(1).unwrap())?, "two");
         Ok(())
     })
     .unwrap();
@@ -119,14 +121,14 @@ fn list_roundtrip() {
 fn dict_roundtrip() {
     Runtime::scope(|_rt| {
         let d = Value::dict(
-            Value::sym_vec(&["x", "y"]),
+            Value::<Vector<Sym>>::try_from([sym("x"), sym("y")])?,
             Value::<Vector<I64>>::try_from([10i64, 20])?,
         )
         .unwrap();
         let back: Value<Dict> = roundtrip(&d).try_into().unwrap();
         assert_eq!(back.len(), 2);
         assert_eq!(
-            i64::try_from(&back.get(&Value::sym("y")).unwrap().unwrap()).unwrap(),
+            i64::try_from(&back.get(&Value::try_from(sym("y"))?).unwrap().unwrap()).unwrap(),
             20
         );
         Ok(())
@@ -140,7 +142,7 @@ fn table_roundtrip() {
         let t = Value::table(
             &["sym", "px"],
             &[
-                Value::sym_vec(&["AAPL", "MSFT"]).into_any(),
+                Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?.into_any(),
                 Value::try_from([100.0f64, 200.0])?,
             ],
         )
@@ -187,17 +189,17 @@ fn frame_len_matches_serialize() {
             Value::try_from(7)?,
             Value::try_from(1.25)?,
             Value::from(false),
-            Value::sym("s"),
-            Value::string(""),
-            Value::string("a string value"),
-            Value::string(&"x".repeat(1 << 16)),
+            Value::try_from(sym("s"))?,
+            Value::try_from(Str::NULL)?,
+            Value::try_from(string("a string value"))?,
+            Value::try_from(string(&"x".repeat(1 << 16)))?,
             Value::try_from([1i64, 2, 3])?,
             Value::<Vector<I64>>::with_capacity(0).into_any(),
             Value::try_from([1.5f64, 2.5])?,
             Value::<List>::try_from([
                 Value::try_from(1)?,
-                Value::string("two"),
-                Value::sym("three"),
+                Value::try_from(string("two"))?,
+                Value::try_from(sym("three"))?,
             ])?
             .into_any(),
             Value::<List>::try_from([])?.into_any(),

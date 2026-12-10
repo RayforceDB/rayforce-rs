@@ -13,7 +13,7 @@
 )]
 
 use criterion::{criterion_group, Criterion, Throughput};
-use rayforce::{col, lit, sum, Runtime, Value, Vector, I64};
+use rayforce::{col, lit, sum, sym, Runtime, Sym, Value, Vector, I64};
 use std::hint::black_box;
 
 const N: usize = 100_000;
@@ -68,8 +68,8 @@ fn bench_aggregation(c: &mut Criterion) {
 fn bench_query(c: &mut Criterion) {
     // 100k rows over 10 symbol groups.
     let groups = ["g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9"];
-    let syms: Vec<&str> = (0..N).map(|i| groups[i % groups.len()]).collect();
-    let sym = Value::sym_vec(&syms).into_any();
+    let syms: Vec<_> = (0..N).map(|i| sym(groups[i % groups.len()])).collect();
+    let sym = Value::<Vector<Sym>>::try_from(syms).unwrap().into_any();
     let price = Value::try_from((0u32..).take(N).map(f64::from).collect::<Vec<_>>()).unwrap();
     let size = Value::from(i64_data());
     let t = Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap();

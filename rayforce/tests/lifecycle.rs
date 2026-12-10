@@ -26,7 +26,9 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::UnaryFn;
-use rayforce::{col, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription, Vector, I64};
+use rayforce::{
+    col, string, ErrorCode, Expr, Fn, Poll, QConnection, Runtime, Subscription, Vector, I64,
+};
 use rayforce::{TcpClient, Value};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
@@ -478,7 +480,7 @@ struct LateSub(Subscription<'static>);
 impl Drop for LateSub {
     fn drop(&mut self) {
         let execute = self.0.execute("1+1").map(drop);
-        let send = self.0.send(Value::string("1+1")).map(drop);
+        let send = self.0.send(string("1+1")).map(drop);
         *LATE_SUB_SENDS.lock().unwrap() = vec![
             ("Subscription::execute", execute),
             ("Subscription::send", send),

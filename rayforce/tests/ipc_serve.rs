@@ -20,7 +20,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
-use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, Value};
+use rayforce::{By, Clock, Ended, ErrorCode, IpcServer, Poll, Runtime, TcpClient, Text, Value};
 use support::ipc::{self, Reply};
 use support::wire::{char_vec, frame, long_atom, read_frame, RESPONSE, SYNC};
 use support::{
@@ -971,7 +971,10 @@ fn a_restricted_client_reaches_a_q_sync_hook_through_dispatch_sync() {
         assert_eq!(dispatched, Reply::Long(42), "the hook answered");
         assert_eq!(source, Reply::Error("access".into()), "string refused");
         assert_eq!(i64::try_from(&rt.eval("(count seen)")?)?, 2);
-        assert_eq!(rt.eval("(last (at seen 'head))")?.as_sym()?, "eod");
+        assert_eq!(
+            <&Text>::try_from(&rt.eval("(last (at seen 'head))")?)?,
+            "eod"
+        );
         Ok(())
     })
     .unwrap();

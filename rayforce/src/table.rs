@@ -3,9 +3,10 @@
 //! accessors, and on-disk / CSV I/O. Queries are in `query.rs`.
 
 use crate::error::{check, owned, Error, ErrorCode, Result};
-use crate::kinds::Table;
+use crate::kinds::{Table, Vector};
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, Runtime};
+use crate::text::{sym, Sym, Text};
 use crate::types::{Elem, Type};
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -111,18 +112,29 @@ impl Value<Table> {
         self.len() == 0
     }
 
-    /// Column names in order.
-    pub fn column_names(&self) -> Vec<String> {
-        let n = self.ncols();
-        let mut out = Vec::with_capacity(n);
-        for i in 0..n {
-            // SAFETY: `self` is live, and the core borrows it; an index
-            // past the columns answers -1, not a read.
-            let id = unsafe { sys::ray_table_col_name(self.as_ptr(), raw::to_i64(i)) };
-            // SAFETY: on the runtime's thread, where `self` lives.
-            out.push(unsafe { sym_id_to_string(id) });
-        }
-        out
+    /// Column names in order, borrowed from the runtime's symbol table as
+    /// they are: a name that is not UTF-8 is read, not rewritten, and the
+    /// empty name is empty text.
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot make the text of a name it loaded, an allocation
+    /// failure.
+    #[expect(
+        clippy::panic,
+        reason = "a read with no Result: the core failing to make a symbol's text is an allocation failure"
+    )]
+    pub fn column_names(&self) -> Vec<&Text> {
+        (0..self.ncols())
+            .map(|i| {
+                // SAFETY: `self` is live, and the core borrows it; an index
+                // past the columns answers -1, not a read.
+                let id = unsafe { sys::ray_table_col_name(self.as_ptr(), raw::to_i64(i)) };
+                // SAFETY: on the runtime's thread, where `self` lives; the
+                // borrow is `self`'s, which ends before the runtime.
+                unsafe { Text::of_sym(id) }.unwrap_or_else(|e| panic!("rayforce: {e}"))
+            })
+            .collect()
     }
 
     /// The column named `name`, a new reference to it: `Ok(None)` when the
@@ -181,7 +193,7 @@ impl Value<Table> {
             .iter()
             .map(|&e| Type::Vector(e).name())
             .collect();
-        let schema = Value::sym_vec(&names);
+        let schema = Value::<Vector<Sym>>::names(&names)?;
         let path_v = path_atom(path.as_ref())?;
         let mut args = [schema.as_ptr(), path_v.as_ptr()];
         // SAFETY: on the runtime's thread (asserted above). The builtin only
@@ -266,7 +278,7 @@ impl Value<Table> {
     pub fn load_parted(_rt: &Runtime, root: impl AsRef<Path>, name: &str) -> Result<Self> {
         assert_on_runtime_thread("Value::load_parted");
         let root_v = path_atom(root.as_ref())?;
-        let name_v = Value::sym(name);
+        let name_v = Value::try_from(sym(name))?;
         let mut args = [root_v.as_ptr(), name_v.as_ptr()];
         // SAFETY: on the runtime's thread (asserted above). The builtin only
         // reads its `n` arguments and keeps none (`ray_get_parted_fn`,
@@ -311,28 +323,4 @@ fn path_atom(path: &Path) -> Result<Value> {
         Error::nul(format!("path {shown} contains NUL"), e)
     })?;
     Ok(Value::string_bytes(c.as_bytes()))
-}
-
-/// Resolve a symbol id to an owned `String` via the global intern table.
-///
-/// # Safety
-/// Called on the runtime's thread, while the runtime lives.
-unsafe fn sym_id_to_string(id: i64) -> String {
-    // SAFETY: on the runtime's thread; any id is accepted, and the answer is
-    // the table's own atom, valid until the runtime is destroyed, or NULL.
-    let s = unsafe { sys::ray_sym_str(id) };
-    if s.is_null() {
-        return String::new();
-    }
-    // SAFETY: `s` is a live string atom, which the core borrows.
-    let p = unsafe { sys::ray_str_ptr(s) }.cast::<u8>();
-    // SAFETY: `s` is still a live string atom; the length is read from it.
-    let n = unsafe { sys::ray_str_len(s) };
-    if p.is_null() || n == 0 {
-        String::new()
-    } else {
-        // SAFETY: `p` points at the `n` bytes of `s`, which the symbol table
-        // keeps for the runtime's life; the copy is made at once.
-        String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(p, n) }).into_owned()
-    }
 }

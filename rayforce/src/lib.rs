@@ -49,11 +49,11 @@ mod runtime;
 mod scalars;
 mod serve;
 mod table;
+mod text;
 mod types;
 mod value;
 mod vector;
 
-pub use convert::Str;
 pub use dict::DictIter;
 pub use error::{Error, ErrorCode, Result};
 pub use expr::{
@@ -69,8 +69,9 @@ pub use q::{ConnectOpts, Keepalive, QConnection, QListener, Subscription};
 pub use query::{Select, Update};
 pub use runtime::Runtime;
 pub use serve::{By, Clock, Ended, IpcServer, Monotonic, RequestEnd, ServeIpc};
+pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextIter};
 pub use types::{Elem, Type};
 pub use value::Value;
 pub use vector::{
-    Date, FixedElem, Guid, Sym, Time, Timespan, Timestamp, VecElem, B8, F32, F64, I16, I32, I64, U8,
+    Date, FixedElem, Guid, Time, Timespan, Timestamp, VecElem, B8, F32, F64, I16, I32, I64, U8,
 };

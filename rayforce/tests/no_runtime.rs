@@ -19,13 +19,13 @@ fn an_atom_cannot_be_built_without_a_runtime() {
 }
 
 #[test]
-#[should_panic(expected = "Value::sym requires a live Runtime")]
+#[should_panic(expected = "Value::try_from requires a live Runtime")]
 fn a_symbol_cannot_be_built_without_a_runtime() {
     // The sharp case: symbols are runtime-scoped, so with no symbol table to
     // intern into this returned an *empty* symbol — "hello" silently dropped on
     // the floor, no error anywhere.
     assert!(!support::runtime_on_this_thread());
-    let _ = rayforce::Value::sym("hello");
+    let _ = rayforce::Value::try_from(rayforce::sym("hello"));
 }
 
 #[test]

@@ -9,13 +9,13 @@ column up front.
 `write_csv(path)` serializes the table to a CSV file at `path`.
 
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]).into_any(),
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
             Value::try_from([101.5f64, 202.0, 303.25])?,
             Value::try_from([10i64, 20, 30])?,
         ],
@@ -35,9 +35,9 @@ CSV's column order. A path is anything path-like: a `&str`, a `Path` or a
 `PathBuf`.
 
 ```rust
-# use rayforce::{Elem, Runtime, Table, Value, Vector, F64};
+# use rayforce::{sym, Elem, Runtime, Sym, Table, Value, Vector, F64};
 Runtime::scope(|rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]).into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     # t.write_csv("/tmp/trades.csv")?;
     let loaded = Value::read_csv(rt, &[Elem::Sym, Elem::F64, Elem::I64], "/tmp/trades.csv")?;
 

@@ -220,6 +220,41 @@ All notable changes to `rayforce` are documented here. This project adheres to
 - **Breaking: `Value<List>::iter()` yields `Value`**, where it yielded
   `Result<Value>`: drop the `?` on each item.
 
+- **Breaking: text is written with `sym` and `string`, and read as `&Text`,
+  borrowed from the engine.** `sym("A")` is a symbol and `string("A")` a
+  string, so the kind of text shows at every call site; `string` also takes
+  raw bytes. The core reads the empty value as its text null, so writing
+  `sym("")` or `string("")` fails with a `range` error naming `Sym::NULL` or
+  `Str::NULL`, which write the null. A read gives `&Text`, the stored bytes
+  with no copy, and leaves the decoding to you: `as_str()` fails on bytes that
+  are not UTF-8, where the old reads replaced them with U+FFFD, `as_bytes()`
+  gives them as they are, and `to_string_lossy()` replaces them. Move each
+  call:
+
+  - `Value::sym("A")` and `Value::string("A")` are
+    `Value::try_from(sym("A"))?` and `Value::try_from(string("A"))?`; a
+    function that takes any value takes `sym("A")` as it is:
+    `rt.set_global("x", sym("A"))?`. `Value::from(Str("A"))` is
+    `Value::try_from(string("A"))?`, and the `Str<S>` wrapper is gone: `Str`
+    is the string vector's marker alone, as `Sym` is the symbol vector's.
+  - `Value::sym_vec(&["a", "b"])` is
+    `Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?`, and
+    `Value::str_vec` the same with `string`; a `Vec` or slice of them works
+    too. Both answer the core's error where they panicked: a string vector
+    past 4 GiB is a `range` error, and a symbol the core cannot intern is
+    `oom`, where it was appended as id -1.
+  - `v.as_sym()` and `v.as_string()` are `<&Text>::try_from(&v)`, which
+    reads a symbol or a string atom alike and fails on a null with
+    `expected sym or str, found null`; `Option::<&Text>::try_from(&v)` reads
+    the null as `None`. `String::try_from(&v)` and `Option<String>` are gone.
+  - `get(i)` on a symbol or string vector answers `Option<Option<&Text>>`,
+    `None` past the end and `Some(None)` for the empty value, where it boxed
+    an atom; `iter()` and `for t in &v` yield `Option<&Text>`, know their
+    length and run from both ends.
+  - `column_names()` answers `Vec<&Text>`, where it decoded each name
+    lossily into a `String`; `&Text` compares with `&str`, so
+    `assert_eq!(t.column_names(), ["a", "b"])` still holds.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.
@@ -448,8 +483,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `String::from_utf8_lossy`, so each invalid sequence came back as U+FFFD,
   and a string read from an IPC peer, a file or `Value::deserialize` changed
   silently on its way through. The element atom now holds the stored bytes
-  exactly. `as_string`, `as_sym` and `Table::column_names` still decode
-  lossily.
+  exactly.
 
 - **Cloning a `Value` can no longer wrap the core's reference count (#25).**
   The count is 32 bits, and nothing checked it before a retain, so about four

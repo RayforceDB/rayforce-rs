@@ -1,8 +1,8 @@
 //! Phase 2: scalar constructors, readers, conversions, null handling.
 
 use rayforce::{
-    Date, Elem, ErrorCode, Guid, Runtime, Str, Time, Timespan, Timestamp, Type, Value, Vector, F32,
-    I16, I32, U8,
+    string, sym, Date, Elem, ErrorCode, Guid, Runtime, Str, Sym, Text, Time, Timespan, Timestamp,
+    Type, Value, Vector, F32, I16, I32, U8,
 };
 
 #[test]
@@ -45,15 +45,16 @@ fn float_roundtrips() {
 #[test]
 fn symbol_and_string() {
     Runtime::scope(|_rt| {
-        assert_eq!(Value::sym("hello").as_sym().unwrap(), "hello");
+        assert_eq!(<&Text>::try_from(&Value::try_from(sym("hello"))?)?, "hello");
         assert_eq!(
-            Value::string("a longer string value").as_string().unwrap(),
+            <&Text>::try_from(&Value::try_from(string("a longer string value"))?)?,
             "a longer string value"
         );
-        // short (SSO) and empty
-        assert_eq!(Value::string("hi").as_string().unwrap(), "hi");
-        assert_eq!(Value::string("").as_string().unwrap(), "");
-        assert!(Value::string("").is_null());
+        // short (SSO) and the null, the empty string
+        assert_eq!(<&Text>::try_from(&Value::try_from(string("hi"))?)?, "hi");
+        let null = Value::try_from(Str::NULL)?;
+        assert_eq!(Option::<&Text>::try_from(&null)?, None);
+        assert!(null.is_null());
         Ok(())
     })
     .unwrap();
@@ -177,7 +178,7 @@ fn subtracting_timestamps_yields_a_timespan() {
 fn type_mismatch_errors() {
     Runtime::scope(|_rt| {
         assert!(f64::try_from(&Value::try_from(5)?).is_err());
-        assert!(i64::try_from(&Value::sym("x")).is_err());
+        assert!(i64::try_from(&Value::try_from(sym("x"))?).is_err());
         Ok(())
     })
     .unwrap();
@@ -186,11 +187,13 @@ fn type_mismatch_errors() {
 #[test]
 fn text_and_guid_convert_through_the_std_traits() {
     Runtime::scope(|_rt| {
-        // Str(..) -> string atom; a symbol or a string atom reads as text
-        assert_eq!(Value::from(Str("str")).as_string()?, "str");
-        assert_eq!(String::try_from(&Value::sym("sym"))?, "sym");
-        assert_eq!(String::try_from(&Value::string("str"))?, "str");
-        assert_eq!(Option::<String>::try_from(&Value::sym(""))?, None);
+        // sym(..) and string(..) -> atoms; either reads as text
+        assert_eq!(<&Text>::try_from(&Value::try_from(sym("sym"))?)?, "sym");
+        assert_eq!(<&Text>::try_from(&Value::try_from(string("str"))?)?, "str");
+        assert_eq!(
+            Option::<&Text>::try_from(&Value::try_from(Sym::NULL)?)?,
+            None
+        );
         // Guid, its null included
         let g = Guid::try_from([7u8; 16])?;
         assert_eq!(Guid::try_from(&Value::from(g))?, g);
@@ -326,7 +329,7 @@ fn a_native_number_the_core_reads_as_null_is_refused() {
 #[test]
 fn an_atom_read_names_what_it_expected_and_found() {
     Runtime::scope(|_rt| {
-        let err = i64::try_from(&Value::sym("x")).unwrap_err();
+        let err = i64::try_from(&Value::try_from(sym("x"))?).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: expected i64, found sym");
         let err = Option::<f64>::try_from(&Value::try_from(1i64)?).unwrap_err();
@@ -352,7 +355,7 @@ fn a_typed_null_atom_reads_as_none_through_option() {
         // A null of another type is that type, not a missing i64.
         let err = Option::<i64>::try_from(&null(Elem::F64)?).unwrap_err();
         assert_eq!(err.to_string(), "type: expected i64, found f64");
-        let err = Option::<i64>::try_from(&Value::sym("")).unwrap_err();
+        let err = Option::<i64>::try_from(&Value::try_from(Sym::NULL)?).unwrap_err();
         assert_eq!(err.to_string(), "type: expected i64, found sym");
         Ok(())
     })

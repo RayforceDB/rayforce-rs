@@ -1,8 +1,8 @@
 //! Phase 3: vectors (zero-copy), lists, dicts.
 
 use rayforce::{
-    Date, Dict, ErrorCode, Guid, List, Runtime, Sym, Timestamp, Value, Vector, B8, F32, F64, I16,
-    I32, I64, U8,
+    string, sym, Date, Dict, ErrorCode, Guid, List, Runtime, Str, Sym, Text, Timestamp, Value,
+    Vector, B8, F32, F64, I16, I32, I64, U8,
 };
 
 #[test]
@@ -245,44 +245,29 @@ fn vector_nulls() {
 #[test]
 fn symbol_and_string_vectors() {
     Runtime::scope(|_rt| {
-        let syms = Value::sym_vec(&["aaa", "bbb", "ccc"]);
+        let syms = Value::<Vector<Sym>>::try_from([sym("aaa"), sym("bbb"), sym("ccc")])?;
         assert_eq!(syms.len(), 3);
-        assert_eq!(syms.get(1).unwrap().as_sym().unwrap(), "bbb");
+        assert_eq!(syms.get(1).flatten().unwrap(), "bbb");
 
-        let strs = Value::str_vec(&["hello", "a longer value here", ""]);
+        let strs = Value::<Vector<Str>>::try_from([
+            string("hello"),
+            string("a longer value here"),
+            Str::NULL,
+        ])?;
         assert_eq!(strs.len(), 3);
-        assert_eq!(strs.get(0).unwrap().as_string().unwrap(), "hello");
-        assert_eq!(
-            strs.get(1).unwrap().as_string().unwrap(),
-            "a longer value here"
-        );
+        assert_eq!(strs.get(0).flatten().unwrap(), "hello");
+        assert_eq!(strs.get(1).flatten().unwrap(), "a longer value here");
 
         // The empty symbol / empty string is the type's in-band null (core
-        // 2.6.0): get() hands back the empty atom, which is_null reports,
-        // so String extraction works and Option<String> sees None.
-        let syms = Value::sym_vec(&["a", ""]);
-        assert!(!syms.get(0)?.is_null());
-        let e = syms.get(1).unwrap();
-        assert!(e.is_null());
-        assert_eq!(e.as_sym().unwrap(), "");
+        // 2.6.0): it reads as `None`.
+        let syms = Value::<Vector<Sym>>::try_from([sym("a"), Sym::NULL])?;
         assert_eq!(
             syms.iter()
-                .map(|e| Option::<String>::try_from(&e?))
-                .collect::<rayforce::Result<Vec<_>>>()?,
-            [Some("a".to_string()), None]
+                .map(|t| t.map(Text::as_bytes))
+                .collect::<Vec<_>>(),
+            [Some(&b"a"[..]), None]
         );
-
-        let strs = Value::str_vec(&["hello", ""]);
-        assert!(!strs.get(0)?.is_null());
-        let e = strs.get(1).unwrap();
-        assert!(e.is_null());
-        assert_eq!(e.as_string().unwrap(), "");
-        assert_eq!(
-            strs.iter()
-                .map(|e| String::try_from(&e?))
-                .collect::<rayforce::Result<Vec<_>>>()?,
-            ["hello".to_string(), String::new()]
-        );
+        assert_eq!(strs.get(2), Some(None));
         Ok(())
     })
     .unwrap();
@@ -291,11 +276,15 @@ fn symbol_and_string_vectors() {
 #[test]
 fn list_heterogeneous() {
     Runtime::scope(|_rt| {
-        let items = [Value::try_from(42)?, Value::sym("x"), Value::try_from(3.5)?];
+        let items = [
+            Value::try_from(42)?,
+            Value::try_from(sym("x"))?,
+            Value::try_from(3.5)?,
+        ];
         let l = Value::<List>::try_from(&items[..])?;
         assert_eq!(l.len(), 3);
         assert_eq!(i64::try_from(&l.get(0).unwrap()).unwrap(), 42);
-        assert_eq!(l.get(1).unwrap().as_sym().unwrap(), "x");
+        assert_eq!(<&Text>::try_from(&l.get(1).unwrap())?, "x");
         assert_eq!(f64::try_from(&l.get(2).unwrap()).unwrap(), 3.5);
 
         // source values keep their own reference (list retained them)
@@ -310,11 +299,11 @@ fn list_push() {
     Runtime::scope(|_rt| {
         let mut l = Value::<List>::with_capacity(2);
         l.push(Value::try_from(1)?).unwrap();
-        l.push(Value::sym("two")).unwrap();
+        l.push(Value::try_from(sym("two"))?).unwrap();
         // a typed handle goes in as it is
         l.push(Value::<Vector<I64>>::try_from([3i64])?).unwrap();
         assert_eq!(l.len(), 3);
-        assert_eq!(l.get(1).unwrap().as_sym().unwrap(), "two");
+        assert_eq!(<&Text>::try_from(&l.get(1).unwrap())?, "two");
         let third: Value<Vector<I64>> = l.get(2)?.try_into()?;
         assert_eq!(third.iter().map(I64::get).collect::<Vec<_>>(), [Some(3)]);
         Ok(())
@@ -349,21 +338,21 @@ fn dict_with_a_count_mismatch_is_a_domain_error() {
 #[test]
 fn dict_construction_and_lookup() {
     Runtime::scope(|_rt| {
-        let keys = Value::sym_vec(&["a", "b", "c"]);
+        let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
         let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
         let d = Value::dict(keys, vals).unwrap();
         assert_eq!(d.len(), 3);
         let keys: Value<Vector<Sym>> = d.keys().try_into()?;
-        assert_eq!(keys.get(0).unwrap().as_sym().unwrap(), "a");
+        assert_eq!(keys.get(0).flatten().unwrap(), "a");
         let values: Value<Vector<I64>> = d.values().try_into()?;
         assert_eq!(
             values.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3)]
         );
 
-        let got = d.get(&Value::sym("b")).unwrap();
+        let got = d.get(&Value::try_from(sym("b"))?).unwrap();
         assert_eq!(i64::try_from(&got.unwrap()).unwrap(), 2);
-        assert!(d.get(&Value::sym("missing")).unwrap().is_none());
+        assert!(d.get(&Value::try_from(sym("missing"))?).unwrap().is_none());
         // a dict narrows from a value of unknown kind
         let any = d.into_any();
         assert!(any.downcast_ref::<Dict>().is_some());
@@ -396,9 +385,9 @@ fn bool_and_temporal_slices() {
 fn sym_get_is_lossless() {
     Runtime::scope(|_rt| {
         // get() boxes a symbol directly from its id (no string round-trip).
-        let syms = Value::sym_vec(&["alpha", "beta"]);
-        assert_eq!(syms.get(0).unwrap().as_sym().unwrap(), "alpha");
-        assert_eq!(syms.get(1).unwrap().as_sym().unwrap(), "beta");
+        let syms = Value::<Vector<Sym>>::try_from([sym("alpha"), sym("beta")])?;
+        assert_eq!(syms.get(0).flatten().unwrap(), "alpha");
+        assert_eq!(syms.get(1).flatten().unwrap(), "beta");
         Ok(())
     })
     .unwrap();
@@ -611,7 +600,11 @@ fn set_null_on_a_global_leaves_the_environment() {
 fn a_list_builds_from_values_by_try_from() {
     Runtime::scope(|rt| {
         let typed = Value::<Vector<I64>>::try_from([3, 4])?;
-        let items = vec![Value::try_from(1i64)?, Value::sym("two"), typed.into_any()];
+        let items = vec![
+            Value::try_from(1i64)?,
+            Value::try_from(sym("two"))?,
+            typed.into_any(),
+        ];
         let l = Value::<List>::try_from(&items[..])?;
         assert_eq!(l.to_string(), rt.eval("(list 1 'two [3 4])")?.to_string());
         let l = Value::<List>::try_from(items)?;

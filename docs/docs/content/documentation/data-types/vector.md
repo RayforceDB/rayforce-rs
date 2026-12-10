@@ -175,17 +175,20 @@ assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [None, None, Some(3), Non
 # }).unwrap();
 ```
 
-An empty symbol or string element is the null of its type. `get` hands back the
-empty atom rather than the null singleton, so a plain `String` read keeps
-working and an `Option<String>` read sees the null:
+An empty symbol or string element is the null of its type. A text vector has
+no slice, as its elements vary in width: `get(i)` answers `Option<Option<&Text>>`,
+`None` past the end and `Some(None)` for the null, and iteration yields
+`Option<&Text>`. `Str::NULL` and `Sym::NULL` write the null, where `string("")`
+is refused:
 
 ```rust
-# use rayforce::{Runtime, Value};
+# use rayforce::{string, Runtime, Str, Text, Value, Vector};
 # Runtime::scope(|rt| {
-let strs = Value::str_vec(&["hello", ""]);
-assert_eq!(strs.get(1)?.as_string()?, "");
-assert!(strs.get(1)?.is_null());
-assert_eq!(Option::<String>::try_from(&strs.get(1)?)?, None);
+let strs = Value::<Vector<Str>>::try_from([string("hello"), Str::NULL])?;
+assert_eq!(strs.get(0).flatten().unwrap(), "hello");
+assert_eq!(strs.get(1), Some(None));
+assert_eq!(strs.get(2), None);
+assert!(Value::<Vector<Str>>::try_from([string("")]).is_err());
 # Ok(())
 # }).unwrap();
 ```

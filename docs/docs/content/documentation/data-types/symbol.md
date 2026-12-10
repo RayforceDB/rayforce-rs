@@ -19,48 +19,72 @@ Runtime::scope(|rt| {
 
 ## Atoms
 
+`sym("hello")` is text to write as a symbol, and `Value::try_from` builds the
+atom. A read borrows the text from the engine's symbol table as a `&Text`,
+without copying it:
+
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
-let s = Value::sym("hello");
-assert_eq!(s.as_sym()?, "hello"); // as_sym -> Result<String>
+let s = Value::try_from(sym("hello"))?;
+let text = <&Text>::try_from(&s)?;
+assert_eq!(text, "hello");
+assert_eq!(text.as_str()?, "hello"); // fails on bytes that are not UTF-8
 # Ok(())
 # }).unwrap();
 ```
 
-`as_sym` returns an owned `String`, and `String::try_from(&value)` reads a
-symbol or a string atom the same way:
+`Text` decodes as the caller chooses: `as_str()` refuses bytes that are not
+UTF-8, `as_bytes()` gives them as they are, and `to_string_lossy()` replaces
+them, as `OsStr` does. The same read takes a symbol or a
+[string](string.md) atom; `ty()` tells which it was.
+
+## The empty symbol is the null
+
+The core reads the empty symbol as its symbol null. A read gives `None` for it,
+and writing `sym("")` fails, so text meant as data is never stored as a missing
+value. `Sym::NULL` writes the null:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
-assert_eq!(String::try_from(&Value::sym("AAPL"))?, "AAPL");
+let err = Value::try_from(sym("")).unwrap_err();
+assert_eq!(
+    err.to_string(),
+    "range: an empty symbol is the core's Sym null; write Sym::NULL to store a null"
+);
+let null = Value::try_from(Sym::NULL)?;
+assert_eq!(Option::<&Text>::try_from(&null)?, None);
 # Ok(())
 # }).unwrap();
 ```
 
 ## Vectors
 
-`Value::sym_vec` interns each entry and stores the ids contiguously.
+An array or `Vec` of `sym(..)` builds a `Value<Vector<Sym>>`, interning each
+entry and storing the ids contiguously.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
-let syms = Value::sym_vec(&["aaa", "bbb", "ccc"]);
+let syms = Value::<Vector<Sym>>::try_from([sym("aaa"), sym("bbb"), sym("ccc")])?;
 assert_eq!(syms.len(), 3);
-assert_eq!(syms.get(1)?.as_sym()?, "bbb");
+assert_eq!(syms.get(1).flatten().unwrap(), "bbb");
+assert_eq!(syms.get(3), None); // past the end
 # Ok(())
 # }).unwrap();
 ```
 
-Indexing is lossless and cheap: `get` boxes a symbol straight from its id with no
-string round-trip.
+`get(i)` is `None` past the end only, and `Some(None)` for the null. Reading is
+lossless and cheap: it borrows the symbol's text from its id with no copy.
+Iterating yields `Option<&Text>`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
-let syms = Value::sym_vec(&["alpha", "beta"]);
-assert_eq!(syms.get(0)?.as_sym()?, "alpha");
+let syms = Value::<Vector<Sym>>::try_from([sym("alpha"), Sym::NULL, sym("beta")])?;
+let names: Vec<_> = syms.iter().map(|t| t.map(Text::to_string_lossy)).collect();
+assert_eq!(names, [Some("alpha".into()), None, Some("beta".into())]);
 # Ok(())
 # }).unwrap();
 ```
@@ -71,14 +95,15 @@ Symbols and [strings](string.md) are different types with different trade-offs:
 
 | | Symbol | String |
 |---|--------|--------|
-| Storage | interned id, deduplicated | character vector per value |
+| Storage | interned id, deduplicated | bytes per value |
 | Best for | repeated labels, keys | free-form, unique text |
-| Atom from `&str` | `Value::sym` | `Value::string` / `Value::from(Str("x"))` |
-| Reader | `as_sym` | `as_string` |
+| Written as | `sym("x")` | `string("x")`, or `string(bytes)` |
+| Null | `Sym::NULL` | `Str::NULL` |
+| Read as | `&Text` | `&Text` |
 
 !!! tip "A bare `&str` is no value"
-    No bare `&str` converts into a value: build a symbol with `Value::sym`, or a
-    string atom with [`Value::string`](string.md). (Inside query expressions a
+    No bare `&str` converts into a value: write a symbol with `sym("x")`, or a
+    string with [`string("x")`](string.md). (Inside query expressions a
     bare `&str` is a string — see [Values](values.md).)
 
 Dictionary and table keys are typically symbol vectors — see [Dict](dict.md).

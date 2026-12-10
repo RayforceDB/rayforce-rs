@@ -94,12 +94,12 @@ fn refcount_overflow() -> ! {
 ///   null with "expected i64, found null"; `Option::<i64>::try_from(&value)`
 ///   reads [`Value::null`] or a null `i64` atom as `None`. A null atom of
 ///   another type is a type mismatch, as a value of it is. Likewise `bool`,
-///   `u8`, `i16`, `i32`, `f32` and `f64`; `String` reads a symbol or a string
-///   atom.
+///   `u8`, `i16`, `i32`, `f32` and `f64`; `&Text` reads a symbol or a string
+///   atom, borrowing its bytes.
 ///
 /// No other native number converts into a value: an `i16`, `i32`, `u8` or
 /// `f32` atom goes through its newtype, `Value::from(I32::try_from(x)?)`, and
-/// text through [`Value::sym`] or [`Value::string`].
+/// text through [`sym`](crate::sym) or [`string`](crate::string).
 ///
 /// # The argument rule
 ///
@@ -135,12 +135,12 @@ fn refcount_overflow() -> ! {
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```no_run
-/// # use rayforce::{Value, I32};
+/// # use rayforce::{sym, Value, I32};
 /// # rayforce::Runtime::scope(|rt| {
 /// let x: i64 = 7;
 /// rt.set_global("x", x)?;
 /// rt.set_global("x", Value::from(I32::try_from(7)?))?;
-/// rt.set_global("x", Value::sym("AAPL"))?;
+/// rt.set_global("x", sym("AAPL"))?;
 /// # Ok(())
 /// # }).unwrap();
 /// ```

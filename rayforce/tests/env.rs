@@ -11,7 +11,7 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use rayforce::env::{UnaryFn, VaryFn};
-use rayforce::{Runtime, Value, Vector, I64};
+use rayforce::{Runtime, Text, Value, Vector, I64};
 
 /// Names its arity, matched with a slice pattern, as a symbol it evaluates
 /// through the token it was handed.
@@ -47,9 +47,9 @@ fn a_handler_sees_its_arguments_as_a_slice_and_evaluates_through_its_token() {
     Runtime::scope(|rt| {
         rt.bind_vary::<Arity>("arity")?;
         rt.bind_unary::<Twice>("twice")?;
-        assert_eq!(rt.eval("(arity 1)")?.as_sym()?, "one");
-        assert_eq!(rt.eval("(arity 1 'b)")?.as_sym()?, "two");
-        assert_eq!(rt.eval("(arity 1 2 3 4)")?.as_sym()?, "many");
+        assert_eq!(<&Text>::try_from(&rt.eval("(arity 1)")?)?, "one");
+        assert_eq!(<&Text>::try_from(&rt.eval("(arity 1 'b)")?)?, "two");
+        assert_eq!(<&Text>::try_from(&rt.eval("(arity 1 2 3 4)")?)?, "many");
         assert_eq!(i64::try_from(&rt.eval("(twice 21)")?)?, 42);
         Ok(())
     })

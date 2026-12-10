@@ -1,6 +1,6 @@
 //! Lambda functions (`Fn`) — direct calls, query application, introspection.
 
-use rayforce::{col, sum, Fn, Runtime, Value, Vector, I64};
+use rayforce::{col, sum, sym, Fn, Runtime, Sym, Value, Vector, I64};
 
 #[test]
 fn direct_call_scalar() {
@@ -78,7 +78,7 @@ fn apply_in_select() {
         let table = Value::table(
             &["id", "value"],
             &[
-                Value::sym_vec(&["a", "b", "c"]).into_any(),
+                Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?.into_any(),
                 Value::try_from([2i64, 3, 4])?,
             ],
         )
@@ -111,7 +111,8 @@ fn apply_with_aggregation() {
         let table = Value::table(
             &["id", "value"],
             &[
-                Value::sym_vec(&["a", "b", "c", "d"]).into_any(),
+                Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c"), sym("d")])?
+                    .into_any(),
                 Value::try_from([2i64, 3, 4, 5])?,
             ],
         )

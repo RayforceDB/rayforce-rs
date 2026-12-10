@@ -52,8 +52,8 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
             [Some(1), Some(2), Some(3), Some(4), Some(5)]
         );
         let sym: Value<Vector<Sym>> = t.column("sym").unwrap().unwrap().try_into().unwrap();
-        assert_eq!(sym.get(0).unwrap().as_sym().unwrap(), "AAPL");
-        assert_eq!(sym.get(4).unwrap().as_sym().unwrap(), "TSLA");
+        assert_eq!(sym.get(0).flatten().unwrap(), "AAPL");
+        assert_eq!(sym.get(4).flatten().unwrap(), "TSLA");
 
         // RevoLT-style pull-by-sequence: only rows past a cursor
         let t: Value<Table> = conn

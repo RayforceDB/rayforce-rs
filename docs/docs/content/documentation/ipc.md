@@ -164,11 +164,11 @@ For fire-and-forget messages where you do not need a reply, `send_async` sends a
 value and returns immediately:
 
 ```rust no_run
-use rayforce::{Runtime, TcpClient, Value};
+use rayforce::{sym, Runtime, TcpClient, Value};
 Runtime::scope(|_rt| {
     let client = TcpClient::connect("127.0.0.1", 5000, "", "")?;
 
-    client.send_async(&Value::sym("ping"))?;   // returns () on success
+    client.send_async(&Value::try_from(sym("ping"))?)?;   // returns () on success
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())

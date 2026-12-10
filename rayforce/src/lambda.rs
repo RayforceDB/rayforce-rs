@@ -34,12 +34,12 @@
 //! # Applying inside a query
 //!
 //! ```no_run
-//! use rayforce::{col, Fn, Runtime, Value, Vector, I64};
+//! use rayforce::{col, sym, Fn, Runtime, Sym, Value, Vector, I64};
 //! Runtime::scope(|_rt| {
 //!     let t = Value::table(
 //!         &["id", "value"],
 //!         &[
-//!             Value::sym_vec(&["a", "b", "c"]).into_any(),
+//!             Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?.into_any(),
 //!             Value::try_from([2i64, 3, 4])?,
 //!         ],
 //!     )

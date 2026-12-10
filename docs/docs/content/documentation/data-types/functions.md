@@ -85,13 +85,13 @@ the lambda is bound into the global environment on first use (the query DAG
 compiler resolves it by name):
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, I64};
+# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
 # Runtime::scope(|rt| {
 use rayforce::{col, Fn, Table, Value};
 
 let t = Value::table(
     &["id", "value"],
-    &[Value::sym_vec(&["a", "b", "c"]).into_any(), Value::try_from([2i64, 3, 4])?],
+    &[Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?.into_any(), Value::try_from([2i64, 3, 4])?],
 )?;
 
 let square = Fn::new("(fn [x] (* x x))")?;

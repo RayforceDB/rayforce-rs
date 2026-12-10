@@ -72,17 +72,19 @@ into_expr_lit!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => 
 // expressions no bare `&str` converts into a value.)
 impl IntoExpr for &str {
     fn into_expr(self) -> Expr {
-        Expr::Lit(Value::string(self))
+        Expr::Lit(Value::string_bytes(self.as_bytes()))
     }
 }
 impl IntoExpr for String {
     fn into_expr(self) -> Expr {
-        Expr::Lit(Value::string(&self))
+        Expr::Lit(Value::string_bytes(self.as_bytes()))
     }
 }
-impl<S: AsRef<str>> IntoExpr for crate::Str<S> {
+/// A string literal, `string("AAPL")`. Empty text is the core's null here,
+/// as a reserved number is: an expression has no `Result` to refuse it in.
+impl IntoExpr for crate::StrText<'_> {
     fn into_expr(self) -> Expr {
-        Expr::Lit(Value::from(self))
+        Expr::Lit(self.atom_unchecked())
     }
 }
 

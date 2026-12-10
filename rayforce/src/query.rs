@@ -6,9 +6,10 @@
 
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::expr::Expr;
-use crate::kinds::{Dict, Kind, List, Table};
+use crate::kinds::{Dict, Kind, List, Table, Vector};
 use crate::ops::Operation;
 use crate::runtime::eval_value;
+use crate::text::Sym;
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -168,7 +169,7 @@ impl Select {
             let bk: Vec<String> = self.by.iter().map(|(n, _)| n.clone()).collect();
             let bv: Vec<Value> = self.by.iter().map(|(_, e)| compile_query_expr(e)).collect();
             keys.push("by".to_string());
-            vals.push(Value::dict(Value::sym_vec(&bk), Value::list(&bv))?.into_any());
+            vals.push(Value::dict(Value::<Vector<Sym>>::names(&bk)?, Value::list(&bv))?.into_any());
         }
 
         keys.push("from".to_string());
@@ -183,7 +184,7 @@ impl Select {
             vals.push(compile_query_expr(&combined));
         }
 
-        Value::dict(Value::sym_vec(&keys), Value::list(&vals))
+        Value::dict(Value::<Vector<Sym>>::names(&keys)?, Value::list(&vals))
     }
 
     fn is_aggregation_only(&self) -> bool {
@@ -207,7 +208,7 @@ impl Select {
                 let ast = Value::list(&[
                     Value::name_ref(op),
                     select_ast.into_any(),
-                    Value::sym_vec(cols).into_any(),
+                    Value::<Vector<Sym>>::names(cols)?.into_any(),
                 ]);
                 eval_value(&ast)?
             }
@@ -269,7 +270,7 @@ impl Update {
             keys.push("where".to_string());
             vals.push(compile_query_expr(&combined));
         }
-        Value::dict(Value::sym_vec(&keys), Value::list(&vals))
+        Value::dict(Value::<Vector<Sym>>::names(&keys)?, Value::list(&vals))
     }
 
     /// Apply the update and return the new table.
@@ -408,7 +409,7 @@ impl Value<Table> {
     }
 
     fn join<S: AsRef<str>>(&self, op: Operation, other: &Self, on: &[S]) -> Result<Self> {
-        let on_vec = Value::sym_vec(on);
+        let on_vec = Value::<Vector<Sym>>::names(on)?;
         let ast = Value::list(&[
             Value::name_ref(op.as_str()),
             on_vec.into_any(),

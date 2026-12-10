@@ -223,13 +223,13 @@ impl TcpClient {
     /// Send a Rayfall source string for the server to evaluate, returning the
     /// response.
     pub fn execute(&self, query: &str) -> Result<Value> {
-        self.send(Value::string(query))
+        self.send(Value::string_bytes(query.as_bytes()))
     }
 
     /// [`execute`](Self::execute), giving up once `timeout` has passed; see
     /// [`send_timeout`](Self::send_timeout).
     pub fn execute_timeout(&self, query: &str, timeout: Duration) -> Result<Value> {
-        self.send_timeout(Value::string(query), timeout)
+        self.send_timeout(Value::string_bytes(query.as_bytes()), timeout)
     }
 
     /// Send a pre-built message value, returning the response. Waits as long as

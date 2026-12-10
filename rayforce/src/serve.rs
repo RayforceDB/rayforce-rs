@@ -58,6 +58,7 @@ use crate::error::{code_of, Error, ErrorCode, Result};
 use crate::poll::Poll;
 use crate::raw;
 use crate::runtime::{debug_assert_on_runtime_thread, eval, on_runtime_thread, Runtime};
+use crate::text::Text;
 use crate::value::Value;
 
 /// The native function the hooks hand each payload to, and the hooks' own
@@ -531,7 +532,7 @@ fn is_source(payload: &Value) -> bool {
 /// expression. An error comes back as the core's own object, for the client.
 fn evaluate(payload: &Value) -> Value {
     let raw = if is_source(payload) {
-        let text = payload.as_string().unwrap_or_default();
+        let text = text_of(payload);
         let text = text.split('\0').next().unwrap_or_default();
         let source = CString::new(text).unwrap_or_default();
         // SAFETY: a NUL-terminated string, on the runtime's thread.
@@ -560,7 +561,8 @@ fn evaluate(payload: &Value) -> Value {
 /// expression formatted back to source otherwise.
 fn text_of(payload: &Value) -> String {
     if is_source(payload) {
-        payload.as_string().unwrap_or_default()
+        <&Text>::try_from(payload)
+            .map_or_else(|_| String::new(), |t| t.to_string_lossy().into_owned())
     } else {
         payload.to_string()
     }

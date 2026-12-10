@@ -7,13 +7,13 @@ with idiomatic Rust and run them inside the RayforceDB runtime with little-to-no
 practical overhead.
 
 ```rust
-use rayforce::{col, sum, Runtime, Table, Value, Vector, I64};
+use rayforce::{col, sum, sym, Runtime, Sym, Table, Value, Vector, I64};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG"]).into_any(),
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG")])?.into_any(),
             Value::try_from([100.0f64, 200.0, 110.0, 300.0])?,
             Value::try_from([10i64, 20, 30, 40])?,
         ],
@@ -55,14 +55,14 @@ Every program starts by creating a single live [`Runtime`](installation.md). It
 is an RAII guard: keep it alive for as long as you touch any `Value`.
 
 ```rust
-use rayforce::{col, Runtime, Table, Value};
+use rayforce::{col, sym, Runtime, Sym, Table, Value, Vector};
 
 Runtime::scope(|_rt| {
     // Build a table from typed columns.
     let trades = Value::table(
         &["sym", "price", "size"],
         &[
-            Value::sym_vec(&["AAPL", "MSFT", "AAPL"]).into_any(),
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL")])?.into_any(),
             Value::try_from([100.0f64, 200.0, 110.0])?,
             Value::try_from([10i64, 20, 30])?,
         ],
