@@ -19,6 +19,18 @@
 //! [`Value::<Lambda>::call`] runs it at once; [`Value::<Lambda>::apply`]
 //! builds an [`Expr`] that runs it inside a query. Both take their arguments
 //! as one [`IntoArgs`]: a tuple, an array, a `Vec` or a slice.
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "S12 (documentation audit and 2.0 release): this module's audit \
+              re-enables what lib.rs allows; the release removes both"
+)]
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -55,7 +67,24 @@ use sealed::{Arg, Args};
 ///
 /// For `call` each element is anything that converts into a [`Value`], by
 /// [the argument rule](Value#the-argument-rule); for `apply`, anything that
-/// converts into an [`Expr`]. Sealed.
+/// converts into an [`Expr`]. A tuple mixes types; an array, a `Vec` or a
+/// slice holds one. A one-element tuple needs its comma, `(x,)`. Sealed: the
+/// crate implements it for these shapes only.
+///
+/// ```
+/// use rayforce::{col, sym, Lambda, Runtime, Value};
+///
+/// Runtime::scope(|rt| {
+///     let f: Value<Lambda> = rt.eval("(fn [a b] (list a b))")?.try_into()?;
+///     assert_eq!(f.call((sym("A"), 1i64))?.to_string(), "(A 1)");
+///     assert_eq!(f.call([1i64, 2])?.to_string(), "(1 2)");
+///     assert_eq!(f.call(vec![1.5, 2.5])?.to_string(), "(1.5 2.5)");
+///     let e = f.apply((col("x"), 1i64))?;
+///     # drop(e);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 ///
 /// A bare `&str` is neither; text is [`sym`](crate::sym) or
 /// [`string`](crate::string):
@@ -69,7 +98,7 @@ use sealed::{Arg, Args};
 /// # }).unwrap();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure:
-/// ```no_run
+/// ```
 /// # use rayforce::{sym, Lambda, Runtime, Value};
 /// # Runtime::scope(|rt| {
 /// let id: Value<Lambda> = rt.eval("(fn [x] x)")?.try_into()?;
@@ -161,9 +190,31 @@ impl Value<Lambda> {
     /// # .unwrap();
     /// ```
     ///
+    /// A **Lambda** that takes no argument is called with `()`.
+    ///
     /// # Errors
-    /// An argument's conversion error, or the core's: nothing checks the
-    /// argument count before the core does.
+    ///
+    /// - an argument's conversion error, such as
+    ///   [`ErrorCode::Range`] for `i64::MIN`, before the call;
+    /// - [`ErrorCode::Domain`] for a wrong argument count, from the core:
+    ///   nothing checks the count before it does;
+    /// - the error the **Lambda** raises, or the core's when its body fails.
+    ///
+    /// ```
+    /// use rayforce::{ErrorCode, Lambda, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
+    ///     assert_eq!(add.call((1i64,)).unwrap_err().code(), ErrorCode::Domain);
+    ///     assert_eq!(add.call((i64::MIN, 1i64)).unwrap_err().code(), ErrorCode::Range);
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// When the core cannot allocate the call's form (out of memory).
     pub fn call(&self, args: impl IntoArgs<Value>) -> Result<Value> {
         let args = args.into_args()?;
         let quote = Value::name_ref(Operation::Quote.as_str());
@@ -177,6 +228,24 @@ impl Value<Lambda> {
 
     /// An [`Expr`] that calls this **Lambda** with `args` when its query
     /// runs: `t.select().agg("b", add.apply((col("a"), 1i64))?)`.
+    ///
+    /// ```
+    /// use rayforce::{col, Lambda, Runtime, Table, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a] (list [1 2 3]))")?.try_into()?;
+    ///     let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
+    ///     let r = t.select().agg("b", add.apply((col("a"), 1i64))?).execute()?;
+    ///     assert_eq!(r.column("b")?.expect("b").to_string(), "[2 3 4]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// The arguments are expressions, so a [`col`](crate::col) names a column
+    /// and a [`sym`](crate::sym) is a **Symbol** value, as anywhere in a
+    /// query. A wrong argument count fails when the query runs, with the
+    /// core's [`ErrorCode::Domain`].
     ///
     /// The query names the **Lambda** through a **Global** that `apply`
     /// binds under a generated **Name**, once per **Lambda** object however
@@ -204,7 +273,10 @@ impl Value<Lambda> {
     ///   that table by one entry per object.
     ///
     /// # Errors
-    /// The core's error when it cannot bind the **Global**.
+    ///
+    /// The core's error when it cannot bind the **Global**, such as a full
+    /// environment, and [`ErrorCode::Oom`] when it cannot intern the
+    /// generated **Name**.
     pub fn apply(&self, args: impl IntoArgs<Expr>) -> Result<Expr> {
         let args = args.into_args()?;
         let name =
