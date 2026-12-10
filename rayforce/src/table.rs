@@ -89,7 +89,7 @@ impl Table {
     /// Wrap a [`Value`] that is a table (errors otherwise).
     pub fn from_value(value: Value) -> Result<Self> {
         if value.type_code() != raw::type_id(sys::RAY_TABLE) {
-            return Err(Error::mismatch("TABLE", value.type_code()));
+            return Err(Error::mismatch("TABLE", value.ty()));
         }
         Ok(Self { value })
     }

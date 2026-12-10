@@ -8,7 +8,7 @@
 use crate::error::{owned, owned_or_panic, Error, Result};
 use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
-use crate::types::Elem;
+use crate::types::{Elem, Type};
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -295,35 +295,35 @@ impl Value {
 
     /// Read a boolean atom.
     pub fn as_bool(&self) -> Result<bool> {
-        self.expect_atom(sys::RAY_BOOL)?;
+        self.expect_atom(Elem::B8)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_BOOL` atom (checked above), whose value `as_b8` reads.
         Ok(unsafe { raw::as_b8(self.as_ptr()) })
     }
     /// Read an unsigned-byte atom.
     pub fn as_u8(&self) -> Result<u8> {
-        self.expect_atom(sys::RAY_U8)?;
+        self.expect_atom(Elem::U8)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_U8` atom (checked above), whose value `as_u8` reads.
         Ok(unsafe { raw::as_u8(self.as_ptr()) })
     }
     /// Read an `i16` atom.
     pub fn as_i16(&self) -> Result<i16> {
-        self.expect_atom(sys::RAY_I16)?;
+        self.expect_atom(Elem::I16)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_I16` atom (checked above), whose value `as_i16` reads.
         Ok(unsafe { raw::as_i16(self.as_ptr()) })
     }
     /// Read an `i32` atom.
     pub fn as_i32(&self) -> Result<i32> {
-        self.expect_atom(sys::RAY_I32)?;
+        self.expect_atom(Elem::I32)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_I32` atom (checked above), whose value `as_i32` reads.
         Ok(unsafe { raw::as_i32(self.as_ptr()) })
     }
     /// Read an `i64` atom.
     pub fn as_i64(&self) -> Result<i64> {
-        self.expect_atom(sys::RAY_I64)?;
+        self.expect_atom(Elem::I64)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_I64` atom (checked above), whose value `as_i64` reads.
         Ok(unsafe { raw::as_i64(self.as_ptr()) })
@@ -334,14 +334,14 @@ impl Value {
         reason = "the core keeps an f32 atom widened in its f64 slot, so narrowing it back is exact"
     )]
     pub fn as_f32(&self) -> Result<f32> {
-        self.expect_atom(sys::RAY_F32)?;
+        self.expect_atom(Elem::F32)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_F32` atom (checked above), whose value `as_f64` reads.
         Ok(unsafe { raw::as_f64(self.as_ptr()) as f32 })
     }
     /// Read an `f64` atom.
     pub fn as_f64(&self) -> Result<f64> {
-        self.expect_atom(sys::RAY_F64)?;
+        self.expect_atom(Elem::F64)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_F64` atom (checked above), whose value `as_f64` reads.
         Ok(unsafe { raw::as_f64(self.as_ptr()) })
@@ -349,7 +349,7 @@ impl Value {
 
     /// Read a symbol atom as an owned `String`.
     pub fn as_sym(&self) -> Result<String> {
-        self.expect_atom(sys::RAY_SYM)?;
+        self.expect_atom(Elem::Sym)?;
         // SAFETY: a `Value` is live on the runtime's thread, and a symbol atom
         // (checked above), which stores its id in the i64 arm.
         let id = unsafe { raw::as_i64(self.as_ptr()) };
@@ -365,7 +365,7 @@ impl Value {
 
     /// Read a string atom as an owned `String`.
     pub fn as_string(&self) -> Result<String> {
-        self.expect_atom(sys::RAY_STR)?;
+        self.expect_atom(Elem::Str)?;
         // SAFETY: a `Value` is live on the runtime's thread, and a string atom
         // (checked above).
         Ok(unsafe { read_str_atom(self.as_ptr()) })
@@ -373,28 +373,28 @@ impl Value {
 
     /// Read a date atom as raw days since 2000-01-01.
     pub fn as_date_days(&self) -> Result<i32> {
-        self.expect_atom(sys::RAY_DATE)?;
+        self.expect_atom(Elem::Date)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_DATE` atom (checked above), whose value `as_i32` reads.
         Ok(unsafe { raw::as_i32(self.as_ptr()) })
     }
     /// Read a time atom as raw milliseconds since midnight.
     pub fn as_time_millis(&self) -> Result<i32> {
-        self.expect_atom(sys::RAY_TIME)?;
+        self.expect_atom(Elem::Time)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_TIME` atom (checked above), whose value `as_i32` reads.
         Ok(unsafe { raw::as_i32(self.as_ptr()) })
     }
     /// Read a timestamp atom as raw nanoseconds since 2000-01-01 UTC.
     pub fn as_timestamp_nanos(&self) -> Result<i64> {
-        self.expect_atom(sys::RAY_TIMESTAMP)?;
+        self.expect_atom(Elem::Timestamp)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_TIMESTAMP` atom (checked above), whose value `as_i64` reads.
         Ok(unsafe { raw::as_i64(self.as_ptr()) })
     }
     /// Read a timespan atom as raw nanoseconds.
     pub fn as_timespan_nanos(&self) -> Result<i64> {
-        self.expect_atom(sys::RAY_TIMESPAN)?;
+        self.expect_atom(Elem::Timespan)?;
         // SAFETY: a `Value` is live on the runtime's thread, and is a
         // `RAY_TIMESPAN` atom (checked above), whose value `as_i64` reads.
         Ok(unsafe { raw::as_i64(self.as_ptr()) })
@@ -402,20 +402,19 @@ impl Value {
 
     /// Read a GUID atom as 16 raw bytes.
     pub fn as_guid(&self) -> Result<[u8; 16]> {
-        self.expect_atom(sys::RAY_GUID)?;
+        self.expect_atom(Elem::Guid)?;
         // SAFETY: a `Value` is live on the runtime's thread, and a GUID atom
         // (checked above), what `guid_bytes` reads.
         Ok(unsafe { raw::guid_bytes(self.as_ptr()) }.unwrap_or([0u8; 16]))
     }
 
-    /// Verify this is an atom of the given canonical type id.
-    fn expect_atom(&self, abs: u32) -> Result<()> {
-        // Compare in i64, where neither side can wrap.
-        if i64::from(self.type_code()) == -i64::from(abs) {
+    /// Verify this is an atom of `elem`.
+    fn expect_atom(&self, elem: Elem) -> Result<()> {
+        let want = Type::Atom(elem);
+        if self.ty() == want {
             Ok(())
         } else {
-            let atom = crate::types::type_name(-raw::type_id(abs)).unwrap_or("atom");
-            Err(Error::mismatch(atom, self.type_code()))
+            Err(Error::mismatch(want.name(), self.ty()))
         }
     }
 }

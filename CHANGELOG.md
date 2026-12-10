@@ -54,6 +54,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   empty string. The untyped null prints `null` on any thread, with no
   runtime. `Debug` prints the type and the text: `Value(type=i64, 7)`.
 
+- **A type mismatch names what it found as `Type` prints it.** The untyped
+  null reads `expected i64, found null`, where it read `found type 126`,
+  and a builtin reads `found ?`.
+
 - **Breaking: engine calls that hold no handle take the runtime token.**
   Each is a method on `Runtime` or takes an `rt: &Runtime` argument, and
   `&Runtime` cannot reach another thread, so calling one from a thread

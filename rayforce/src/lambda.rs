@@ -144,7 +144,7 @@ impl Fn {
     /// Errors if `value` is not a `RAY_LAMBDA`.
     pub fn from_value(value: Value) -> Result<Self> {
         if value.type_code() != crate::raw::type_id(sys::RAY_LAMBDA) {
-            return Err(Error::mismatch("LAMBDA", value.type_code()));
+            return Err(Error::mismatch("LAMBDA", value.ty()));
         }
         Ok(Self {
             value,

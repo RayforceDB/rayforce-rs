@@ -59,6 +59,8 @@ fn a_type_mismatch_names_what_was_expected_and_what_was_found() {
         assert_eq!(err.to_string(), "type: expected sym, found i64");
         let err = Value::sym("x").as_slice::<f64>().unwrap_err();
         assert_eq!(err.to_string(), "type: expected F64, found sym");
+        let err = Value::null().as_i64().unwrap_err();
+        assert_eq!(err.to_string(), "type: expected i64, found null");
         Ok(())
     })
     .unwrap();

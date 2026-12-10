@@ -218,7 +218,7 @@ impl Value {
     /// Errors if the vector's element type doesn't match `T`. The slice borrows
     /// `self`, so it cannot outlive the vector.
     pub fn as_slice<T: VecElem>(&self) -> Result<&[T]> {
-        self.raw_slice::<T>(T::ELEM.code())
+        self.raw_slice::<T>(T::ELEM)
     }
 
     /// Zero-copy view of a GUID vector's storage as 16-byte cells —
@@ -229,36 +229,36 @@ impl Value {
 
     /// Zero-copy view of a boolean vector's storage (each byte is 0 or 1).
     pub fn bool_slice(&self) -> Result<&[u8]> {
-        self.raw_slice::<u8>(raw::type_id(sys::RAY_BOOL))
+        self.raw_slice::<u8>(Elem::B8)
     }
 
     /// Zero-copy view of a date vector as raw days since 2000-01-01.
     pub fn date_days_slice(&self) -> Result<&[i32]> {
-        self.raw_slice::<i32>(raw::type_id(sys::RAY_DATE))
+        self.raw_slice::<i32>(Elem::Date)
     }
 
     /// Zero-copy view of a time vector as raw milliseconds since midnight.
     pub fn time_millis_slice(&self) -> Result<&[i32]> {
-        self.raw_slice::<i32>(raw::type_id(sys::RAY_TIME))
+        self.raw_slice::<i32>(Elem::Time)
     }
 
     /// Zero-copy view of a timestamp vector as raw nanoseconds since
     /// 2000-01-01 UTC.
     pub fn timestamp_nanos_slice(&self) -> Result<&[i64]> {
-        self.raw_slice::<i64>(raw::type_id(sys::RAY_TIMESTAMP))
+        self.raw_slice::<i64>(Elem::Timestamp)
     }
 
     /// Zero-copy view of a timespan vector as raw nanoseconds.
     pub fn timespan_nanos_slice(&self) -> Result<&[i64]> {
-        self.raw_slice::<i64>(raw::type_id(sys::RAY_TIMESPAN))
+        self.raw_slice::<i64>(Elem::Timespan)
     }
 
-    /// Zero-copy slice of a vector whose element type tag equals `expected` and
-    /// whose element width equals `size_of::<T>()`.
-    fn raw_slice<T: Copy>(&self, expected: i8) -> Result<&[T]> {
-        if !self.is_vec() || self.abs_type() != expected {
-            let name = crate::types::type_name(expected).unwrap_or("vector");
-            return Err(Error::mismatch(name, self.type_code()));
+    /// Zero-copy slice of a vector of `expected`s, whose element width equals
+    /// `size_of::<T>()`.
+    fn raw_slice<T: Copy>(&self, expected: Elem) -> Result<&[T]> {
+        if self.ty() != Type::Vector(expected) {
+            let name = Type::Vector(expected).name();
+            return Err(Error::mismatch(name, self.ty()));
         }
         let n = self.len();
         if n == 0 {
@@ -310,7 +310,7 @@ impl Value {
     /// yields `None`, while plain `String` extraction still succeeds.
     pub fn get(&self, idx: usize) -> Result<Self> {
         if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
-            return Err(Error::mismatch("vector or LIST", self.type_code()));
+            return Err(Error::mismatch("vector or LIST", self.ty()));
         }
         let n = self.len();
         if idx >= n {
@@ -475,7 +475,7 @@ impl Value {
     pub fn set<T: VecElem>(&mut self, idx: usize, elem: T) -> Result<()> {
         if self.abs_type() != T::ELEM.code() {
             let name = Type::Vector(T::ELEM).name();
-            return Err(Error::mismatch(name, self.type_code()));
+            return Err(Error::mismatch(name, self.ty()));
         }
         // Bounds-check here, so the error names the index and the length.
         let n = self.len();
@@ -503,7 +503,7 @@ impl Value {
     pub fn push<T: VecElem>(&mut self, elem: T) -> Result<()> {
         if self.abs_type() != T::ELEM.code() {
             let name = Type::Vector(T::ELEM).name();
-            return Err(Error::mismatch(name, self.type_code()));
+            return Err(Error::mismatch(name, self.ty()));
         }
         // SAFETY: `self` is live and its reference is the one a growing write
         // takes. The core refuses anything but a vector, and for a vector of

@@ -38,7 +38,7 @@ impl Value {
     /// The keys collection (borrowed view).
     pub fn dict_keys(&self) -> Result<Self> {
         if !self.is_dict() {
-            return Err(Error::mismatch("DICT", self.type_code()));
+            return Err(Error::mismatch("DICT", self.ty()));
         }
         // SAFETY: `self` is a live dict (checked above) on the runtime's
         // thread; the keys are borrowed from it.
@@ -53,7 +53,7 @@ impl Value {
     /// The values collection (borrowed view).
     pub fn dict_values(&self) -> Result<Self> {
         if !self.is_dict() {
-            return Err(Error::mismatch("DICT", self.type_code()));
+            return Err(Error::mismatch("DICT", self.ty()));
         }
         // SAFETY: `self` is a live dict (checked above) on the runtime's
         // thread; the values are borrowed from it.
@@ -68,7 +68,7 @@ impl Value {
     /// Number of key/value pairs.
     pub fn dict_len(&self) -> Result<usize> {
         if !self.is_dict() {
-            return Err(Error::mismatch("DICT", self.type_code()));
+            return Err(Error::mismatch("DICT", self.ty()));
         }
         // SAFETY: `self` is a live dict (checked above) on the runtime's
         // thread; the core borrows it and reads its keys' length.
@@ -78,7 +78,7 @@ impl Value {
     /// Look up a key, returning the associated value if present.
     pub fn dict_get(&self, key: &Self) -> Result<Option<Self>> {
         if !self.is_dict() {
-            return Err(Error::mismatch("DICT", self.type_code()));
+            return Err(Error::mismatch("DICT", self.ty()));
         }
         // SAFETY: `self` (a dict, checked above) and `key` are live on the
         // runtime's thread; the core borrows both and answers an owned value,

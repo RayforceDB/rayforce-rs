@@ -6,6 +6,7 @@
 //! core code that names the failure.
 
 use crate::raw::{self, Raw};
+use crate::types::Type;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::borrow::Cow;
@@ -171,20 +172,16 @@ enum Repr {
     },
 }
 
-/// `expected` names the kind asked for, `found` is the type code met. Its
+/// `expected` names the kind asked for, `found` is the type met. Its
 /// `Display` is the message after the code.
 struct Mismatch {
     expected: &'static str,
-    found: i8,
+    found: Type,
 }
 
 impl fmt::Display for Mismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let expected = self.expected;
-        match crate::types::type_name(self.found) {
-            Some(name) => write!(f, "expected {expected}, found {name}"),
-            None => write!(f, "expected {expected}, found type {}", self.found),
-        }
+        write!(f, "expected {}, found {}", self.expected, self.found)
     }
 }
 
@@ -251,9 +248,9 @@ impl Error {
         }
     }
 
-    /// A value whose type code is `found` where a value of the kind
-    /// `expected` names was asked for.
-    pub(crate) fn mismatch(expected: &'static str, found: i8) -> Self {
+    /// A value of type `found` where a value of the kind `expected` names was
+    /// asked for.
+    pub(crate) fn mismatch(expected: &'static str, found: Type) -> Self {
         Self {
             repr: Repr::Mismatch(Mismatch { expected, found }),
         }
@@ -540,6 +537,7 @@ pub(crate) unsafe fn owned_or_panic(v: Raw, what: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Elem;
     use crate::Runtime;
 
     #[test]
@@ -562,10 +560,10 @@ mod tests {
         );
         let err = Error::msg(ErrorCode::Oom, "").context("push");
         assert_eq!(err.to_string(), "oom: push");
-        let err = Error::mismatch("i64", 12).context("get");
+        let err = Error::mismatch("i64", Type::Vector(Elem::Sym)).context("get");
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: get: expected i64, found SYM");
-        let err = Error::mismatch("i64", 12).with_code(ErrorCode::Domain);
+        let err = Error::mismatch("i64", Type::Vector(Elem::Sym)).with_code(ErrorCode::Domain);
         assert_eq!(err.to_string(), "domain: expected i64, found SYM");
     }
 

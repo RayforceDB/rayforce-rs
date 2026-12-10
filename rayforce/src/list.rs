@@ -55,7 +55,7 @@ impl Value {
     /// Append a boxed value (the list retains it). Copy-on-write move semantics.
     pub fn list_push(&mut self, item: &Self) -> Result<()> {
         if !self.is_list() {
-            return Err(Error::mismatch("LIST", self.type_code()));
+            return Err(Error::mismatch("LIST", self.ty()));
         }
         // SAFETY: `self` (a list, checked above) and `item` are live on the
         // runtime's thread. A growing write: it takes `self`'s reference only
