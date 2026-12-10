@@ -9,14 +9,13 @@
 //! native atom type, `String`, `Guid` and their `Option`s. With the `chrono`
 //! feature, the date, time, timestamp and timespan types convert both ways.
 
-use crate::error::{owned, Error, ErrorCode, Result};
+use crate::error::{Error, ErrorCode, Result};
 use crate::kinds::Vector;
 use crate::runtime::assert_on_runtime_thread;
 use crate::types::{Elem, Type};
 use crate::value::Value;
 use crate::vector::sealed::Native;
 use crate::vector::{B8, F64, I64};
-use rayforce_sys as sys;
 
 /// Wrapper that converts a string into a **string atom** (`-RAY_STR`) with
 /// `From`, where no bare `&str` converts.
@@ -75,6 +74,7 @@ fn refuse_atom<T: Reserved>(x: T) -> Result<T> {
 /// read as null. One scan, then one copy; `Err` with [`ErrorCode::Oom`] when
 /// the core cannot allocate it.
 fn checked_vec<T: Reserved + Native>(xs: &[T]) -> Result<Value<Vector<T::Elem>>> {
+    assert_on_runtime_thread("Value::try_from");
     if let Some(i) = xs.iter().position(|x| x.is_reserved()) {
         return Err(Error::msg(
             ErrorCode::Range,
@@ -99,13 +99,7 @@ impl TryFrom<i64> for Value {
     type Error = Error;
     fn try_from(x: i64) -> Result<Self> {
         assert_on_runtime_thread("Value::try_from");
-        let x = refuse_atom(x)?;
-        // SAFETY: on the runtime's thread (asserted above); takes a plain
-        // value, and answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_i64(x) };
-        // SAFETY: the constructor's owned answer, not yet used, on this
-        // thread: what `owned` takes.
-        unsafe { owned(p) }
+        Self::try_i64(refuse_atom(x)?)
     }
 }
 
@@ -120,13 +114,7 @@ impl TryFrom<f64> for Value {
     type Error = Error;
     fn try_from(x: f64) -> Result<Self> {
         assert_on_runtime_thread("Value::try_from");
-        let x = refuse_atom(x)?;
-        // SAFETY: on the runtime's thread (asserted above); takes a plain
-        // value, and answers an owned atom or an owned error.
-        let p = unsafe { sys::ray_f64(x) };
-        // SAFETY: the constructor's owned answer, not yet used, on this
-        // thread: what `owned` takes.
-        unsafe { owned(p) }
+        Self::try_f64(refuse_atom(x)?)
     }
 }
 
@@ -181,22 +169,15 @@ bulk!(TryFrom i64 => I64, checked_vec);
 bulk!(TryFrom f64 => F64, checked_vec);
 bulk!(From bool => B8, Value::bool_vec);
 
-/// `None` for the null singleton or a null atom of one of `elems`, else
-/// what `read` answers, a mismatch for an atom of another type included.
-fn read_opt<T>(
-    v: &Value,
-    elems: &[Elem],
-    read: impl FnOnce(&Value) -> Result<T>,
-) -> Result<Option<T>> {
-    let null = match v.ty() {
-        Type::Null => true,
-        Type::Atom(e) => elems.contains(&e) && v.is_null(),
-        _ => false,
-    };
-    if null {
-        Ok(None)
-    } else {
-        read(v).map(Some)
+impl Value {
+    /// Whether this is the null singleton or a null atom of one of
+    /// `elems`: what an `Option` read answers `None` for.
+    fn is_null_of(&self, elems: &[Elem]) -> bool {
+        match self.ty() {
+            Type::Null => true,
+            Type::Atom(e) => elems.contains(&e) && self.is_null(),
+            _ => false,
+        }
     }
 }
 
@@ -213,7 +194,11 @@ macro_rules! atom_reads {
         impl TryFrom<&Value> for Option<$t> {
             type Error = Error;
             fn try_from(v: &Value) -> Result<Self> {
-                read_opt(v, &[$(Elem::$elem),+], $read)
+                if v.is_null_of(&[$(Elem::$elem),+]) {
+                    Ok(None)
+                } else {
+                    $read(v).map(Some)
+                }
             }
         }
     )+};
@@ -249,7 +234,7 @@ impl From<Guid> for Value {
 
 #[cfg(feature = "chrono")]
 mod chrono_impls {
-    use super::{read_opt, Elem, Error, ErrorCode, Result, Value};
+    use super::{Elem, Error, ErrorCode, Result, Value};
     use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 
     /// Day 0 of the engine's dates, and midnight of it in UTC, its timestamps'.
@@ -318,34 +303,37 @@ mod chrono_impls {
         }
     }
 
-    fn date(v: &Value) -> Result<NaiveDate> {
-        let days = v.as_date_days()?;
-        DATE_EPOCH
-            .checked_add_signed(chrono::Duration::days(i64::from(days)))
-            .ok_or_else(|| Error::msg(ErrorCode::Range, "date out of range"))
-    }
-    fn time(v: &Value) -> Result<NaiveTime> {
-        let ms = u32::try_from(v.as_time_millis()?)
-            .map_err(|_| Error::msg(ErrorCode::Range, "time out of range"))?;
-        NaiveTime::from_num_seconds_from_midnight_opt(ms / 1000, (ms % 1000) * 1_000_000)
-            .ok_or_else(|| Error::msg(ErrorCode::Range, "time out of range"))
-    }
-    fn timestamp(v: &Value) -> Result<DateTime<Utc>> {
-        let ns = v.as_timestamp_nanos()?;
-        EPOCH
-            .checked_add_signed(chrono::Duration::nanoseconds(ns))
-            .ok_or_else(|| Error::msg(ErrorCode::Range, "timestamp out of range"))
-    }
-    /// Every i64 nanosecond count fits a `chrono::Duration`, the null's
-    /// included; read a timespan that may be null as `Option<chrono::Duration>`.
-    fn timespan(v: &Value) -> Result<chrono::Duration> {
-        Ok(chrono::Duration::nanoseconds(v.as_timespan_nanos()?))
+    impl Value {
+        fn as_naive_date(&self) -> Result<NaiveDate> {
+            let days = self.as_date_days()?;
+            DATE_EPOCH
+                .checked_add_signed(chrono::Duration::days(i64::from(days)))
+                .ok_or_else(|| Error::msg(ErrorCode::Range, "date out of range"))
+        }
+        fn as_naive_time(&self) -> Result<NaiveTime> {
+            let ms = u32::try_from(self.as_time_millis()?)
+                .map_err(|_| Error::msg(ErrorCode::Range, "time out of range"))?;
+            NaiveTime::from_num_seconds_from_midnight_opt(ms / 1000, (ms % 1000) * 1_000_000)
+                .ok_or_else(|| Error::msg(ErrorCode::Range, "time out of range"))
+        }
+        fn as_utc(&self) -> Result<DateTime<Utc>> {
+            let ns = self.as_timestamp_nanos()?;
+            EPOCH
+                .checked_add_signed(chrono::Duration::nanoseconds(ns))
+                .ok_or_else(|| Error::msg(ErrorCode::Range, "timestamp out of range"))
+        }
+        /// Every i64 nanosecond count fits a `chrono::Duration`, the null's
+        /// included; read a timespan that may be null as
+        /// `Option<chrono::Duration>`.
+        fn as_duration(&self) -> Result<chrono::Duration> {
+            Ok(chrono::Duration::nanoseconds(self.as_timespan_nanos()?))
+        }
     }
 
     atom_reads!(
-        NaiveDate => date, [Date];
-        NaiveTime => time, [Time];
-        DateTime<Utc> => timestamp, [Timestamp];
-        chrono::Duration => timespan, [Timespan];
+        NaiveDate => Value::as_naive_date, [Date];
+        NaiveTime => Value::as_naive_time, [Time];
+        DateTime<Utc> => Value::as_utc, [Timestamp];
+        chrono::Duration => Value::as_duration, [Timespan];
     );
 }

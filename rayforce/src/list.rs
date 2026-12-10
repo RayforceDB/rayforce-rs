@@ -4,7 +4,7 @@
 //! `ray_list_append` retains the appended item, so the source `Value` keeps its
 //! own reference.
 
-use crate::error::{owned, owned_kind_or_panic, Error, Result};
+use crate::error::{owned, Error, Result};
 use crate::kinds::List;
 use crate::runtime::assert_on_runtime_thread;
 use crate::value::Value;
@@ -35,14 +35,27 @@ impl Value<List> {
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
     /// and when the core cannot allocate the room, as `Vec::with_capacity`
     /// panics.
+    #[expect(
+        clippy::panic,
+        reason = "a constructor has no Result: failing to allocate panics, as Vec's does"
+    )]
     pub fn with_capacity(capacity: usize) -> Self {
+        Self::try_with_capacity(capacity)
+            .unwrap_or_else(|e| panic!("rayforce: failed to allocate list: {e}"))
+    }
+
+    /// [`Value::with_capacity`], `Err` with
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) where that panics: for a
+    /// conversion, which answers a `Result`.
+    fn try_with_capacity(capacity: usize) -> Result<Self> {
         assert_on_runtime_thread("Value::with_capacity");
         // SAFETY: on the runtime's thread (asserted above); takes a plain
         // capacity, and answers an owned empty list or an owned error.
         let p = unsafe { sys::ray_list_new(crate::raw::capacity_i64(capacity)) };
-        // SAFETY: the constructor's owned answer, just made on this thread, a
-        // list.
-        unsafe { owned_kind_or_panic(p, "allocate list") }
+        // SAFETY: the constructor's owned answer, just made on this thread.
+        let l = unsafe { owned(p) }?;
+        // SAFETY: not an error, so the list the core made.
+        Ok(unsafe { l.into_kind() })
     }
 
     /// Item count.
@@ -95,13 +108,7 @@ impl TryFrom<&[Value]> for Value<List> {
     type Error = Error;
     fn try_from(items: &[Value]) -> Result<Self> {
         assert_on_runtime_thread("Value::try_from");
-        // SAFETY: on the runtime's thread (asserted above); takes a plain
-        // capacity, and answers an owned empty list or an owned error.
-        let p = unsafe { sys::ray_list_new(crate::raw::capacity_i64(items.len())) };
-        // SAFETY: the constructor's owned answer, just made on this thread.
-        let l = unsafe { owned(p) }?;
-        // SAFETY: not an error, so the list the core made.
-        let mut l: Self = unsafe { l.into_kind() };
+        let mut l = Self::try_with_capacity(items.len())?;
         for item in items {
             // SAFETY: `l` and `item` are live on the runtime's thread
             // (asserted above). A growing write: it takes `l`'s
