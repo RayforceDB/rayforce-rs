@@ -4,7 +4,9 @@ Once you have a [:octicons-table-24: Table](overview.md) you can inspect its
 shape, pull out whole columns, or read individual cells.
 
 ```rust
-use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
@@ -35,7 +37,9 @@ The API reference for each method is on docs.rs, under
 `Value<Table>` methods.
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     assert_eq!(t.ncols(), 3);
@@ -58,7 +62,9 @@ new reference to it. A name the table lacks gives `Ok(None)` (and interns
 nothing); a position past the last column is an `Err`.
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let price = t.column("price")?;        // by name: Option<Value>
@@ -83,7 +89,9 @@ as a slice of the element type, `&[F64]` for an `F64` column, for the call
 only. Each element's `get()` reads it, `None` for a null.
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let price_col: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;
@@ -112,7 +120,9 @@ On a narrowed fixed-width column, `get(i)` returns the element at row `i`, or
 make the text.
 
 ```rust
-# use rayforce::{sym, Runtime, Sym, Table, Value, Vector, F64};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector, F64};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let sym: Value<Vector<Sym>> = t.column("sym")?.expect("a sym column").try_into()?;

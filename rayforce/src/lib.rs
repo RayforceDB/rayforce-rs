@@ -69,7 +69,8 @@
 //! engine's [`Type`], which prints as the core's `type` builtin names it.
 //!
 //! ```
-//! use rayforce::{Runtime, Table, Value};
+//! use rayforce::types::Table;
+//! use rayforce::{Runtime, Value};
 //!
 //! let rows = Runtime::scope(|rt| {
 //!     let t: Value<Table> = rt.eval("(table [a b] (list [1 2 3] [4.0 5.0 6.0]))")?.try_into()?;
@@ -110,7 +111,8 @@
 //! atom of any type.
 //!
 //! ```
-//! use rayforce::{ErrorCode, Runtime, Value, Vector, I64};
+//! use rayforce::types::{Vector, I64};
+//! use rayforce::{ErrorCode, Runtime, Value};
 //!
 //! assert_eq!(I64::try_from(i64::MIN).unwrap_err().code(), ErrorCode::Range);
 //! let read = Runtime::scope(|_rt| {
@@ -136,7 +138,9 @@
 //! [`Str::NULL`] write it.
 //!
 //! ```
-//! use rayforce::{sym, Runtime, Sym, Value, Vector};
+//! use rayforce::text::sym;
+//! use rayforce::types::{Sym, Vector};
+//! use rayforce::{Runtime, Value};
 //!
 //! let first = Runtime::scope(|_rt| {
 //!     let v = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
@@ -160,7 +164,7 @@
 //! # #[cfg(feature = "jiff")]
 //! # {
 //! use jiff::civil::date;
-//! use rayforce::Date;
+//! use rayforce::types::Date;
 //!
 //! let d = Date::try_from(date(2000, 1, 2))?;
 //! assert_eq!(d.get(), Some(1));
@@ -207,7 +211,10 @@
 //! aggregates.
 //!
 //! ```
-//! use rayforce::{col, sym, Runtime, Table, Value};
+//! use rayforce::expr::col;
+//! use rayforce::text::sym;
+//! use rayforce::types::Table;
+//! use rayforce::{Runtime, Value};
 //!
 //! let big_aapl = col("sym").eq(sym("AAPL")).and(col("size").gt(100));
 //! let rows = Runtime::scope(move |rt| {
@@ -230,7 +237,8 @@
 //! handler with [`env`](mod@env).
 //!
 //! ```
-//! use rayforce::{Lambda, Runtime, Value};
+//! use rayforce::types::Lambda;
+//! use rayforce::{Runtime, Value};
 //!
 //! let sum = Runtime::scope(|rt| {
 //!     let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;

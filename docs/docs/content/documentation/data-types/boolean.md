@@ -35,7 +35,8 @@ boolean vector holds no null, so `get()` is always `Some`, and `B8` has no
 `NULL`.
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, B8};
+# use rayforce::types::{Vector, B8};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let b = Value::<Vector<B8>>::from([true, false, true]);
 assert_eq!(b.len(), 3);

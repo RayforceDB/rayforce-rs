@@ -42,7 +42,8 @@ Runtime::scope(|_rt| {
 A round-trip preserves the value exactly — including its formatting:
 
 ```rust
-use rayforce::{Runtime, Value, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     let v = Value::<Vector<I64>>::try_from([7i64, 8, 9])?;
     let back = Value::deserialize(&v.serialize()?)?;
@@ -57,7 +58,8 @@ Runtime::scope(|_rt| {
 Every atom type round-trips:
 
 ```rust
-use rayforce::{string, sym, Runtime, Text, Value};
+use rayforce::text::{string, sym, Text};
+use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     fn roundtrip(v: &Value) -> rayforce::Result<Value> {
         Value::deserialize(&v.serialize()?)
@@ -77,7 +79,9 @@ Runtime::scope(|_rt| {
 Vectors round-trip element-for-element; numeric vectors read back zero-copy:
 
 ```rust
-use rayforce::{sym, Runtime, Sym, Value, Vector, I64};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Vector, I64};
+use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
     let back: Value<Vector<I64>> = Value::deserialize(&v.serialize()?)?.try_into()?;
@@ -98,7 +102,9 @@ Tables (and lists and dicts) round-trip just the same. `deserialize` returns a
 value of unknown kind; narrow it back to a table on the other side:
 
 ```rust
-use rayforce::{sym, Runtime, Sym, Table, Value, Vector, F64};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector, F64};
+use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     let t = Value::table(
         &["sym", "px"],

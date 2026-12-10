@@ -72,7 +72,7 @@ macro_rules! min_null {
             #[doc = concat!("The value, or `None` for the core's null. The only way out to `", stringify!($n), "`.")]
             ///
             /// ```
-            #[doc = concat!("use rayforce::", stringify!($name), ";")]
+            #[doc = concat!("use rayforce::types::", stringify!($name), ";")]
             ///
             #[doc = concat!("assert_eq!(", stringify!($name), "::try_from(7)?.get(), Some(7));")]
             #[doc = concat!("assert_eq!(", stringify!($name), "::NULL.get(), None);")]
@@ -157,7 +157,7 @@ macro_rules! nan_null {
             #[doc = concat!("The value, or `None` for the core's null, any NaN. The only way out to `", stringify!($n), "`.")]
             ///
             /// ```
-            #[doc = concat!("use rayforce::", stringify!($name), ";")]
+            #[doc = concat!("use rayforce::types::", stringify!($name), ";")]
             ///
             #[doc = concat!("assert_eq!(", stringify!($name), "::try_from(1.5)?.get(), Some(1.5));")]
             #[doc = concat!("assert_eq!(", stringify!($name), "::NULL.get(), None);")]
@@ -240,11 +240,11 @@ nan_null!(
 /// A vector of them holds no null, so there is no `NULL`:
 ///
 /// ```compile_fail
-/// let _ = rayforce::B8::NULL;
+/// let _ = rayforce::types::B8::NULL;
 /// ```
 /// Control:
 /// ```
-/// let _ = rayforce::I64::NULL;
+/// let _ = rayforce::types::I64::NULL;
 /// ```
 ///
 /// A byte a peer sent as 2 is kept as it is and reads as `true`, as the core
@@ -258,7 +258,7 @@ impl B8 {
     /// shape of the other element types.
     ///
     /// ```
-    /// use rayforce::B8;
+    /// use rayforce::types::B8;
     ///
     /// assert_eq!(B8::from(true).get(), Some(true));
     /// assert_eq!(B8::from(false).get(), Some(false));
@@ -330,11 +330,11 @@ impl fmt::Debug for B8 {
 /// `NULL`:
 ///
 /// ```compile_fail
-/// let _ = rayforce::U8::NULL;
+/// let _ = rayforce::types::U8::NULL;
 /// ```
 /// Control:
 /// ```
-/// let _ = rayforce::U8::from(7);
+/// let _ = rayforce::types::U8::from(7);
 /// ```
 #[repr(transparent)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -345,7 +345,7 @@ impl U8 {
     /// element types.
     ///
     /// ```
-    /// use rayforce::U8;
+    /// use rayforce::types::U8;
     ///
     /// assert_eq!(U8::from(0).get(), Some(0));
     /// assert_eq!(U8::from(255).get(), Some(255));
@@ -393,7 +393,7 @@ impl fmt::Debug for U8 {
 /// It prints and parses in the 8-4-4-4-12 form:
 ///
 /// ```
-/// let g: rayforce::Guid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8".parse()?;
+/// let g: rayforce::types::Guid = "6ba7b810-9dad-11d1-80b4-00c04fd430c8".parse()?;
 /// assert_eq!(g.to_string(), "6ba7b810-9dad-11d1-80b4-00c04fd430c8");
 /// # Ok::<(), rayforce::Error>(())
 /// ```
@@ -409,7 +409,7 @@ impl Guid {
     /// `[u8; 16]`.
     ///
     /// ```
-    /// use rayforce::Guid;
+    /// use rayforce::types::Guid;
     ///
     /// let g = Guid::try_from([7; 16])?;
     /// assert_eq!(g.get(), Some([7; 16]));
@@ -463,7 +463,7 @@ impl TryFrom<[u8; 16]> for Guid {
 /// The 8-4-4-4-12 form in lower-case hex, the null's zeros included.
 ///
 /// ```
-/// use rayforce::Guid;
+/// use rayforce::types::Guid;
 ///
 /// let g = Guid::try_from([0xab; 16])?;
 /// assert_eq!(g.to_string(), "abababab-abab-abab-abab-abababababab");
@@ -495,7 +495,8 @@ impl fmt::Debug for Guid {
 /// Parses the 8-4-4-4-12 form, either case.
 ///
 /// ```
-/// use rayforce::{ErrorCode, Guid};
+/// use rayforce::types::Guid;
+/// use rayforce::ErrorCode;
 ///
 /// let g: Guid = "6BA7B810-9DAD-11D1-80B4-00C04FD430C8".parse()?;
 /// assert_eq!(g.to_string(), "6ba7b810-9dad-11d1-80b4-00c04fd430c8");

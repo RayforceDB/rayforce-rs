@@ -8,7 +8,10 @@
 use std::cell::RefCell;
 
 use rayforce::env::VaryFn;
-use rayforce::{col, sym, ErrorCode, Expr, Lambda, List, Runtime, Sym, Table, Value, Vector, I64};
+use rayforce::expr::{col, Expr};
+use rayforce::text::sym;
+use rayforce::types::{Lambda, List, Sym, Table, Vector, I64};
+use rayforce::{ErrorCode, Runtime, Value};
 
 /// A **Lambda** compiled from `src`.
 fn lambda(rt: &Runtime, src: &str) -> rayforce::Result<Value<Lambda>> {

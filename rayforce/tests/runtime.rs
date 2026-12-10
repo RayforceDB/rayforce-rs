@@ -6,7 +6,8 @@
 
 mod support;
 
-use rayforce::{Elem, ErrorCode, Result, Runtime, Type, Value, Vector, B8, F64, I64};
+use rayforce::types::{Elem, Type, Vector, B8, F64, I64};
+use rayforce::{ErrorCode, Result, Runtime, Value};
 
 #[test]
 fn eval_arithmetic() {

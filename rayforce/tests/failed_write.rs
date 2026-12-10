@@ -17,7 +17,9 @@
 
 mod support;
 
-use rayforce::{string, ErrorCode, List, Runtime, Str, Value, Vector, WithCapacity, I64};
+use rayforce::text::string;
+use rayforce::types::{List, Str, Vector, WithCapacity, I64};
+use rayforce::{ErrorCode, Runtime, Value};
 use support::panic_message;
 
 /// The bytes the core's heap holds, as `.sys.mem` reports them.

@@ -8,7 +8,9 @@ table's methods is on docs.rs, under
 [`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html)'s `Value<Table>` methods.
 
 ```rust
-use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
@@ -62,7 +64,8 @@ count rather than copying the data, so you can freely keep a copy
 before handing a table off to a transform or query.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::types::Table;
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["x"], &[Value::try_from([1i64, 2, 3])?])?;
     let snapshot = t.clone();

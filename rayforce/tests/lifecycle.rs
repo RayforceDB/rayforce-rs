@@ -26,8 +26,11 @@ use std::thread;
 use std::time::Duration;
 
 use rayforce::env::UnaryFn;
+use rayforce::expr::col;
 use rayforce::q::Subscription;
-use rayforce::{col, q, string, ErrorCode, Lambda, Poll, Runtime, Value, Vector, I64};
+use rayforce::text::string;
+use rayforce::types::{Lambda, Vector, I64};
+use rayforce::{q, ErrorCode, Poll, Runtime, Value};
 use support::ipc::{self, silent_peer, Reply};
 use support::wire::silent_q_peer;
 use support::{

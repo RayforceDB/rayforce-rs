@@ -6,10 +6,10 @@
 )]
 
 use rayforce::expr::sum;
-use rayforce::{
-    col, sym, ErrorCode, Expr, Operation, Order, Runtime, Sym, Table, Value, VecElem, Vector, F64,
-    I64,
-};
+use rayforce::expr::{col, Expr, Operation, Order};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, VecElem, Vector, F64, I64};
+use rayforce::{ErrorCode, Runtime, Value};
 
 fn trades() -> Value<Table> {
     // 5 rows

@@ -10,7 +10,8 @@ is on docs.rs.
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{Lambda, Runtime, Value};
+use rayforce::types::Lambda;
+use rayforce::{Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -27,7 +28,8 @@ A lambda only comes from evaluation: `rt.eval`, a global read with
 `try_into`, as every kind is; there is no constructor.
 
 ```rust
-# use rayforce::{Lambda, Runtime, Value};
+# use rayforce::types::Lambda;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
 
@@ -40,7 +42,8 @@ let sq: Value<Lambda> = rt.get_global("sq")?.expect("sq is bound").try_into()?;
 A value of another kind is refused with a `Type` error naming what it found:
 
 ```rust
-# use rayforce::{ErrorCode, Lambda, Runtime, Value};
+# use rayforce::types::Lambda;
+# use rayforce::{ErrorCode, Runtime, Value};
 # Runtime::scope(|rt| {
 let err = Value::<Lambda>::try_from(rt.eval("42")?).unwrap_err();
 assert_eq!(err.code(), ErrorCode::Type);
@@ -55,7 +58,8 @@ assert_eq!(err.to_string(), "type: expected LAMBDA, found i64");
 values, given as a tuple, an array, a `Vec` or a slice, `()` for none:
 
 ```rust
-# use rayforce::{Lambda, Runtime, Value, Vector, I64};
+# use rayforce::types::{Lambda, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
 assert_eq!(i64::try_from(&add.call((10i64, 32i64))?)?, 42);
@@ -78,7 +82,9 @@ argument reaches the lambda as data: a symbol is never looked up as a name, and
 a list is never run.
 
 ```rust
-# use rayforce::{sym, Lambda, Runtime, Text, Value};
+# use rayforce::text::{sym, Text};
+# use rayforce::types::Lambda;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let id: Value<Lambda> = rt.eval("(fn [x] x)")?.try_into()?;
 let out = id.call((sym("A"),))?; // no global `A` needed
@@ -97,7 +103,10 @@ the core's `domain` error, `expected 2 args, got 1`.
 lambda when the query runs. Columns and numbers mix in one call:
 
 ```rust
-# use rayforce::{col, sym, Lambda, Runtime, Sym, Value, Vector, I64};
+# use rayforce::expr::col;
+# use rayforce::text::sym;
+# use rayforce::types::{Lambda, Sym, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let t = Value::table(
     &["id", "value"],
@@ -121,7 +130,9 @@ The `Expr` is plain data, so you can wrap it like any other expression, for
 instance in an aggregate:
 
 ```rust
-# use rayforce::{col, Lambda, Runtime, Value, Vector, I64};
+# use rayforce::expr::col;
+# use rayforce::types::{Lambda, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 use rayforce::expr::sum;
 
@@ -159,7 +170,8 @@ A lambda defined in a Rayfall file, after `(load "prelude.rfl")`, is a global
 like any other:
 
 ```rust no_run
-# use rayforce::{Lambda, Runtime, Value};
+# use rayforce::types::Lambda;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 rt.eval("(load \"prelude.rfl\")")?; // defines a `sq` lambda in the global env
 let sq: Value<Lambda> = rt.get_global("sq")?.expect("sq is bound").try_into()?;
@@ -174,7 +186,8 @@ A lambda prints as the core prints it, the word `lambda`. Keep the source in
 your own `String` if you need it later.
 
 ```rust
-# use rayforce::{Lambda, Runtime, Value};
+# use rayforce::types::Lambda;
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
 assert_eq!(square.to_string(), "lambda");

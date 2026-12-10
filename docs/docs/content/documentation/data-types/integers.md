@@ -23,7 +23,8 @@ type: `U8::from(x)`, which cannot fail, or `I32::try_from(x)?`, which refuses
 the width's null. A value reads back into the native type with `TryFrom`.
 
 ```rust
-# use rayforce::{Runtime, Value, I16, I32, U8};
+# use rayforce::types::{I16, I32, U8};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let a = Value::from(U8::from(255));
 let b = Value::from(I16::try_from(-12345)?);
@@ -57,7 +58,8 @@ meant as data never turns into a null. `U8` has no `NULL`, as a u8 vector
 holds no null.
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I16, I32, I64};
+# use rayforce::types::{Vector, I16, I32, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 assert!(Value::from(I16::NULL).is_null());
 assert!(Value::from(I32::NULL).is_null());
@@ -80,7 +82,8 @@ assert!(i64::try_from(&null).is_err()); // "expected i64, found null"
 single bulk copy. The other widths build from their own type with `From`.
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I16, I32, I64, U8};
+# use rayforce::types::{Vector, I16, I32, I64, U8};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
 assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3), Some(4), Some(5)]);
@@ -98,7 +101,8 @@ The element type is part of the vector's kind, so reading a value of unknown
 kind narrows it first, and a mismatched element type is rejected there:
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I32};
+# use rayforce::types::{Vector, I32};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v: Value = Value::try_from([1i64, 2, 3])?;
 assert!(Value::<Vector<I32>>::try_from(v).is_err());

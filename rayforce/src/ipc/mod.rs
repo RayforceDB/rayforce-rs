@@ -639,7 +639,9 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, Runtime, sym, List, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::List;
+    /// use rayforce::{ipc, Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     let call = Value::<List>::try_from([Value::try_from(sym("til"))?, Value::try_from(3)?])?;
@@ -777,7 +779,8 @@ impl Connection {
     ///
     /// ```no_run
     /// // Needs a server: rayforce -p 5000
-    /// use rayforce::{ipc, Runtime, sym, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::{ipc, Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &ipc::ConnectOptions::default())?;
     ///     conn.send_async(Value::try_from(sym("ping"))?)?;

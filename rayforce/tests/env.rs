@@ -10,7 +10,8 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use rayforce::env::{UnaryFn, VaryFn};
-use rayforce::{Error, ErrorCode, Runtime, Value, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::{Error, ErrorCode, Runtime, Value};
 
 /// Names its arity, matched with a slice pattern, as a symbol it evaluates
 /// through the token it was handed.

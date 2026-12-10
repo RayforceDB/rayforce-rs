@@ -9,7 +9,9 @@ column up front.
 `write_csv(path)` serializes the table to a CSV file at `path`.
 
 ```rust
-use rayforce::{sym, Runtime, Sym, Table, Value, Vector};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
@@ -35,7 +37,9 @@ CSV's column order. A path is anything path-like: a `&str`, a `Path` or a
 `PathBuf`.
 
 ```rust
-# use rayforce::{sym, Elem, Runtime, Sym, Table, Value, Vector, F64};
+# use rayforce::text::sym;
+# use rayforce::types::{Elem, Sym, Table, Vector, F64};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|rt| {
     # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     # t.write_csv("/tmp/trades.csv")?;

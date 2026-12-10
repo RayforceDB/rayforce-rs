@@ -57,7 +57,8 @@ use std::fmt;
 /// `match` on this outside the crate needs a `_` arm.
 ///
 /// ```
-/// use rayforce::{Elem, Runtime, Type, Value};
+/// use rayforce::types::{Elem, Type};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let missing = Value::typed_null(Elem::Date)?;
@@ -171,7 +172,8 @@ impl Elem {
 /// reports: lower case for an atom (`i64`), upper case for a vector (`I64`).
 ///
 /// ```
-/// use rayforce::{Elem, Runtime, Type};
+/// use rayforce::types::{Elem, Type};
+/// use rayforce::Runtime;
 ///
 /// Runtime::scope(|rt| {
 ///     let xs = rt.eval("[1 2 3]")?;

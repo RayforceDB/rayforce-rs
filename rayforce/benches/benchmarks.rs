@@ -14,8 +14,11 @@
 )]
 
 use criterion::{Criterion, Throughput};
+use rayforce::expr::col;
 use rayforce::expr::sum;
-use rayforce::{col, sym, Runtime, Sym, Value, Vector, WithCapacity, I64};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Vector, WithCapacity, I64};
+use rayforce::{Runtime, Value};
 use std::hint::black_box;
 
 const N: usize = 100_000;

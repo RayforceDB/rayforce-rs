@@ -10,7 +10,9 @@ column, each widened to a plain `Value` with `into_any()`, and returns a
 `Value<Table>`. The columns are matched to names by position.
 
 ```rust
-use rayforce::{sym, Runtime, Sym, Table, Value, Vector, I64};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector, I64};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
@@ -43,7 +45,9 @@ The vectors differ in their Rust types, so they go into `Value::table`'s slice
 as plain values: `into_any()` widens each one.
 
 ```rust
-# use rayforce::{sym, Sym, Value, Vector, F64, I64};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Vector, F64, I64};
+# use rayforce::Value;
 # rayforce::Runtime::scope(|_rt| {
 let ints   = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 let floats = Value::<Vector<F64>>::try_from([1.5f64, 2.5, 3.5])?;
@@ -68,7 +72,8 @@ let syms   = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 - the columns do not all have the same number of rows.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::types::Table;
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     // mismatched row counts -> Err
     let bad = Value::table(
@@ -97,7 +102,8 @@ The API reference for each conversion is on docs.rs:
 [`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html).
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::types::Table;
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     # let t = Value::table(&["x"], &[Value::try_from([1i64, 2, 3])?])?;
     let v: Value = t.clone().into_any();

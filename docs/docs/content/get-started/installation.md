@@ -113,7 +113,9 @@ its leading `v`:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, Expr, Guid, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::types::{Guid, Str, Table};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 const CORE_VERSION: &str = "3.5.0";
 const CORE_COMMIT: &str = "1a2b3c4";

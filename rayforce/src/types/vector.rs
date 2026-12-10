@@ -84,14 +84,14 @@ pub trait VecElem: sealed::Sealed {}
 /// an `Option`, so the core's null never reaches Rust as one.
 ///
 /// ```compile_fail
-/// let n: i64 = rayforce::I64::NULL.get();
+/// let n: i64 = rayforce::types::I64::NULL.get();
 /// ```
 /// ```compile_fail
-/// let n: i64 = rayforce::I64::NULL.0;
+/// let n: i64 = rayforce::types::I64::NULL.0;
 /// ```
 /// Control:
 /// ```
-/// let n: Option<i64> = rayforce::I64::NULL.get();
+/// let n: Option<i64> = rayforce::types::I64::NULL.get();
 /// assert_eq!(n, None);
 /// ```
 ///
@@ -99,7 +99,9 @@ pub trait VecElem: sealed::Sealed {}
 ///
 /// ```compile_fail
 /// # rayforce::Runtime::scope(|_rt| {
-/// # use rayforce::{sym, Sym, Value, Vector};
+/// # use rayforce::text::sym;
+/// # use rayforce::types::{Sym, Vector};
+/// # use rayforce::Value;
 /// let s = Value::<Vector<Sym>>::try_from([sym("a")])?;
 /// let n = s.with_slice(<[_]>::len);
 /// # Ok(())
@@ -107,7 +109,8 @@ pub trait VecElem: sealed::Sealed {}
 /// ```
 /// Control:
 /// ```
-/// # use rayforce::{Value, Vector, I64};
+/// # use rayforce::types::{Vector, I64};
+/// # use rayforce::Value;
 /// # rayforce::Runtime::scope(|_rt| {
 /// let v = Value::<Vector<I64>>::try_from([1i64, 2])?;
 /// let n = v.with_slice(<[_]>::len);
@@ -219,7 +222,8 @@ unsafe fn cell<T: Copy>(base: *const u8, idx: usize) -> T {
 /// An empty vector of `E`s with room for `capacity` of them.
 ///
 /// ```
-/// use rayforce::{Runtime, Value, Vector, WithCapacity, I64};
+/// use rayforce::types::{Vector, WithCapacity, I64};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let mut v: Value<Vector<I64>> = Value::with_capacity(2);
@@ -268,7 +272,8 @@ impl<E: VecElem> Value<Vector<E>> {
     /// Element count, nulls included.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let v = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL]);
@@ -285,7 +290,8 @@ impl<E: VecElem> Value<Vector<E>> {
     /// True if the vector has no elements. A vector of nulls is not empty.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64, WithCapacity};
+    /// use rayforce::types::{Vector, WithCapacity, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     assert!(Value::<Vector<I64>>::with_capacity(4).is_empty());
@@ -312,7 +318,8 @@ impl<E: VecElem> Value<Vector<E>> {
     /// nothing; a `bool`/`u8` vector is copied before the core refuses it.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
@@ -368,7 +375,8 @@ impl<E: VecElem> Value<Vector<E>> {
     /// view is refused.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?;
@@ -405,7 +413,8 @@ impl<E: VecElem> Value<Vector<E>> {
     /// included. Neither input changes.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let a = Value::<Vector<I64>>::try_from([1i64, 2])?;
@@ -505,7 +514,8 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// out with [`iter`](Self::iter) or `with_slice(<[_]>::to_vec)`.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, F64};
+    /// use rayforce::types::{Vector, F64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let px = Value::<Vector<F64>>::from([F64::try_from(1.5)?, F64::NULL, F64::try_from(2.5)?]);
@@ -521,7 +531,8 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// The slice cannot leave the closure:
     ///
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|_rt| {
     /// let v = Value::<Vector<I64>>::try_from([1i64, 2])?;
     /// let cells: &[I64] = v.with_slice(|cells| cells);
@@ -556,7 +567,8 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// `Some(I64::NULL)`.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let v = Value::<Vector<I64>>::from([I64::try_from(7)?, I64::NULL]);
@@ -575,7 +587,8 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// The elements, front to back or back to front, nulls included.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let v = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL]);
@@ -601,7 +614,8 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// value alone.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let mut v = Value::<Vector<I64>>::try_from([1i64, 2])?;
@@ -652,7 +666,8 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// handle shares is copied first.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, F64, WithCapacity};
+    /// use rayforce::types::{Vector, WithCapacity, F64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let mut v = Value::<Vector<F64>>::with_capacity(2);
@@ -698,7 +713,8 @@ impl<'a, E: FixedElem> IntoIterator for &'a Value<Vector<E>> {
 /// is gone.
 ///
 /// ```
-/// use rayforce::{Runtime, Value, Vector, I64};
+/// use rayforce::types::{Vector, I64};
+/// use rayforce::{Runtime, Value};
 ///
 /// let read = Runtime::scope(|_rt| {
 ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
@@ -718,7 +734,8 @@ impl<'a, E: FixedElem> IntoIterator for &'a Value<Vector<E>> {
 /// It cannot leave the scope, even from a leaked vector:
 ///
 /// ```compile_fail
-/// # use rayforce::{Runtime, Value, Vector, I64};
+/// # use rayforce::types::{Vector, I64};
+/// # use rayforce::{Runtime, Value};
 /// let it = Runtime::scope(|_rt| {
 ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
 ///     Ok(v.iter())
@@ -853,7 +870,8 @@ impl<E: FixedElem> Value<Vector<E>> {
 /// `extend` does.
 ///
 /// ```
-/// use rayforce::{Runtime, Value, Vector, I64};
+/// use rayforce::types::{Vector, I64};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let odd: Value<Vector<I64>> = (1..6i64)
@@ -884,7 +902,8 @@ impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
 /// time, and each run appended in one write.
 ///
 /// ```
-/// use rayforce::{Runtime, Value, Vector, I64};
+/// use rayforce::types::{Vector, I64};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let mut v = Value::<Vector<I64>>::try_from([1i64])?;

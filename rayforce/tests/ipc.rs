@@ -10,7 +10,8 @@
 
 mod support;
 
-use rayforce::{ipc, ErrorCode, Runtime, Value, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::{ipc, ErrorCode, Runtime, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;

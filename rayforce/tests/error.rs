@@ -5,7 +5,9 @@ use std::error::Error as _;
 use std::ffi::NulError;
 use std::fmt;
 
-use rayforce::{env, sym, Error, ErrorCode, Runtime, Value, Vector, F64, I64};
+use rayforce::text::sym;
+use rayforce::types::{Vector, F64, I64};
+use rayforce::{env, Error, ErrorCode, Runtime, Value};
 
 /// An error of the caller's own, with a cause of its own.
 #[derive(Debug)]

@@ -1,10 +1,12 @@
 //! The element newtypes: the core's null rules, read and written through the
 //! public API, one test per row of the null table where the rows differ.
 
-use rayforce::{
-    sym, Date, Dict, Elem, ErrorCode, Guid, List, Runtime, Time, Timespan, Timestamp, Value,
-    Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
+use rayforce::text::sym;
+use rayforce::types::{
+    Date, Dict, Elem, Guid, List, Time, Timespan, Timestamp, Vector, WithCapacity, B8, F32, F64,
+    I16, I32, I64, U8,
 };
+use rayforce::{ErrorCode, Runtime, Value};
 use std::collections::HashSet;
 
 /// For each nullable element type: a vector with a null set through the

@@ -25,7 +25,7 @@ fn a_symbol_cannot_be_built_without_a_runtime() {
     // intern into this returned an *empty* symbol — "hello" silently dropped on
     // the floor, no error anywhere.
     assert!(!support::runtime_on_this_thread());
-    let _ = rayforce::Value::try_from(rayforce::sym("hello"));
+    let _ = rayforce::Value::try_from(rayforce::text::sym("hello"));
 }
 
 #[test]

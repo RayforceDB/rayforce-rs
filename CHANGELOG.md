@@ -12,6 +12,27 @@ Each 1.x call, grouped by area, with its 2.0 form. The entries under
 *Still compiles* names code that builds unchanged on 2.0 and does something
 else, which the compiler will not point out.
 
+#### Imports
+
+The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
+`Result`. Every other item has one path, in its module; `env`, `ipc` and
+`q` are as they were.
+
+- `rayforce::Any`, `Table`, `Dict`, `List`, `Lambda`, `Vector`, `Kind` and
+  `Typed` → `rayforce::types::Any` and the like.
+- `rayforce::B8`, `U8`, `I16`, `I32`, `I64`, `F32`, `F64`, `Date`, `Time`,
+  `Timestamp`, `Timespan`, `Guid`, `Sym` and `Str` →
+  `rayforce::types::B8` and the like.
+- `rayforce::Type`, `Elem`, `VecElem`, `FixedElem`, `VectorIter`,
+  `ListIter`, `DictIter`, `IntoArgs` and `WithCapacity` →
+  `rayforce::types::Type` and the like.
+- `rayforce::sym`, `string`, `SymText`, `StrText`, `Text`, `TextBuf` and
+  `TextIter` → `rayforce::text::sym` and the like.
+- `rayforce::Select`, `Update`, `Order` and `Operation` →
+  `rayforce::expr::Select` and the like.
+- `rayforce::col`, `lit` and `Expr` → `rayforce::expr::col`, `expr::lit`
+  and `expr::Expr`, which were there already.
+
 #### Runtime
 
 - `rayforce::eval(src)`, `eval_value(&ast)` and `set_global(name, &v)` →
@@ -83,7 +104,7 @@ else, which the compiler will not point out.
   `list_push(v)` → `push(v)`.
 - `Value::empty_vec(code, n)` → `Value::<Vector<I64>>::with_capacity(n)`,
   and `Value::empty_list(n)` → `Value::<List>::with_capacity(n)`, with
-  `use rayforce::WithCapacity;`.
+  `use rayforce::types::WithCapacity;`.
 - `Value::typed_null(code)` → `Value::typed_null(Elem::I64)?`, and
   `none.to_value()` → `Value::null()` or `Value::typed_null(elem)?`.
 - `v.as_slice::<i64>()?`, `bool_slice()`, `date_days_slice()`,
@@ -366,6 +387,16 @@ else, which the compiler will not point out.
   connection before the drop would.
 
 ### Changed
+
+- **Breaking: the crate root keeps six items, and every other item is
+  imported from its module.** The root held some fifty items, kinds, element
+  types, text, query builders and the error type side by side, and `col`,
+  `lit` and `Expr` had two paths. The root now holds `Runtime`, `Poll`,
+  `Value`, `Error`, `ErrorCode` and `Result`; `rayforce::types` holds the
+  kinds, the element types with `Sym` and `Str`, `Type`, `Elem` and the
+  iterators; `rayforce::text` holds `sym`, `string` and the text types; and
+  `rayforce::expr` gains `Select`, `Update`, `Order` and `Operation`.
+  *Migrating from 1.x*, under *Imports*, lists every moved path.
 
 - **Breaking: the minimum supported Rust is 1.85, where it was 1.83.**
   jiff 1, the time library the crate converts to by default, needs it.

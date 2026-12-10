@@ -408,7 +408,8 @@ impl Runtime {
     /// `Send` slice ([#113]). Each route is refused:
     ///
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The slice, returned from the scope.
     /// let s: &'static [I64] = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -417,7 +418,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The slice, leaked inside the closure and returned.
     /// let s: &'static &'static [I64] = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -426,7 +428,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The slice, sent to a thread that can outlive the scope.
     /// Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -436,7 +439,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The element iterator, returned from the scope.
     /// let it = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -445,7 +449,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{Runtime, Value, Vector, I64};
+    /// # use rayforce::types::{Vector, I64};
+    /// # use rayforce::{Runtime, Value};
     /// // The iterator, leaked too and returned.
     /// let it = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<I64>> = Box::leak(Box::new(Value::try_from([7i64])?));
@@ -454,7 +459,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{string, Runtime, Text, Value};
+    /// # use rayforce::text::{string, Text};
+    /// # use rayforce::{Runtime, Value};
     /// // An atom's text, returned from the scope.
     /// let t: Option<&'static Text> = Runtime::scope(|_rt| {
     ///     let v: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
@@ -463,7 +469,8 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{string, Runtime, Text, Value};
+    /// # use rayforce::text::{string, Text};
+    /// # use rayforce::{Runtime, Value};
     /// // An atom's text, leaked inside the closure and returned.
     /// let t: &'static Option<&'static Text> = Runtime::scope(|_rt| {
     ///     let v: &'static Value = Box::leak(Box::new(Value::try_from(string("hello"))?));
@@ -472,7 +479,9 @@ impl Runtime {
     /// .unwrap();
     /// ```
     /// ```compile_fail
-    /// # use rayforce::{sym, Runtime, Text, Value, Vector, Sym};
+    /// # use rayforce::text::{sym, Text};
+    /// # use rayforce::types::{Sym, Vector};
+    /// # use rayforce::{Runtime, Value};
     /// // A text vector element, returned from the scope.
     /// let t = Runtime::scope(|_rt| {
     ///     let v: &'static Value<Vector<Sym>> = Box::leak(Box::new(Value::try_from([sym("a")])?));
@@ -485,7 +494,9 @@ impl Runtime {
     /// routes, each copying out instead, compile and run.
     ///
     /// ```
-    /// use rayforce::{string, sym, Runtime, Sym, Table, Value, Vector, I64};
+    /// use rayforce::text::{string, sym};
+    /// use rayforce::types::{Sym, Table, Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// let (cells, leaked, sent, iterated, leaked_iterated, atom, leaked_atom, element, names) =
     ///     Runtime::scope(|rt| {
@@ -704,7 +715,7 @@ impl Runtime {
     /// An unsuffixed integer is an `i64` atom, as the engine's own `42` is:
     ///
     /// ```
-    /// # use rayforce::{Elem, Type};
+    /// # use rayforce::types::{Elem, Type};
     /// # rayforce::Runtime::scope(|rt| {
     /// rt.set_global("x", 42)?;
     /// assert_eq!(rt.get_global("x")?.unwrap().ty(), Type::Atom(Elem::I64));

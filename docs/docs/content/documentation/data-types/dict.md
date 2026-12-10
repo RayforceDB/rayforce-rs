@@ -26,7 +26,10 @@ not a vector or a list, give an error with `ErrorCode::Domain`.
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
+# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
@@ -44,7 +47,10 @@ a plain `Value`; narrow it to read it as a vector.
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
+# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
@@ -66,7 +72,10 @@ when the key is absent.
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
+# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;

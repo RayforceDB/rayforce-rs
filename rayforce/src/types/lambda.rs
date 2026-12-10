@@ -7,7 +7,8 @@
 //! constructor.
 //!
 //! ```
-//! use rayforce::{Lambda, Runtime, Value};
+//! use rayforce::types::Lambda;
+//! use rayforce::{Runtime, Value};
 //! Runtime::scope(|rt| {
 //!     let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
 //!     assert_eq!(i64::try_from(&add.call((10i64, 32i64))?)?, 42);
@@ -72,7 +73,10 @@ use sealed::{Arg, Args};
 /// crate implements it for these shapes only.
 ///
 /// ```
-/// use rayforce::{col, sym, Lambda, Runtime, Value};
+/// use rayforce::expr::col;
+/// use rayforce::text::sym;
+/// use rayforce::types::Lambda;
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|rt| {
 ///     let f: Value<Lambda> = rt.eval("(fn [a b] (list a b))")?.try_into()?;
@@ -90,7 +94,8 @@ use sealed::{Arg, Args};
 /// [`string`](crate::text::string):
 ///
 /// ```compile_fail
-/// # use rayforce::{Lambda, Runtime, Value};
+/// # use rayforce::types::Lambda;
+/// # use rayforce::{Runtime, Value};
 /// # Runtime::scope(|rt| {
 /// let id: Value<Lambda> = rt.eval("(fn [x] x)")?.try_into()?;
 /// id.call(("A",))?;
@@ -99,7 +104,9 @@ use sealed::{Arg, Args};
 /// ```
 /// Control — `compile_fail` passes on *any* build failure:
 /// ```
-/// # use rayforce::{sym, Lambda, Runtime, Value};
+/// # use rayforce::text::sym;
+/// # use rayforce::types::Lambda;
+/// # use rayforce::{Runtime, Value};
 /// # Runtime::scope(|rt| {
 /// let id: Value<Lambda> = rt.eval("(fn [x] x)")?.try_into()?;
 /// id.call((sym("A"),))?;
@@ -181,7 +188,9 @@ impl Value<Lambda> {
     /// included, passes as it is.
     ///
     /// ```
-    /// use rayforce::{sym, Lambda, Runtime, Value};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::Lambda;
+    /// use rayforce::{Runtime, Value};
     /// Runtime::scope(|rt| {
     ///     let pair: Value<Lambda> = rt.eval("(fn [s n] (list s n))")?.try_into()?;
     ///     assert_eq!(pair.call((sym("A"), 1i64))?.to_string(), "(A 1)");
@@ -201,7 +210,8 @@ impl Value<Lambda> {
     /// - the error the **Lambda** raises, or the core's when its body fails.
     ///
     /// ```
-    /// use rayforce::{ErrorCode, Lambda, Runtime, Value};
+    /// use rayforce::types::Lambda;
+    /// use rayforce::{ErrorCode, Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
@@ -229,7 +239,9 @@ impl Value<Lambda> {
     /// runs: `t.select().agg("b", add.apply((col("a"), 1i64))?)`.
     ///
     /// ```
-    /// use rayforce::{col, Lambda, Runtime, Table, Value};
+    /// use rayforce::expr::col;
+    /// use rayforce::types::{Lambda, Table};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a] (list [1 2 3]))")?.try_into()?;

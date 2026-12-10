@@ -10,7 +10,10 @@
 //! [`Update::execute`](crate::expr::Update::execute) and [`Expr::execute`].
 //!
 //! ```
-//! use rayforce::{col, sym, Runtime, Table, Value};
+//! use rayforce::expr::col;
+//! use rayforce::text::sym;
+//! use rayforce::types::Table;
+//! use rayforce::{Runtime, Value};
 //!
 //! // Built before any runtime exists.
 //! let msft_notional = (col("price") * col("size")).filter(col("sym").eq(sym("MSFT"))).sum();
@@ -68,7 +71,9 @@
 //! **Global** and named with [`col`]:
 //!
 //! ```
-//! use rayforce::{col, sym, Expr, Operation, Runtime};
+//! use rayforce::expr::{col, Expr, Operation};
+//! use rayforce::text::sym;
+//! use rayforce::Runtime;
 //! Runtime::scope(|rt| {
 //!     let prices = rt.eval("(dict ['a 'b] [10 20])")?;
 //!     rt.set_global("prices", prices)?;
@@ -114,7 +119,9 @@ use std::fmt;
 /// [`Runtime::scope`]:
 ///
 /// ```
-/// use rayforce::{col, sym, Runtime};
+/// use rayforce::expr::col;
+/// use rayforce::text::sym;
+/// use rayforce::Runtime;
 /// let filter = col("account").eq(sym("A"));
 /// assert_eq!(format!("{filter:?}"), "(== account (quote A))");
 /// fn assert_send_sync<T: Send + Sync>(_: &T) {}
@@ -131,15 +138,15 @@ use std::fmt;
 /// functions, the conversions, the operators and the methods, never matched.
 ///
 /// ```compile_fail
-/// let e = rayforce::col("x");
+/// let e = rayforce::expr::col("x");
 /// match e {
-///     rayforce::Expr::Col(name) => drop(name),
+///     rayforce::expr::Expr::Col(name) => drop(name),
 ///     _ => {}
 /// }
 /// ```
 /// Control:
 /// ```
-/// let e = rayforce::col("x");
+/// let e = rayforce::expr::col("x");
 /// assert_eq!(format!("{e:?}"), "x");
 /// ```
 ///
@@ -151,7 +158,9 @@ use std::fmt;
 /// as the engine's own `100` is:
 ///
 /// ```
-/// use rayforce::{col, lit, Elem, Runtime, Type};
+/// use rayforce::expr::{col, lit};
+/// use rayforce::types::{Elem, Type};
+/// use rayforce::Runtime;
 /// let over = col("p").gt(100);
 /// Runtime::scope(|rt| {
 ///     assert_eq!(lit(100).execute(rt)?.ty(), Type::Atom(Elem::I64));
@@ -166,22 +175,22 @@ use std::fmt;
 /// column.
 ///
 /// ```compile_fail
-/// let e = rayforce::col("sym").eq("AAPL");
+/// let e = rayforce::expr::col("sym").eq("AAPL");
 /// ```
 /// Control:
 /// ```
-/// let e = rayforce::col("sym").eq(rayforce::sym("AAPL"));
+/// let e = rayforce::expr::col("sym").eq(rayforce::text::sym("AAPL"));
 /// ```
 ///
 /// A **Null** has one spelling, the newtype's `NULL`; there is no `Option`
 /// literal.
 ///
 /// ```compile_fail
-/// let e = rayforce::col("x").eq(None::<i64>);
+/// let e = rayforce::expr::col("x").eq(None::<i64>);
 /// ```
 /// Control:
 /// ```
-/// let e = rayforce::col("x").eq(rayforce::I64::NULL);
+/// let e = rayforce::expr::col("x").eq(rayforce::types::I64::NULL);
 /// ```
 ///
 /// Only `i64`, `f64` and `bool` convert directly; any other width goes
@@ -189,12 +198,12 @@ use std::fmt;
 ///
 /// ```compile_fail
 /// let n: i32 = 7;
-/// let e = rayforce::col("x").eq(n);
+/// let e = rayforce::expr::col("x").eq(n);
 /// ```
 /// Control:
 /// ```
 /// let n: i32 = 7;
-/// let e = rayforce::col("x").eq(rayforce::I32::try_from(n)?);
+/// let e = rayforce::expr::col("x").eq(rayforce::types::I32::try_from(n)?);
 /// # Ok::<(), rayforce::Error>(())
 /// ```
 ///
@@ -207,13 +216,13 @@ use std::fmt;
 ///
 /// ```compile_fail
 /// #![deny(unused_must_use)]
-/// let e = rayforce::col("x");
+/// let e = rayforce::expr::col("x");
 /// e.sum();
 /// ```
 /// Control:
 /// ```
 /// #![deny(unused_must_use)]
-/// let e = rayforce::col("x");
+/// let e = rayforce::expr::col("x");
 /// let total = e.sum();
 /// ```
 #[derive(Clone, PartialEq)]
@@ -541,7 +550,9 @@ impl fmt::Debug for Expr {
 /// [`ErrorCode::Name`](crate::ErrorCode::Name) in [`Expr::execute`].
 ///
 /// ```
-/// use rayforce::{col, Runtime, Table, Value};
+/// use rayforce::expr::col;
+/// use rayforce::types::Table;
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|rt| {
 ///     let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
@@ -565,7 +576,10 @@ impl fmt::Debug for Expr {
 /// column name against [`column_names`](crate::Value::column_names) first:
 ///
 /// ```
-/// # use rayforce::{col, sym, Runtime, Table, Value};
+/// # use rayforce::expr::col;
+/// # use rayforce::text::sym;
+/// # use rayforce::types::Table;
+/// # use rayforce::{Runtime, Value};
 /// # Runtime::scope(|rt| {
 /// # let t: Value<Table> = rt.eval("(table [account x] (list ['A 'B] [1 2]))")?.try_into()?;
 /// # let (field, wanted) = ("account", "A");
@@ -590,7 +604,8 @@ pub fn col(name: impl Into<String>) -> Expr {
 /// into the engine each time it does.
 ///
 /// ```
-/// use rayforce::{lit, Runtime};
+/// use rayforce::expr::lit;
+/// use rayforce::Runtime;
 ///
 /// let xs = lit([1i64, 2, 3]);
 /// assert_eq!(format!("{xs:?}"), "[1 2 3]");
@@ -624,7 +639,8 @@ pub fn lit(v: impl Into<Expr>) -> Expr {
 /// through `lit`, [`sym`] or [`string`].
 ///
 /// ```
-/// use rayforce::{col, expr, Runtime};
+/// use rayforce::expr::col;
+/// use rayforce::{expr, Runtime};
 /// Runtime::scope(|rt| {
 ///     rt.eval("(set twice (fn [x] (* x 2)))")?;
 ///     rt.set_global("x", 21)?;
@@ -658,7 +674,8 @@ impl Expr {
     /// what its builtin does not take.
     ///
     /// ```
-    /// use rayforce::{col, lit, Expr, Operation, Runtime};
+    /// use rayforce::expr::{col, lit, Expr, Operation};
+    /// use rayforce::Runtime;
     ///
     /// let e = Expr::op(Operation::Til, [lit(3)]);
     /// assert_eq!(format!("{e:?}"), "(til 3)");
@@ -717,7 +734,9 @@ impl Expr {
     /// must answer a `bool`; `==` on two `Expr`s compares the trees.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime, I64};
+    /// use rayforce::expr::lit;
+    /// use rayforce::types::I64;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1i64, 2, 3]).eq(2).execute(rt)?.to_string(), "[false true false]");
@@ -734,7 +753,8 @@ impl Expr {
     /// `(!= self rhs)`: element-wise inequality, as [`eq`](Self::eq) negated.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1i64, 2, 3]).ne(2).execute(rt)?.to_string(), "[true false true]");
@@ -752,7 +772,9 @@ impl Expr {
     /// ranks below every value of its type.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime, I64};
+    /// use rayforce::expr::lit;
+    /// use rayforce::types::I64;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1i64, 2, 3]).lt(2).execute(rt)?.to_string(), "[true false false]");
@@ -770,7 +792,8 @@ impl Expr {
     /// ranks.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1i64, 2, 3]).le(2).execute(rt)?.to_string(), "[true true false]");
@@ -785,7 +808,8 @@ impl Expr {
     /// `(> self rhs)`: element-wise greater than, as [`lt`](Self::lt) ranks.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1i64, 2, 3]).gt(2).execute(rt)?.to_string(), "[false false true]");
@@ -801,7 +825,8 @@ impl Expr {
     /// [`lt`](Self::lt) ranks.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1i64, 2, 3]).ge(2).execute(rt)?.to_string(), "[false true true]");
@@ -823,7 +848,9 @@ impl Expr {
     /// runs.
     ///
     /// ```
-    /// use rayforce::{lit, string, sym, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::text::{string, sym};
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([sym("MSFT"), sym("AAPL")]).like(string("M*"));
@@ -842,7 +869,8 @@ impl Expr {
     /// because `in` is a Rust keyword.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([1i64, 2, 3]).is_in([2i64, 3]);
@@ -865,7 +893,8 @@ impl Expr {
     /// It is `self >= lo and self <= hi`, ranked as [`lt`](Self::lt) ranks.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([1i64, 2, 3, 4]).within([2i64, 3]);
@@ -887,7 +916,8 @@ impl Expr {
     /// [`ErrorCode::Length`](crate::ErrorCode::Length) when it runs.
     ///
     /// ```
-    /// use rayforce::{col, lit, Runtime};
+    /// use rayforce::expr::{col, lit};
+    /// use rayforce::Runtime;
     ///
     /// assert_eq!(col("a").and(col("b")), col("a") & col("b"));
     /// Runtime::scope(|rt| {
@@ -905,7 +935,8 @@ impl Expr {
     /// element counted as [`and`](Self::and) counts it.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([true, false, false]).or([true, false, true]);
@@ -926,7 +957,9 @@ impl Expr {
     /// [`ErrorCode::Type`](crate::ErrorCode::Type) when the query runs.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime, I64};
+    /// use rayforce::expr::lit;
+    /// use rayforce::types::I64;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1i64, 2, 3]).sum().execute(rt)?.to_string(), "6");
@@ -945,7 +978,8 @@ impl Expr {
     /// The mean of an empty vector is the `f64` null.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1i64, 2]).avg().execute(rt)?.to_string(), "1.5");
@@ -961,7 +995,9 @@ impl Expr {
     /// counts 1.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime, I64};
+    /// use rayforce::expr::lit;
+    /// use rayforce::types::I64;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([I64::NULL, I64::try_from(4)?]).count();
@@ -979,7 +1015,9 @@ impl Expr {
     /// The minimum of an empty vector is its type's null.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime, I64};
+    /// use rayforce::expr::lit;
+    /// use rayforce::types::I64;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([I64::NULL, I64::try_from(4)?, I64::try_from(-1)?]).min();
@@ -996,7 +1034,8 @@ impl Expr {
     /// [`min`](Self::min) is.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([3i64, 1, 2]).max().execute(rt)?.to_string(), "3");
@@ -1015,7 +1054,8 @@ impl Expr {
     /// [`Select`], grouped or not, the core skips nulls.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([3i64, 1, 2]).first().execute(rt)?.to_string(), "3");
@@ -1031,7 +1071,8 @@ impl Expr {
     /// first.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([3i64, 1, 2]).last().execute(rt)?.to_string(), "2");
@@ -1047,7 +1088,8 @@ impl Expr {
     /// middle two.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([3i64, 1, 2, 10]).med().execute(rt)?.to_string(), "2.5");
@@ -1064,7 +1106,8 @@ impl Expr {
     /// [`stddev`](Self::stddev) is the sample one; the two differ.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([2i64, 4, 4, 4, 5, 5, 7, 9]).dev();
@@ -1081,7 +1124,8 @@ impl Expr {
     /// `f64`.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([1i64, 2, 3]).stddev();
@@ -1098,7 +1142,8 @@ impl Expr {
     /// first appears; a null is kept once.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([3i64, 1, 3, 2, 1]).distinct();
@@ -1117,7 +1162,8 @@ impl Expr {
     /// integer is returned as it is.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1.2, -1.2]).ceil().execute(rt)?.to_string(), "[2.0 -1.0]");
@@ -1133,7 +1179,8 @@ impl Expr {
     /// rounds up.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1.2, -1.2]).floor().execute(rt)?.to_string(), "[1.0 -2.0]");
@@ -1149,7 +1196,8 @@ impl Expr {
     /// away from zero, as `f64`: an integer vector comes back as floats.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(lit([1.5, 2.5, -1.5]).round().execute(rt)?.to_string(), "[2.0 3.0 -2.0]");
@@ -1172,7 +1220,8 @@ impl Expr {
     /// `col("qty").filter(col("side").eq(sym("B"))).sum()`.
     ///
     /// ```
-    /// use rayforce::{lit, Runtime};
+    /// use rayforce::expr::lit;
+    /// use rayforce::Runtime;
     ///
     /// Runtime::scope(|rt| {
     ///     let e = lit([1i64, 2, 3]).filter([true, false, true]);
@@ -1192,14 +1241,14 @@ impl Expr {
     ///
     /// ```compile_fail
     /// # rayforce::Runtime::scope(|_rt| {
-    /// let two = (rayforce::lit(1) + 1).execute()?;
+    /// let two = (rayforce::expr::lit(1) + 1).execute()?;
     /// # Ok(())
     /// # }).unwrap();
     /// ```
     /// Control:
     /// ```
     /// # rayforce::Runtime::scope(|rt| {
-    /// let two = (rayforce::lit(1) + 1).execute(rt)?;
+    /// let two = (rayforce::expr::lit(1) + 1).execute(rt)?;
     /// assert_eq!(i64::try_from(&two)?, 2);
     /// # Ok(())
     /// # }).unwrap();
@@ -1224,7 +1273,8 @@ impl Expr {
     ///   different lengths.
     ///
     /// ```
-    /// use rayforce::{col, lit, ErrorCode, Runtime};
+    /// use rayforce::expr::{col, lit};
+    /// use rayforce::{ErrorCode, Runtime};
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(col("unbound").execute(rt).unwrap_err().code(), ErrorCode::Name);
@@ -1308,7 +1358,8 @@ macro_rules! free_agg {
         /// [`Expr`], a column or a literal alike.
         ///
         /// ```
-        /// use rayforce::{col, expr};
+        /// use rayforce::expr::col;
+        /// use rayforce::expr;
         #[doc = concat!("assert_eq!(expr::", stringify!($name), "(col(\"x\")), col(\"x\").", stringify!($name), "());")]
         /// ```
         pub fn $name(e: impl Into<Expr>) -> Expr {

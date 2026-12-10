@@ -7,10 +7,9 @@
 use std::cell::RefCell;
 
 use rayforce::env::UnaryFn;
-use rayforce::{
-    string, sym, Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Type, Value, Vector,
-    WithCapacity, F64, I64,
-};
+use rayforce::text::{string, sym};
+use rayforce::types::{Dict, Kind, List, Str, Sym, Table, Type, Vector, WithCapacity, F64, I64};
+use rayforce::{ErrorCode, Runtime, Value};
 use rayforce_sys as sys;
 
 fn roundtrip<K: Kind>(v: &Value<K>) -> Value {

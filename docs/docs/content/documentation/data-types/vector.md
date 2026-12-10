@@ -36,7 +36,8 @@ whole buffer, not an element-by-element loop:
 - from `bool` with `From`.
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, B8, I32, I64};
+# use rayforce::types::{Vector, B8, I32, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
 assert_eq!(v.len(), 5);
@@ -76,7 +77,8 @@ hold one. Pass the work in as a closure, or copy. `v.get(i)` copies element
 out, and run from either end.
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I32, I64};
+# use rayforce::types::{Vector, I32, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v = Value::<Vector<I64>>::try_from([10i64, 20, 30])?;
 
@@ -99,7 +101,8 @@ assert_eq!(back.len(), 3);
 ## Mutation — `set`, `push`
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I64};
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 v.set(1, I64::try_from(99)?)?;
@@ -114,7 +117,8 @@ compile, and an element can never be refused for its value. A failed `set` or
 `push` leaves the value as it was, without corrupting or leaking it:
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I64};
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 assert!(v.set(5, I64::try_from(9)?).is_err()); // out of range
@@ -126,7 +130,8 @@ assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3
 ## Slicing and concatenation
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I64};
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
 let s = v.slice(1..4)?; // a view, nothing copied
@@ -151,7 +156,8 @@ its `get()` answers `None` for it. A `B8` or `U8` vector holds no null.
 To build a column with missing values, put the null in the data:
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I64};
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL, I64::try_from(3)?]);
 assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), None, Some(3)]);
@@ -166,7 +172,8 @@ assert_eq!(i64::try_from(&rt.eval("(sum xs)")?)?, 4); // the engine skips the nu
 counts it as null; `set_null(idx)` does the same:
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I64};
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 v.set(0, I64::NULL)?;
@@ -187,7 +194,9 @@ vector is corrupt (`Corrupt`); the iterator panics there instead. `Str::NULL` an
 refused:
 
 ```rust
-# use rayforce::{string, Runtime, Str, Value, Vector};
+# use rayforce::text::string;
+# use rayforce::types::{Str, Vector};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let strs = Value::<Vector<Str>>::try_from([string("hello"), Str::NULL])?;
 assert_eq!(strs.get(0)?.flatten().unwrap(), "hello");
@@ -205,7 +214,8 @@ assert!(Value::<Vector<Str>>::try_from([string("")]).is_err());
 ## Constructed vectors match the engine
 
 ```rust
-# use rayforce::{Runtime, Value, Vector, I64};
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let v = Value::<Vector<I64>>::try_from([0i64, 1, 2, 3, 4])?;
 assert_eq!(v.to_string(), rt.eval("(til 5)")?.to_string()); // "0 1 2 3 4"

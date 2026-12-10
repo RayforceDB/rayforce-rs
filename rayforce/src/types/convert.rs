@@ -114,7 +114,8 @@ impl Value {
 /// An atom of `e`, its null as the core's typed null.
 ///
 /// ```
-/// use rayforce::{Date, Runtime, Value, I64};
+/// use rayforce::types::{Date, I64};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     assert_eq!(Value::from(Date::try_from(366)?).to_string(), "2001.01.01");

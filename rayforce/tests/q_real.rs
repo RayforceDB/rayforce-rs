@@ -7,7 +7,8 @@
 //! then:
 //!   `RAYFORCE_Q_ADDR=127.0.0.1:5010` cargo test -p rayforce --test `q_real` -- --nocapture
 
-use rayforce::{q, Runtime, Sym, Table, Value, Vector, I64};
+use rayforce::types::{Sym, Table, Vector, I64};
+use rayforce::{q, Runtime, Value};
 
 fn addr() -> Option<String> {
     std::env::var("RAYFORCE_Q_ADDR").ok()

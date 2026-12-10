@@ -138,7 +138,10 @@ View on GitHub
 
 ```rust
 use rayforce::expr::sum;
-use rayforce::{col, sym, Runtime, Sym, Table, Value, Vector};
+use rayforce::expr::col;
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(

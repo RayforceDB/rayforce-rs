@@ -35,7 +35,8 @@ use std::time::Duration;
 use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::UnaryFn;
-use rayforce::{ipc, Runtime, Value, Vector, I64};
+use rayforce::types::{Vector, I64};
+use rayforce::{ipc, Runtime, Value};
 use support::ipc::silent_peer;
 use support::{panic_message, run_child, set_close_hook};
 

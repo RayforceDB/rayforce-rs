@@ -20,8 +20,11 @@ Runtime::scope(|rt| {
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Table, Value};
-# use rayforce::List;
+# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, Str, Table};
+# use rayforce::{Runtime, Value};
+# use rayforce::types::List;
 # Runtime::scope(|rt| {
 let items = [Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?];
 let l = Value::<List>::try_from(&items[..])?; // a Value<List>
@@ -36,8 +39,11 @@ is built:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Table, Value};
-# use rayforce::List;
+# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, Str, Table};
+# use rayforce::{Runtime, Value};
+# use rayforce::types::List;
 # Runtime::scope(|rt| {
 let items = [Value::try_from(42)?, Value::try_from(sym("x"))?];
 let l = Value::<List>::try_from(&items[..])?;
@@ -53,8 +59,11 @@ appropriate typed reader:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Table, Text, Value};
-# use rayforce::List;
+# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::text::{sym, Text};
+# use rayforce::types::{Guid, Str, Table};
+# use rayforce::{Runtime, Value};
+# use rayforce::types::List;
 # Runtime::scope(|rt| {
 let l = Value::<List>::try_from([Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?])?;
 assert_eq!(i64::try_from(&l.get(0)?)?, 42);
@@ -72,7 +81,10 @@ takes any value or a reference to one:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, List, Operation, Runtime, Str, Table, Text, Value, WithCapacity};
+# use rayforce::expr::{col, lit, Expr, Operation};
+# use rayforce::text::{sym, Text};
+# use rayforce::types::{Guid, List, Str, Table, WithCapacity};
+# use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let mut l = Value::<List>::with_capacity(2);
 l.push(&Value::try_from(1)?)?;

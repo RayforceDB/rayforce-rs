@@ -115,7 +115,8 @@ fn refcount_overflow() -> ! {
 /// text through [`sym`](crate::text::sym) or [`string`](crate::text::string).
 ///
 /// ```
-/// use rayforce::{ErrorCode, Runtime, Value, Vector, F64, I32, I64};
+/// use rayforce::types::{Vector, F64, I32, I64};
+/// use rayforce::{ErrorCode, Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let n = Value::try_from(42)?;
@@ -173,7 +174,9 @@ fn refcount_overflow() -> ! {
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
-/// # use rayforce::{sym, Value, I32};
+/// # use rayforce::text::sym;
+/// # use rayforce::types::I32;
+/// # use rayforce::Value;
 /// # rayforce::Runtime::scope(|rt| {
 /// let x: i64 = 7;
 /// rt.set_global("x", x)?;
@@ -193,7 +196,8 @@ fn refcount_overflow() -> ! {
 /// ```
 /// Control:
 /// ```
-/// # use rayforce::{Value, Vector, I64};
+/// # use rayforce::types::{Vector, I64};
+/// # use rayforce::Value;
 /// # rayforce::Runtime::scope(|_rt| {
 /// let v = Value::<Vector<I64>>::try_from(vec![1i64, 2])?;
 /// # Ok(())
@@ -241,13 +245,13 @@ fn refcount_overflow() -> ! {
 /// A typed handle is no more `Send` than the plain one:
 /// ```compile_fail
 /// fn assert_send<T: Send>() {}
-/// assert_send::<rayforce::Value<rayforce::Table>>();
+/// assert_send::<rayforce::Value<rayforce::types::Table>>();
 /// ```
 /// Control — `compile_fail` passes on *any* build failure, a rename included:
 /// ```
 /// fn assert_exists<T>() {}
 /// assert_exists::<rayforce::Value>();
-/// assert_exists::<rayforce::Value<rayforce::Table>>();
+/// assert_exists::<rayforce::Value<rayforce::types::Table>>();
 /// ```
 #[repr(transparent)]
 pub struct Value<K: Kind = Any> {
@@ -336,14 +340,16 @@ impl<K: Kind> Value<K> {
     /// a handle that claims to be a list.
     ///
     /// ```compile_fail
-    /// # use rayforce::{Dict, Value};
+    /// # use rayforce::types::Dict;
+    /// # use rayforce::Value;
     /// fn widen(v: &mut Value<Dict>) -> &mut Value {
     ///     v
     /// }
     /// ```
     /// Control — `compile_fail` passes on *any* build failure:
     /// ```
-    /// # use rayforce::{Dict, Value};
+    /// # use rayforce::types::Dict;
+    /// # use rayforce::Value;
     /// fn widen(v: &Value<Dict>) -> &Value {
     ///     v.as_any()
     /// }
@@ -403,7 +409,8 @@ impl<K: Kind> Value<K> {
     /// not model is [`Type::Other`].
     ///
     /// ```
-    /// use rayforce::{Elem, Runtime, Type, Value};
+    /// use rayforce::types::{Elem, Type};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     assert_eq!(rt.eval("7")?.ty(), Type::Atom(Elem::I64));
@@ -428,13 +435,15 @@ impl<K: Kind> Value<K> {
     /// vector, list, dict and table, a vector holding nulls included.
     ///
     /// ```
-    /// use rayforce::{string, Runtime, Value, Vector, I64};
+    /// use rayforce::text::string;
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     assert!(Value::null().is_null());
     ///     assert!(Value::from(I64::NULL).is_null());
     ///     assert!(!Value::try_from(0)?.is_null());
-    ///     assert!(Value::try_from(rayforce::Str::NULL)?.is_null());
+    ///     assert!(Value::try_from(rayforce::types::Str::NULL)?.is_null());
     ///     assert!(!Value::try_from(string("x"))?.is_null());
     ///     let holes = Value::<Vector<I64>>::from([I64::NULL, I64::NULL]);
     ///     assert!(!holes.as_any().is_null());
@@ -478,7 +487,8 @@ impl<K: Kind> Value<K> {
     /// Equal contents are not the same object:
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let a = Value::<Vector<I64>>::try_from([1i64, 2])?;
@@ -535,7 +545,8 @@ impl<K: Kind> Value<K> {
     /// this value, IPC header included, computed without building that frame.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
@@ -636,7 +647,8 @@ impl<K: Kind> Value<K> {
     /// building it.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::types::{Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
@@ -732,7 +744,8 @@ impl Value {
     /// `null` on any thread. Retain and release are no-ops for it in the core.
     ///
     /// ```
-    /// use rayforce::{Type, Value};
+    /// use rayforce::types::Type;
+    /// use rayforce::Value;
     ///
     /// let null = Value::null();
     /// assert!(null.is_null());
@@ -818,7 +831,8 @@ impl Value {
 /// `Vec`'s element type is: an annotation or the first use picks it.
 ///
 /// ```
-/// use rayforce::{List, Runtime, Value, Vector, WithCapacity, I64};
+/// use rayforce::types::{List, Vector, WithCapacity, I64};
+/// use rayforce::{Runtime, Value};
 ///
 /// Runtime::scope(|_rt| {
 ///     let mut prices: Value<Vector<I64>> = Value::with_capacity(2);
@@ -951,7 +965,8 @@ const PREVIEW: usize = 80;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Runtime, I64};
+    use crate::types::I64;
+    use crate::Runtime;
     use std::os::unix::process::ExitStatusExt;
     use std::process::Command;
 

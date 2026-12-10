@@ -52,7 +52,10 @@ zero-copy where it counts: a numeric column is borrowed as a slice of its elemen
 ## Quick Start
 
 ```rust
-use rayforce::{col, sym, Runtime, Sym, Value, Vector};
+use rayforce::expr::col;
+use rayforce::text::sym;
+use rayforce::types::{Sym, Vector};
+use rayforce::{Runtime, Value};
 
 fn main() -> rayforce::Result<()> {
     // One live runtime per process; the scope brackets its whole life.

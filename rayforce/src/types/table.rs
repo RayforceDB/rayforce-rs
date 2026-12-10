@@ -37,7 +37,9 @@ impl Value<Table> {
     /// No column builds an empty table.
     ///
     /// ```
-    /// use rayforce::{sym, Runtime, Value, Vector, Sym};
+    /// use rayforce::text::sym;
+    /// use rayforce::types::{Sym, Vector};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
     ///     let t = Value::table(
@@ -148,7 +150,8 @@ impl Value<Table> {
     /// Number of columns.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2 3] [4 5 6]))")?.try_into()?;
@@ -167,7 +170,8 @@ impl Value<Table> {
     /// Number of rows.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2 3] [4 5 6]))")?.try_into()?;
@@ -186,7 +190,8 @@ impl Value<Table> {
     /// `(rows, cols)`.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2 3] [4 5 6]))")?.try_into()?;
@@ -203,7 +208,8 @@ impl Value<Table> {
     /// Row count, as [`nrows`](Self::nrows).
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a] (list [1 2 3]))")?.try_into()?;
@@ -220,7 +226,8 @@ impl Value<Table> {
     /// True if the table has no rows, though it may have columns.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a] (list []))")?.try_into()?;
@@ -241,7 +248,8 @@ impl Value<Table> {
     /// with `&str`.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
@@ -277,7 +285,8 @@ impl Value<Table> {
     /// typo leaves the symbol table as it was.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value, Vector, I64};
+    /// use rayforce::types::{Table, Vector, I64};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
@@ -309,7 +318,8 @@ impl Value<Table> {
     /// The column at position `idx`, a new handle to it of unknown kind.
     ///
     /// ```
-    /// use rayforce::{ErrorCode, Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{ErrorCode, Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
@@ -343,7 +353,8 @@ impl Value<Table> {
     /// Every column in order, each a new handle of unknown kind.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
@@ -368,7 +379,8 @@ impl Value<Table> {
     /// names, as [`write_csv`](Self::write_csv) writes them.
     ///
     /// ```
-    /// use rayforce::{Elem, Runtime, Table, Value};
+    /// use rayforce::types::{Elem, Table};
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let path = std::env::temp_dir().join(format!("rayforce-doc-{}.csv", std::process::id()));
@@ -413,7 +425,8 @@ impl Value<Table> {
     /// [`read_csv`](Self::read_csv) reads it back.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let path = std::env::temp_dir().join(format!("rayforce-doc-w-{}.csv", std::process::id()));
@@ -469,7 +482,8 @@ impl Value<Table> {
     /// core refuses with its own [`ErrorCode::Range`] when it does not fit.
     ///
     /// ```
-    /// use rayforce::{Runtime, Table, Value};
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let dir = std::env::temp_dir().join(format!("rayforce-doc-splay-{}", std::process::id()));

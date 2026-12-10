@@ -22,7 +22,8 @@
 /// the query runs, not when the expression is built.
 ///
 /// ```
-/// use rayforce::{lit, Expr, Operation, Runtime};
+/// use rayforce::expr::{lit, Expr, Operation};
+/// use rayforce::Runtime;
 ///
 /// let e = Expr::op(Operation::Reverse, [lit([1i64, 2, 3])]);
 /// assert_eq!(format!("{e:?}"), "(reverse [1 2 3])");
@@ -221,7 +222,9 @@ pub enum Operation {
     /// timestamp.
     ///
     /// ```
-    /// # use rayforce::{lit, sym, Expr, Operation, Runtime};
+    /// # use rayforce::expr::{lit, Expr, Operation};
+    /// # use rayforce::text::sym;
+    /// # use rayforce::Runtime;
     /// # Runtime::scope(|rt| {
     /// let ts = Expr::op(Operation::As, [lit(sym("timestamp")), lit(0i64)]);
     /// assert_eq!(ts.execute(rt)?.to_string(), "2000.01.01D00:00:00.000000000");
@@ -288,7 +291,7 @@ impl Operation {
     /// `Display` print it.
     ///
     /// ```
-    /// use rayforce::Operation;
+    /// use rayforce::expr::Operation;
     ///
     /// assert_eq!(Operation::GreaterEqual.as_str(), ">=");
     /// assert_eq!(Operation::Median.as_str(), "med");

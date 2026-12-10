@@ -4,9 +4,9 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use rayforce::{
-    string, sym, Elem, ErrorCode, Runtime, Str, Sym, Table, Text, TextBuf, Type, Value, Vector,
-};
+use rayforce::text::{string, sym, Text, TextBuf};
+use rayforce::types::{Elem, Str, Sym, Table, Type, Vector};
+use rayforce::{ErrorCode, Runtime, Value};
 
 // A string that is not UTF-8 arrives as the q and IPC decoders build one:
 // from a frame, here one whose element `ab` is patched to `a` and 0xff.

@@ -1,10 +1,10 @@
 //! Expressions: plain data, built without a runtime, lowered when they run.
 
 use rayforce::expr::{self, sum};
-use rayforce::{
-    col, lit, string, sym, Date, Elem, ErrorCode, Expr, Guid, Operation, Runtime, Str, Sym,
-    TextBuf, Type, Value, Vector, B8, F64, I32, I64,
-};
+use rayforce::expr::{col, lit, Expr, Operation};
+use rayforce::text::{string, sym, TextBuf};
+use rayforce::types::{Date, Elem, Guid, Str, Sym, Type, Vector, B8, F64, I32, I64};
+use rayforce::{ErrorCode, Runtime, Value};
 
 #[test]
 fn an_expression_is_send_and_sync() {
