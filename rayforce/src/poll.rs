@@ -37,9 +37,8 @@ use std::cell::Cell;
 use std::ffi::{c_void, CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
-use std::mem::ManuallyDrop;
-use std::net::{SocketAddr, SocketAddrV4, TcpListener, ToSocketAddrs};
-use std::os::fd::{FromRawFd, RawFd};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs};
+use std::os::fd::RawFd;
 use std::time::Duration;
 
 use rayforce_sys as sys;
@@ -441,14 +440,19 @@ impl Poll {
         let mut last = None;
         for addr in addrs {
             let tried = match addr {
-                SocketAddr::V4(v4) => bind(v4).and_then(|id| {
-                    self.listener_addr(id).ok_or_else(|| {
-                        Error::msg(
-                            ErrorCode::Other,
-                            format!("{api}: the listener on {v4} did not resolve"),
-                        )
-                    })
-                }),
+                SocketAddr::V4(v4) => match bind(v4) {
+                    // Listening: no other address is tried, whatever the
+                    // address lookup answers.
+                    Ok(id) => {
+                        return self.listener_addr(id).ok_or_else(|| {
+                            Error::msg(
+                                ErrorCode::Other,
+                                format!("{api}: the listener on {v4} did not resolve"),
+                            )
+                        })
+                    }
+                    Err(e) => Err(e),
+                },
                 SocketAddr::V6(v6) => Err(Error::msg(
                     ErrorCode::Nyi,
                     format!(
@@ -474,11 +478,22 @@ impl Poll {
     /// the kernel's choice when it was asked for port 0.
     fn listener_addr(&self, id: i64) -> Option<SocketAddr> {
         let fd = self.selector_fd(id)?;
-        // SAFETY: the live listener's socket, which the core owns and keeps
-        // open while the loop is; the `TcpListener` borrows it for one
-        // `getsockname` and never closes it: `ManuallyDrop`.
-        let listener = ManuallyDrop::new(unsafe { TcpListener::from_raw_fd(fd) });
-        listener.local_addr().ok()
+        // SAFETY: `sockaddr_in` is plain integers, for which zero is valid.
+        let mut sa: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        let mut len = libc::socklen_t::try_from(std::mem::size_of_val(&sa)).ok()?;
+        // SAFETY: `fd` is the live listener's socket, which the core keeps
+        // open while the loop is and this call only reads; `sa` and `len`
+        // are a valid place for an address of `len` bytes. No copy of the
+        // socket is made, so this cannot fail for want of a descriptor.
+        let rc = unsafe { libc::getsockname(fd, (&raw mut sa).cast(), &raw mut len) };
+        // The core listens on IPv4 alone.
+        if rc != 0 || i32::from(sa.sin_family) != libc::AF_INET {
+            return None;
+        }
+        Some(SocketAddr::V4(SocketAddrV4::new(
+            Ipv4Addr::from(u32::from_be(sa.sin_addr.s_addr)),
+            u16::from_be(sa.sin_port),
+        )))
     }
 
     /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error naming

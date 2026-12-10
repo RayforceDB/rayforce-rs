@@ -93,7 +93,7 @@ use std::collections::HashMap;
 use std::ffi::{c_void, CStr, CString};
 use std::marker::PhantomData;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::os::fd::FromRawFd;
+use std::os::fd::BorrowedFd;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
 
@@ -466,14 +466,17 @@ impl Connection {
     /// Set the socket's receive and send timeout, which bound each request,
     /// to `ms`, or to none. `q_connect_opts` left the connect timeout there.
     fn set_request_timeout(&self, ms: Option<c_int>) -> Result<()> {
-        // `c_int` milliseconds are positive here (`millis`), so they convert.
-        let timeout = ms.map(|ms| Duration::from_millis(u64::try_from(ms).unwrap_or(0)));
-        // SAFETY: `self.fd` is this connection's open socket. The stream
-        // borrows it for the two calls and never closes it: `ManuallyDrop`.
-        let sock = std::mem::ManuallyDrop::new(unsafe { TcpStream::from_raw_fd(self.fd) });
+        // `millis` answers a positive count, so `unsigned_abs` is the count.
+        let timeout = ms.map(|ms| Duration::from_millis(ms.unsigned_abs().into()));
+        let io = |e| Error::caused(ErrorCode::Io, "Q: could not set the request timeout", e);
+        // SAFETY: `self.fd` is this connection's open socket, which it closes
+        // only on drop, borrowed for the copy alone.
+        let fd = unsafe { BorrowedFd::borrow_raw(self.fd) };
+        // A copy shares the socket, so its options are the connection's.
+        let sock = TcpStream::from(fd.try_clone_to_owned().map_err(io)?);
         sock.set_read_timeout(timeout)
             .and_then(|()| sock.set_write_timeout(timeout))
-            .map_err(|e| Error::caused(ErrorCode::Io, "Q: could not set the request timeout", e))
+            .map_err(io)
     }
 
     /// Send a query string for remote evaluation; return the response decoded
