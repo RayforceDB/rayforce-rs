@@ -114,7 +114,8 @@ msrv: ## Check the library with the minimum supported Rust (rust-version in Carg
 # Miri cannot run the core, so it runs the one test that needs none: the
 # reference casts behind downcast_ref and as_any, over a header made in Rust.
 miri: ## The kind casts under Miri, on the nightly MIRI_TOOLCHAIN names
-	rustup run $(MIRI_TOOLCHAIN) cargo miri --version >/dev/null 2>&1 || \
+	rustup component list --installed --toolchain $(MIRI_TOOLCHAIN) 2>/dev/null | \
+	  grep -q '^rust-src' && rustup run $(MIRI_TOOLCHAIN) cargo miri --version >/dev/null 2>&1 || \
 	  rustup toolchain install $(MIRI_TOOLCHAIN) --profile minimal --component miri,rust-src
 	cargo +$(MIRI_TOOLCHAIN) miri test -p rayforce --lib --locked kinds::miri
 
