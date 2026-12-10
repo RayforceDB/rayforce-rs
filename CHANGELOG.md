@@ -28,7 +28,9 @@ else, which the compiler will not point out.
 - `on_runtime_thread()` → gone, with nothing in its place.
 - Still compiles: `Runtime::scope` runs its closure on a thread of its own.
   The closure does not see the caller's thread-locals, and printing inside
-  it while the caller holds `io::stdout().lock()` hangs.
+  it while the caller holds `io::stdout().lock()` hangs. Teardown closes the
+  event loop first, so from then on a kept `ipc::Connection` refuses to
+  send, a close hook's send included.
 - Still compiles: a handler bound as `upper` displays as `<.upper>`, and a
   call with the wrong number of arguments fails with
   `.upper: takes 1 argument, got 2`. The global keeps the name you bound;
@@ -51,20 +53,28 @@ else, which the compiler will not point out.
   `Value::from(Guid::try_from(bytes)?)` and the like, and `Value::u8(x)` →
   `Value::from(U8::from(x))`.
 - `Value::new(x)`, `x.to_value()` and `ToValue` → `Value::try_from(x)` or
-  `Value::from(x)`; `v.extract::<T>()` and `FromValue` → `T::try_from(&v)`.
+  `Value::from(x)`; `v.extract::<T>()` and `FromValue` → `T::try_from(&v)`
+  for a number or `bool`, and `Guid::try_from(&v)?` for a GUID; text is
+  under *Text*.
+- `Guid(bytes)` → `Guid::try_from(bytes)?`, which refuses the all-zero
+  null; a `Guid` prints and parses the 8-4-4-4-12 form.
   `Option::<i64>::try_from(&v)` of another type's null, such as an empty
   symbol, is a `type` error, where `extract` answered `None`.
-- `v.as_i64()` and the other `as_*` readers of a number, a time or a GUID
-  → `i64::try_from(&v)?`, `I64::try_from(&v)?` or
-  `Date::try_from(&v)?.get()`. `i64::try_from` of a
-  null fails, where `as_i64` answered `i64::MIN`; read it with
-  `Option::<i64>::try_from(&v)?`.
+- `v.as_i64()`, `as_i32()`, `as_i16()`, `as_u8()`, `as_f32()`, `as_f64()`
+  and `as_bool()` → `i64::try_from(&v)?` and the like, or
+  `I64::try_from(&v)?.get()` for the element, `None` for a null.
+  `i64::try_from` of a null fails, where `as_i64` answered `i64::MIN`; read
+  it with `Option::<i64>::try_from(&v)?`. `as_guid()` →
+  `Guid::try_from(&v)?.get()`; the time readers are under *Time*.
 - `Value::vec(&[1i64, 2])` → `Value::<Vector<I64>>::try_from([1, 2])?`,
   `Value::bool_vec(&bs)` → `Value::<Vector<B8>>::from(bs)` and
   `Value::guid_vec(&bytes)` → `Value::<Vector<Guid>>::from(guids)`, each
   built with `Guid::try_from(bytes)?`, which refuses the all-zero null. A column
   with missing values is built from the newtypes:
   `Value::<Vector<F64>>::from([F64::try_from(1.5)?, F64::NULL])`.
+- `Value::vec(&xs)` of `i32`, `i16`, `u8` or `f32` →
+  `Value::<Vector<I32>>::from(newtypes)`, each `I32::try_from(x)?`, and
+  `U8::from(x)` for a byte.
 - `Value::list(&items)` → `Value::<List>::try_from(&items[..])?`, and
   `list_push(v)` → `push(v)`.
 - `Value::empty_vec(code, n)` → `Value::<Vector<I64>>::with_capacity(n)`,
@@ -86,11 +96,14 @@ else, which the compiler will not point out.
 - `type_code()` and `abs_type()` → `ty()`, a `Type`; `is_atom()`,
   `is_vec()`, `is_list()`, `is_dict()` and `is_table()` → `ty()` or
   `downcast_ref`; `is_atom_null()` → `v.ty() == Type::Null`.
-- `v.format()` → `v.to_string()`; `attrs()` → gone.
+- `v.format()` → `v.to_string()`, which prints `<unprintable: code>` for a
+  value the core cannot format, where `format()` gave `""`; `attrs()` →
+  gone.
 - `Value<List>::iter()` yields `Value`, where it yielded `Result<Value>`:
   drop the `?`.
 - `table.column(name)?` answers an `Option<Value>`: `None` for a name the
-  table lacks, where that was an error.
+  table lacks, where that was an error. `get(key)` on a `Value<Dict>` answers
+  `None` for a missing key too.
 - `head(n)`, `tail(n)` and `upsert_columns(n, ..)` take a `usize`;
   `take(n)` keeps its `i64`.
 - `Table::read_csv(&["SYMBOL", "F64"], path)` →
@@ -116,9 +129,10 @@ else, which the compiler will not point out.
 - `Value::sym_vec(&["a", "b"])` →
   `Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?`, and
   `Value::str_vec` the same with `string`.
-- `v.as_sym()`, `v.as_string()` and `String::try_from(&v)` →
+- `v.as_sym()`, `v.as_string()` and `v.extract::<String>()` →
   `<&Text>::try_from(&v)?`, then `.as_str()?`, `.as_bytes()` or
-  `.to_string_lossy()`; `Option<String>` → `Option::<&Text>::try_from(&v)?`.
+  `.to_string_lossy()`; `v.extract::<Option<String>>()` →
+  `Option::<&Text>::try_from(&v)?`. No `String::try_from(&v)` exists.
   `as_str()` fails on bytes that are not UTF-8, where the old reads put
   U+FFFD in their place.
 - `get(i)` on a symbol or string vector → an `Option<Option<&Text>>`,
@@ -139,8 +153,18 @@ else, which the compiler will not point out.
   `NaiveTime` with `Time`, `DateTime<Utc>` with `Timestamp` and
   `chrono::Duration` with `Timespan`. A timestamp or duration past the
   core's range is a `range` error, where it saturated.
-- `date_days_slice()` and the other time `*_slice` readers →
-  `as_slice()` on `Value<Vector<Date>>` and the like.
+- `Value::date_days(d)`, `time_millis(ms)`, `timestamp_nanos(ns)` and
+  `timespan_nanos(ns)` → `Value::from(Date::try_from(d)?)`, and `Time`,
+  `Timestamp` and `Timespan` the same; each refuses the null's raw value.
+- `v.as_date_days()`, `as_time_millis()`, `as_timestamp_nanos()` and
+  `as_timespan_nanos()` → `Date::try_from(&v)?.get()` and the like, `None`
+  for a null.
+- `date_days_slice()`, `time_millis_slice()`, `timestamp_nanos_slice()` and
+  `timespan_nanos_slice()` → `as_slice()` on `Value<Vector<Date>>`,
+  `Value<Vector<Time>>`, `Value<Vector<Timestamp>>` and
+  `Value<Vector<Timespan>>`, which answer `&[Date]` and the like. A time
+  vector is built from the newtypes:
+  `Value::<Vector<Timestamp>>::from(stamps)`.
 
 #### Expressions
 
@@ -205,6 +229,10 @@ else, which the compiler will not point out.
 - A `match` on `Ended`, `By`, `RequestEnd` or `Keepalive` needs a `_` arm.
 - A keyed table from a q peer is `Value<q::KeyedTable>`: `attrs()` → its
   `keys()` and `values()`.
+- Still compiles: `q::decode_response_cols` keeps a keyed table keyed, where
+  it answered a plain list of its two tables.
+- Still compiles: a `B8` byte a q peer sent as 2 reads `true`, where it was
+  a `u8` of 2.
 - Still compiles: a connection with no credentials offers none, so a
   native IPC server that requires them answers `access`.
 - Still compiles: a `serve_ipc` hook the embedding calls itself, from its
@@ -232,6 +260,8 @@ else, which the compiler will not point out.
   `Domain` for text holding a NUL byte, `Io` for a refused or timed-out
   connect, a send on a connection that is gone and a failed q exchange, and
   `Access` for a rejected password.
+- Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
+  send that timed out, which gives `Io` now.
 
 #### Build and minimum Rust
 
