@@ -49,6 +49,15 @@
 //!
 //! # Serving
 //!
+//! **Anyone who can reach the port can run code in the runtime.** The
+//! listener binds every interface, and there is no way to name one yet. With
+//! no password set, any client that connects can evaluate code in this
+//! runtime. Keep the port behind a firewall, or require a password: the core's
+//! `ray_poll_auth_set`, which `rayforce-sys` exports, sets one on the
+//! runtime's poll (`ray_runtime_get_poll`) for both wires; this crate has no
+//! safe call for it yet. [`Poll::set_restricted`] narrows what a client may
+//! run, but a restricted client still reads and queries.
+//!
 //! [`Poll::serve_ipc`] serves the same wire from a runtime, every request
 //! guarded by a time budget and a stop when its client hangs up. A
 //! [`ServerBuilder`] sets the budget, [`ServerBuilder::start`] listens and

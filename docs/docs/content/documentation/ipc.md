@@ -348,6 +348,16 @@ refuses to let either leave the closure. What closes when, and what a
 
 ## :material-server-network: Serving the Q wire
 
+!!! warning "Anyone who can reach the port can run code"
+    `Poll::serve_q` and `Poll::serve_ipc` listen on every interface, and there
+    is no way to name one yet. With no password set, any client that connects
+    can evaluate code in your runtime. Keep the port behind a firewall, or
+    require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
+    exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
+    wires; this crate has no safe call for it yet. `Poll::set_restricted`
+    narrows what a client may run, but a restricted client still reads and
+    queries.
+
 `Poll::serve_q(port)` registers a Q-protocol listener on the runtime's event
 loop. Each peer that connects is served for as long as the loop runs: a string
 sent synchronously is evaluated as Rayfall and answered, and a call pushed
@@ -404,6 +414,16 @@ may do on each wire, lists which connections copy the flag, and says what a
 hook has to check.
 
 ## :material-shield-check: Serving IPC
+
+!!! warning "Anyone who can reach the port can run code"
+    `Poll::serve_q` and `Poll::serve_ipc` listen on every interface, and there
+    is no way to name one yet. With no password set, any client that connects
+    can evaluate code in your runtime. Keep the port behind a firewall, or
+    require a password: the core's `ray_poll_auth_set`, which `rayforce-sys`
+    exports, sets one on the runtime's poll (`ray_runtime_get_poll`) for both
+    wires; this crate has no safe call for it yet. `Poll::set_restricted`
+    narrows what a client may run, but a restricted client still reads and
+    queries.
 
 `Poll::serve_ipc(port)` serves the native IPC, the wire `rayforce -p` serves and
 `ipc::Connection` speaks, from a runtime, with every request guarded. The server
