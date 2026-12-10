@@ -468,7 +468,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(5);
             while opened_ns(stale.handle).is_some() {
                 assert!(Instant::now() < deadline, "the loop never read the hang-up");
-                poll.run_for(10)?;
+                poll.run_for(Duration::from_millis(10))?;
             }
             let refused = stale
                 .send_async(1)

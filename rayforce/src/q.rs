@@ -383,13 +383,14 @@ impl Poll {
     /// runs, so the caller keeps calling [`Poll::run_for`].
     ///
     /// ```no_run
+    /// # use std::time::Duration;
     /// # use rayforce::{Poll, Runtime};
     /// Runtime::scope(|rt| {
     ///     rt.eval("(set upd (fn [p] (set last p)))")?;
     ///     let poll = rt.poll()?;
     ///     let _listener = poll.serve_q(5010)?;
     ///     loop {
-    ///         poll.run_for(200)?;   // peers are accepted and served in here
+    ///         poll.run_for(Duration::from_millis(200))?;   // peers are accepted and served in here
     ///     }
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
@@ -407,7 +408,6 @@ impl Poll {
             ));
         }
         Ok(Listener {
-            id,
             port,
             poll: self.clone(),
         })
@@ -444,8 +444,6 @@ impl Poll {
 /// assert_exists::<rayforce::q::Listener>();
 /// ```
 pub struct Listener {
-    /// The poll selector the listening socket was registered under.
-    id: i64,
     port: u16,
     /// The loop the listener is registered on.
     poll: Poll,
@@ -465,11 +463,6 @@ impl Listener {
     pub fn port(&self) -> u16 {
         self.port
     }
-
-    /// The poll selector id, for anyone reaching into `sys` with it.
-    pub fn selector_id(&self) -> i64 {
-        self.id
-    }
 }
 
 /// A Q connection running on the [`Poll`], able to receive pushed frames.
@@ -488,6 +481,7 @@ impl Listener {
 /// lands in your code.
 ///
 /// ```no_run
+/// # use std::time::Duration;
 /// # use rayforce::{env, q::Connection, ConnectOptions, Poll, Runtime, Value};
 /// struct OnUpd;
 /// impl env::VaryFn for OnUpd {
@@ -504,7 +498,7 @@ impl Listener {
 ///     let sub = Connection::connect(rt, "localhost", 5010, &ConnectOptions::default())?.attach(&poll)?;
 ///     sub.execute(".u.sub[`trade;`]")?;
 ///     while sub.is_alive() {
-///         poll.run_for(200)?;   // on_upd fires from in here
+///         poll.run_for(Duration::from_millis(200))?;   // on_upd fires from in here
 ///     }
 ///     Ok(())
 /// })?;

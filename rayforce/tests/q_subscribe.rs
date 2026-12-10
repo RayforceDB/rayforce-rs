@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicUsize, Ordering}
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rayforce::q;
 use rayforce::{env, ConnectOptions, Dict, ErrorCode, Poll, Runtime, Text, Value, Vector, I64};
@@ -104,8 +104,39 @@ fn a_second_poll_adopts_the_first() {
         // A second handle must adopt the runtime's poll, not replace it — otherwise
         // it would strand every selector already registered on the first.
         let second = rt.poll().unwrap();
-        second.run_for(1).unwrap();
-        first.run_for(1).unwrap();
+        second.run_for(Duration::from_millis(1)).unwrap();
+        first.run_for(Duration::from_millis(1)).unwrap();
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_idle_slice_returns_after_about_its_duration() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let slice = Duration::from_millis(200);
+        let start = Instant::now();
+        poll.run_for(slice)?;
+        let took = start.elapsed();
+        assert!(
+            took >= slice.mul_f64(0.9) && took < Duration::from_secs(2),
+            "a {slice:?} slice took {took:?}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_slice_of_zero_or_past_i32_max_milliseconds_is_refused_with_range() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let past = Duration::from_millis(u64::try_from(i32::MAX).unwrap() + 1);
+        for slice in [Duration::ZERO, past] {
+            let refused = poll.run_for(slice).expect_err("refused");
+            assert_eq!(refused.code(), ErrorCode::Range, "{slice:?}: {refused}");
+        }
         Ok(())
     })
     .unwrap();
@@ -120,10 +151,10 @@ fn a_second_poll_survives_the_first_being_dropped() {
     Runtime::scope(|rt| {
         let second = {
             let first = rt.poll()?;
-            assert!(first.run_for(1).is_ok());
+            assert!(first.run_for(Duration::from_millis(1)).is_ok());
             rt.poll()?
         };
-        assert!(second.run_for(1).is_ok());
+        assert!(second.run_for(Duration::from_millis(1)).is_ok());
         Ok(())
     })
     .unwrap();
@@ -414,7 +445,7 @@ fn dropping_a_subscription_leaves_the_poll_usable() {
         sub.execute("1+1").unwrap();
         drop(sub);
         // Dropping deregisters the selector; the poll must survive it.
-        poll.run_for(10).unwrap();
+        poll.run_for(Duration::from_millis(10)).unwrap();
         Ok(())
     })
     .unwrap();

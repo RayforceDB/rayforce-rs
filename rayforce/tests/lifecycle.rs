@@ -276,7 +276,10 @@ impl Drop for LateLoop {
             ("the poll is not current", !self.poll.is_current()),
             (
                 "run_for fails, naming itself",
-                refused_by(&self.poll.run_for(1), "Poll::run_for"),
+                refused_by(
+                    &self.poll.run_for(Duration::from_millis(1)),
+                    "Poll::run_for",
+                ),
             ),
             (
                 "set_restricted fails, naming itself",

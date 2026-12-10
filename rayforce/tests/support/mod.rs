@@ -254,7 +254,7 @@ pub(crate) fn pump_until<T>(poll: &Poll, mut f: impl FnMut() -> Option<T>) -> Op
         if let Some(v) = f() {
             return Some(v);
         }
-        poll.run_for(20).unwrap();
+        poll.run_for(Duration::from_millis(20)).unwrap();
     }
     f()
 }
@@ -277,7 +277,7 @@ pub(crate) fn with_client<T: Send + 'static>(
             Instant::now() < deadline,
             "the client is still waiting after {CLIENT_WAIT:?}"
         );
-        poll.run_for(20).unwrap();
+        poll.run_for(Duration::from_millis(20)).unwrap();
     }
     handle.join().unwrap()
 }

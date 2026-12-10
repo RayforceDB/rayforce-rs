@@ -11,10 +11,11 @@
 //! it.
 //!
 //! ```no_run
+//! use std::time::Duration;
 //! use rayforce::Runtime;
 //! Runtime::scope(|rt| {
 //!     let poll = rt.poll()?;
-//!     poll.run_for(200)?;   // one 200 ms slice
+//!     poll.run_for(Duration::from_millis(200))?;   // one 200 ms slice
 //!     Ok(())
 //! })?;
 //! # Ok::<(), rayforce::Error>(())
@@ -23,9 +24,11 @@
 use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::os::fd::RawFd;
+use std::time::Duration;
 
 use rayforce_sys as sys;
 
+use crate::connect::millis;
 use crate::error::{Error, ErrorCode, Result};
 
 /// The runtime's event loop.
@@ -53,7 +56,7 @@ use crate::error::{Error, ErrorCode, Result};
 ///
 /// It can still outlive the loop by a little, until the scope's thread drops
 /// its thread-locals. From step 1 of teardown on, [`Poll::is_current`] is
-/// false, every method returns an error, [`Poll::exit`] does nothing, and
+/// false, every method returns an error, and
 /// [`Runtime::poll`](crate::Runtime::poll) refuses, so nothing starts a loop
 /// during teardown. The
 /// check is safe to trust because it happens before the pointer is
@@ -156,24 +159,29 @@ impl Poll {
         }
     }
 
-    /// Run the loop for at most `timeout_ms`, then return.
+    /// Run the loop for at most `slice`, then return.
     ///
     /// Slicing rather than blocking forever is what makes a disconnect
     /// observable: a peer going away is not an error, it is
     /// [`crate::q::Subscription::is_alive`] turning false, and something has to
     /// come back from the loop to check it.
     ///
-    /// A negative timeout blocks until [`Poll::exit`] is called.
-    pub fn run_for(&self, timeout_ms: i32) -> Result<i64> {
+    /// `slice` follows the rule a connect timeout does
+    /// ([`ConnectOptions::timeout`](crate::ConnectOptions::timeout)): zero is
+    /// refused with [`Range`](ErrorCode::Range), since the core reads 0 as
+    /// "no wait"; it rounds up to whole milliseconds; and one past `i32::MAX`
+    /// milliseconds is refused with `Range`.
+    pub fn run_for(&self, slice: Duration) -> Result<()> {
+        let slice_ms = millis("Poll::run_for slice", slice)?;
         self.check_current_for("Poll::run_for")?;
         // SAFETY: `check_current_for` held: the loop is open on this thread,
         // so `self.ptr` is the runtime's live poll, which only this thread's
         // teardown destroys.
-        let rc = unsafe { sys::ray_poll_run_for(self.ptr, timeout_ms) };
+        let rc = unsafe { sys::ray_poll_run_for(self.ptr, slice_ms) };
         if rc < 0 {
             return Err(Error::msg(ErrorCode::Other, "ray_poll_run_for failed"));
         }
-        Ok(rc)
+        Ok(())
     }
 
     /// Make every connection this poll creates from here on evaluate
@@ -230,15 +238,6 @@ impl Poll {
         // thread, and the header asks for the owning thread, which this is.
         unsafe { sys::ray_poll_set_restricted(self.ptr, restricted) };
         Ok(())
-    }
-
-    /// Stop a blocking [`Poll::run_for`]. A no-op on a retired handle.
-    pub fn exit(&self, code: i64) {
-        if self.is_current() {
-            // SAFETY: the loop is open on this thread, so `self.ptr` is the
-            // runtime's live poll, which only this thread's teardown destroys.
-            unsafe { sys::ray_poll_exit(self.ptr, code) };
-        }
     }
 
     /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error naming

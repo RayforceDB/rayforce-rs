@@ -173,7 +173,7 @@ impl Poll {
     ///     let poll = rt.poll()?;
     ///     let ipc = poll.serve_ipc(5011).budget(Duration::from_secs(10)).start()?;
     ///     loop {
-    ///         poll.run_for(100)?;   // requests are served in here
+    ///         poll.run_for(Duration::from_millis(100))?;   // requests are served in here
     ///         for end in ipc.drain() {
     ///             println!("{:?} in {:?}: {}", end.ended, end.duration, end.text);
     ///         }

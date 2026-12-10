@@ -379,6 +379,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   teardown closes the loop whatever handles exist, and a call on one after
   that is refused, naming itself.
 
+  `Poll::run_for` takes a `Duration` and returns `Result<()>`:
+  `run_for(200)` is `run_for(Duration::from_millis(200))`. The slice
+  follows the connect timeout's rule: zero and one past `i32::MAX` ms are
+  refused with `range`, and one under 1 ms rounds up. A negative slice
+  blocked until `Poll::exit`; both are gone, with the exit code `run_for`
+  returned. `q::Listener::selector_id` is gone too: no public call takes the
+  id.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.
