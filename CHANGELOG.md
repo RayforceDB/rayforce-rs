@@ -41,10 +41,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   core's header is no longer a breaking change of this crate.
 
 - **Breaking: `is_null()` is the core's atom null test, and `is_atom_null()`
-  is gone.** `is_null()` is true for the untyped null and for a typed null
-  atom of any type (`i64::MIN`, a NaN, an empty symbol or string, a
-  `typed_null`), and false for every vector, list, dict and table. It was
-  true for the untyped null alone; test `v.ty() == Type::Null` for that.
+  is gone.** `is_null()` is now true for an empty string or symbol, so a
+  `""` read from a table answers `true`. It follows the core, which keeps
+  `""` and symbol 0 as those types' null, and is also true for the untyped
+  null and a typed null atom of any type (`i64::MIN`, a NaN, a `typed_null`).
+  It is false for every vector, list, dict and table. It was true for the
+  untyped null alone; test `v.ty() == Type::Null` for that.
 
 - **Breaking: `Value::format()` is gone; values print through `Display`.**
   Use `v.to_string()` or `{v}`. A value the core cannot format prints

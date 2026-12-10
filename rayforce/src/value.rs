@@ -266,11 +266,12 @@ impl Value {
         unsafe { raw::is_vec(self.as_ptr()) }
     }
 
-    /// True for a missing atom, as the core's atom null test
-    /// (`ray_atom_is_null_fn`) has it: the untyped null singleton, or a typed
-    /// null atom of any type ([`Value::typed_null`], an `i64::MIN`, a NaN, an
-    /// empty symbol or string). False for every vector, list, dict and table,
-    /// a vector holding nulls included.
+    /// True for a missing atom as the core's atom null test
+    /// (`ray_atom_is_null_fn`) has it, and so also for an empty string or
+    /// symbol: the core keeps `""` and symbol 0 as those types' null. The
+    /// other null atoms are the untyped null singleton and a typed null of any
+    /// type ([`Value::typed_null`], an `i64::MIN`, a NaN). False for every
+    /// vector, list, dict and table, a vector holding nulls included.
     #[inline]
     pub fn is_null(&self) -> bool {
         // SAFETY: a `Value` is live on the runtime's thread; `atom_is_null`
