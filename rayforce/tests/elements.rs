@@ -356,6 +356,22 @@ fn chrono_conversions_refuse_what_the_type_cannot_hold() {
         let time = Time::try_from(-1)?;
         let err = Option::<chrono::NaiveTime>::try_from(time).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range);
+
+        // A chrono value that lands on the core's null is refused, not stored
+        // as one.
+        let epoch = d
+            .pred_opt()
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+            .and_utc();
+        let at_null = epoch + chrono::Duration::nanoseconds(i64::MIN);
+        let err = Timestamp::try_from(at_null).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        assert!(err.to_string().contains("Timestamp::NULL"), "{err}");
+        let err = Timespan::try_from(chrono::Duration::nanoseconds(i64::MIN)).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        assert!(err.to_string().contains("Timespan::NULL"), "{err}");
         Ok(())
     })
     .unwrap();
