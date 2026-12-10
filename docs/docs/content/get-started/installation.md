@@ -10,7 +10,7 @@ building, and nothing to install at runtime.
 - **Linux or macOS.** The crate does not compile for other targets: its
   soundness rests on an order of thread-local destruction that only these two
   are known to keep.
-- A recent **Rust** toolchain (edition 2021, `rustc` 1.83 or newer). Install via
+- A recent **Rust** toolchain (edition 2021, `rustc` 1.85 or newer). Install via
   [rustup](https://rustup.rs).
 - A **C toolchain** — `make` and `clang` — to build the RayforceDB core.
 - **`libclang`**, required by [`bindgen`](https://github.com/rust-lang/rust-bindgen)

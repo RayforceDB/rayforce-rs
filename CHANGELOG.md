@@ -39,6 +39,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Changed
 
+- **Breaking: the minimum supported Rust is 1.85, where it was 1.83.**
+  jiff 1, the time library the crate converts to by default, needs it.
+  `rust-version` in the manifests, the README and the installation page say
+  1.85, and CI compiles the workspace with it on every pull request.
+
 - **Breaking: `Type` and `Elem` name the engine's types, and the raw
   bindings are no longer re-exported.** `value.ty()` returns a `Type`:
   `Type::Atom(Elem::I64)` for an i64 atom, `Type::Vector(Elem::I64)` for a
