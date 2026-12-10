@@ -134,19 +134,43 @@ impl Value {
         }
     }
 
-    /// Borrow an array of the core's object pointers as values, for as long as
-    /// the array is borrowed. No reference is taken, and none is released.
+    /// Lend an array of the core's object pointers to `f` as values, for the
+    /// call alone: a Native handler's arguments.
+    ///
+    /// The core's contract says no argument is a C NULL, but only its debug
+    /// and hardened builds assert it. So the array is scanned first: with no
+    /// null in it, it is lent as it is, without a copy or a count changed;
+    /// with one, `f` gets an owned copy with the null singleton in that place.
     ///
     /// # Safety
-    /// Every pointer must be a valid, non-null core pointer its owner holds
-    /// live for `'a`, on the runtime's thread.
-    pub(crate) unsafe fn borrow_slice(raw: &[Raw]) -> &[Self] {
-        // SAFETY: `Value` is `repr(transparent)` over `Raw`, its one non-zero-
-        // sized field, so a slice of one is laid out as a slice of the other;
-        // `raw` is valid for its length, and the result borrows it. The
-        // caller vouches that each pointer is a live, non-null object, and a
-        // shared borrow of a `Value` never drops it, so no count changes.
-        unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<Self>(), raw.len()) }
+    /// Every non-null pointer must be a valid core pointer its owner holds live
+    /// until `f` returns, and the call made on the runtime's thread.
+    pub(crate) unsafe fn lend_slice<T>(raw: &[Raw], f: impl FnOnce(&[Self]) -> T) -> T {
+        if raw.iter().all(|p| !p.is_null()) {
+            // SAFETY: `Value` is `repr(transparent)` over `Raw`, its one
+            // non-zero-sized field, so a slice of one is laid out as a slice
+            // of the other; `raw` is valid for its length, and `f`, which the
+            // borrow cannot outlive, ends before the owner lets go of any
+            // pointer. A shared borrow of a `Value` never drops it, so no
+            // count changes.
+            let lent =
+                unsafe { std::slice::from_raw_parts(raw.as_ptr().cast::<Self>(), raw.len()) };
+            return f(lent);
+        }
+        let owned: Vec<Self> = raw
+            .iter()
+            .map(|&p| {
+                if p.is_null() {
+                    Self::null()
+                } else {
+                    // SAFETY: a live pointer on the runtime's thread (this
+                    // function's contract); the `Value` takes a reference of
+                    // its own, released when `owned` drops.
+                    unsafe { Self::from_borrowed(p) }
+                }
+            })
+            .collect();
+        f(&owned)
     }
 
     /// The value's attribute byte.

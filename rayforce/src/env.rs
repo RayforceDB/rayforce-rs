@@ -86,16 +86,20 @@ fn guard(name: &str, f: impl FnOnce() -> Value) -> *mut sys::ray_t {
     }
 }
 
-// The core's `pmap` also calls a bound handler on its worker threads, because
-// `pmap_fnobj_ok` (src/ops/query.c) trusts a builtin by its name and a handler
-// takes the name it is bound under. Each trampoline therefore borrows the
-// runtime token first: on workers 1..n there is none, so the call is refused
-// with an error before it touches an argument, and `pmap` makes that element
-// again on the calling thread. Known open soundness bug: worker 0 is the
-// runtime's own thread, which holds the token, so a handler runs there while
-// the other workers retain and release beside it. The SAFETY comments below
-// rest on the engine calling builtins on the runtime's thread with no dispatch
-// running, which holds outside `pmap`.
+// Known open soundness bug: during a `pmap` dispatch the runtime's own thread
+// runs as the pool's worker 0 and holds the token, so a handler runs there
+// while workers 1..n run beside it. The handler can then change engine state
+// the workers read (globals, the symbol table, the runtime's heap), and its
+// reads of object headers overlap the workers' atomic count writes. The SAFETY
+// comments below rest on the engine calling builtins on the runtime's thread
+// with no dispatch running, which holds outside `pmap`.
+//
+// The workers reach a handler because `pmap_fnobj_ok` (src/ops/query.c) trusts
+// a builtin by its name, and a handler takes the name it is bound under. So
+// each trampoline borrows the token first: on workers 1..n there is none, and
+// the call is refused with an error before it touches an argument. `pmap`
+// frees that error on the worker and makes the element again on the calling
+// thread, as `map` would.
 extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> *mut sys::ray_t {
     let name = std::any::type_name::<H>();
     let answer = Runtime::lend(|rt| {
@@ -108,7 +112,9 @@ extern "C" fn vary_trampoline<H: VaryFn>(args: *mut *mut sys::ray_t, n: i64) -> 
                 // duration, which the borrow does not outlive.
                 unsafe { std::slice::from_raw_parts(args, raw::to_usize(n)) }
             };
-            lend_args(raw, |args| H::call(rt, args))
+            // SAFETY: the engine holds each argument live for the call, and
+            // this is the runtime's thread, which `lend` checked.
+            unsafe { Value::lend_slice(raw, |args| H::call(rt, args)) }
         })
     });
     answer.unwrap_or_else(|| off_the_runtime(name))
@@ -131,34 +137,6 @@ extern "C" fn unary_trampoline<H: UnaryFn>(arg: *mut sys::ray_t) -> *mut sys::ra
         })
     });
     answer.unwrap_or_else(|| off_the_runtime(name))
-}
-
-/// Lend the core's argument array to `f` as values, for the call alone.
-///
-/// The core's contract says no argument is a C NULL, but only its debug and
-/// hardened builds assert it. So the array is scanned first: with no null in
-/// it, it is lent as it is, without a copy; with one, `f` gets an owned copy
-/// with the null singleton in that place.
-fn lend_args<T>(raw: &[Raw], f: impl FnOnce(&[Value]) -> T) -> T {
-    if raw.iter().all(|p| !p.is_null()) {
-        // SAFETY: no pointer is null, and each is an argument the engine holds
-        // live for the call, which `f` does not outlive; on the runtime's
-        // thread (the trampolines borrowed the token).
-        return f(unsafe { Value::borrow_slice(raw) });
-    }
-    let owned: Vec<Value> = raw
-        .iter()
-        .map(|&p| {
-            if p.is_null() {
-                Value::null()
-            } else {
-                // SAFETY: a live argument, as above; the `Value` takes a
-                // reference of its own, released when `owned` drops.
-                unsafe { Value::from_borrowed(p) }
-            }
-        })
-        .collect();
-    f(&owned)
 }
 
 /// The answer to a handler called off the runtime's thread: an error naming
@@ -221,7 +199,7 @@ fn bind_obj(name: &str, c: &CStr, f: *mut sys::ray_t) -> Result<()> {
     Error::check_code(b, op)
 }
 
-/// [`Runtime::bind_vary`], for the crate's own callers. Requires a live
+/// [`Runtime::bind_vary`]'s body, beside [`bind_unary`]. Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
     let c = bind_name("Runtime::bind_vary", name)?;
@@ -231,7 +209,7 @@ pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
     bind_obj(name, &c, f)
 }
 
-/// [`Runtime::bind_unary`], for the crate's own callers. Requires a live
+/// [`Runtime::bind_unary`], for it and the IPC guard. Requires a live
 /// [`Runtime`] on this thread.
 pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
     let c = bind_name("Runtime::bind_unary", name)?;

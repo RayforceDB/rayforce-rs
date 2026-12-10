@@ -83,7 +83,15 @@ fn a_handler_bound_under_a_pure_builtins_name_runs_only_on_the_scope_thread() {
         // calls a function by that name on its pool workers. Each refuses
         // there, and the map makes that element again on this thread.
         rt.bind_unary::<Slow>("upper")?;
-        let mapped = rt.eval("(pmap upper (til 2000))")?;
+        // `.mem.ts` counts the pool workers that ran: more than one means the
+        // map did hand calls to the workers, so the refusal was exercised.
+        rt.eval("(set measured (.mem.ts (pmap upper (til 2000))))")?;
+        let workers = rt.eval("(at measured 'workers)")?.as_i64()?;
+        assert!(
+            workers > 1,
+            "the map never reached the pool: {workers} worker(s)"
+        );
+        let mapped = rt.eval("(at measured 'result)")?;
         assert_eq!(mapped.as_slice::<i64>()?, (0..2000).collect::<Vec<_>>());
         let ran_on = RAN_ON.lock().unwrap().take().unwrap_or_default();
         assert_eq!(ran_on, HashSet::from([thread::current().id()]));
