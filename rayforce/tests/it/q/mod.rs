@@ -6,6 +6,7 @@
 )]
 
 mod serve;
+mod subscribe;
 
 use crate::support;
 
