@@ -1,10 +1,12 @@
-//! The docs site's pages, compiled as doctests.
+//! The docs site's pages, and the README, compiled as doctests.
 //!
 //! Each page under `docs/docs/` with a Rust block on it is the doc comment of
-//! one item here, so `cargo test --doc` compiles and runs its blocks like any
-//! other doc example. `tests/docs_site.rs` reads the `page!` lines below: it
-//! fails on a page with Rust that is missing here, and on a page whose Rust
-//! block count differs from the doctests rustdoc lists for it.
+//! one item here, and so is the README, as `Readme`, so `cargo test --doc`
+//! compiles and runs its blocks like any other doc example.
+//! `tests/docs_site.rs` reads the `page!` lines below: it fails on a page
+//! with Rust that is missing here, and on a page whose Rust block count
+//! differs from the doctests rustdoc lists for it. The README is no `page!`,
+//! so that check does not cover it.
 //!
 //! The pages sit outside the crate directory, so the published crate does not
 //! carry them: `cargo test --doc` on a packaged copy fails on the missing
@@ -71,3 +73,8 @@ page!(Upsert, "content/documentation/query-guide/upsert.md");
 page!(Joins, "content/documentation/query-guide/joins.md");
 page!(Ipc, "content/documentation/ipc.md");
 page!(Serialization, "content/documentation/serialization.md");
+
+/// The repository's README, whose Quick Start is the first code a reader
+/// copies.
+#[doc = include_str!("../../README.md")]
+pub struct Readme;

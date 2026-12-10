@@ -4,7 +4,10 @@ Rayforce exposes RayforceDB's value model to Rust through a single, uniform
 handle: every piece of data — an integer atom, a float vector, a dictionary, a
 whole table — is a [`Value`](values.md). A `Value` is a thin, reference-counted
 handle onto memory owned by the engine, so cloning one is cheap and never copies
-the payload.
+the payload. The API reference is on docs.rs:
+[`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html), whose page lists
+every conversion, and each element type, such as
+[`I64`](https://docs.rs/rayforce/2/rayforce/struct.I64.html).
 
 /// note | Assume a live runtime
 Every `Value` but `Value::null()` exists only inside `Runtime::scope`, on the

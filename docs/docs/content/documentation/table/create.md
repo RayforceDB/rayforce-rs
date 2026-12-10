@@ -93,6 +93,9 @@ so you can convert freely in both directions:
 | `table.as_any()` | `Value<Table>` → `&Value` | borrow as a plain value |
 | `table.into_any()` | `Value<Table>` → `Value` | take ownership |
 
+The API reference for each conversion is on docs.rs:
+[`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html).
+
 ```rust
 # use rayforce::{Runtime, Table, Value};
 Runtime::scope(|_rt| {

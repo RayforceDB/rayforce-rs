@@ -34,6 +34,9 @@ Runtime::scope(|_rt| {
 | `.order_by([cols], order)` | [sort](order-by.md) the result |
 | `.execute()` | compile and run, returning `Result<Value<Table>>` |
 
+The API reference for each method is on docs.rs:
+[`Select`](https://docs.rs/rayforce/2/rayforce/struct.Select.html).
+
 ## Selecting columns
 
 Project existing columns with `.col` (one) or `.cols` (several):

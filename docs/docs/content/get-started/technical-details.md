@@ -125,7 +125,7 @@ thread-locals, a reentrant lock the caller holds, such as
 thread's stack comes from the process stack limit, up to 1 GiB, or from
 `RUST_MIN_STACK`. The full list is under
 *What the thread changes* in the
-[`Runtime::scope` documentation](https://docs.rs/rayforce/latest/rayforce/struct.Runtime.html#method.scope),
+[`Runtime::scope` documentation](https://docs.rs/rayforce/2/rayforce/struct.Runtime.html#method.scope),
 and the teardown order under *Teardown* beside it.
 
 Evaluating, binding a handler, decoding a q response and loading a table from

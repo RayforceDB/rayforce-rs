@@ -29,6 +29,9 @@ Runtime::scope(|_rt| {
 | `.filter(pred)` | restrict the update to matching rows |
 | `.execute()` | compile and run, returning `Result<Value<Table>>` |
 
+The API reference for each method is on docs.rs:
+[`Update`](https://docs.rs/rayforce/2/rayforce/struct.Update.html).
+
 ## Add a computed column
 
 `.set` with a new column name appends a derived column. Here `notional` is
