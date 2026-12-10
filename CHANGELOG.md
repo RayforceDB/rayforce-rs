@@ -255,6 +255,60 @@ All notable changes to `rayforce` are documented here. This project adheres to
     lossily into a `String`; `&Text` compares with `&str`, so
     `assert_eq!(t.column_names(), ["a", "b"])` still holds.
 
+- **Breaking: an expression is plain data, built without a runtime, and a
+  symbol literal compares as a value.** `col("p").gt(100)` no longer
+  allocates the `100` in the engine: a literal keeps its Rust value until a
+  query runs, and the query lowers the whole tree then. Building an `Expr`
+  needs no runtime and never panics, and `Expr` is `Send`, `Sync`, `Debug`
+  and `PartialEq`, so a query can be built at start-up or in a test and
+  moved into `Runtime::scope`. `{:?}` prints it in Rayfall form:
+  `col("account").eq(sym("A"))` prints `(== account (quote A))`. A symbol
+  literal lowers to the core's constant form `(quote A)`, so
+  `col("account").eq(sym("A"))` matches the rows whose account is `A`, where
+  it failed with "'A' undefined", or compared with a column or global named
+  `A`. Move each use:
+
+  - `Expr`'s variants are private: build it with `col`, `lit`, `sym`,
+    `string`, the conversions, the operators and the methods. `Expr::Call`
+    is `expr::call(name, args)`, and `Expr::op` takes any iterator of
+    operands.
+  - `IntoExpr` is gone: every argument takes `impl Into<Expr>`. `i64`,
+    `f64` and `bool`, every element newtype with its `NULL`, `sym(..)`,
+    `string(..)`, `Sym::NULL`, `Str::NULL`, and a `Vec`, array or slice of
+    any of them convert; an unsuffixed integer is an `i64`. Any other width
+    goes through its newtype: `I32::try_from(x)?`, where `u8`, `i16`, `i32`
+    and `f32` converted directly. A bare `&str` or `String`, which was a
+    string literal, does not convert: write `sym("MSFT")` or
+    `string("MSFT")`.
+  - `lit(value)` takes anything that converts into an `Expr`, and no
+    `Value`: an engine value, such as a dict from `eval`, is bound with
+    `rt.set_global` and named with `col`. A literal is copied into the
+    engine each time its query runs.
+  - A native literal the core would read as a null, `i64::MIN`, NaN or
+    empty text, makes `execute` fail with a `range` error naming the value,
+    where it became a null. `I64::NULL`, `Sym::NULL` and the rest write a
+    null.
+  - `Expr::compile()` is gone, with no public lowered form; `{:?}` shows
+    the tree. `Expr::execute()` takes the runtime token:
+    `e.execute(rt)`.
+  - The free aggregates move into the public `expr` module:
+    `rayforce::expr::{sum, avg, count, min, max, first, last, med,
+    distinct, dev, stddev}`, so a glob import of the crate no longer
+    shadows `std::cmp::{min, max}`. `median` is `med`; `dev` and `stddev`
+    are new. `col` and `lit` stay at the root.
+  - The methods take the core's names: `std()` is `stddev()`, `median()`
+    is `med()`, `deviation()` is `dev()`.
+  - `order_by(cols, true)` is `order_by(cols, Order::Desc)`, and `false`
+    is `Order::Asc`.
+  - `agg`, `filter`, `by_expr` and `set` take `impl Into<Expr>`.
+
+  A number works on either side of an operator: `2 * col("x")` and
+  `100 - col("discount")`, for `i64`, `f64` and the numeric newtypes.
+  `Select`, `Update` and `Expr` are `#[must_use]`, and so are the table
+  methods that return a new table (`insert_row`, `insert_columns`,
+  `upsert_columns`, `head`, `tail`, `take` and the joins): dropping one
+  warns, except through `?`, where Rust does not fire the lint.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.

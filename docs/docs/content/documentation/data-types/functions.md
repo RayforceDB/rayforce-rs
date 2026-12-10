@@ -23,7 +23,8 @@ Compile a lambda from its Rayfall source with `Fn::new`. The source must be a
 `(fn …)` expression:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
 assert_eq!(square.source(), Some("(fn [x] (* x x))"));
@@ -34,7 +35,8 @@ assert_eq!(square.source(), Some("(fn [x] (* x x))"));
 Passing anything that is not a `(fn …)` expression is an error:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 assert!(Fn::new("(+ 1 2)").is_err());
 # Ok(())
@@ -46,7 +48,8 @@ assert!(Fn::new("(+ 1 2)").is_err());
 `call` applies the lambda and evaluates immediately. It works on a scalar…
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
 assert_eq!(i64::try_from(&square.call(&[Value::try_from(5)?])?)?, 25);
@@ -57,7 +60,8 @@ assert_eq!(i64::try_from(&square.call(&[Value::try_from(5)?])?)?, 25);
 …or element-wise over a vector:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value, Vector, I64};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
 let out: Value<Vector<I64>> = square.call(&[Value::try_from([2i64, 3, 4])?])?.try_into()?;
@@ -69,7 +73,8 @@ assert_eq!(out.iter().map(I64::get).collect::<Vec<_>>(), [Some(4), Some(9), Some
 Multiple arguments are passed in order:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let add = Fn::new("(fn [x y] (+ x y))")?;
 assert_eq!(i64::try_from(&add.call(&[Value::try_from(10)?, Value::try_from(32)?])?)?, 42);
@@ -85,7 +90,8 @@ the lambda is bound into the global environment on first use (the query DAG
 compiler resolves it by name):
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Fn, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, I64};
 # Runtime::scope(|rt| {
 use rayforce::{col, Fn, Table, Value};
 
@@ -111,9 +117,11 @@ Because `apply` yields a plain `Expr`, you can wrap it like any other
 expression — for instance in an aggregate:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value, Vector, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value, Vector, I64};
 # Runtime::scope(|rt| {
-use rayforce::{col, sum, Fn, Table, Value};
+use rayforce::expr::sum;
+use rayforce::{col, Fn, Table, Value};
 
 let t = Value::table(&["value"], &[Value::try_from([2i64, 3, 4])?])?;
 let square = Fn::new("(fn [x] (* x x))")?;
@@ -135,7 +143,8 @@ A lambda defined in a Rayfall file and bound by name — e.g. after
 (`new` compiles source; `from_global` looks up an existing binding):
 
 ```rust no_run
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 use rayforce::{Fn, Value};
 
@@ -162,7 +171,8 @@ query via `apply`, so no extra binding is generated.
 renders as that source rather than the engine's opaque `lambda`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, Expr, Fn, Guid, IntoExpr, Operation, Runtime, Str, Table, Value};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, Expr, Fn, Guid, Operation, Runtime, Str, Table, Value};
 # Runtime::scope(|rt| {
 let square = Fn::new("(fn [x] (* x x))")?;
 assert_eq!(format!("{square}"), "(fn [x] (* x x))");

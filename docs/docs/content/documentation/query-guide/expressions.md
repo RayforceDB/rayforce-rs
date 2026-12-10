@@ -1,12 +1,19 @@
 # :material-function-variant: Expressions
 
-An `Expr` is a node in a query tree. You build one from columns and literals,
-combine them with operators and methods, and either hand the tree to a
-[builder](select.md) or evaluate it directly with `Expr::execute()`.
+An `Expr` is a query tree as plain Rust data. You build one from columns and
+literals, combine them with operators and methods, and either hand it to a
+[builder](select.md) or evaluate it directly with `Expr::execute(rt)`.
+
+Building an expression touches no engine. It needs no runtime, never panics,
+and is `Send`, `Sync`, `Clone`, `Debug` and `PartialEq`, so a query can be
+built at start-up, kept in a config struct or a test, and moved into
+`Runtime::scope`. The binding turns it into the engine's form only when the
+query runs.
 
 /// note | Assume a live runtime
 ```rust
-use rayforce::{avg, col, count, lit, max, min, sum, Expr, Operation, Runtime, Value};
+use rayforce::expr::{avg, count, max, min, sum};
+use rayforce::{col, lit, Expr, Operation, Runtime, Value};
 // every snippet below runs inside:
 Runtime::scope(|rt| {
     // …
@@ -20,12 +27,13 @@ Runtime::scope(|rt| {
 
 There are two leaves in every expression tree:
 
-- `col(name)` — a reference to a column (inside a builder) or a global binding
-  (when evaluated standalone).
-- `lit(value)` — a literal `Value` folded into the tree.
+- `col(name)`: a name. Inside a builder it is a column, or a global binding
+  when the table has no such column; evaluated standalone, a global binding.
+- `lit(value)`: a literal, kept as Rust data until the query runs.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -34,25 +42,30 @@ There are two leaves in every expression tree:
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let by_name    = col("price");                 // resolved at execution time
-let literal    = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3])?);
+let by_name = col("price");        // resolved when the query runs
+let literal = lit([1i64, 2, 3]);    // an i64 vector literal
+# drop((by_name, literal));
 # Ok(())
 # }).unwrap();
 ```
 
-## `IntoExpr`: what counts as an operand
+## What converts into an `Expr`
 
-Most methods and the right-hand side of every operator accept
-`impl IntoExpr`, so you rarely need to wrap scalars by hand. `IntoExpr` is
-implemented for:
+Every method and builder that takes an expression, and the right-hand side
+of every operator, accepts `impl Into<Expr>`, so you rarely write `lit`:
 
-- `Expr` and `Value`
-- the numeric primitives `bool`, `u8`, `i16`, `i32`, `i64`, `f32`, `f64`
-- `&str` and `String` — **as string atoms** (see the rule below)
-- `string(s)` for an explicit string atom
+- `Expr` itself
+- `i64`, `f64` and `bool`; an unsuffixed integer is an `i64`
+- every element newtype (`I64`, `I32`, `U8`, `F32`, `Date`, `Timestamp`,
+  `Guid`, ...), its `NULL` included; any width other than `i64`, `f64` and
+  `bool` goes through its newtype: `I32::try_from(x)?`
+- text written with `sym("A")` (a **Symbol**) or `string("A")` (a
+  **String**), and `Sym::NULL` / `Str::NULL`
+- a `Vec`, array or slice of any of these, as a typed vector
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -61,22 +74,34 @@ implemented for:
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let e = col("a") + 1i64;          // i64 lifted via IntoExpr
-let e = col("sym").eq("MSFT");    // &str lifted as a string atom
+let e = col("size") + 1;                    // an i64 literal
+let e = col("sym").eq(sym("MSFT"));         // a symbol literal
+let e = col("size").is_in([10i64, 20]);     // an i64 vector literal
+let e = col("size").eq(I64::NULL);          // the i64 null
+# drop(e);
 # Ok(())
 # }).unwrap();
 ```
 
-!!! tip "Bare `&str` is a string atom in expressions"
-    Inside the DSL a plain `&str` compiles to a **string** atom, which is why
-    `col("sym").eq("MSFT")` compares correctly against a symbol column. Outside
-    expressions no bare `&str` converts into a value at all (see
-    [Values](../data-types/values.md)).
+A bare `&str` is not an expression: write `sym("A")`, `string("A")` or
+`col("A")` to say which you mean. A **Null** has one spelling, the newtype's
+or text's `NULL`; there is no `Option` literal.
+
+A symbol literal compares as a value. It is never looked up as a column or a
+global, so `col("account").eq(sym("A"))` matches the rows whose account is
+`A` even when the table also has a column named `A`.
+
+!!! warning "A native value the core reads as null fails the query"
+    The core stores a null as a reserved value: `i64::MIN`, NaN, empty text.
+    A native literal holding one, such as `lit(i64::MIN)` or `sym("")`, makes
+    `execute` fail with a range error that names the value. It never turns
+    into a null silently. Write `I64::NULL` or `Sym::NULL` for a null.
 
 ## Operators (overloaded)
 
-Arithmetic and logic are Rust operator overloads. Each returns a new `Expr`, and
-the right operand is any `impl IntoExpr`.
+Arithmetic and logic are Rust operator overloads. Each returns a new `Expr`;
+the right operand is any `impl Into<Expr>`, and a number works on the left
+too: `2 * col("x")`.
 
 | Operator | Meaning |
 |----------|---------|
@@ -87,7 +112,8 @@ the right operand is any `impl IntoExpr`.
 | unary `!` | not |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -96,10 +122,12 @@ the right operand is any `impl IntoExpr`.
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let v = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3])?);
-let e = (v - 1i64) * 2i64;
-let out: Value<Vector<I64>> = e.execute()?.try_into()?;
+let e = (lit([1i64, 2, 3]) - 1) * 2;
+let out: Value<Vector<I64>> = e.execute(rt)?.try_into()?;
 assert_eq!(out.iter().map(I64::get).collect::<Vec<_>>(), [Some(0), Some(2), Some(4)]);
+let e = 100 - lit([1i64, 2, 3]);
+let out: Value<Vector<I64>> = e.execute(rt)?.try_into()?;
+assert_eq!(out.iter().map(I64::get).collect::<Vec<_>>(), [Some(99), Some(98), Some(97)]);
 # Ok(())
 # }).unwrap();
 ```
@@ -115,14 +143,15 @@ Rust's comparison operators cannot return a custom type, so comparisons are
 | `.ne(x)` | not equal |
 | `.lt(x)` / `.le(x)` | less than / less-or-equal |
 | `.gt(x)` / `.ge(x)` | greater than / greater-or-equal |
-| `.like(pattern)` | glob match (`"M*"`) on symbols/strings |
+| `.like(pattern)` | glob match (`string("M*")`) on symbols/strings |
 | `.is_in(set)` | membership in a vector |
 | `.within(range)` | inside an inclusive `[lo, hi]` range |
 | `.and(e)` / `.or(e)` | combine masks (same as `&` / `\|`) |
 | `.filter(mask)` | keep only elements where the mask is true |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, B8, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, B8,  Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -132,8 +161,8 @@ Rust's comparison operators cannot return a custom type, so comparisons are
 # }
 # let t = trades();
 // A comparison produces a bool mask.
-let mask = lit(Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?).gt(2i64);
-let r: Value<Vector<B8>> = mask.execute()?.try_into()?;
+let mask = lit([1i64, 2, 3, 4]).gt(2);
+let r: Value<Vector<B8>> = mask.execute(rt)?.try_into()?;
 assert_eq!(r[0].get(), Some(false)); // 1 > 2
 assert_eq!(r[3].get(), Some(true));  // 4 > 2
 # Ok(())
@@ -141,7 +170,8 @@ assert_eq!(r[3].get(), Some(true));  // 4 > 2
 ```
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -150,17 +180,18 @@ assert_eq!(r[3].get(), Some(true));  // 4 > 2
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-// Combine masks with .and / & — both compile to the same tree.
-rt.set_global("v", &Value::<Vector<I64>>::try_from([1i64, 5, 10, 15])?)?;
-let e = col("v").gt(2i64).and(col("v").lt(12i64));
-// equivalently: col("v").gt(2i64) & col("v").lt(12i64)
-let r = e.execute()?;                 // -> [false, true, true, false]
+// Combine masks with .and / & — both build the same tree.
+rt.set_global("v", [1, 5, 10, 15])?;
+let e = col("v").gt(2).and(col("v").lt(12));
+assert_eq!(e, col("v").gt(2) & col("v").lt(12));
+let r = e.execute(rt)?;                 // -> [false, true, true, false]
 # Ok(())
 # }).unwrap();
 ```
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -170,8 +201,8 @@ let r = e.execute()?;                 // -> [false, true, true, false]
 # }
 # let t = trades();
 // within yields the in-range mask.
-rt.set_global("p", &Value::<Vector<I64>>::try_from([100i64, 200, 300, 150])?)?;
-let r = col("p").within(Value::<Vector<I64>>::try_from([150i64, 250])?).execute()?;
+rt.set_global("p", [100, 200, 300, 150])?;
+let r = col("p").within([150i64, 250]).execute(rt)?;
 // -> [false, true, false, true]
 # Ok(())
 # }).unwrap();
@@ -186,22 +217,27 @@ let r = col("p").within(Value::<Vector<I64>>::try_from([150i64, 250])?).execute(
 
 ## Aggregation methods (and free functions)
 
-Aggregations exist in two equivalent spellings: a free function and a method.
-`sum(col("x"))` and `col("x").sum()` build the same tree.
+Aggregations exist in two equivalent spellings: a method, and a free function
+in the `rayforce::expr` module, the prefix form the core writes as `(sum x)`.
+`expr::sum(col("x"))` and `col("x").sum()` build the same tree. The free
+functions are not at the crate root, so `use rayforce::*` leaves
+`std::cmp::{min, max}` alone. The names are the core's.
 
-| Free fn / method | Result |
+| Method / `expr::` function | Result |
 |------------------|--------|
 | `sum` | sum |
 | `avg` | mean |
 | `count` | element count |
 | `min` / `max` | extremes |
 | `first` / `last` | first / last element |
-| `median` | median |
+| `med` | median |
+| `dev` | deviation |
+| `stddev` | standard deviation |
 | `distinct` | unique values |
-| `.deviation()` / `.std()` | (methods) deviation / standard deviation |
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -210,13 +246,14 @@ Aggregations exist in two equivalent spellings: a free function and a method.
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let data = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4])?;
+let data = [1i64, 2, 3, 4];
 
 // Free-function form
-assert_eq!(i64::try_from(&sum(lit(data.clone())).execute()?)?, 10);
+assert_eq!(i64::try_from(&sum(data).execute(rt)?)?, 10);
 
 // Method form — identical
-assert_eq!(i64::try_from(&lit(data).sum().execute()?)?, 10);
+assert_eq!(i64::try_from(&lit(data).sum().execute(rt)?)?, 10);
+assert_eq!(sum(col("x")), col("x").sum());
 # Ok(())
 # }).unwrap();
 ```
@@ -231,13 +268,15 @@ Rounding helpers are methods on `Expr`:
 | `.floor()` | round down |
 | `.round()` | round to nearest |
 
-## Standalone evaluation with `Expr::execute()`
+## Standalone evaluation with `Expr::execute(rt)`
 
 Outside a table, `col(name)` resolves against the engine's globals. Bind a
-value, reference it by name, and evaluate:
+value, reference it by name, and evaluate. `execute` takes the runtime token,
+like every call that reaches the engine with no handle in hand:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -246,24 +285,26 @@ value, reference it by name, and evaluate:
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let xs = Value::<Vector<I64>>::try_from([10i64, 20, 30])?;
-rt.set_global("xs", &xs)?;
+rt.set_global("xs", [10, 20, 30])?;
 
-let e = col("xs") + 5i64;
-let out: Value<Vector<I64>> = e.execute()?.try_into()?;
+let e = col("xs") + 5;
+let out: Value<Vector<I64>> = e.execute(rt)?.try_into()?;
 assert_eq!(out.iter().map(I64::get).collect::<Vec<_>>(), [Some(15), Some(25), Some(35)]);
 
-assert_eq!(i64::try_from(&sum(col("xs")).execute()?)?, 60);
+assert_eq!(i64::try_from(&sum(col("xs")).execute(rt)?)?, 60);
 # Ok(())
 # }).unwrap();
 ```
 
-`Expr::execute()` returns a `Result<Value>`. The related `Expr::compile()`
-returns the compiled `Value` tree (useful for inspection); inside builders this
-happens for you.
+## Printing and comparing
+
+`{:?}` prints an expression in Rayfall form, as the query will run it, and two
+expressions built the same way are equal, so a test can assert on the code
+that builds a query:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, List, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -272,20 +313,23 @@ happens for you.
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let compiled = col("price").gt(100i64).compile();
-let node = compiled.downcast_ref::<List>().expect("a list"); // (> price 100)
-assert_eq!(node.len(), 3);          // op, name-ref, literal
+let e = col("price").gt(100);
+assert_eq!(format!("{e:?}"), "(> price 100)");
+assert_eq!(format!("{:?}", col("sym").eq(sym("A"))), "(== sym (quote A))");
+assert_eq!(e, col("price").gt(100));
+assert_ne!(e, col("price").gt(101));
 # Ok(())
 # }).unwrap();
 ```
 
-## Building op nodes directly
+## Building op nodes and calls directly
 
 For operations without a dedicated helper, assemble a node from an `Operation`
 and its operands. This is what the masked-sum rewrite uses under the hood:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, B8, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -294,14 +338,69 @@ and its operands. This is what the masked-sum rewrite uses under the hood:
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-rt.set_global("c", &Value::<Vector<I64>>::try_from([10i64, 20, 30, 40])?)?;
-rt.set_global("m", &Value::<Vector<B8>>::from([true, false, true, false]))?;
+rt.set_global("c", [10, 20, 30, 40])?;
+rt.set_global("m", [true, false, true, false])?;
 
 // sum(filter(c, m)) keeps [10, 30] -> 40
-let e = Expr::op(Operation::Sum, vec![col("c").filter(col("m"))]);
-assert_eq!(i64::try_from(&e.execute()?)?, 40);
+let e = Expr::op(Operation::Sum, [col("c").filter(col("m"))]);
+assert_eq!(i64::try_from(&e.execute(rt)?)?, 40);
 # Ok(())
 # }).unwrap();
 ```
+
+`expr::call(name, args)` calls a global function by name, such as a bound
+native handler or a lambda set with `set_global`:
+
+```rust
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# Runtime::scope(|rt| {
+# fn trades() -> Value<Table> {
+#     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+# }
+# let t = trades();
+rt.eval("(set twice (fn [x] (* x 2)))")?;
+let e = rayforce::expr::call("twice", [col("size")]);
+let r = t.select().agg("double", e).execute()?;
+let double: Value<Vector<I64>> = r.column("double")?.unwrap().try_into()?;
+assert_eq!(double[0].get(), Some(20));
+# Ok(())
+# }).unwrap();
+```
+
+## Engine values in a query
+
+A literal holds Rust data, never an engine `Value`, which is what keeps an
+expression `Send`. A value already in the engine, such as a dict from `eval`,
+reaches a query bound as a global and named with `col`:
+
+```rust
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# Runtime::scope(|rt| {
+# fn trades() -> Value<Table> {
+#     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
+#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+# }
+# let t = trades();
+rt.set_global("sector", rt.eval("(dict ['AAPL 'MSFT 'GOOG] [1 2 3])")?)?;
+let r = t
+    .select()
+    .agg("sector", Expr::op(Operation::At, [col("sector"), col("sym")]))
+    .execute()?;
+let sector: Value<Vector<I64>> = r.column("sector")?.unwrap().try_into()?;
+assert_eq!(sector[0].get(), Some(1));
+# Ok(())
+# }).unwrap();
+```
+
+A literal is copied into the engine each time its query runs. For a large
+literal list that runs often, bind it as a global once and name it with `col`
+instead.
 
 Continue with [Select](select.md) to put these expressions to work on a table.

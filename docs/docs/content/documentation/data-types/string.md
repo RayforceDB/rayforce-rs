@@ -22,7 +22,8 @@ Runtime::scope(|rt| {
 atom. A read borrows the bytes as a `&Text`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, string, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value, Vector};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, string, Expr, Guid, Operation, Runtime, Str, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let s = Value::try_from(string("a longer string value"))?;
 assert_eq!(<&Text>::try_from(&s)?, "a longer string value");
@@ -42,7 +43,8 @@ UTF-8, `as_bytes()` gives them as they are, and `to_string_lossy()` replaces
 them.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, string, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value, Vector};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, string, Expr, Guid, Operation, Runtime, Str, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let s = Value::try_from(string(&[b'a', 0xff][..]))?;
 let text = <&Text>::try_from(&s)?;
@@ -62,7 +64,8 @@ The core reads the empty string as its string null. A read gives `None` for
 it, writing `string("")` fails, and `Str::NULL` writes the null:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, string, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value, Vector};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, string, Expr, Guid, Operation, Runtime, Str, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 assert!(Value::try_from(string("")).is_err());
 let null = Value::try_from(Str::NULL)?;
@@ -81,7 +84,8 @@ An array or `Vec` of `string(..)` builds a `Value<Vector<Str>>` of strings of
 any length.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, string, sum, Expr, Guid, IntoExpr, Operation, Runtime, Str, Table, Text, Value, Vector};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, string, Expr, Guid, Operation, Runtime, Str, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let strs = Value::<Vector<Str>>::try_from([string("hello"), string("a longer value here"), Str::NULL])?;
 assert_eq!(strs.len(), 3);

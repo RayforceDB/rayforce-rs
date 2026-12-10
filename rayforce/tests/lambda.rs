@@ -1,6 +1,7 @@
 //! Lambda functions (`Fn`) — direct calls, query application, introspection.
 
-use rayforce::{col, sum, sym, Fn, Runtime, Sym, Value, Vector, I64};
+use rayforce::expr::sum;
+use rayforce::{col, sym, Fn, Runtime, Sym, Value, Vector, I64};
 
 #[test]
 fn direct_call_scalar() {

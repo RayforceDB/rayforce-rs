@@ -1,12 +1,12 @@
 # :octicons-sort-desc-24: Order By
 
-Sort a result with `.order_by([cols], desc)` on the [`Select`](select.md)
+Sort a result with `.order_by([cols], order)` on the [`Select`](select.md)
 builder. The first argument is the list of columns to sort by; the second is a
 `bool` — `true` for descending, `false` for ascending.
 
 /// note | Assume a live runtime and the trades table
 ```rust
-use rayforce::{col, sym, Runtime, Sym, Table, Value, Vector, F64, I64};
+use rayforce::{col, sym, Order, Runtime, Sym, Table, Value, Vector, F64, I64};
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
@@ -24,7 +24,8 @@ Runtime::scope(|_rt| {
 ## Descending sort
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -36,7 +37,7 @@ Runtime::scope(|_rt| {
 let r = t
     .select()
     .col("price")
-    .order_by(["price"], true) // descending
+    .order_by(["price"], Order::Desc) // descending
     .execute()?;
 println!("{r}");
 # Ok(())
@@ -63,7 +64,8 @@ println!("{r}");
 Pass `false` for ascending order:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -72,7 +74,7 @@ Pass `false` for ascending order:
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let r = t.select().col("price").order_by(["price"], false).execute()?;
+let r = t.select().col("price").order_by(["price"], Order::Asc).execute()?;
 # Ok(())
 # }).unwrap();
 ```
@@ -82,7 +84,8 @@ let r = t.select().col("price").order_by(["price"], false).execute()?;
 Provide more than one column to sort by the first, breaking ties with the next:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -94,7 +97,7 @@ Provide more than one column to sort by the first, breaking ties with the next:
 let r = t
     .select()
     .cols(["sym", "price"])
-    .order_by(["sym", "price"], false)
+    .order_by(["sym", "price"], Order::Asc)
     .execute()?;
 # Ok(())
 # }).unwrap();
@@ -106,7 +109,8 @@ let r = t
 projection. It applies to the final result:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -119,7 +123,7 @@ let r = t
     .select()
     .cols(["sym", "price"])
     .filter(col("price").gt(150.0))
-    .order_by(["price"], true)
+    .order_by(["price"], Order::Desc)
     .execute()?;
 # Ok(())
 # }).unwrap();

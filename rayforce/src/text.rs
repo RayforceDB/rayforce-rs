@@ -155,11 +155,19 @@ impl TryFrom<StrText<'_>> for Value {
     }
 }
 
-impl StrText<'_> {
-    /// The string atom, empty text as the empty string with no refusal:
-    /// for an expression's literal, which has no `Result`.
-    pub(crate) fn atom_allowing_empty(self) -> Value {
-        Value::string_bytes(self.0.unwrap_or_default())
+impl<'a> SymText<'a> {
+    /// The text, `None` for [`Sym::NULL`]: for an expression's literal,
+    /// which keeps it until the query runs.
+    pub(crate) const fn text(self) -> Option<&'a str> {
+        self.0
+    }
+}
+
+impl<'a> StrText<'a> {
+    /// The bytes, `None` for [`Str::NULL`]: for an expression's literal,
+    /// which keeps them until the query runs.
+    pub(crate) const fn bytes(self) -> Option<&'a [u8]> {
+        self.0
     }
 }
 
@@ -277,7 +285,7 @@ pub struct Text([u8]);
 
 impl Text {
     /// `bytes` as text.
-    fn new(bytes: &[u8]) -> &Self {
+    pub(crate) fn new(bytes: &[u8]) -> &Self {
         // SAFETY: `Text` is `#[repr(transparent)]` over `[u8]`, so the same
         // pointer and length are a valid `Text` for the same lifetime.
         unsafe { &*(std::ptr::from_ref(bytes) as *const Self) }

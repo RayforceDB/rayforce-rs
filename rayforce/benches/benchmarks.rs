@@ -12,8 +12,9 @@
     reason = "a benchmark stops at its first failure, and unwrap is how it says so"
 )]
 
-use criterion::{criterion_group, Criterion, Throughput};
-use rayforce::{col, lit, sum, sym, Runtime, Sym, Value, Vector, I64};
+use criterion::{Criterion, Throughput};
+use rayforce::expr::sum;
+use rayforce::{col, sym, Runtime, Sym, Value, Vector, I64};
 use std::hint::black_box;
 
 const N: usize = 100_000;
@@ -51,14 +52,17 @@ fn bench_vector(c: &mut Criterion) {
     g.finish();
 }
 
-fn bench_aggregation(c: &mut Criterion) {
-    let v = Value::<Vector<I64>>::from(i64_data());
+fn bench_aggregation(c: &mut Criterion, rt: &Runtime) {
+    // An engine value reaches an expression as a global, named with `col`.
+    rt.set_global("bench_v", Value::<Vector<I64>>::from(i64_data()))
+        .unwrap();
+    let total = sum(col("bench_v"));
 
     let mut g = c.benchmark_group("aggregation");
     g.throughput(Throughput::Elements(N as u64));
     g.bench_function("engine_sum", |b| {
         b.iter(|| {
-            let r = sum(lit(black_box(v.clone()))).execute().unwrap();
+            let r = black_box(&total).execute(rt).unwrap();
             black_box(i64::try_from(&r).unwrap())
         });
     });
@@ -123,19 +127,16 @@ fn bench_serde(c: &mut Criterion) {
     g.finish();
 }
 
-criterion_group!(
-    benches,
-    bench_vector,
-    bench_aggregation,
-    bench_query,
-    bench_serde
-);
 // Hand-rolled `criterion_main!`: every benchmark has to run inside one scope,
 // since the runtime is torn down when it ends.
 fn main() {
-    Runtime::scope(|_rt| {
-        benches();
-        Criterion::default().configure_from_args().final_summary();
+    Runtime::scope(|rt| {
+        let mut c = Criterion::default().configure_from_args();
+        bench_vector(&mut c);
+        bench_aggregation(&mut c, rt);
+        bench_query(&mut c);
+        bench_serde(&mut c);
+        c.final_summary();
         Ok(())
     })
     .unwrap();

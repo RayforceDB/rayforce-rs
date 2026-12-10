@@ -24,7 +24,8 @@ atom. A read borrows the text from the engine's symbol table as a `&Text`,
 without copying it:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Sym, Table, Text, Value, Vector};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let s = Value::try_from(sym("hello"))?;
 let text = <&Text>::try_from(&s)?;
@@ -46,7 +47,8 @@ and writing `sym("")` fails, so text meant as data is never stored as a missing
 value. `Sym::NULL` writes the null:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Sym, Table, Text, Value, Vector};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let err = Value::try_from(sym("")).unwrap_err();
 assert_eq!(
@@ -65,7 +67,8 @@ An array or `Vec` of `sym(..)` builds a `Value<Vector<Sym>>`, interning each
 entry and storing the ids contiguously.
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Sym, Table, Text, Value, Vector};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let syms = Value::<Vector<Sym>>::try_from([sym("aaa"), sym("bbb"), sym("ccc")])?;
 assert_eq!(syms.len(), 3);
@@ -80,7 +83,8 @@ lossless and cheap: it borrows the symbol's text from its id with no copy.
 Iterating yields `Option<&Text>`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Sym, Table, Text, Value, Vector};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Sym, Table, Text, Value, Vector};
 # Runtime::scope(|rt| {
 let syms = Value::<Vector<Sym>>::try_from([sym("alpha"), Sym::NULL, sym("beta")])?;
 let names: Vec<_> = syms.iter().map(|t| t.map(Text::to_string_lossy)).collect();
@@ -103,7 +107,8 @@ Symbols and [strings](string.md) are different types with different trade-offs:
 
 !!! tip "A bare `&str` is no value"
     No bare `&str` converts into a value: write a symbol with `sym("x")`, or a
-    string with [`string("x")`](string.md). (Inside query expressions a
-    bare `&str` is a string — see [Values](values.md).)
+    string with [`string("x")`](string.md). Query expressions take the same
+    `sym("x")` and `string("x")`, and a symbol there is compared as a value,
+    never looked up as a column.
 
 Dictionary and table keys are typically symbol vectors — see [Dict](dict.md).

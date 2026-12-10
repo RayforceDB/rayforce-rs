@@ -6,7 +6,8 @@ columns, filters, grouping, and ordering, then call `.execute()` to get a
 
 /// note | Assume a live runtime and the trades table
 ```rust
-use rayforce::{avg, col, count, max, min, sum, sym, Runtime, Sym, Table, Value, Vector, F64, I64};
+use rayforce::expr::{avg, count, max, min, sum};
+use rayforce::{col, sym, Order, Runtime, Sym, Table, Value, Vector, F64, I64};
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
@@ -30,7 +31,7 @@ Runtime::scope(|_rt| {
 | `.agg(name, expr)` | add a computed or aggregated column |
 | `.filter(pred)` | keep matching rows ([Where](where.md), AND-combined) |
 | `.by(name)` / `.by_expr(name, expr)` | [group](group-by.md) before aggregating |
-| `.order_by([cols], desc)` | [sort](order-by.md) the result |
+| `.order_by([cols], order)` | [sort](order-by.md) the result |
 | `.execute()` | compile and run, returning `Result<Value<Table>>` |
 
 ## Selecting columns
@@ -38,7 +39,8 @@ Runtime::scope(|_rt| {
 Project existing columns with `.col` (one) or `.cols` (several):
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -74,7 +76,8 @@ A `select()` with no `.col`/`.cols`/`.agg` projects **every** column — the SQL
 `SELECT *`. It is handy as the base for a pure `.filter`:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -83,7 +86,7 @@ A `select()` with no `.col`/`.cols`/`.agg` projects **every** column — the SQL
 #     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-let r = t.select().filter(col("sym").eq("MSFT")).execute()?;
+let r = t.select().filter(col("sym").eq(sym("MSFT"))).execute()?;
 // all three columns, only the MSFT rows
 # Ok(())
 # }).unwrap();
@@ -96,7 +99,8 @@ the expression is element-wise (not an aggregation), you get a derived column
 with the same number of rows:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -121,7 +125,8 @@ inside `.agg`. Without `.by`, an **all-aggregation** select collapses to a
 single summary row:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -151,7 +156,8 @@ Add [`.by`](group-by.md) to compute one row per group, and stack several
 `.agg` calls to compute many statistics in one pass:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -194,7 +200,8 @@ efficient masked sum automatically. Here, per symbol, we sum only the **buy**
 side alongside the unconditional total:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -210,7 +217,7 @@ let orders = Value::table(&["sym", "side", "qty"], &[syms.into_any(), side.into_
 
 let r = orders
     .select()
-    .agg("buy_qty",   sum(col("qty").filter(col("side").eq("B"))))
+    .agg("buy_qty",   sum(col("qty").filter(col("side").eq(sym("B")))))
     .agg("total_qty", sum(col("qty")))
     .by("sym")
     .execute()?;
@@ -237,7 +244,8 @@ println!("{r}");
 `.order_by` sorts the output. Both compose with everything above:
 
 ```rust
-# use rayforce::{avg, col, count, distinct, first, last, lit, max, median, min, sum, sym, Expr, Guid, IntoExpr, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64};
+# use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
+# use rayforce::{col, lit, sym, Expr, Guid, Operation, Runtime, Str, Sym, Table, Value, Vector, F64, I64, string, Order};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
@@ -250,7 +258,7 @@ let r = t
     .select()
     .cols(["sym", "price"])
     .filter(col("price").gt(150.0))
-    .order_by(["price"], true) // descending
+    .order_by(["price"], Order::Desc) // descending
     .execute()?;
 # Ok(())
 # }).unwrap();

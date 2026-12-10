@@ -5,7 +5,11 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use rayforce::{col, sum, sym, ErrorCode, Runtime, Sym, Table, Value, VecElem, Vector, F64, I64};
+use rayforce::expr::sum;
+use rayforce::{
+    col, sym, ErrorCode, Expr, Operation, Order, Runtime, Sym, Table, Value, VecElem, Vector, F64,
+    I64,
+};
 
 fn trades() -> Value<Table> {
     // 5 rows
@@ -73,7 +77,7 @@ fn select_where_combined() {
         let r = t
             .select()
             .filter(col("price").gt(150.0))
-            .filter(col("sym").eq("MSFT"))
+            .filter(col("sym").eq(sym("MSFT")))
             .execute()
             .unwrap();
         assert_eq!(r.nrows(), 2);
@@ -119,7 +123,7 @@ fn select_order_by() {
         let r = t
             .select()
             .col("price")
-            .order_by(["price"], true) // descending
+            .order_by(["price"], Order::Desc)
             .execute()
             .unwrap();
         let prices = column::<F64>(&r, "price")
@@ -127,6 +131,17 @@ fn select_order_by() {
             .filter_map(F64::get)
             .collect::<Vec<_>>();
         assert_eq!(prices, vec![300.0, 210.0, 200.0, 110.0, 100.0]);
+        let r = t
+            .select()
+            .col("price")
+            .order_by(["price"], Order::Asc)
+            .execute()
+            .unwrap();
+        let prices = column::<F64>(&r, "price")
+            .iter()
+            .filter_map(F64::get)
+            .collect::<Vec<_>>();
+        assert_eq!(prices, vec![100.0, 110.0, 200.0, 210.0, 300.0]);
         Ok(())
     })
     .unwrap();
@@ -230,6 +245,147 @@ fn head_tail_take() {
         ] {
             assert_eq!(err.code(), ErrorCode::Range, "{err}");
         }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// #26: a table with a symbol column `account` and a second column named `A`.
+fn accounts() -> Value<Table> {
+    let account = Value::<Vector<Sym>>::try_from([sym("A"), sym("B")]).unwrap();
+    let a = Value::<Vector<Sym>>::try_from([sym("B"), sym("A")]).unwrap();
+    let x = Value::try_from([1i64, 2]).unwrap();
+    Value::table(
+        &["account", "A", "x"],
+        &[account.into_any(), a.into_any(), x],
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_symbol_literal_compares_as_a_value_not_a_column() {
+    Runtime::scope(|_rt| {
+        let t = accounts();
+        let r = t.select().filter(col("account").eq(sym("A"))).execute()?;
+        assert_eq!(r.nrows(), 1);
+        assert_eq!(column::<I64>(&r, "x")[0].get(), Some(1));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_symbol_literal_is_not_a_global() {
+    Runtime::scope(|rt| {
+        rt.set_global("A", sym("B"))?;
+        let t = accounts();
+        let r = t.select().filter(col("account").eq(sym("A"))).execute()?;
+        assert_eq!(r.nrows(), 1);
+        assert_eq!(column::<I64>(&r, "x")[0].get(), Some(1));
+        let r = t
+            .update()
+            .set("x", 9)
+            .filter(col("account").eq(sym("A")))
+            .execute()?;
+        let xs = column::<I64>(&r, "x");
+        assert_eq!(
+            xs.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(9), Some(2)]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_text_null_literal_matches_the_null_rows() {
+    Runtime::scope(|_rt| {
+        let account = Value::<Vector<Sym>>::try_from([sym("A"), Sym::NULL]).unwrap();
+        let x = Value::try_from([1i64, 2]).unwrap();
+        let t = Value::table(&["account", "x"], &[account.into_any(), x])?;
+        let r = t.select().filter(col("account").eq(Sym::NULL)).execute()?;
+        assert_eq!(
+            column::<I64>(&r, "x")
+                .iter()
+                .map(I64::get)
+                .collect::<Vec<_>>(),
+            [Some(2)]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_name_that_is_not_a_column_is_a_global() {
+    Runtime::scope(|rt| {
+        rt.set_global("lim", 25)?;
+        let t = trades();
+        let r = t
+            .select()
+            .col("size")
+            .filter(col("size").gt(col("lim")))
+            .execute()?;
+        let sizes = column::<I64>(&r, "size");
+        assert_eq!(
+            sizes.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(30), Some(40), Some(50)]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_dict_bound_as_a_global_is_named_with_col() {
+    Runtime::scope(|rt| {
+        rt.set_global("sector", rt.eval("(dict ['AAPL 'MSFT 'GOOG] [1 2 3])")?)?;
+        let t = trades();
+        let r = t
+            .select()
+            .agg(
+                "sector",
+                Expr::op(Operation::At, [col("sector"), col("sym")]),
+            )
+            .execute()?;
+        let sectors = column::<I64>(&r, "sector");
+        assert_eq!(
+            sectors.iter().map(I64::get).collect::<Vec<_>>(),
+            [Some(1), Some(2), Some(1), Some(3), Some(2)]
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_reserved_literal_fails_the_query_naming_it() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        let err = t
+            .select()
+            .filter(col("size").gt(i64::MIN))
+            .execute()
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        assert!(err.to_string().contains("i64::MIN"), "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_number_on_the_left_gives_the_same_column() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        let r = t
+            .update()
+            .set("l", 2 * col("size"))
+            .set("r", col("size") * 2)
+            .execute()?;
+        let l = column::<I64>(&r, "l");
+        assert_eq!(l.as_slice(), column::<I64>(&r, "r").as_slice());
+        assert_eq!(l[0].get(), Some(20));
         Ok(())
     })
     .unwrap();

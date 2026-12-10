@@ -147,11 +147,12 @@ impl Phase {
 /// The engine's entry points that hold no handle take a `&Runtime`, as a
 /// method here or as an `rt` argument: evaluating, reading or setting a global,
 /// binding a handler ([`crate::env`]), fetching the event loop, decoding a q
-/// response ([`crate::q::decode_response`]) and loading a table from files
-/// ([`Value::read_csv`]). A `&Runtime` cannot reach another thread, so
+/// response ([`crate::q::decode_response`]), loading a table from files
+/// ([`Value::read_csv`]) and running an expression ([`crate::Expr::execute`]).
+/// A `&Runtime` cannot reach another thread, so
 /// such a call from a thread spawned inside the scope does not compile. A few
 /// still take none and follow the panic rule below instead:
-/// [`crate::Fn::new`], [`crate::Fn::from_global`], [`crate::Expr::execute`],
+/// [`crate::Fn::new`], [`crate::Fn::from_global`],
 /// [`crate::TcpClient::connect`] and [`crate::QConnection::connect`] with its
 /// siblings.
 ///

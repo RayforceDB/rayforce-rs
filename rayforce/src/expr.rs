@@ -1,155 +1,589 @@
-//! Expression AST for the query DSL.
+//! Expressions: a query as plain Rust data.
 //!
-//! An [`Expr`] is a column reference, a literal, or an operation applied to
-//! sub-expressions. [`Expr::compile`] lowers it to a `Value` AST (a list whose
-//! head is a name reference to a builtin); [`Expr::execute`] evaluates it.
+//! An [`Expr`] is a column or **Global** name ([`col`]), a **Literal**
+//! ([`lit`], [`sym`], [`string`], or any value
+//! that converts into one), or an operation applied to other expressions.
+//! Building one touches no engine: it needs no [`Runtime`], never panics, and
+//! is `Send`, `Sync`, `Clone`, `Debug` and `PartialEq`. The binding lowers it
+//! to the engine's form only when a query runs it, in
+//! [`Select::execute`](crate::Select::execute),
+//! [`Update::execute`](crate::Update::execute) and [`Expr::execute`].
 //!
-//! Comparisons are methods (`col("p").gt(100)`) because Rust's `==`/`<` must
-//! return `bool`; arithmetic uses real operator overloads (`col("p") + 1`).
+//! Comparisons are methods (`col("p").gt(100)`) because Rust's `==` and `<`
+//! must return `bool`; arithmetic uses the operators (`col("p") + 1`,
+//! `2 * col("p")`).
+//!
+//! The aggregates are methods (`col("x").sum()`) and, for the prefix form
+//! the core writes `(sum x)`, the free functions of this module:
+//! `expr::sum(col("x"))`. They are not at the crate root, so a glob import
+//! of the crate leaves `std::cmp::{min, max}` alone.
+//!
+//! A **Literal** is copied into the engine each time its query runs, so a
+//! large literal list costs a copy per run. A value that already lives in
+//! the engine, such as a **Dict** from `eval`, reaches a query bound as a
+//! **Global** and named with [`col`]:
+//!
+//! ```
+//! use rayforce::{col, sym, Expr, Operation, Runtime};
+//! Runtime::scope(|rt| {
+//!     let prices = rt.eval("(dict ['a 'b] [10 20])")?;
+//!     rt.set_global("prices", prices)?;
+//!     let b = Expr::op(Operation::At, [col("prices"), sym("b").into()]);
+//!     assert_eq!(i64::try_from(&b.execute(rt)?)?, 20);
+//!     Ok(())
+//! })
+//! # .unwrap();
+//! ```
 
-use crate::kinds::Kind;
+use crate::error::Result;
+use crate::kinds::Vector;
 use crate::ops::Operation;
-use crate::runtime::eval_value;
+use crate::runtime::{eval_value, Runtime};
+use crate::text::{string, sym, Str, StrText, Sym, SymText, Text};
 use crate::value::Value;
-use crate::Result;
+use crate::vector::{Date, Guid, Time, Timespan, Timestamp, B8, F32, F64, I16, I32, I64, U8};
+use std::fmt;
 
-/// A node in the query expression tree.
-#[derive(Clone, Debug)]
-pub enum Expr {
-    /// A column / global-env name reference.
+/// An expression: a name, a **Literal**, or an operation over expressions.
+///
+/// Plain data, built without a runtime and lowered to the engine's form only
+/// when a query runs it, so it can be built anywhere and moved into
+/// [`Runtime::scope`]:
+///
+/// ```
+/// use rayforce::{col, sym, Runtime};
+/// let filter = col("account").eq(sym("A"));
+/// assert_eq!(format!("{filter:?}"), "(== account (quote A))");
+/// fn assert_send_sync<T: Send + Sync>(_: &T) {}
+/// assert_send_sync(&filter);
+/// Runtime::scope(move |rt| {
+///     rt.set_global("account", rt.eval("'A")?)?;
+///     assert!(bool::try_from(&filter.execute(rt)?)?);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// Its parts are private: it is built with [`col`], [`lit`], the text
+/// functions, the conversions, the operators and the methods, never matched.
+///
+/// ```compile_fail
+/// let e = rayforce::col("x");
+/// match e {
+///     rayforce::Expr::Col(name) => drop(name),
+///     _ => {}
+/// }
+/// ```
+/// Control:
+/// ```
+/// let e = rayforce::col("x");
+/// assert_eq!(format!("{e:?}"), "x");
+/// ```
+///
+/// Any value that converts into an `Expr` is accepted where one is expected:
+/// `i64`, `f64` and `bool`, every element newtype ([`I64`], [`Date`], ...)
+/// with its `NULL`, text written with [`sym`] or
+/// [`string`] with [`Sym::NULL`] and [`Str::NULL`], and a
+/// `Vec`, array or slice of any of them. An unsuffixed integer is an `i64`,
+/// as the engine's own `100` is:
+///
+/// ```
+/// use rayforce::{col, lit, Elem, Runtime, Type};
+/// let over = col("p").gt(100);
+/// Runtime::scope(|rt| {
+///     assert_eq!(lit(100).execute(rt)?.ty(), Type::Atom(Elem::I64));
+///     rt.set_global("p", 150)?;
+///     assert!(bool::try_from(&over.execute(rt)?)?);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// A bare `&str` is not one: say whether it is a symbol, a string or a
+/// column.
+///
+/// ```compile_fail
+/// let e = rayforce::col("sym").eq("AAPL");
+/// ```
+/// Control:
+/// ```
+/// let e = rayforce::col("sym").eq(rayforce::sym("AAPL"));
+/// ```
+///
+/// A **Null** has one spelling, the newtype's `NULL`; there is no `Option`
+/// literal.
+///
+/// ```compile_fail
+/// let e = rayforce::col("x").eq(None::<i64>);
+/// ```
+/// Control:
+/// ```
+/// let e = rayforce::col("x").eq(rayforce::I64::NULL);
+/// ```
+///
+/// Only `i64`, `f64` and `bool` convert directly; any other width goes
+/// through its newtype.
+///
+/// ```compile_fail
+/// let n: i32 = 7;
+/// let e = rayforce::col("x").eq(n);
+/// ```
+/// Control:
+/// ```
+/// let n: i32 = 7;
+/// let e = rayforce::col("x").eq(rayforce::I32::try_from(n)?);
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
+/// A native **Literal** the core would read as a **Null** (`i64::MIN`, NaN,
+/// empty text) makes the query fail when it runs, naming the value; it never
+/// becomes a null silently.
+///
+/// An expression does nothing until a query runs it, so dropping one is
+/// flagged:
+///
+/// ```compile_fail
+/// #![deny(unused_must_use)]
+/// let e = rayforce::col("x");
+/// e.sum();
+/// ```
+/// Control:
+/// ```
+/// #![deny(unused_must_use)]
+/// let e = rayforce::col("x");
+/// let total = e.sum();
+/// ```
+#[derive(Clone, PartialEq)]
+#[must_use = "an expression does nothing until a query runs it"]
+pub struct Expr(pub(crate) Node);
+
+/// The node kinds of an [`Expr`], private so a new one breaks nobody.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Node {
+    /// A **Name**: a column inside a query, else a **Global**.
     Col(String),
-    /// A literal value.
-    Lit(Value),
-    /// An operation applied to operands.
-    Op(Operation, Vec<Self>),
-    /// A call to a named, env-bound function (e.g. a user [`crate::Fn`] lambda)
-    /// applied to operands. Compiles just like [`Expr::Op`] but with an
-    /// arbitrary function name in head position.
-    Call(String, Vec<Self>),
+    /// A **Literal**.
+    Lit(Lit),
+    /// A builtin applied to operands.
+    Op(Operation, Vec<Expr>),
+    /// A **Global** function, by name, applied to operands.
+    Call(String, Vec<Expr>),
 }
 
-/// Anything convertible into an [`Expr`] operand: another `Expr`, a literal
-/// scalar, or a [`Value`].
-///
-/// # Panics
-///
-/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-pub trait IntoExpr {
-    fn into_expr(self) -> Expr;
+/// A **Literal**'s Rust value, kept until the query runs.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Lit {
+    /// A native `i64`, refused when it lowers if it is `i64::MIN`.
+    I64(i64),
+    /// A native `f64`, refused when it lowers if it is NaN.
+    F64(f64),
+    /// A run of native `i64`s, refused as `I64` is.
+    I64s(Vec<i64>),
+    /// A run of native `f64`s, refused as `F64` is.
+    F64s(Vec<f64>),
+    /// An element newtype's value, its `NULL` included.
+    Atom(Atom),
+    /// A run of element newtypes, `NULL`s included.
+    Cells(Cells),
+    /// **Symbol** text, `None` for [`Sym::NULL`].
+    Sym(Option<String>),
+    /// **String** bytes, `None` for [`Str::NULL`].
+    Str(Option<Vec<u8>>),
+    /// A run of **Symbols**.
+    Syms(Vec<Option<String>>),
+    /// A run of **Strings**.
+    Strs(Vec<Option<Vec<u8>>>),
 }
 
-impl IntoExpr for Expr {
-    fn into_expr(self) -> Expr {
-        self
-    }
-}
-impl IntoExpr for &Expr {
-    fn into_expr(self) -> Expr {
-        self.clone()
-    }
-}
-impl<K: Kind> IntoExpr for Value<K> {
-    fn into_expr(self) -> Expr {
-        Expr::Lit(Value::from(&self))
-    }
-}
+/// The element newtypes as a **Literal** holds them, an atom of each and a
+/// run of each, with their conversions into [`Expr`].
+macro_rules! elem_literals {
+    ($($t:ident),+) => {
+        #[derive(Clone, Copy, PartialEq)]
+        pub(crate) enum Atom { $($t($t)),+ }
 
-/// A literal operand from a native number or `bool`, built through its
-/// element newtype `$e` as it is: a reserved value such as `i64::MIN` stays
-/// the core's null here.
-macro_rules! into_expr_lit {
-    ($($t:ident => $e:ident),*) => {$(
-        impl IntoExpr for $t {
-            fn into_expr(self) -> Expr { Expr::Lit(Value::from(crate::vector::$e::from_bits(self.into()))) }
+        #[derive(Clone, PartialEq)]
+        pub(crate) enum Cells { $($t(Vec<$t>)),+ }
+
+        impl Atom {
+            /// An atom of this value, its `NULL` as the core's typed null.
+            fn lower(self) -> Result<Value> {
+                match self { $(Self::$t(x) => Value::try_atom(x)),+ }
+            }
         }
-    )*};
-}
-into_expr_lit!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F32, f64 => F64);
 
-// In expressions, bare string literals become STRING atoms (matching the
-// Python query compiler): the select/DAG path compares symbol columns against
-// string scalars, whereas a symbol scalar raises a schema error. (Outside
-// expressions no bare `&str` converts into a value.)
-impl IntoExpr for &str {
-    fn into_expr(self) -> Expr {
-        Expr::Lit(Value::string_bytes(self.as_bytes()))
+        impl fmt::Debug for Atom {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self { $(Self::$t(x) => fmt::Debug::fmt(x, f)),+ }
+            }
+        }
+
+        impl Cells {
+            /// A typed vector of these, which evaluates to itself; the core
+            /// raises its null flag when one is a `NULL`.
+            fn lower(&self) -> Result<Value> {
+                match self {
+                    $(Self::$t(xs) => {
+                        Value::<Vector<$t>>::try_from_elems(xs).map(Value::into_any)
+                    })+
+                }
+            }
+        }
+
+        impl fmt::Debug for Cells {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self { $(Self::$t(xs) => vector(f, xs, |f, x| fmt::Debug::fmt(x, f))),+ }
+            }
+        }
+
+        $(
+            impl From<$t> for Expr {
+                fn from(x: $t) -> Self {
+                    Self::lit(Lit::Atom(Atom::$t(x)))
+                }
+            }
+            impl From<Vec<$t>> for Expr {
+                fn from(xs: Vec<$t>) -> Self {
+                    Self::lit(Lit::Cells(Cells::$t(xs)))
+                }
+            }
+            impl<const N: usize> From<[$t; N]> for Expr {
+                fn from(xs: [$t; N]) -> Self {
+                    Self::from(Vec::from(xs))
+                }
+            }
+            impl From<&[$t]> for Expr {
+                fn from(xs: &[$t]) -> Self {
+                    Self::from(xs.to_vec())
+                }
+            }
+        )+
+    };
+}
+elem_literals!(B8, U8, I16, I32, I64, F32, F64, Date, Time, Timestamp, Timespan, Guid);
+
+/// The conversions of a native `$t` and its runs into the **Literal**
+/// variants `$one` and `$many`, checked when they lower.
+macro_rules! native_literals {
+    ($($t:ty => $one:ident, $many:ident;)+) => {$(
+        impl From<$t> for Expr {
+            fn from(x: $t) -> Self {
+                Self::lit(Lit::$one(x))
+            }
+        }
+        impl From<Vec<$t>> for Expr {
+            fn from(xs: Vec<$t>) -> Self {
+                Self::lit(Lit::$many(xs))
+            }
+        }
+        impl<const N: usize> From<[$t; N]> for Expr {
+            fn from(xs: [$t; N]) -> Self {
+                Self::from(Vec::from(xs))
+            }
+        }
+        impl From<&[$t]> for Expr {
+            fn from(xs: &[$t]) -> Self {
+                Self::from(xs.to_vec())
+            }
+        }
+    )+};
+}
+native_literals!(
+    i64 => I64, I64s;
+    f64 => F64, F64s;
+);
+
+/// A boolean, the core's `B8`.
+impl From<bool> for Expr {
+    fn from(b: bool) -> Self {
+        Self::from(B8::from(b))
     }
 }
-impl IntoExpr for String {
-    fn into_expr(self) -> Expr {
-        Expr::Lit(Value::string_bytes(self.as_bytes()))
+/// A run of booleans, the core's `B8`s.
+impl From<Vec<bool>> for Expr {
+    fn from(bs: Vec<bool>) -> Self {
+        Self::from(bs.as_slice())
     }
 }
-/// A string literal, `string("AAPL")`. Empty text is the core's null here,
-/// as a reserved number is: an expression has no `Result` to refuse it in.
-impl IntoExpr for crate::StrText<'_> {
-    fn into_expr(self) -> Expr {
-        Expr::Lit(self.atom_allowing_empty())
+impl<const N: usize> From<[bool; N]> for Expr {
+    fn from(bs: [bool; N]) -> Self {
+        Self::from(bs.map(B8::from))
+    }
+}
+impl From<&[bool]> for Expr {
+    fn from(bs: &[bool]) -> Self {
+        Self::from(bs.iter().copied().map(B8::from).collect::<Vec<_>>())
     }
 }
 
-/// A column / global name reference.
+/// A **Symbol** literal: compared as a value, never resolved as a column or
+/// a **Global**.
+impl From<SymText<'_>> for Expr {
+    fn from(s: SymText<'_>) -> Self {
+        Self::lit(Lit::Sym(s.text().map(str::to_owned)))
+    }
+}
+/// A **String** literal.
+impl From<StrText<'_>> for Expr {
+    fn from(s: StrText<'_>) -> Self {
+        Self::lit(Lit::Str(s.bytes().map(<[u8]>::to_vec)))
+    }
+}
+
+/// The conversions of runs of text `$elem` into the **Literal** variant
+/// `$many`, each element kept by `$own`.
+macro_rules! text_literals {
+    ($($elem:ident => $many:ident, $own:expr;)+) => {$(
+        impl From<Vec<$elem<'_>>> for Expr {
+            fn from(xs: Vec<$elem<'_>>) -> Self {
+                Self::from(xs.as_slice())
+            }
+        }
+        impl<const N: usize> From<[$elem<'_>; N]> for Expr {
+            fn from(xs: [$elem<'_>; N]) -> Self {
+                Self::from(xs.as_slice())
+            }
+        }
+        impl From<&[$elem<'_>]> for Expr {
+            fn from(xs: &[$elem<'_>]) -> Self {
+                Self::lit(Lit::$many(xs.iter().map($own).collect()))
+            }
+        }
+    )+};
+}
+text_literals!(
+    SymText => Syms, |s: &SymText<'_>| s.text().map(str::to_owned);
+    StrText => Strs, |s: &StrText<'_>| s.bytes().map(<[u8]>::to_vec);
+);
+
+impl From<&Self> for Expr {
+    fn from(e: &Self) -> Self {
+        e.clone()
+    }
+}
+
+impl Lit {
+    /// The engine's form of this **Literal**, or the refusal of a native
+    /// value the core would read as a **Null**.
+    fn lower(&self) -> Result<Value> {
+        fn sym_text(s: Option<&str>) -> SymText<'_> {
+            s.map_or(Sym::NULL, sym)
+        }
+        fn str_text(s: Option<&[u8]>) -> StrText<'_> {
+            s.map_or(Str::NULL, string)
+        }
+        match self {
+            Self::I64(x) => Value::try_from(*x),
+            Self::F64(x) => Value::try_from(*x),
+            Self::I64s(xs) => Value::try_from(xs.as_slice()),
+            Self::F64s(xs) => Value::try_from(xs.as_slice()),
+            Self::Atom(a) => a.lower(),
+            Self::Cells(c) => c.lower(),
+            // The core's constant form: a bare symbol is a **Name**, and one
+            // with only the quoted flag set still resolves to a column of
+            // that name inside a query. The null too: a bare empty symbol
+            // is looked up as the name ''.
+            Self::Sym(s) => {
+                let text = Value::try_from(sym_text(s.as_deref()))?;
+                Ok(Value::list(&[Value::name_ref(Operation::Quote.as_str()), text]).into_any())
+            }
+            Self::Str(s) => Value::try_from(str_text(s.as_deref())),
+            Self::Syms(xs) => Value::try_from(
+                xs.iter()
+                    .map(|s| sym_text(s.as_deref()))
+                    .collect::<Vec<_>>(),
+            ),
+            // A typed vector, never a **List**, which the core runs as a call.
+            Self::Strs(xs) => Value::try_from(
+                xs.iter()
+                    .map(|s| str_text(s.as_deref()))
+                    .collect::<Vec<_>>(),
+            ),
+        }
+    }
+}
+
+/// The Rayfall spelling of the lowered form: `(quote A)` for a **Symbol**,
+/// `"A"` for a **String**, `[1 2 3]` for a vector, the core's `'` for the
+/// empty symbol.
+impl fmt::Debug for Lit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sym_text = |f: &mut fmt::Formatter<'_>, s: &Option<String>| {
+            f.write_str(s.as_deref().unwrap_or("'"))
+        };
+        let str_text = |f: &mut fmt::Formatter<'_>, s: &Option<Vec<u8>>| {
+            fmt::Debug::fmt(Text::new(s.as_deref().unwrap_or_default()), f)
+        };
+        match self {
+            Self::I64(x) => fmt::Display::fmt(x, f),
+            Self::F64(x) => fmt::Debug::fmt(x, f),
+            Self::I64s(xs) => vector(f, xs, |f, x| fmt::Display::fmt(x, f)),
+            Self::F64s(xs) => vector(f, xs, |f, x| fmt::Debug::fmt(x, f)),
+            Self::Atom(a) => fmt::Debug::fmt(a, f),
+            Self::Cells(c) => fmt::Debug::fmt(c, f),
+            Self::Sym(s) => {
+                f.write_str("(quote ")?;
+                sym_text(f, s)?;
+                f.write_str(")")
+            }
+            Self::Str(s) => str_text(f, s),
+            Self::Syms(xs) => vector(f, xs, sym_text),
+            Self::Strs(xs) => vector(f, xs, str_text),
+        }
+    }
+}
+
+/// `xs` as a Rayfall vector, `[a b c]`, each element written by `item`.
+fn vector<T>(
+    f: &mut fmt::Formatter<'_>,
+    xs: &[T],
+    item: impl Fn(&mut fmt::Formatter<'_>, &T) -> fmt::Result,
+) -> fmt::Result {
+    f.write_str("[")?;
+    for (i, x) in xs.iter().enumerate() {
+        if i > 0 {
+            f.write_str(" ")?;
+        }
+        item(f, x)?;
+    }
+    f.write_str("]")
+}
+
+/// The tree in Rayfall form, as it lowers: `col("account").eq(sym("A"))`
+/// prints `(== account (quote A))`. Floats print in Rust's shortest
+/// round-trip form.
+impl fmt::Debug for Expr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (head, args) = match &self.0 {
+            Node::Col(name) => return f.write_str(name),
+            Node::Lit(lit) => return fmt::Debug::fmt(lit, f),
+            Node::Op(op, args) => (op.as_str(), args),
+            Node::Call(name, args) => (name.as_str(), args),
+        };
+        write!(f, "({head}")?;
+        for a in args {
+            write!(f, " {a:?}")?;
+        }
+        f.write_str(")")
+    }
+}
+
+/// A **Name**: a column inside a query, falling back to a **Global** when the
+/// table has no such column, and a **Global** outside a query.
 pub fn col(name: impl Into<String>) -> Expr {
-    Expr::Col(name.into())
+    Expr(Node::Col(name.into()))
 }
 
-/// A literal value: a handle of any kind, or anything else that converts
-/// into a [`Value`] with `From`.
+/// The **Literal** `v`, where the context does not make one explicit:
+/// `lit(100)`, `lit([1i64, 2, 3])`, `lit(sym("A"))`.
+pub fn lit(v: impl Into<Expr>) -> Expr {
+    v.into()
+}
+
+/// A call to the **Global** function `name`, such as a bound **Native
+/// handler** or a lambda bound with `set_global`, with `args`:
+/// `(name args...)`.
 ///
-/// # Panics
-///
-/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-pub fn lit(v: impl Into<Value>) -> Expr {
-    Expr::Lit(v.into())
+/// ```
+/// use rayforce::{col, expr, Runtime};
+/// Runtime::scope(|rt| {
+///     rt.eval("(set twice (fn [x] (* x 2)))")?;
+///     rt.set_global("x", 21)?;
+///     let e = expr::call("twice", [col("x")]);
+///     assert_eq!(format!("{e:?}"), "(twice x)");
+///     assert_eq!(i64::try_from(&e.execute(rt)?)?, 42);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+pub fn call<I>(name: impl Into<String>, args: I) -> Expr
+where
+    I: IntoIterator,
+    I::Item: Into<Expr>,
+{
+    Expr(Node::Call(
+        name.into(),
+        args.into_iter().map(Into::into).collect(),
+    ))
 }
 
 impl Expr {
-    /// Build an operation node.
-    pub fn op(op: Operation, operands: Vec<Self>) -> Self {
-        Self::Op(op, operands)
+    fn lit(lit: Lit) -> Self {
+        Self(Node::Lit(lit))
     }
 
-    fn binary(self, op: Operation, rhs: impl IntoExpr) -> Self {
-        Self::Op(op, vec![self, rhs.into_expr()])
+    /// The builtin `op` applied to `operands`: `(op operands...)`.
+    pub fn op<I>(op: Operation, operands: I) -> Self
+    where
+        I: IntoIterator,
+        I::Item: Into<Self>,
+    {
+        Self(Node::Op(op, operands.into_iter().map(Into::into).collect()))
+    }
+
+    fn binary(self, op: Operation, rhs: impl Into<Self>) -> Self {
+        Self(Node::Op(op, vec![self, rhs.into()]))
     }
     fn unary(self, op: Operation) -> Self {
-        Self::Op(op, vec![self])
+        Self(Node::Op(op, vec![self]))
+    }
+
+    /// The engine's form of this expression, the one place it is made.
+    ///
+    /// # Errors
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) for a native
+    /// **Literal** the core would read as a **Null**, naming the value, and
+    /// the core's error when it cannot build a part.
+    pub(crate) fn lower(&self) -> Result<Value> {
+        let (head, args) = match &self.0 {
+            Node::Col(name) => return Ok(Value::name_ref(name)),
+            Node::Lit(lit) => return lit.lower(),
+            Node::Op(op, args) => (op.as_str(), args),
+            Node::Call(name, args) => (name.as_str(), args),
+        };
+        // The head is a **Name** the core resolves and applies.
+        let mut items = Vec::with_capacity(args.len() + 1);
+        items.push(Value::name_ref(head));
+        for a in args {
+            items.push(a.lower()?);
+        }
+        Ok(Value::list(&items).into_any())
     }
 
     // ---- comparisons (methods: `==`/`<` can't return Expr in Rust) ----
-    pub fn eq(self, rhs: impl IntoExpr) -> Self {
+    pub fn eq(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::Equals, rhs)
     }
-    pub fn ne(self, rhs: impl IntoExpr) -> Self {
+    pub fn ne(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::NotEquals, rhs)
     }
-    pub fn lt(self, rhs: impl IntoExpr) -> Self {
+    pub fn lt(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::LessThan, rhs)
     }
-    pub fn le(self, rhs: impl IntoExpr) -> Self {
+    pub fn le(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::LessEqual, rhs)
     }
-    pub fn gt(self, rhs: impl IntoExpr) -> Self {
+    pub fn gt(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::GreaterThan, rhs)
     }
-    pub fn ge(self, rhs: impl IntoExpr) -> Self {
+    pub fn ge(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::GreaterEqual, rhs)
     }
-    pub fn like(self, pattern: impl IntoExpr) -> Self {
+    pub fn like(self, pattern: impl Into<Self>) -> Self {
         self.binary(Operation::Like, pattern)
     }
-    pub fn is_in(self, set: impl IntoExpr) -> Self {
+    pub fn is_in(self, set: impl Into<Self>) -> Self {
         self.binary(Operation::In, set)
     }
-    pub fn within(self, range: impl IntoExpr) -> Self {
+    pub fn within(self, range: impl Into<Self>) -> Self {
         self.binary(Operation::Within, range)
     }
 
     // ---- logical ----
-    pub fn and(self, rhs: impl IntoExpr) -> Self {
+    pub fn and(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::And, rhs)
     }
-    pub fn or(self, rhs: impl IntoExpr) -> Self {
+    pub fn or(self, rhs: impl Into<Self>) -> Self {
         self.binary(Operation::Or, rhs)
     }
 
@@ -175,13 +609,16 @@ impl Expr {
     pub fn last(self) -> Self {
         self.unary(Operation::Last)
     }
-    pub fn median(self) -> Self {
+    /// The median, the core's `med`.
+    pub fn med(self) -> Self {
         self.unary(Operation::Median)
     }
-    pub fn deviation(self) -> Self {
+    /// The deviation, the core's `dev`.
+    pub fn dev(self) -> Self {
         self.unary(Operation::Deviation)
     }
-    pub fn std(self) -> Self {
+    /// The standard deviation, the core's `stddev`.
+    pub fn stddev(self) -> Self {
         self.unary(Operation::Stddev)
     }
     pub fn distinct(self) -> Self {
@@ -201,50 +638,37 @@ impl Expr {
 
     // ---- collection ----
     /// Keep elements where `mask` is true.
-    pub fn filter(self, mask: impl IntoExpr) -> Self {
+    pub fn filter(self, mask: impl Into<Self>) -> Self {
         self.binary(Operation::Filter, mask)
     }
 
-    /// Lower this expression to a `Value` AST.
+    /// Lower and evaluate this expression outside a table, where a [`col`]
+    /// names a **Global**.
     ///
-    /// # Panics
+    /// It takes the runtime token, so it is not called without one:
     ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn compile(&self) -> Value {
-        match self {
-            Self::Col(name) => Value::name_ref(name),
-            Self::Lit(v) => v.clone(),
-            Self::Op(op, operands) => {
-                let mut items = Vec::with_capacity(operands.len() + 1);
-                // Head is a name reference to the builtin (as the parser emits);
-                // `ray_eval` resolves and applies it. Aggregations return a lazy
-                // DAG result that the eval entry points materialize.
-                items.push(Value::name_ref(op.as_str()));
-                for o in operands {
-                    items.push(o.compile());
-                }
-                Value::list(&items).into_any()
-            }
-            Self::Call(name, operands) => {
-                // Same shape as `Op`, but the head is a reference to a named
-                // env binding (a user lambda bound by `Fn::apply`).
-                let mut items = Vec::with_capacity(operands.len() + 1);
-                items.push(Value::name_ref(name));
-                for o in operands {
-                    items.push(o.compile());
-                }
-                Value::list(&items).into_any()
-            }
-        }
-    }
-
-    /// Compile and evaluate this expression.
+    /// ```compile_fail
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let two = (rayforce::lit(1) + 1).execute()?;
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    /// Control:
+    /// ```
+    /// # rayforce::Runtime::scope(|rt| {
+    /// let two = (rayforce::lit(1) + 1).execute(rt)?;
+    /// assert_eq!(i64::try_from(&two)?, 2);
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
     ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn execute(&self) -> Result<Value> {
-        eval_value(&self.compile())
+    /// # Errors
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) for a native
+    /// **Literal** the core would read as a **Null** (`i64::MIN`, NaN, empty
+    /// text), naming the value, and the core's error when it fails to
+    /// evaluate.
+    pub fn execute(&self, _rt: &Runtime) -> Result<Value> {
+        eval_value(&self.lower()?)
     }
 }
 
@@ -252,10 +676,10 @@ impl Expr {
 
 macro_rules! bin_op {
     ($trait:ident, $method:ident, $op:expr) => {
-        impl<R: IntoExpr> std::ops::$trait<R> for Expr {
-            type Output = Expr;
-            fn $method(self, rhs: R) -> Expr {
-                Expr::Op($op, vec![self, rhs.into_expr()])
+        impl<R: Into<Expr>> std::ops::$trait<R> for Expr {
+            type Output = Self;
+            fn $method(self, rhs: R) -> Self {
+                self.binary($op, rhs)
             }
         }
     };
@@ -267,6 +691,27 @@ bin_op!(Div, div, Operation::Divide);
 bin_op!(Rem, rem, Operation::Modulo);
 bin_op!(BitAnd, bitand, Operation::And);
 bin_op!(BitOr, bitor, Operation::Or);
+
+/// Arithmetic with a number on the left, `2 * col("x")`, for each number
+/// that converts into an [`Expr`].
+macro_rules! reversed_ops {
+    ($($t:ty),+) => {$(
+        reversed_ops!(@one $t, Add, add, Operation::Add);
+        reversed_ops!(@one $t, Sub, sub, Operation::Subtract);
+        reversed_ops!(@one $t, Mul, mul, Operation::Multiply);
+        reversed_ops!(@one $t, Div, div, Operation::Divide);
+        reversed_ops!(@one $t, Rem, rem, Operation::Modulo);
+    )+};
+    (@one $t:ty, $trait:ident, $method:ident, $op:expr) => {
+        impl std::ops::$trait<Expr> for $t {
+            type Output = Expr;
+            fn $method(self, rhs: Expr) -> Expr {
+                Expr::from(self).binary($op, rhs)
+            }
+        }
+    };
+}
+reversed_ops!(i64, f64, U8, I16, I32, I64, F32, F64);
 
 impl std::ops::Neg for Expr {
     type Output = Self;
@@ -281,21 +726,26 @@ impl std::ops::Not for Expr {
     }
 }
 
-// ---- free-function aggregations: `sum(col("x"))` ----
+// ---- free-function aggregations: `expr::sum(col("x"))` ----
 
 macro_rules! free_agg {
-    ($name:ident, $op:expr) => {
-        pub fn $name(e: impl IntoExpr) -> Expr {
-            Expr::Op($op, vec![e.into_expr()])
+    ($($name:ident, $op:expr, $doc:literal;)+) => {$(
+        #[doc = $doc]
+        pub fn $name(e: impl Into<Expr>) -> Expr {
+            e.into().unary($op)
         }
-    };
+    )+};
 }
-free_agg!(sum, Operation::Sum);
-free_agg!(avg, Operation::Avg);
-free_agg!(count, Operation::Count);
-free_agg!(min, Operation::Min);
-free_agg!(max, Operation::Max);
-free_agg!(first, Operation::First);
-free_agg!(last, Operation::Last);
-free_agg!(median, Operation::Median);
-free_agg!(distinct, Operation::Distinct);
+free_agg!(
+    sum, Operation::Sum, "`(sum e)`, as [`Expr::sum`].";
+    avg, Operation::Avg, "`(avg e)`, as [`Expr::avg`].";
+    count, Operation::Count, "`(count e)`, as [`Expr::count`].";
+    min, Operation::Min, "`(min e)`, as [`Expr::min`].";
+    max, Operation::Max, "`(max e)`, as [`Expr::max`].";
+    first, Operation::First, "`(first e)`, as [`Expr::first`].";
+    last, Operation::Last, "`(last e)`, as [`Expr::last`].";
+    med, Operation::Median, "`(med e)`, the median, as [`Expr::med`].";
+    dev, Operation::Deviation, "`(dev e)`, the deviation, as [`Expr::dev`].";
+    stddev, Operation::Stddev, "`(stddev e)`, the standard deviation, as [`Expr::stddev`].";
+    distinct, Operation::Distinct, "`(distinct e)`, as [`Expr::distinct`].";
+);
