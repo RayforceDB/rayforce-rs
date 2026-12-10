@@ -1,28 +1,55 @@
-//! Binding native functions into the global environment.
+//! Native handlers: Rust functions bound into the global environment.
 //!
-//! A name bound here is callable from Rayfall source — and, more usefully, from
-//! a *remote* peer. When a q publisher pushes `` (`upd; payload) `` down an
-//! attached [`crate::q::Subscription`], the event loop looks `upd` up in this
+//! A handler is a type that implements [`VaryFn`] (any number of arguments)
+//! or [`UnaryFn`] (exactly one). [`Runtime::bind_vary`] and
+//! [`Runtime::bind_unary`] bind it under a global name, and from then on
+//! everything that calls that name calls the handler: Rayfall source run with
+//! [`Runtime::eval`], a query, a request a client sends to
+//! [`Poll::serve_ipc`](crate::Poll::serve_ipc), and a frame a q publisher
+//! pushes. When a q publisher pushes `` (`upd; payload) `` down an attached
+//! [`crate::q::Subscription`], the event loop looks `upd` up in this
 //! environment and calls whatever it finds. Binding a Rust function under that
 //! name is how pushed data reaches Rust.
 //!
-//! ```no_run
+//! ```
 //! use rayforce::{env, Runtime, Value};
 //!
 //! struct OnUpd;
 //! impl env::VaryFn for OnUpd {
 //!     fn call(_rt: &Runtime, args: &[Value]) -> Value {
 //!         println!("pushed frame with {} argument(s)", args.len());
-//!         Value::null()      // an async push expects no reply
+//!         Value::null() // an async push expects no reply
 //!     }
 //! }
 //!
 //! Runtime::scope(|rt| {
 //!     rt.bind_vary::<OnUpd>("upd")?;
+//!     // What a q publisher's push does, from source:
+//!     assert!(rt.eval("(upd 'trade 1)")?.is_null());
 //!     Ok(())
 //! })?;
 //! # Ok::<(), rayforce::Error>(())
 //! ```
+//!
+//! # What a handler can rely on
+//!
+//! - It runs on the scope's thread and gets the runtime token, so it can
+//!   evaluate, read and set globals, and build values.
+//! - A [`VaryFn`]'s arguments are lent for the call: clone one to keep it. A
+//!   [`UnaryFn`] gets its argument as a handle of its own.
+//! - Its return value is the call's answer. [`Value::null`] is the usual one
+//!   when there is nothing to answer, as for an async push.
+//! - A panic in it does not unwind into the core. The call answers the null,
+//!   and a line naming the handler's type goes to stderr.
+//! - A binding lasts until the name is bound again or the scope ends. The
+//!   next scope starts with no handlers bound.
+//!
+//! One exception is open, [#114]: the core's parallel map can reach a
+//! handler bound under a builtin's name, and then the first two points hold
+//! only in part. [Reached from `pmap`](VaryFn#reached-from-pmap) has the
+//! details.
+//!
+//! [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
 //!
 //! # Why a trait and not a closure
 //!
@@ -30,12 +57,26 @@
 //! there is nowhere to put a closure's captured environment. Binding a *type*
 //! instead sidesteps that: each `H` gets its own monomorphized trampoline, so
 //! the function address itself carries the identity that a data pointer
-//! normally would. State that a handler needs lives in statics.
+//! normally would. State that a handler needs lives in a `static` or in a
+//! `thread_local!`, which is the scope thread's own.
 //!
-//! The trampoline also owns the parts that are easy to get wrong — lending the
+//! The trampoline also owns the parts that are easy to get wrong: lending the
 //! argument array without taking ownership of it, handing over the runtime
-//! token, and catching a panic before it can unwind into C — so implementors
-//! write ordinary safe Rust.
+//! token, and catching a panic before it can unwind into C. Implementors write
+//! ordinary safe Rust.
+
+#![warn(
+    missing_docs,
+    clippy::missing_errors_doc,
+    clippy::missing_panics_doc,
+    clippy::must_use_candidate,
+    clippy::return_self_not_must_use,
+    clippy::unused_self,
+    clippy::wrong_self_convention,
+    clippy::iter_without_into_iter,
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
+)]
 
 use std::ffi::{c_int, CStr, CString};
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -50,8 +91,8 @@ use crate::value::Value;
 /// A handler bound with [`Runtime::bind_vary`]: any arity.
 ///
 /// Prefer this over [`UnaryFn`] for a q push handler. The two peer kinds
-/// disagree about arity: a dict-form publisher sends `` (`upd; dict) `` — one
-/// argument — while a q tickerplant sends `` (`upd;`trade; tbl) `` — two. A
+/// disagree about arity: a dict-form publisher sends `` (`upd; dict) ``, one
+/// argument, while a q tickerplant sends `` (`upd;`trade; tbl) ``, two. A
 /// fixed arity does not error, it silently drops every frame from the other
 /// kind, so one variadic binding is what serves both.
 ///
@@ -60,35 +101,100 @@ use crate::value::Value;
 /// one to keep it. Return [`Value::null`] when there is nothing to reply with,
 /// which is the normal case for an async push.
 ///
+/// ```
+/// use rayforce::{env::VaryFn, Runtime, Value};
+///
+/// struct Upd;
+/// impl VaryFn for Upd {
+///     fn call(rt: &Runtime, args: &[Value]) -> Value {
+///         // A dict-form publisher sends one argument, a tickerplant two.
+///         let rows = match args {
+///             [dict] => dict.clone(),
+///             [_table_name, rows] => rows.clone(),
+///             _ => return Value::null(),
+///         };
+///         // Keep the latest rows in a global the next query can read.
+///         if let Err(e) = rt.set_global("last", rows) {
+///             eprintln!("upd: {e}");
+///         }
+///         Value::null()
+///     }
+/// }
+///
+/// Runtime::scope(|rt| {
+///     rt.bind_vary::<Upd>("upd")?;
+///     rt.eval("(upd 'trade [1 2 3])")?;
+///     assert_eq!(rt.get_global("last")?.map(|v| v.to_string()).as_deref(), Some("[1 2 3]"));
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
+///
 /// # Reached from `pmap`
 ///
 /// The core's parallel map calls a handler bound under one of its pure
 /// builtins' names (`upper`, `reverse`) for each element. The handler runs
 /// only on the runtime's thread, but it may run more than once for an element,
-/// and in another order than `map` would call it. That is an open bug in how
-/// the bindings meet `pmap`; until it is fixed, a handler `pmap` can reach
-/// must tolerate running again: one that appends, as an `upd` does, would
-/// append twice.
+/// and in another order than `map` would call it. It also runs while the
+/// map's other worker threads change the reference counts of values it
+/// reads, which is unsound. That is an open bug in how the bindings meet
+/// `pmap`, [#114].
+/// Until it is fixed, do not bind a handler under a builtin's name, and make
+/// one `pmap` can reach tolerate running again: one that appends, as an `upd`
+/// does, would append twice.
+///
+/// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
 pub trait VaryFn {
+    /// Handle one call: `rt` is the runtime token, and `args` the call's
+    /// arguments, lent for the call and empty for a call with none. The
+    /// answer is the call's result.
     fn call(rt: &Runtime, args: &[Value]) -> Value;
 }
 
 /// A handler bound with [`Runtime::bind_unary`]: exactly one argument.
 ///
-/// For handlers whose arity is not in doubt — a dict-form publisher's `eod`, for
+/// For handlers whose arity is not in doubt: a dict-form publisher's `eod`, for
 /// instance, which it sends **synchronously**, so leaving it unbound leaves the
-/// peer blocked waiting on a reply.
+/// peer blocked waiting on a reply. A call with another number of arguments
+/// fails with [`ErrorCode::Domain`] before the handler runs.
+///
+/// ```
+/// use rayforce::{env::UnaryFn, Runtime, Value};
+///
+/// struct Eod;
+/// impl UnaryFn for Eod {
+///     fn call(_rt: &Runtime, date: Value) -> Value {
+///         println!("end of day {date}");
+///         Value::null()
+///     }
+/// }
+///
+/// Runtime::scope(|rt| {
+///     rt.bind_unary::<Eod>("eod")?;
+///     assert!(rt.eval("(eod 2024.01.02)")?.is_null());
+///     Ok(())
+/// })?;
+/// # Ok::<(), rayforce::Error>(())
+/// ```
 ///
 /// # Reached from `pmap`
 ///
 /// The core's parallel map calls a handler bound under one of its pure
 /// builtins' names (`upper`, `reverse`) for each element. The handler runs
 /// only on the runtime's thread, but it may run more than once for an element,
-/// and in another order than `map` would call it. That is an open bug in how
-/// the bindings meet `pmap`; until it is fixed, a handler `pmap` can reach
-/// must tolerate running again: one that appends, as an `upd` does, would
-/// append twice.
+/// and in another order than `map` would call it. It also runs while the
+/// map's other worker threads change the reference counts of values it
+/// reads, which is unsound. That is an open bug in how the bindings meet
+/// `pmap`, [#114].
+/// Until it is fixed, do not bind a handler under a builtin's name, and make
+/// one `pmap` can reach tolerate running again: one that appends, as an `upd`
+/// does, would append twice.
+///
+/// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
 pub trait UnaryFn {
+    /// Handle one call: `rt` is the runtime token, and `arg` the call's one
+    /// argument, a new handle the handler may keep. The answer is the call's
+    /// result.
     fn call(rt: &Runtime, arg: Value) -> Value;
 }
 
