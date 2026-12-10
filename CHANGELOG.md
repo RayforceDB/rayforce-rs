@@ -476,8 +476,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg,
     cols)`, so decoding on the thread that read the socket fails to
     compile;
-  - `Table::read_csv`, `Table::load_splayed` and `Table::load_parted` take
-    `rt` first.
+  - `Value::read_csv`, `Value::load_splayed` and `Value::load_parted`, the
+    table loaders, take `rt` first.
 
   The free functions are gone, and so is `on_runtime_thread()`, with
   nothing in its place. A Native handler receives the token and its
@@ -488,9 +488,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   its pool workers; there the handler is not run, the call answers an
   error naming it, and the map makes that element and every one after it
   again on the scope's thread. Such a handler may therefore run more than
-  once for an element, and in another order than `map` would call it, so
-  until that is fixed it must tolerate running again: one that appends
-  would append twice.
+  once for an element, and in another order than `map` would call it. The
+  scope's thread also runs it as the map's first worker while the other
+  workers change reference counts, which is unsound. Until that is fixed
+  (#114), do not bind a handler under a builtin's name, and make one the
+  map can reach tolerate running again: one that appends would append
+  twice.
 
   A value constructor such as `Value::try_from(42)` takes no token and
   still panics on a thread with no live runtime, and so do
@@ -709,10 +712,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   The usual "compile it once" cache let a `Value`, a `Value<Lambda>`, a
   `Poll` or an `ipc::Connection` survive its scope. The core unmaps the
   heap at teardown whatever the refcounts say, and the next runtime's heap
-  lands at the same addresses, so the handle read, freed or closed that runtime's objects, with nothing
-  reported. A cached lambda called in the next scope failed with `head is not
-  callable, got LIST`. The cache now belongs to the scope's thread, so it
-  works for the whole scope and starts empty in the next.
+  lands at the same addresses, so the handle read, freed or closed that
+  runtime's objects, with nothing reported. A cached lambda called in the
+  next scope failed with `head is not callable, got LIST`. The cache now
+  belongs to the scope's thread, so it works for the whole scope and starts
+  empty in the next.
 
 - **A forgotten `IpcServer` no longer blocks `serve_ipc` in later runtimes
   (#80).** Only its `Drop` released the process's guard, so after a

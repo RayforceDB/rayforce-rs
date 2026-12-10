@@ -58,11 +58,10 @@ Turn any `Value` into bytes with `Value::serialize()` and back with
 ### :material-alert-circle-outline: Errors
 
 Every fallible call returns `rayforce::Result`, whose error is
-[`rayforce::Error`](https://docs.rs/rayforce/latest/rayforce/struct.Error.html).
-Match on `err.code()`, an
-[`ErrorCode`](https://docs.rs/rayforce/latest/rayforce/enum.ErrorCode.html)
-such as `Type`, `Name` or `Io`; the text is one line, `code: message`, meant
-for people. Each function's page on docs.rs lists the codes it returns.
+`rayforce::Error`. Match on `err.code()`, an `ErrorCode` such as `Type`,
+`Name` or `Io`. The text is one line, `code: message`, meant for people. Each
+function's page on [docs.rs](https://docs.rs/rayforce) lists the codes it
+returns.
 
 ## :material-arrow-right: Where to start
 

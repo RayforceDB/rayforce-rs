@@ -61,8 +61,8 @@ The RayforceDB core runs on a single thread with a thread-local VM and permits
   inside, values kept in a `thread_local!` included, is dropped first.
 - `Value` of every kind, `Poll`, `ipc::Connection` and `q::Connection` are
   **`!Send`** and **`!Sync`**. They cannot be moved or shared across
-  threads, which statically prevents you from touching the engine from a thread other than the one that
-  owns the runtime.
+  threads, which statically prevents you from touching the engine from a
+  thread other than the one that owns the runtime.
 
 ```rust
 use rayforce::{Runtime, Value};
@@ -111,7 +111,7 @@ since the closure runs on another thread; construct such values inside the
 closure, or move them in.
 
 One hole is open,
-[#113](https://github.com/RayforceDB/rayforce-rs/issues/113): a `Value` leaked
+[#113](https://github.com/RayforceDB/rayforce-rs/issues/113). A `Value` leaked
 with `Box::leak` lends `'static` borrows of engine memory, such as the slice
 `as_slice()` returns. Those are `Send`, so they leave the closure, and reading
 one after the scope reads memory the runtime no longer owns. Do not leak a
