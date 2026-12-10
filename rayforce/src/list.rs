@@ -20,7 +20,7 @@ use crate::error::{owned, Error, Result};
 use crate::kinds::List;
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
-use crate::value::Value;
+use crate::value::{Value, WithCapacity};
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
 
@@ -39,37 +39,7 @@ impl Value<List> {
         Self::try_from(items)
     }
 
-    /// An empty list with room for `capacity` values.
-    ///
-    /// ```
-    /// use rayforce::{sym, List, Runtime, Value};
-    ///
-    /// Runtime::scope(|_rt| {
-    ///     let mut row = Value::<List>::with_capacity(2);
-    ///     row.push(1)?;
-    ///     row.push(sym("AAPL"))?;
-    ///     assert_eq!(row.to_string(), "(1 AAPL)");
-    ///     Ok(())
-    /// })
-    /// # .unwrap();
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-    /// and when the core cannot allocate the room, as `Vec::with_capacity`
-    /// panics.
-    #[expect(
-        clippy::panic,
-        reason = "a constructor has no Result: failing to allocate panics, as Vec's does"
-    )]
-    #[must_use]
-    pub fn with_capacity(capacity: usize) -> Self {
-        Self::try_with_capacity(capacity)
-            .unwrap_or_else(|e| panic!("rayforce: failed to allocate list: {e}"))
-    }
-
-    /// [`Value::with_capacity`], `Err` with
+    /// [`WithCapacity::with_capacity`], `Err` with
     /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) where that panics: for a
     /// conversion, which answers a `Result`.
     fn try_with_capacity(capacity: usize) -> Result<Self> {
@@ -103,7 +73,7 @@ impl Value<List> {
     /// True if the list has no items.
     ///
     /// ```
-    /// use rayforce::{List, Runtime, Value};
+    /// use rayforce::{List, Runtime, Value, WithCapacity};
     ///
     /// Runtime::scope(|_rt| {
     ///     assert!(Value::<List>::with_capacity(8).is_empty());
@@ -182,7 +152,7 @@ impl Value<List> {
     /// shares is copied first, so the write reaches this value alone.
     ///
     /// ```
-    /// use rayforce::{string, List, Runtime, Value, Vector, I64};
+    /// use rayforce::{string, List, Runtime, Value, Vector, I64, WithCapacity};
     ///
     /// Runtime::scope(|_rt| {
     ///     let mut l = Value::<List>::with_capacity(3);
@@ -211,6 +181,37 @@ impl Value<List> {
         let r = unsafe { sys::ray_list_append(self.as_ptr(), item.as_ptr()) };
         // SAFETY: `r` is what that growing write answered for `self`.
         unsafe { self.install_mutation(r, "push") }
+    }
+}
+
+/// An empty list with room for `capacity` values.
+///
+/// ```
+/// use rayforce::{sym, List, Runtime, Value, WithCapacity};
+///
+/// Runtime::scope(|_rt| {
+///     let mut row = Value::<List>::with_capacity(2);
+///     row.push(1)?;
+///     row.push(sym("AAPL"))?;
+///     assert_eq!(row.to_string(), "(1 AAPL)");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+/// and when the core cannot allocate the room, as `Vec::with_capacity`
+/// panics.
+impl WithCapacity for Value<List> {
+    #[expect(
+        clippy::panic,
+        reason = "a constructor has no Result: failing to allocate panics, as Vec's does"
+    )]
+    fn with_capacity(capacity: usize) -> Self {
+        Self::try_with_capacity(capacity)
+            .unwrap_or_else(|e| panic!("rayforce: failed to allocate list: {e}"))
     }
 }
 

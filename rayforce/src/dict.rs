@@ -150,7 +150,7 @@ impl Value<Dict> {
     /// True if the dict has no entries.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::{Runtime, Value, Vector, I64, WithCapacity};
     ///
     /// Runtime::scope(|_rt| {
     ///     let none = Value::<Vector<I64>>::with_capacity(0);

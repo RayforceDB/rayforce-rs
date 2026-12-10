@@ -3,7 +3,7 @@
 
 use rayforce::{
     sym, Date, Dict, Elem, ErrorCode, Guid, List, Runtime, Time, Timespan, Timestamp, Value,
-    Vector, B8, F32, F64, I16, I32, I64, U8,
+    Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
 };
 use std::collections::HashSet;
 

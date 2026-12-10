@@ -2,7 +2,7 @@
 
 use rayforce::{
     string, sym, Date, Dict, ErrorCode, Guid, List, Runtime, Str, Sym, TextBuf, Timestamp, Value,
-    Vector, B8, F32, F64, I16, I32, I64, U8,
+    Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
 };
 
 #[test]
@@ -666,6 +666,25 @@ fn push_and_dict_take_any_accepted_argument() {
         assert_eq!(d.len(), 2);
         let err = Value::dict(vec![1, 2], vec![0, i64::MIN]).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `with_capacity` is one trait's method on both kinds, so the annotation
+/// picks the kind, as it picks `Vec`'s element type: two inherent methods of
+/// that name were ambiguous to a bare `Value::with_capacity` (E0034).
+#[test]
+fn with_capacity_infers_its_kind_from_the_annotation() {
+    Runtime::scope(|_rt| {
+        let mut v: Value<Vector<I64>> = Value::with_capacity(8);
+        v.push(I64::try_from(1)?)?;
+        let mut l: Value<List> = Value::with_capacity(2);
+        l.push(1)?;
+        assert_eq!(
+            (v.to_string(), l.to_string()),
+            ("[1]".to_owned(), "(1)".to_owned())
+        );
         Ok(())
     })
     .unwrap();

@@ -81,7 +81,8 @@ else, which the compiler will not point out.
 - `Value::list(&items)` → `Value::<List>::try_from(&items[..])?`, and
   `list_push(v)` → `push(v)`.
 - `Value::empty_vec(code, n)` → `Value::<Vector<I64>>::with_capacity(n)`,
-  and `Value::empty_list(n)` → `Value::<List>::with_capacity(n)`.
+  and `Value::empty_list(n)` → `Value::<List>::with_capacity(n)`, with
+  `use rayforce::WithCapacity;`.
 - `Value::typed_null(code)` → `Value::typed_null(Elem::I64)?`, and
   `none.to_value()` → `Value::null()` or `Value::typed_null(elem)?`.
 - `v.as_slice::<i64>()?`, `bool_slice()`, `date_days_slice()`,
@@ -447,7 +448,9 @@ else, which the compiler will not point out.
     `to_vec` are gone (see the newtypes entry below);
   - `Value::empty_vec(elem, n)` to `Value::<Vector<E>>::with_capacity(n)`,
     whose `usize` capacity cannot be negative, and `Value::empty_list(n)`
-    to `Value::<List>::with_capacity(n)`;
+    to `Value::<List>::with_capacity(n)`, both the method of the
+    `WithCapacity` trait, so `let v: Value<Vector<I64>> =
+    Value::with_capacity(n)` infers the kind;
   - `list_push` to `push`, which takes a handle of any kind;
   - `dict_keys`, `dict_values`, `dict_len` and `dict_get` to `keys()`,
     `values()`, `len()` and `get()`. `keys()` and `values()` return a new

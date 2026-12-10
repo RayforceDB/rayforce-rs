@@ -131,7 +131,7 @@ A temporal vector is a `Value<Vector<Date>>`, `Value<Vector<Time>>`,
 it is narrowed to one:
 
 ```rust
-# use rayforce::{Date, Runtime, Timestamp, Value, Vector};
+# use rayforce::{Date, Runtime, Timestamp, Value, Vector, WithCapacity};
 # Runtime::scope(|rt| {
 let mut days = Value::<Vector<Date>>::with_capacity(2);
 days.push(Date::try_from(0)?)?; // 2000-01-01

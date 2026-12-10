@@ -3,7 +3,7 @@
 
 use rayforce::{
     sym, Any, Date, Dict, Elem, ErrorCode, Guid, Lambda, List, Runtime, Str, Sym, Table, Time,
-    Timespan, Timestamp, Type, Value, Vector, B8, F32, F64, I16, I32, I64, U8,
+    Timespan, Timestamp, Type, Value, Vector, WithCapacity, B8, F32, F64, I16, I32, I64, U8,
 };
 
 /// Every element type, with the core's spelling of its atom and its vector.

@@ -812,6 +812,37 @@ impl Value {
 /// Aborts the process when the count is at 2^31 - 1 or above, as
 /// `Arc::clone` does near `isize::MAX`: past `u32::MAX` the core's count
 /// would wrap and free the object under every handle (#25).
+/// An empty value with room for `capacity` items, as `Vec::with_capacity`:
+/// implemented by `Value<List>` and every `Value<Vector<E>>`.
+///
+/// One trait rather than a method on each, so the kind is inferred, as a
+/// `Vec`'s element type is: an annotation or the first use picks it.
+///
+/// ```
+/// use rayforce::{List, Runtime, Value, Vector, WithCapacity, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let mut prices: Value<Vector<I64>> = Value::with_capacity(2);
+///     prices.push(I64::try_from(101)?)?;
+///     let row = Value::<List>::with_capacity(4);
+///     assert_eq!((prices.len(), row.len()), (1, 0));
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+pub trait WithCapacity: Sized {
+    /// An empty value with room for `capacity` items. A capacity of 0
+    /// allocates the empty value alone.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+    /// and when the core cannot allocate the room, as `Vec::with_capacity`
+    /// panics.
+    #[must_use]
+    fn with_capacity(capacity: usize) -> Self;
+}
+
 impl<K: Kind> Clone for Value<K> {
     fn clone(&self) -> Self {
         // SAFETY: `self` is live and on the runtime's thread (a `Value`'s

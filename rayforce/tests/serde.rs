@@ -8,8 +8,8 @@ use std::cell::RefCell;
 
 use rayforce::env::UnaryFn;
 use rayforce::{
-    string, sym, Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Type, Value, Vector, F64,
-    I64,
+    string, sym, Dict, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Type, Value, Vector,
+    WithCapacity, F64, I64,
 };
 use rayforce_sys as sys;
 

@@ -348,7 +348,7 @@ pub use query::{Order, Select, Update};
 pub use runtime::Runtime;
 pub use text::{string, sym, Str, StrText, Sym, SymText, Text, TextBuf, TextIter};
 pub use types::{Elem, Type};
-pub use value::Value;
+pub use value::{Value, WithCapacity};
 pub use vector::{
     Date, FixedElem, Guid, Time, Timespan, Timestamp, VecElem, VectorIter, B8, F32, F64, I16, I32,
     I64, U8,

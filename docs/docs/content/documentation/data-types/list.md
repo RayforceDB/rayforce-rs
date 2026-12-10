@@ -66,12 +66,13 @@ assert_eq!(f64::try_from(&l.get(2)?)?, 3.5);
 
 ## Building incrementally
 
-Start from `Value::<List>::with_capacity(capacity)` and append with `push`,
-which takes any value or a reference to one:
+Start from `Value::<List>::with_capacity(capacity)`, a method of the
+`WithCapacity` trait, which vectors share, and append with `push`, which
+takes any value or a reference to one:
 
 ```rust
 # use rayforce::expr::{avg, count, distinct, first, last, max, med, min, sum};
-# use rayforce::{col, lit, sym, Expr, Guid, List, Operation, Runtime, Str, Table, Text, Value};
+# use rayforce::{col, lit, sym, Expr, Guid, List, Operation, Runtime, Str, Table, Text, Value, WithCapacity};
 # Runtime::scope(|rt| {
 let mut l = Value::<List>::with_capacity(2);
 l.push(&Value::try_from(1)?)?;

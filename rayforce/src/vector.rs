@@ -29,7 +29,7 @@ use crate::raw::{self, Raw};
 use crate::runtime::assert_on_runtime_thread;
 use crate::text::{Str, Sym};
 use crate::types::Elem;
-use crate::value::Value;
+use crate::value::{Value, WithCapacity};
 use core::ffi::c_void;
 use core::ops::{Bound, Range, RangeBounds};
 use rayforce_sys as sys;
@@ -191,29 +191,28 @@ unsafe fn cell<T: Copy>(base: *const u8, idx: usize) -> T {
     unsafe { p.read() }
 }
 
-impl<E: VecElem> Value<Vector<E>> {
-    /// An empty vector of `E`s with room for `capacity` of them.
-    ///
-    /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
-    ///
-    /// Runtime::scope(|_rt| {
-    ///     let mut v = Value::<Vector<I64>>::with_capacity(2);
-    ///     assert!(v.is_empty());
-    ///     v.push(I64::try_from(1)?)?;
-    ///     assert_eq!(v.to_string(), "[1]");
-    ///     Ok(())
-    /// })
-    /// # .unwrap();
-    /// ```
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
-    /// and when the core cannot allocate the room, as `Vec::with_capacity`
-    /// panics.
-    #[must_use]
-    pub fn with_capacity(capacity: usize) -> Self {
+/// An empty vector of `E`s with room for `capacity` of them.
+///
+/// ```
+/// use rayforce::{Runtime, Value, Vector, WithCapacity, I64};
+///
+/// Runtime::scope(|_rt| {
+///     let mut v: Value<Vector<I64>> = Value::with_capacity(2);
+///     assert!(v.is_empty());
+///     v.push(I64::try_from(1)?)?;
+///     assert_eq!(v.to_string(), "[1]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+/// and when the core cannot allocate the room, as `Vec::with_capacity`
+/// panics.
+impl<E: VecElem> WithCapacity for Value<Vector<E>> {
+    fn with_capacity(capacity: usize) -> Self {
         assert_on_runtime_thread("Value::with_capacity");
         // SAFETY: on the runtime's thread (asserted above); the core takes
         // any vector type and a capacity it checks, and answers an owned
@@ -223,7 +222,9 @@ impl<E: VecElem> Value<Vector<E>> {
         // vector of `E`s.
         unsafe { owned_kind_or_panic(p, "allocate vector") }
     }
+}
 
+impl<E: VecElem> Value<Vector<E>> {
     /// An empty vector of `E`s, as `with_capacity(0)`, but `Err` with
     /// [`ErrorCode::Oom`] where that panics: for a conversion, which answers a
     /// `Result`.
@@ -259,7 +260,7 @@ impl<E: VecElem> Value<Vector<E>> {
     /// True if the vector has no elements. A vector of nulls is not empty.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, I64};
+    /// use rayforce::{Runtime, Value, Vector, I64, WithCapacity};
     ///
     /// Runtime::scope(|_rt| {
     ///     assert!(Value::<Vector<I64>>::with_capacity(4).is_empty());
@@ -626,7 +627,7 @@ impl<E: FixedElem> Value<Vector<E>> {
     /// handle shares is copied first.
     ///
     /// ```
-    /// use rayforce::{Runtime, Value, Vector, F64};
+    /// use rayforce::{Runtime, Value, Vector, F64, WithCapacity};
     ///
     /// Runtime::scope(|_rt| {
     ///     let mut v = Value::<Vector<F64>>::with_capacity(2);
