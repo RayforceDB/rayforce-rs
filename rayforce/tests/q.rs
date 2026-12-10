@@ -12,7 +12,7 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rayforce::q::Keepalive;
+use rayforce::q::{Keepalive, MsgType};
 use rayforce::{
     q, ConnectOptions, Elem, ErrorCode, Kind, List, Runtime, Str, Sym, Table, Timespan, Type,
     Value, Vector, F64, I64,
@@ -270,28 +270,39 @@ fn encode_round_trips_through_decode() {
         // `q::encode` produces a complete message; `q::decode_response` consumes
         // one. Together they are the two halves of a transport you own yourself.
         let v = rayforce::Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
-        let mut frame = rayforce::q::encode(&v).unwrap();
+        let frame = q::encode(&v, MsgType::Response).unwrap();
 
-        // Header: little-endian, SYNC (the encoder always stamps SYNC), not
-        // compressed, and a size covering the whole message.
+        // Header: little-endian, the message type asked for, not compressed,
+        // and a size covering the whole message.
         assert_eq!(frame[0], 1, "little-endian flag");
-        assert_eq!(frame[1], 1, "encoder stamps SYNC");
+        assert_eq!(frame[1], 2, "response");
         assert_eq!(frame[2], 0, "uncompressed");
         assert_eq!(
             u32::from_le_bytes([frame[4], frame[5], frame[6], frame[7]]) as usize,
             frame.len()
         );
 
-        // `decode_response` accepts only a RESPONSE, so retype byte 1 first.
-        frame[1] = 2;
-        let back: Value<Vector<I64>> = rayforce::q::decode_response(rt, &frame)
-            .unwrap()
-            .try_into()
-            .unwrap();
+        let back: Value<Vector<I64>> = q::decode_response(rt, &frame).unwrap().try_into().unwrap();
         assert_eq!(
             back.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3)]
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn encode_stamps_the_message_type_asked_for() {
+    Runtime::scope(|_rt| {
+        let v = Value::try_from(42)?;
+        for (kind, byte) in [
+            (MsgType::Async, 0),
+            (MsgType::Sync, 1),
+            (MsgType::Response, 2),
+        ] {
+            assert_eq!(q::encode(&v, kind)?[1], byte, "{kind:?}");
+        }
         Ok(())
     })
     .unwrap();

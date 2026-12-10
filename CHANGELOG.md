@@ -360,6 +360,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   takes, sends it as a sync q frame and decodes the answer; `close` ends the
   connection before the drop would.
 
+- **Breaking: `q::encode` takes the message type.**
+  `q::encode(&msg, MsgType::Async)` stamps the header's message-type byte,
+  where `encode(&msg)` stamped every frame sync and a publisher patched byte
+  1 by hand. `MsgType` has `Async`, `Sync` and `Response`, the q wire's three
+  kinds; `q::encode(&msg)` is `q::encode(&msg, MsgType::Sync)`.
+
 - **Breaking: the `chrono` feature is off by default.** Code that uses the
   chrono conversions turns it on: `rayforce = { version = "1", features =
   ["chrono"] }`.

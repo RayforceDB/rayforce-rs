@@ -207,7 +207,7 @@ impl Connection {
     /// before anything is sent.
     pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
         let msg: Value = msg.try_into().map_err(Into::into)?;
-        self.exchange(&encode(&msg)?)
+        self.exchange(&encode(&msg, MsgType::Sync)?)
     }
 
     /// Close the connection now rather than on drop. A failed `close(2)` is
@@ -680,24 +680,40 @@ impl Drop for Subscription<'_> {
     }
 }
 
-/// Encode `msg` as a complete Q wire message — the 8-byte header followed by
-/// the serialized body — ready to hand to any transport.
+/// The kind of a q wire message, byte 1 of its header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MsgType {
+    /// A push: the peer evaluates or dispatches it and answers nothing.
+    Async,
+    /// A request: the peer answers it with a `Response`.
+    Sync,
+    /// The answer to a `Sync` request.
+    Response,
+}
+
+impl MsgType {
+    /// The header byte q gives this kind.
+    fn header_byte(self) -> u8 {
+        match self {
+            Self::Async => 0,
+            Self::Sync => 1,
+            Self::Response => 2,
+        }
+    }
+}
+
+/// Encode `msg` as a complete q wire message of the kind `kind` names: the
+/// 8-byte header followed by the serialized body, ready to hand to any
+/// transport.
 ///
 /// The mirror of [`decode_response`], and the half a *publisher* needs: build a
-/// value, encode it, write the bytes on a socket you own.
-///
-/// # The message-type byte
-///
-/// The header is stamped `SYNC`, because that is what the underlying encoder
-/// emits and it has no way to know your intent. A publisher pushing
-/// unsolicited must retype byte 1 in place before writing:
+/// value, encode it, write the bytes on a socket you own. A push is
+/// [`MsgType::Async`]:
 ///
 /// ```no_run
 /// # use rayforce::{q, Runtime, Value};
 /// Runtime::scope(|_rt| {
-///     const ASYNC: u8 = 0;
-///     let mut frame = q::encode(&Value::try_from(42)?)?;
-///     frame[1] = ASYNC;          // 0 async, 1 sync, 2 response
+///     let frame = q::encode(&Value::try_from(42)?, q::MsgType::Async)?;
 ///     Ok(())
 /// })?;
 /// # Ok::<(), rayforce::Error>(())
@@ -713,7 +729,7 @@ impl Drop for Subscription<'_> {
 /// the wire. A peer expecting a true q dict (type 99) will not see one. Encode
 /// the keys and values separately and splice the `0x63` marker between their
 /// bodies if you need to emit that shape.
-pub fn encode<K: Kind>(msg: &Value<K>) -> Result<Vec<u8>> {
+pub fn encode<K: Kind>(msg: &Value<K>, kind: MsgType) -> Result<Vec<u8>> {
     let mut buf: *mut u8 = std::ptr::null_mut();
     let mut len: i64 = 0;
     let mut err = [0 as std::os::raw::c_char; 256];
@@ -736,10 +752,15 @@ pub fn encode<K: Kind>(msg: &Value<K>) -> Result<Vec<u8>> {
     // The buffer is malloc'd by C; copy it out and hand it straight back.
     // SAFETY: on success `buf` is the request `q_encode` malloc'd and filled,
     // `len` bytes of it (at most 4 GiB, q.c refuses more), live until the free.
-    let out = unsafe { std::slice::from_raw_parts(buf, crate::raw::to_usize(len)) }.to_vec();
+    let mut out = unsafe { std::slice::from_raw_parts(buf, crate::raw::to_usize(len)) }.to_vec();
     // SAFETY: `buf` came from C's malloc; `out` is a copy, and nothing reads
     // `buf` after.
     unsafe { libc_free(buf.cast()) };
+    // `q_encode` stamps every message SYNC; byte 1 is the kind, after the
+    // endianness byte of a header q.c always writes whole.
+    if let Some(byte) = out.get_mut(1) {
+        *byte = kind.header_byte();
+    }
     Ok(out)
 }
 
