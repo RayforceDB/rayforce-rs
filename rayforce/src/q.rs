@@ -75,8 +75,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "re-enables, for this module, the lints lib.rs allows crate-wide until S12's \
-              release pull request removes both"
+    reason = "re-enables, for this module, the lints lib.rs allows crate-wide; S12's release \
+              pull request removes this block and lib.rs's allowance together"
 )]
 
 use std::borrow::Cow;
@@ -129,15 +129,16 @@ pub enum Keepalive {
     /// Linux bounds the budget at both ends, and the core does not report
     /// either:
     ///
-    /// - Past about 18.2 hours (65,534 s, twice the kernel's 32,767 s cap on
-    ///   the idle time), the kernel refuses the idle setting and the core
-    ///   ignores the refusal, so the first probe goes out after the system's
-    ///   own idle time, two hours unless `net.ipv4.tcp_keepalive_time` says
-    ///   otherwise.
-    /// - Under 2 s, the probe times stop at their 1 s floor, but
-    ///   `TCP_USER_TIMEOUT` is still the budget itself, so the budget is a
-    ///   limit on any acknowledgement: one of 500 ms fails a live connection
-    ///   whose peer takes longer than that to acknowledge what was sent.
+    /// - From 65,536 s, about 18.2 hours, half the budget in whole seconds
+    ///   passes the kernel's 32,767 s cap on the idle time. The kernel
+    ///   refuses the idle setting and the core ignores the refusal, so the
+    ///   first probe goes out after the system's own idle time, two hours
+    ///   unless `net.ipv4.tcp_keepalive_time` says otherwise.
+    /// - Under 6 s the probes go out 1 s apart, their floor, and under 2 s
+    ///   the first one waits its 1 s floor too. `TCP_USER_TIMEOUT` is still
+    ///   the budget itself, so a short budget limits any acknowledgement:
+    ///   one of 500 ms fails a live connection whose peer takes longer than
+    ///   that to acknowledge what was sent.
     ///
     /// `connect` refuses a zero budget, or one past `i32::MAX` milliseconds,
     /// with [`ErrorCode::Range`], and rounds one under 1 ms up to 1 ms.
@@ -164,8 +165,8 @@ impl Keepalive {
 ///
 /// Confined to its [`crate::Runtime::scope`], like a [`Value`]: `q_close` runs
 /// on drop and reaches into the runtime, so the heap has to still be mapped
-/// then. Being `!Send` is what keeps it inside: the bounds on `Runtime::scope`
-/// are spelled in terms of `Send`.
+/// then. Being `!Send` is what keeps it inside, because the bounds on
+/// `Runtime::scope` are spelled in terms of `Send`.
 ///
 /// `{:?}` shows the address and whether a failed exchange has shut the
 /// connection, never the credentials.
@@ -329,7 +330,8 @@ impl Connection {
     ///
     /// # Errors
     ///
-    /// - The peer's error, with the code the core gives its name.
+    /// - The peer's error, with the code the core gives its name, and
+    ///   [`ErrorCode::Domain`] for a name the core does not know.
     /// - [`ErrorCode::Io`]: a failed exchange, as above, or a connection an
     ///   earlier one shut.
     /// - [`ErrorCode::Domain`] or [`ErrorCode::Other`]: a reply that arrived
@@ -679,8 +681,8 @@ impl std::fmt::Debug for Listener {
 }
 
 impl Listener {
-    /// The port being served, the one [`Poll::serve_q`] was given; its
-    /// example reads it.
+    /// The port being served, the one [`Poll::serve_q`] was given. The
+    /// example on [`Poll::serve_q`] calls it.
     #[must_use]
     pub fn port(&self) -> u16 {
         self.port
@@ -817,16 +819,19 @@ impl Subscription {
     /// # Errors
     ///
     /// - The error converting `msg` into a [`Value`].
-    /// - The peer's error, with the code the core gives its name. The
+    /// - The peer's error, with the code the core gives its name, and
+    ///   [`ErrorCode::Domain`] for a name the core does not know. The
     ///   connection stays open.
+    /// - [`ErrorCode::Domain`]: a value the encoder refuses, such as a
+    ///   lambda. Nothing is sent, and the connection stays open.
+    ///   [`Connection::send`] gives `Other` for the same value.
     /// - [`ErrorCode::Io`]: the connection is gone, its peer having hung up
     ///   or this send having timed out; the code the core gives a send on a
-    ///   closed connection.
+    ///   closed connection. Also a sync send from inside a handler, as
+    ///   above, with the connection still open.
     /// - [`ErrorCode::Other`]: the event loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, and the error names
     ///   this function; or the bridge failed the send without an answer.
-    /// - An error from the bridge for a sync send from inside a handler, as
-    ///   above.
     pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
         self.send_as(&msg.try_into().map_err(Into::into)?, "Subscription::send")
     }
@@ -1133,7 +1138,8 @@ unsafe fn libc_free(p: *mut std::ffi::c_void) {
 /// # Errors
 ///
 /// - The q server's error, when the message carries one, with the code the
-///   core gives its name: `'type` is [`ErrorCode::Type`].
+///   core gives its name: `'type` is [`ErrorCode::Type`], and a name the
+///   core does not know is [`ErrorCode::Domain`].
 /// - [`ErrorCode::Other`]: the message is not a whole little-endian response
 ///   (shorter than its 8-byte header, a message type other than
 ///   [`MsgType::Response`], a length that does not match the header's, or
@@ -1325,14 +1331,15 @@ impl crate::kinds::Typed for KeyedTable {}
 
 impl Value<KeyedTable> {
     /// The key table, a new reference to it: its columns are the key
-    /// columns, one row per key. [`KeyedTable`]'s example reads it.
+    /// columns, one row per key. The example on [`KeyedTable`] calls it.
     #[must_use]
     pub fn keys(&self) -> Value<Table> {
         self.side(0)
     }
 
     /// The value table, a new reference to it: the other columns, row for
-    /// row with [`keys`](Self::keys). [`KeyedTable`]'s example reads it.
+    /// row with [`keys`](Self::keys). The example on [`KeyedTable`] calls
+    /// it.
     #[must_use]
     pub fn values(&self) -> Value<Table> {
         self.side(1)
