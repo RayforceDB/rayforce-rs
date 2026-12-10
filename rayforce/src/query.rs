@@ -12,8 +12,8 @@
     clippy::unused_self,
     clippy::wrong_self_convention,
     clippy::iter_without_into_iter,
-    reason = "S12 (documentation audit and 2.0 release): this module's audit \
-              re-enables what lib.rs allows; the release removes both"
+    reason = "re-enables, for this audited module, the lints lib.rs allows until the 2.0 \
+              release; the release removes both"
 )]
 
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
@@ -81,6 +81,18 @@ fn lower_query_expr(e: &Expr) -> Result<Value> {
 }
 
 /// The direction of [`Select::order_by`].
+///
+/// ```
+/// use rayforce::{Order, Runtime, Table, Value};
+///
+/// Runtime::scope(|rt| {
+///     let t: Value<Table> = rt.eval("(table [x] (list [2 3 1]))")?.try_into()?;
+///     let up = t.select().order_by(["x"], Order::Asc).execute()?;
+///     assert_eq!(up.column("x")?.expect("x").to_string(), "[1 2 3]");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Order {
     /// Smallest first, the core's `xasc`.
@@ -159,7 +171,9 @@ impl Select {
 
     /// Project the column `name` through unchanged.
     ///
-    /// A name the table lacks fails at [`execute`](Self::execute).
+    /// The name resolves as [`col`](crate::col) resolves it: a name the
+    /// table lacks is read as a **Global** or a builtin, and fails at
+    /// [`execute`](Self::execute) when nothing has it.
     ///
     /// ```
     /// # use rayforce::{Runtime, Table, Value};
@@ -245,16 +259,20 @@ impl Select {
 
     /// Group by the column `name`, one result row per distinct value.
     ///
-    /// The group keys come first in the result, in the order the groups first
-    /// appear. Several calls group by every key together.
+    /// The group keys come first in the result. Several calls group by every
+    /// key together. The order of the groups is the core's and changes with
+    /// the table's size, so a query that needs one adds
+    /// [`order_by`](Self::order_by). A column the table lacks fails at
+    /// [`execute`](Self::execute) with
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain).
     ///
     /// ```
-    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # use rayforce::{col, Order, Runtime, Table, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [k x] (list ['b 'a 'b] [1 2 3]))")?.try_into()?;
-    /// let r = t.select().agg("s", col("x").sum()).by("k").execute()?;
+    /// let r = t.select().agg("s", col("x").sum()).by("k").order_by(["k"], Order::Asc).execute()?;
     /// assert_eq!(r.column_names(), ["k", "s"]);
-    /// assert_eq!(r.column("s")?.expect("s").to_string(), "[4 2]");
+    /// assert_eq!(r.column("s")?.expect("s").to_string(), "[2 4]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -267,12 +285,17 @@ impl Select {
     /// Group by the value of `expr`, kept as the key column `name`.
     ///
     /// ```
-    /// # use rayforce::{col, Runtime, Table, Value};
+    /// # use rayforce::{col, Order, Runtime, Table, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
-    /// let r = t.select().agg("s", col("x").sum()).by_expr("odd", col("x") % 2).execute()?;
-    /// assert_eq!(r.column("odd")?.expect("odd").to_string(), "[1 0]");
-    /// assert_eq!(r.column("s")?.expect("s").to_string(), "[4 2]");
+    /// let r = t
+    ///     .select()
+    ///     .agg("s", col("x").sum())
+    ///     .by_expr("odd", col("x") % 2)
+    ///     .order_by(["odd"], Order::Asc)
+    ///     .execute()?;
+    /// assert_eq!(r.column("odd")?.expect("odd").to_string(), "[0 1]");
+    /// assert_eq!(r.column("s")?.expect("s").to_string(), "[2 4]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -360,9 +383,11 @@ impl Select {
     ///
     /// # Errors
     ///
-    /// - [`ErrorCode::Schema`](crate::ErrorCode::Schema) for a column name
-    ///   neither the table nor the environment has;
-    /// - [`ErrorCode::Domain`](crate::ErrorCode::Domain) for an
+    /// - [`ErrorCode::Schema`](crate::ErrorCode::Schema) for a name in a
+    ///   projection or a filter that neither the table nor the environment
+    ///   has;
+    /// - [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a
+    ///   [`by`](Self::by) column the table lacks, or an
     ///   [`order_by`](Self::order_by) column the result lacks;
     /// - [`ErrorCode::Range`](crate::ErrorCode::Range) for a native
     ///   **Literal** the core would read as a **Null**, as
@@ -509,9 +534,11 @@ impl Update {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Schema`](crate::ErrorCode::Schema) for a name neither
-    /// the table nor the environment has, and the errors
-    /// [`Select::execute`] lists for its expressions.
+    /// For a name neither the table nor the environment has,
+    /// [`ErrorCode::Schema`](crate::ErrorCode::Schema) in a
+    /// [`set`](Self::set) and [`ErrorCode::Name`](crate::ErrorCode::Name) in
+    /// a [`filter`](Self::filter); and the errors [`Select::execute`] lists
+    /// for its expressions.
     ///
     /// ```
     /// # use rayforce::{col, ErrorCode, Runtime, Table, Value};
@@ -648,8 +675,10 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// As [`insert_row`](Self::insert_row): the core's error when the
-    /// columns do not match the table's count or types.
+    /// [`ErrorCode::Domain`] when `columns` holds another count than the
+    /// table has columns, and [`ErrorCode::Type`] when a column's type is
+    /// not the table's. Columns of different lengths are not refused: the
+    /// core pads the short ones.
     ///
     /// # Panics
     ///
@@ -749,7 +778,8 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count.
+    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count,
+    /// and [`ErrorCode::Oom`] when the core cannot allocate `n` rows.
     ///
     /// # Panics
     ///
@@ -775,7 +805,8 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count.
+    /// [`ErrorCode::Range`] when `n` exceeds `i64::MAX`, the core's count,
+    /// and [`ErrorCode::Oom`] when the core cannot allocate `n` rows.
     ///
     /// # Panics
     ///
@@ -803,7 +834,7 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// The core's error when it cannot take the rows.
+    /// [`ErrorCode::Oom`] when the core cannot allocate `|n|` rows.
     ///
     /// # Panics
     ///
@@ -889,8 +920,9 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Domain`] when a key column is missing from either table,
-    /// and the core's error when it refuses the join.
+    /// The core's error when a key column is missing or cannot be matched:
+    /// [`ErrorCode::Schema`] for a missing time column, and
+    /// [`ErrorCode::Nyi`] for a missing other key.
     ///
     /// # Panics
     ///
