@@ -88,10 +88,6 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",
-    // src/lang/internal.h — query builtins (variadic arg-array form)
-    "ray_update_fn",
-    "ray_insert_fn",
-    "ray_upsert_fn",
     // src/lang/internal.h — CSV + on-disk table I/O
     "ray_read_csv_fn",
     "ray_write_csv_fn",

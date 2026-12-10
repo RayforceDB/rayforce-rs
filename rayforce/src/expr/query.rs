@@ -611,7 +611,7 @@ impl Update {
         // SAFETY: on the runtime's thread (building `dict` asserted it). It is
         // `ray_update`, which borrows its `n` forms (the header); `dict` is
         // live until the call returns.
-        let r = unsafe { sys::ray_update_fn(args.as_mut_ptr(), 1) };
+        let r = unsafe { sys::ray_update(args.as_mut_ptr(), 1) };
         // SAFETY: `ray_update` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
         unsafe { owned_materialized(r) }?.try_into()
@@ -765,7 +765,7 @@ impl Value<Table> {
         // SAFETY: on the runtime's thread (building `data` asserted it). It is
         // `ray_insert`, which borrows its `n` forms (the header); both are
         // live until the call returns.
-        let r = unsafe { sys::ray_insert_fn(args.as_mut_ptr(), 2) };
+        let r = unsafe { sys::ray_insert(args.as_mut_ptr(), 2) };
         // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
         unsafe { owned_materialized(r) }?.try_into()
@@ -805,7 +805,7 @@ impl Value<Table> {
         // SAFETY: on the runtime's thread (building `keys` asserted it). It is
         // `ray_upsert`, which borrows its `n` forms (the header); all are
         // live until the call returns.
-        let r = unsafe { sys::ray_upsert_fn(args.as_mut_ptr(), 3) };
+        let r = unsafe { sys::ray_upsert(args.as_mut_ptr(), 3) };
         // SAFETY: `ray_upsert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
         unsafe { owned_materialized(r) }?.try_into()
