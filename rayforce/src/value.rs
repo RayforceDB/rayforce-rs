@@ -851,7 +851,24 @@ impl Value {
 /// })
 /// # .unwrap();
 /// ```
-pub trait WithCapacity: Sized {
+///
+/// Sealed: the crate implements it for these kinds only.
+///
+/// ```compile_fail
+/// struct Mine;
+/// impl rayforce::types::WithCapacity for Mine {
+///     fn with_capacity(_: usize) -> Self {
+///         Mine
+///     }
+/// }
+/// ```
+/// Control — `compile_fail` passes on *any* build failure:
+/// ```
+/// fn empty<T: rayforce::types::WithCapacity>() -> T {
+///     T::with_capacity(0)
+/// }
+/// ```
+pub trait WithCapacity: sealed::Sealed + Sized {
     /// An empty value with room for `capacity` items. A capacity of 0
     /// allocates the empty value alone.
     ///
@@ -862,6 +879,13 @@ pub trait WithCapacity: Sized {
     /// panics.
     #[must_use]
     fn with_capacity(capacity: usize) -> Self;
+}
+
+mod sealed {
+    /// The supertrait that keeps [`WithCapacity`](super::WithCapacity) to
+    /// the crate's own kinds.
+    pub trait Sealed {}
+    impl<K: crate::types::Kind> Sealed for super::Value<K> {}
 }
 
 /// A new handle to the same object: one reference-count increment, no copy.

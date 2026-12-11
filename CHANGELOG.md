@@ -549,7 +549,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
     whose `usize` capacity cannot be negative, and `Value::empty_list(n)`
     to `Value::<List>::with_capacity(n)`, both the method of the
     `WithCapacity` trait, so `let v: Value<Vector<I64>> =
-    Value::with_capacity(n)` infers the kind;
+    Value::with_capacity(n)` infers the kind. The trait is sealed: the
+    crate implements it for those kinds alone;
   - `list_push` to `push`, which takes a handle of any kind;
   - `dict_keys`, `dict_values`, `dict_len` and `dict_get` to `keys()`,
     `values()`, `len()` and `get()`. `keys()` and `values()` return a new

@@ -142,6 +142,11 @@ use crate::value::Value;
 /// the core may call its own builtin by that name and skip the handler, so
 /// `(select {u: (upper s) from: t})` runs the core's `upper`.
 ///
+/// # Open to implement
+///
+/// You implement this trait, so it is not sealed, and a later version adds
+/// no required method to it.
+///
 /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
 /// [#89]: https://github.com/RayforceDB/rayforce-rs/issues/89
 /// [RayforceDB/rayforce#2577]: https://github.com/RayforceDB/rayforce/issues/2577
@@ -203,6 +208,11 @@ pub trait VaryFn {
 /// A builtin's name stays a poor choice for another reason: inside a query
 /// the core may call its own builtin by that name and skip the handler, so
 /// `(select {u: (upper s) from: t})` runs the core's `upper`.
+///
+/// # Open to implement
+///
+/// You implement this trait, so it is not sealed, and a later version adds
+/// no required method to it.
 ///
 /// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
 /// [#89]: https://github.com/RayforceDB/rayforce-rs/issues/89
