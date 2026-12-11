@@ -18,9 +18,10 @@ set -uo pipefail
 
 # A variable git sets for a hook, GIT_INDEX_FILE or GIT_DIR, would point the
 # scratch repositories' git at this one. An outer make's flags, -i or -k among
-# them, would reach the scratch makes.
+# them, would reach the scratch makes, and the MKDOCS_YML it exports would let
+# check-guide.sh run outside make.
 # shellcheck disable=SC2046 # one variable name per word
-unset $(git rev-parse --local-env-vars) MAKEFLAGS MFLAGS MAKELEVEL
+unset $(git rev-parse --local-env-vars) MAKEFLAGS MFLAGS MAKELEVEL MKDOCS_YML
 
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 made_tmp=
@@ -303,6 +304,27 @@ check "  prints the guide's line" has "$work/mcg-stable-beta.err" "$inject"
 guide stable-clean step-stable-clean 2.0.0 HEAD
 check "make check-guide 2.0.0 HEAD, clean guide: passes" gok stable-clean
 
+# make hands VERSION over as typed: a `$`, a backquote or a double quote in it
+# reaches check-guide.sh, which refuses it, on release-pr.yml's call and make
+# release's.
+# shellcheck disable=SC2016 # a make function, for make to leave alone
+dollar='2.0.0$(shell printf \\055)beta.1'
+backquote="2.0.0\`printf '\\055'\`beta.1"
+quote='2.0.0" HEAD; true "'
+guide dollar step-stable-beta "$dollar" HEAD
+check "make check-guide, VERSION with a make function: fails" gfails dollar
+check "  says it is not a release version" has "$work/mcg-dollar.err" "is not a release version"
+guide backquote step-stable-beta "$backquote" HEAD
+check "make check-guide, VERSION with a backquote: fails" gfails backquote
+check "  says it is not a release version" has "$work/mcg-backquote.err" "is not a release version"
+guide quote step-stable-beta "$quote" HEAD
+check "make check-guide, VERSION with a double quote: fails" gfails quote
+check "  says it is not a release version" has "$work/mcg-quote.err" "is not a release version"
+release_case dollar "$dollar" beta_guide
+check "make release, VERSION with a make function: stops" stops dollar
+check "  prints the usage line" has "$work/release-dollar/err" "usage: make release"
+check "  no gh call" no_gh dollar
+
 # check-guide.sh called directly.
 script() { # name, dir, args...
   local name="$1" dir="$2"
@@ -451,8 +473,8 @@ check "  names the version" has "$work/step-noexec-pre.out" "2.0.0-beta.8"
 site_moved() {
   beta_guide
   mv docs site
-  perl -pi -e 's{^MKDOCS_YML := docs/mkdocs\.yml$}{MKDOCS_YML := site/mkdocs.yml}' Makefile
-  grep -qx 'MKDOCS_YML := site/mkdocs.yml' Makefile
+  perl -pi -e 's{^export MKDOCS_YML := docs/mkdocs\.yml$}{export MKDOCS_YML := site/mkdocs.yml}' Makefile
+  grep -qx 'export MKDOCS_YML := site/mkdocs.yml' Makefile
 }
 step_case site-moved 2.0.0 site_moved
 check "site moved: release-pr.yml 2.0.0 fails" src site-moved 1

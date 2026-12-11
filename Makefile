@@ -175,10 +175,9 @@ ci: vendored-pin test-scripts docs-build deny check test msrv miri packaged-crat
 	$(MAKE) test-features
 	$(MAKE) test CORE=debug
 
-# The docs site's config. docs and docs-build pass it to mkdocs; check-guide
-# and release pass it to scripts/check-guide.sh, which reads the folder that
-# holds it.
-MKDOCS_YML := docs/mkdocs.yml
+# The docs site's config, exported to every recipe. docs and docs-build pass it
+# to mkdocs; scripts/check-guide.sh reads the folder that holds it.
+export MKDOCS_YML := docs/mkdocs.yml
 # mkdocs runs from docs/.venv, which scripts/docs-venv.sh makes and keeps.
 MKDOCS = bin="$$(./scripts/docs-venv.sh)" && "$$bin/mkdocs"
 docs: ## Serve the docs site locally
@@ -190,11 +189,14 @@ docs-build: ## Build the docs site, failing on any warning, as CI does
 bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
 
-check-guide: ## Refuse VERSION unless it is a release whose docs site at REF names no pre-release
-	MKDOCS_YML=$(MKDOCS_YML) ./scripts/check-guide.sh "$(VERSION)" "$(REF)"
+# VERSION reaches the scripts through the environment, as typed: in a
+# recipe's text make would expand a `$` in it, and the shell a backquote or quote.
+check-guide release: export RELEASE_VERSION = $(value VERSION)
+check-guide: ## Refuse VERSION off the release grammar, or a stable VERSION whose docs site at REF names a pre-release
+	./scripts/check-guide.sh "$$RELEASE_VERSION" "$(REF)"
 
 release: ## Step 1 of a release: open the pull request into dev that sets VERSION=X.Y.Z
-	MKDOCS_YML=$(MKDOCS_YML) ./scripts/release-pr.sh "$(VERSION)"
+	./scripts/release-pr.sh "$$RELEASE_VERSION"
 
 ship: ## Step 2, once dev carries the version: open the dev -> master pull request; its merge publishes
 	git fetch --quiet origin dev
