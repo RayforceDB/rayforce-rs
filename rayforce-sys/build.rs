@@ -14,9 +14,13 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "build/version_probe.rs"]
+mod version_probe;
+
+use version_probe::{VersionProbe, GOAL};
 
 /// Version stamped into the vendored core at compile time. The core's Makefile
 /// normally takes the newest `vX.Y.Z` tag of its repository (`Makefile:26`),
@@ -637,7 +641,7 @@ fn core_flavour() -> Flavour {
 }
 
 /// Run the core's `make lib`, and answer the `RAY_VERSION_*` definitions it
-/// compiled the library with, as `#define` lines; see [`version_defines`].
+/// compiled the library with, as `#define` lines; see [`VersionProbe`].
 ///
 /// `stamp_version` is set when the core is our pinned submodule staged under
 /// OUT_DIR, rather than a `RAYFORCE_SRC` checkout building in place with its
@@ -648,8 +652,8 @@ fn core_flavour() -> Flavour {
 /// [`invalidate_on_stamp_change`].
 fn build_core_lib(core: &Path, stamp_version: bool) -> String {
     // Cargo budgets build-script parallelism via NUM_JOBS. Without it make runs
-    // serially — minutes of wall clock for the core's translation units at -O3,
-    // which matters inside docs.rs's capped build.
+    // serially, taking minutes of wall clock for the core's translation units
+    // at -O3, which matters inside docs.rs's capped build.
     let jobs = env::var("NUM_JOBS").unwrap_or_else(|_| "1".to_string());
 
     // Make command-line assignments override the Makefile's own definitions,
@@ -689,21 +693,20 @@ fn build_core_lib(core: &Path, stamp_version: bool) -> String {
 
     // The build and the version query are this one command, so the version
     // is make's answer under the definitions it compiled with.
-    let make = || {
-        let mut make = Command::new("make");
-        // The definition above is make's only source of `RAY_MARCH`: `?=` would
-        // keep an empty value from the environment and compile a bare `-march=`.
-        make.env_remove("RAY_MARCH").args(&defs).current_dir(core);
-        make
-    };
-    let status = make()
-        .arg("lib")
+    let mut make = Command::new("make");
+    // The definition above is make's only source of `RAY_MARCH`: `?=` would
+    // keep an empty value from the environment and compile a bare `-march=`.
+    make.env_remove("RAY_MARCH")
+        .args(&defs)
         .arg(format!("-j{jobs}"))
+        .arg("lib");
+    let version = VersionProbe::arm(&mut make, core, &out_dir());
+    let status = make
         .status()
         .expect("failed to invoke `make` to build librayforce.a");
     assert!(
         status.success(),
-        "`make lib` failed in {} (exit {:?})",
+        "`make lib {GOAL}` failed in {} (exit {:?})",
         core.display(),
         status.code()
     );
@@ -712,66 +715,5 @@ fn build_core_lib(core: &Path, stamp_version: bool) -> String {
         "make lib succeeded but librayforce.a is missing in {}",
         core.display()
     );
-    version_defines(make())
-}
-
-/// The `-DRAY_VERSION_*` arguments the core's Makefile compiles with, asked
-/// of `make` and turned into `#define` lines: the rule stays the Makefile's
-/// alone, so the bindings cannot drift from the version the library was
-/// compiled with when a core changes it.
-///
-/// The probe writes them to a file, not to stdout: make's stdout also carries
-/// whatever MAKEFLAGS asks of it, such as `--debug`'s trace.
-fn version_defines(mut make: Command) -> String {
-    let probe = out_dir().join("ray-version-defs.mk");
-    fs::write(
-        &probe,
-        ".PHONY: ray-version-defs\n\
-         ray-version-defs:\n\
-         \t@printf '%s\\n' $(filter -DRAY_VERSION_%,$(DEFS)) > \"$$RAY_VERSION_DEFS\"\n",
-    )
-    .unwrap_or_else(|e| panic!("failed to write {}: {e}", probe.display()));
-    let defs_file = out_dir().join("ray-version-defs");
-    // A file an earlier build left would answer for a run that wrote none.
-    if let Err(e) = fs::remove_file(&defs_file) {
-        assert!(
-            e.kind() == io::ErrorKind::NotFound,
-            "failed to remove {}: {e}",
-            defs_file.display()
-        );
-    }
-    let status = make
-        .env("RAY_VERSION_DEFS", &defs_file)
-        .args(["-f", "Makefile", "-f"])
-        .arg(&probe)
-        .arg("ray-version-defs")
-        .status()
-        .expect("failed to invoke `make` for the core's RAY_VERSION_* definitions");
-    assert!(
-        status.success(),
-        "`make ray-version-defs` failed (exit {:?})",
-        status.code()
-    );
-    let defs = fs::read_to_string(&defs_file).unwrap_or_else(|e| {
-        panic!(
-            "`make ray-version-defs` wrote no {}: {e}",
-            defs_file.display()
-        )
-    });
-    // One argument per line, as the compiler receives it. A core that passes
-    // none in DEFS defines its version where the probe cannot see it, and the
-    // bindings would read 0.0.0 against a library that reports its version.
-    assert!(
-        !defs.trim().is_empty(),
-        "the core's Makefile passes no -DRAY_VERSION_* in DEFS"
-    );
-    defs.lines()
-        .map(|def| {
-            let (name, value) = def
-                .strip_prefix("-D")
-                .and_then(|def| def.split_once('='))
-                .unwrap_or_else(|| panic!("`{def}` is no -DX=Y argument"));
-            format!("#define {name} {value}\n")
-        })
-        .collect()
+    version.defines()
 }
