@@ -136,14 +136,16 @@ goes live with the next stable release. Before you run `make release` for it, se
 install line under `docs/` on `dev` to the release's major version, which is `"2"` for
 2.0.0, or to a plain `cargo add rayforce`, and drop the pre-release paragraph. Until then,
 `make release` refuses a stable version and prints each line in `docs/` that names a
-pre-release.
+pre-release. The `dev` → `master` pull request's check does the same, since a pull
+request merged into `dev` after `make release` can name a pre-release again.
 
 `make release` bumps the version in `Cargo.toml` and `Cargo.lock` and turns the
 changelog's `## Unreleased` heading into `## X.Y.Z - <date>`. The `dev` → `master` pull
-request is checked for its title, the version and the changelog section, and is merged
-with a **merge commit**, never a squash: the merge commit's second parent is `dev`'s head,
-so the next release shows only what is new. A squash would leave `master` with a commit
-`dev` does not have, and the next release would show conflicts that are not real.
+request is checked for its title, the version, the changelog section and, for a stable
+version, the guide, and is merged with a **merge commit**, never a squash: the merge
+commit's second parent is `dev`'s head, so the next release shows only what is new. A
+squash would leave `master` with a commit `dev` does not have, and the next release
+would show conflicts that are not real.
 
 The merge starts `.github/workflows/release.yml`, which runs the whole of CI again,
 publishes `rayforce-sys` and `rayforce` to crates.io, and creates the tag and the GitHub

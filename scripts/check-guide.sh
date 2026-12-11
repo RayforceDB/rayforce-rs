@@ -4,7 +4,11 @@
 # a `-`, so the guide first goes live with the next stable release and must not
 # name a pre-release by then.
 #
-# scripts/release-pr.sh runs it on origin/dev for a stable VERSION.
+# scripts/release-pr.sh runs it on origin/dev for a stable VERSION, and
+# .github/workflows/release-pr.yml on the dev -> master pull request's head for
+# a stable version: a pull request merged into dev after `make release` can
+# bring such a line back, and a release pull request opened by hand skips
+# `make release`.
 #
 # usage: check-guide.sh <ref>
 #        check-guide.sh --grammar   print the ERE a whole release version matches
