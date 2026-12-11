@@ -147,18 +147,12 @@ jobs:
       - name: Test
         run: make test CORE=${{ matrix.core }}
 
-      # Two feature legs. Without default features, no time library is
-      # built. With the opt-in `chrono` alone, its code is built; no other
-      # build compiles it. The steps above build the default, `jiff` alone.
-      # Once each is enough: a feature gates conversions, not anything the
-      # core's flavour or the platform changes.
-      - name: Test without default features
+      # The feature legs, which `make test-features` names. The steps above
+      # test the default, `jiff` alone. Once is enough: a feature gates
+      # conversions, not anything the core's flavour or the platform changes.
+      - name: Test the feature legs
         if: matrix.core == 'release' && matrix.os == 'ubuntu-latest'
-        run: make test ARGS=--no-default-features
-
-      - name: Test with chrono alone
-        if: matrix.core == 'release' && matrix.os == 'ubuntu-latest'
-        run: make test ARGS="--no-default-features --features chrono"
+        run: make test-features
 
       - name: Check the packaged crate carries the vendored core
         run: make packaged-crate ALLOW_DIRTY=1

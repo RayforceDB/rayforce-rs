@@ -41,8 +41,8 @@ stamp="$("$py" --version 2>&1)
 $(cat docs/requirements.txt)"
 if ! "$venv/bin/mkdocs" --version >/dev/null 2>&1 || [ "$(cat "$venv/stamp" 2>/dev/null)" != "$stamp" ]; then
   echo "docs: making $venv from docs/requirements.txt" >&2
-  # Debian's python3 without python3-venv prints its apt hint on stdout, which
-  # the Makefile reads as the bin path.
+  # Debian's python3 without python3-venv prints its apt hint on stdout, where
+  # the Makefile's bin=$(...) would swallow it.
   "$py" -m venv --clear "$venv" >&2
   "$venv/bin/pip" install --quiet --disable-pip-version-check --requirement docs/requirements.txt >&2
   printf '%s\n' "$stamp" > "$venv/stamp"

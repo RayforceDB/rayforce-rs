@@ -17,6 +17,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "build/version_probe.rs"]
+mod version_probe;
+
+use version_probe::{VersionProbe, GOAL};
+
 /// Version stamped into the vendored core at compile time. The core's Makefile
 /// normally takes the newest `vX.Y.Z` tag of its repository (`Makefile:26`),
 /// but a crate unpacked from crates.io has no git history — without this the
@@ -190,7 +195,7 @@ fn main() {
     let include = core.join("include");
 
     sanitize_libclang_path();
-    let version = build_core_lib(&core, core_is_vendored);
+    let version_defines = build_core_lib(&core, core_is_vendored);
 
     // --- Q IPC client + server (rayforce-q's q.c / q_server.c) ---
     // Linked BEFORE librayforce so their undefined `ray_*` symbols resolve from
@@ -305,25 +310,14 @@ fn main() {
     println!("cargo:root={}", core.display());
 
     // --- bindgen ---
-    // `rayforce.h` reads 0.0.0 unless the version is defined before it, as
-    // `make lib` defines it on the command line from the same `RAY_VERSION`.
-    // Defined in a header of its own rather than with `-D`, so bindgen sees
-    // the macros and computes `RAY_VERSION_NUMBER` from them.
-    let mut parts = version.split('.');
-    let defines: String = ["MAJOR", "MINOR", "PATCH"]
-        .iter()
-        .map(|name| {
-            format!(
-                "#define RAY_VERSION_{name} {}\n",
-                parts.next().unwrap_or("0")
-            )
-        })
-        .collect();
-
     // The public header into the crate root and the private symbols into
     // `unstable`, one run each, as bindgen writes one file per run.
     let public = bindings_builder(&include, &core)
-        .header_contents("ray_version.h", &defines)
+        // `rayforce.h` reads 0.0.0 unless the version is defined before it,
+        // as `make lib` defines it on the command line. The same definitions,
+        // in a header of its own rather than as `-D` arguments, so bindgen
+        // sees the macros and computes `RAY_VERSION_NUMBER` from them.
+        .header_contents("ray_version.h", &version_defines)
         .allowlist_var("RAY_VERSION_.*")
         // Everything the public header declares. This bound is load-bearing:
         // the private headers declare the core's internal functions and
@@ -559,10 +553,10 @@ fn walk(root: &Path, visit: &mut dyn FnMut(&Path)) {
 /// string baked into objects that `make` still considers up to date.
 ///
 /// The same blindness is what makes a [`Flavour`] switch or a `RAY_MARCH`
-/// change unsafe: release and debug objects, and objects built for two CPUs,
-/// share every filename, so make would archive a mixed library. Flavour,
-/// `RAY_MARCH` and version ride in the one stamp, so one comparison covers all
-/// three.
+/// change unsafe: release and debug objects, and objects built for different
+/// CPUs, share every filename, so make would archive a mixed library. Every
+/// definition passed to make rides in the one stamp, the flavour, `RAY_MARCH`
+/// and the version among them, so one comparison covers each.
 ///
 /// # This runs for a `RAYFORCE_SRC` checkout too
 ///
@@ -622,7 +616,7 @@ fn sanitize_libclang_path() {
 /// allocator, which ASan and Valgrind are structurally blind to. Opt in with
 /// `RAYFORCE_CORE_DEBUG=1`, then run with `RAY_DFD=1` to arm the detector.
 ///
-/// Both flavours compile to the same object names, so switching forces a full
+/// The flavours compile to the same object names, so switching forces a full
 /// rebuild of the core — the flavour rides in the stamp
 /// [`invalidate_on_stamp_change`] compares, and a change drops every object.
 /// CI never pays that: each matrix leg is a fresh checkout building one
@@ -646,8 +640,8 @@ fn core_flavour() -> Flavour {
     }
 }
 
-/// Run the core's `make lib`, and answer the version it compiled the library
-/// with: `RAY_VERSION` as make resolves it, see [`ray_version`].
+/// Run the core's `make lib`, and answer the `RAY_VERSION_*` definitions it
+/// compiled the library with, as `#define` lines; see [`VersionProbe`].
 ///
 /// `stamp_version` is set when the core is our pinned submodule staged under
 /// OUT_DIR, rather than a `RAYFORCE_SRC` checkout building in place with its
@@ -658,8 +652,8 @@ fn core_flavour() -> Flavour {
 /// [`invalidate_on_stamp_change`].
 fn build_core_lib(core: &Path, stamp_version: bool) -> String {
     // Cargo budgets build-script parallelism via NUM_JOBS. Without it make runs
-    // serially — minutes of wall clock for ~100 translation units at -O3, which
-    // matters inside docs.rs's capped build.
+    // serially, taking minutes of wall clock for the core's translation units
+    // at -O3, which matters inside docs.rs's capped build.
     let jobs = env::var("NUM_JOBS").unwrap_or_else(|_| "1".to_string());
 
     // Make command-line assignments override the Makefile's own definitions,
@@ -699,21 +693,20 @@ fn build_core_lib(core: &Path, stamp_version: bool) -> String {
 
     // The build and the version query are this one command, so the version
     // is make's answer under the definitions it compiled with.
-    let make = || {
-        let mut make = Command::new("make");
-        // The definition above is make's only source of `RAY_MARCH`: `?=` would
-        // keep an empty value from the environment and compile a bare `-march=`.
-        make.env_remove("RAY_MARCH").args(&defs).current_dir(core);
-        make
-    };
-    let status = make()
-        .arg("lib")
+    let mut make = Command::new("make");
+    // The definition above is make's only source of `RAY_MARCH`: `?=` would
+    // keep an empty value from the environment and compile a bare `-march=`.
+    make.env_remove("RAY_MARCH")
+        .args(&defs)
         .arg(format!("-j{jobs}"))
+        .arg("lib");
+    let version = VersionProbe::arm(&mut make, core, &out_dir());
+    let status = make
         .status()
         .expect("failed to invoke `make` to build librayforce.a");
     assert!(
         status.success(),
-        "`make lib` failed in {} (exit {:?})",
+        "`make lib {GOAL}` failed in {} (exit {:?})",
         core.display(),
         status.code()
     );
@@ -722,34 +715,5 @@ fn build_core_lib(core: &Path, stamp_version: bool) -> String {
         "make lib succeeded but librayforce.a is missing in {}",
         core.display()
     );
-    ray_version(make())
-}
-
-/// `RAY_VERSION` as the core's Makefile resolves it, asked of `make`: the
-/// rule stays the Makefile's alone, so the bindings cannot drift from the
-/// version the library was compiled with when a core changes it.
-fn ray_version(mut make: Command) -> String {
-    let probe = out_dir().join("print-ray-version.mk");
-    fs::write(&probe, "print-ray-version:\n\t@echo '$(RAY_VERSION)'\n")
-        .unwrap_or_else(|e| panic!("failed to write {}: {e}", probe.display()));
-    // An outer make's `-w`, inherited through MAKEFLAGS, would print the
-    // directory make enters on stdout, around the version.
-    let out = make
-        .args(["-s", "--no-print-directory", "-f", "Makefile", "-f"])
-        .arg(&probe)
-        .arg("print-ray-version")
-        .output()
-        .expect("failed to invoke `make` for the core's RAY_VERSION");
-    assert!(
-        out.status.success(),
-        "`make print-ray-version` failed (exit {:?}): {}",
-        out.status.code(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    assert!(
-        !version.is_empty(),
-        "the core's Makefile resolves no RAY_VERSION"
-    );
-    version
+    version.defines()
 }

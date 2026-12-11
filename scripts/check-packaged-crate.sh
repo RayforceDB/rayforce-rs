@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Assert the packaged rayforce-sys crate carries every vendored file build.rs
-# reads, and no build artifacts.
+# Assert the packaged rayforce-sys crate carries build.rs's own modules and
+# every vendored file build.rs reads, and no build artifacts.
 #
 # A .crate missing a vendored source builds fine here, where the submodules are
 # on disk, and then fails for every consumer and on docs.rs, which have no
@@ -13,7 +13,7 @@
 # mirrors them into OUT_DIR), so that part of the list is the core's tracked
 # files rather than a copy that would go stale with each pin. Of rayforce-q it
 # reads five files, listed by hand: a file build.rs starts reading joins that
-# list, beside `include`.
+# list, beside `include`. So does a module build.rs gains under build/.
 #
 # Usage: check-packaged-crate.sh [--allow-dirty]
 #
@@ -43,6 +43,7 @@ if [ -z "$core_sources" ]; then
 fi
 
 required="LICENSE
+build/version_probe.rs
 vendor/rayforce/Makefile
 $(sed 's|^|vendor/rayforce/|' <<<"$core_sources")
 vendor/rayforce-q/q.c
@@ -67,6 +68,6 @@ if grep -qE '\.(o|d)$' <<<"$packaged"; then
 fi
 
 if [ "$status" -eq 0 ]; then
-  echo "packaged crate OK: rayforce-sys carries the $(wc -l <<<"$required" | tr -d ' ') vendored files build.rs reads, $(wc -l <<<"$packaged" | tr -d ' ') files in all"
+  echo "packaged crate OK: rayforce-sys carries the $(wc -l <<<"$required" | tr -d ' ') files build.rs needs, $(wc -l <<<"$packaged" | tr -d ' ') files in all"
 fi
 exit "$status"
