@@ -478,3 +478,32 @@ fn a_dict_cell_is_refused_naming_its_row_and_column() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_newtype_struct_reads_the_cell_it_wraps() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Px(f64);
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Qty(i64);
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Quote {
+        px: Px,
+        qty: Option<Qty>,
+    }
+    let rows = Runtime::scope(|rt| {
+        let t = table(rt, "(table [px qty] (list [1.5 2.5] [10 0Nl]))")?;
+        from_table::<Quote>(&t)
+    })
+    .unwrap();
+    let want = [
+        Quote {
+            px: Px(1.5),
+            qty: Some(Qty(10)),
+        },
+        Quote {
+            px: Px(2.5),
+            qty: None,
+        },
+    ];
+    assert_eq!(rows, want);
+}

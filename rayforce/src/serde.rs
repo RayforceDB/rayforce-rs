@@ -37,6 +37,9 @@ use std::fmt;
 /// | a vector or a list, in a list column | a sequence of its cells, each by this table |
 /// | the element's null | `none` |
 ///
+/// A newtype struct, `struct Px(f64)`, reads the cell it wraps, as serde's
+/// data model has it.
+///
 /// Text is what the time cells are offered as, so jiff's and chrono's types
 /// read them through those crates' own `serde` features, whether or not
 /// rayforce's `jiff` or `chrono` feature is on. A date past the years 0 to
@@ -284,13 +287,21 @@ impl<'de> Deserializer<'de> for At<'_> {
         self.deserialize_seq(visitor)
     }
 
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value> {
+        visitor.visit_newtype_struct(self)
+    }
+
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         visitor.visit_unit()
     }
 
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        unit unit_struct newtype_struct tuple_struct map struct enum identifier
+        unit unit_struct tuple_struct map struct enum identifier
     }
 }
 
@@ -385,10 +396,18 @@ impl<'de> Deserializer<'de> for Cell<'_> {
         self.deserialize_seq(visitor)
     }
 
+    /// A newtype struct is the cell it wraps, as serde's data model has it.
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value> {
+        visitor.visit_newtype_struct(self)
+    }
+
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        unit unit_struct newtype_struct tuple_struct map struct enum identifier
-        ignored_any
+        unit unit_struct tuple_struct map struct enum identifier ignored_any
     }
 }
 
