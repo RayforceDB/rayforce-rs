@@ -103,10 +103,11 @@ pub fn from_table<T: DeserializeOwned>(table: &Value<Table>) -> Result<Vec<T>> {
         let read = T::deserialize(Row::new(&names, &cells, row));
         let read = read.map_err(|e| e.context(format_args!("row {row}")))?;
         if row == 0 {
-            // Only after a row has read. A parted table counts every
-            // partition's rows, more than memory may hold, and refuses its
-            // first cell.
-            rows.reserve_exact(nrows);
+            // Only after a row has read: a parted table counts every
+            // partition's rows, more than memory may hold, and refuses row 0
+            // when `T` names one of its columns. A refused reservation falls
+            // back to `push`, so a later row's error still answers.
+            let _ = rows.try_reserve_exact(nrows);
         }
         rows.push(read);
     }

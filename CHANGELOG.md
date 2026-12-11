@@ -543,7 +543,9 @@ and `q` keep theirs.
   as `i64` nanoseconds, a vector or list cell as a sequence, and a null as
   `none`. An error names its row and the column it met; a missing
   field's names its row only. `Error` implements `serde::de::Error`, and
-  its `custom` answers `ErrorCode::Domain`.
+  its `custom` answers `ErrorCode::Domain`. Room for every row is reserved
+  once row 0 has read; when the allocator refuses it, the rows grow one by
+  one, so a later row's error still answers rather than aborting.
 
 ### Changed
 
