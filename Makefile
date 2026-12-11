@@ -95,9 +95,9 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 
 # CI's feature legs. Without default features, no time library is built;
 # with chrono alone, chrono's code is, which no other test run compiles.
-test-features: ## The suite without default features, then with chrono alone
-	$(MAKE) test ARGS=--no-default-features
-	$(MAKE) test ARGS="--no-default-features --features chrono"
+test-features: ## The suite without default features, then with chrono alone; ARGS go to cargo test
+	$(MAKE) test ARGS="--no-default-features $(ARGS)"
+	$(MAKE) test ARGS="--no-default-features --features chrono $(ARGS)"
 
 # A pull request's `make test` runs the property-based lifecycle test at a few
 # hundred cases; this is the weekly run's count. CORE=debug arms the detector,
@@ -148,10 +148,10 @@ packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; AL
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
 # The gate: every target ci.yml and docs.yml require of a pull request, in one
-# run. The checks that build no Rust come first, so a broken docs link or a
-# dependency deny.toml refuses fails before the Rust build. The debug core's
-# leg runs last, after every release build: build.rs rebuilds the archive
-# whenever the flavour changes.
+# run. In a serial run, the checks that build no Rust come first, so a broken
+# docs link or a dependency deny.toml refuses fails before the Rust build. The
+# debug core's leg runs last, after every release build: build.rs rebuilds the
+# archive whenever the flavour changes.
 ci: ALLOW_DIRTY = 1
 # On a pull request, ci.yml's deny job reports advisories without requiring
 # them, so a new advisory does not fail the gate; `make deny` still checks them.
