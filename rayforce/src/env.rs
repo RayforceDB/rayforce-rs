@@ -390,15 +390,7 @@ pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
 /// Requires a live [`Runtime`] on this thread.
 pub(crate) fn unbind(name: &str) -> Result<()> {
     assert_on_runtime_thread("unbind");
-    // SAFETY: on the runtime's thread (asserted); the core reads
-    // `name.len()` bytes of `name` during the call.
-    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
-    if id < 0 {
-        return Err(Error::msg(
-            ErrorCode::Oom,
-            format!("could not unbind `{name}`: the core could not intern its name"),
-        ));
-    }
+    let id = crate::text::intern(name)?;
     // SAFETY: binding NULL removes the binding and releases the value it
     // held, which is the binders' own reference.
     let a = unsafe { sys::unstable::ray_env_bind(id, std::ptr::null_mut()) };

@@ -441,9 +441,9 @@ impl Text {
         // any id, and answers the table's own string atom or NULL.
         let s = unsafe { sys::ray_sym_str(id) };
         if s.is_null() {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Oom,
-                format!("the text of symbol {id} could not be made"),
+                &"the text of a symbol could not be made",
             ));
         }
         // SAFETY: `s` is the table's string atom, which it never moves or
@@ -1040,7 +1040,13 @@ mod tests {
     fn a_read_the_core_cannot_answer_is_an_error_not_a_panic() {
         Runtime::scope(|_rt| {
             let v = a_symbol_with_no_text()?;
-            assert_eq!(v.get(0).unwrap_err().code(), ErrorCode::Oom);
+            let oom = v.get(0).unwrap_err();
+            assert_eq!(oom.code(), ErrorCode::Oom);
+            assert_eq!(
+                oom.to_string(),
+                "oom: the text of a symbol could not be made",
+                "an out-of-memory error's message is fixed, so making it allocates nothing"
+            );
             assert_eq!(v.with_text(0, |_| ()).unwrap_err().code(), ErrorCode::Oom);
             assert_eq!(v.get(1)?, None, "past the end is no error");
             Ok(())
