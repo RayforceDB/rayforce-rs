@@ -378,10 +378,17 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   rayforce-q's `q_env_register`; the constants `RAY_LAZY` and the
   `RAY_FN_*` attributes; and the types `ray_ipc_header_t`,
   `ray_ipc_tx_info_t`, `ray_selector`, `ray_selector_t`, `ray_unary_fn`,
-  `ray_vary_fn`, `ray_sock_t`, and the poll and transport types
-  `ray_selector` reaches (`ray_poll_frame`, `ray_poll_buf`, `ray_xport`,
-  `ray_xport_ops`, their `_t` aliases, and the callbacks `ray_io_fn`,
-  `ray_read_fn`, `ray_event_fn` and `ray_poll_data_fn`).
+  `ray_vary_fn`, and the poll and transport types `ray_selector` reaches
+  (`ray_poll_frame`, `ray_poll_buf`, `ray_xport`, `ray_xport_ops`, their
+  `_t` aliases, and the callbacks `ray_io_fn`, `ray_read_fn`,
+  `ray_event_fn` and `ray_poll_data_fn`).
+- `rayforce_sys::ray_runtime_s` and `ray_poll`, with their `_t` aliases,
+  and `ray_file_map_s` → incomplete types, as the public header declares
+  them. In 1.x each was a complete `Copy` struct: the runtime and the poll
+  opaque blobs of 560 and 328 bytes, the file map its fields `base`,
+  `len`, `rc` and `next`. A pointer to one still works; a copy or a field
+  does not compile.
+- Still compiles: `size_of` of any of the three answers 0.
 - `rayforce_sys::ray_update_fn`, `ray_insert_fn` and `ray_upsert_fn` →
   `rayforce_sys::ray_update`, `ray_insert` and `ray_upsert`, the public
   functions they forwarded to. `ray_error_msg` stays at the root, public in
@@ -1317,7 +1324,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   declares; the core may rename, remove or change any of it in any
   release. The `RAY_FN_*` attributes are generated from the core's header,
   where they were a hand copy that lacked `RAY_FN_ROWWISE`. The root's
-  `ray_file_map_s` is incomplete, as the public header declares it.
+  `ray_runtime_s`, `ray_poll` and `ray_file_map_s` are incomplete, as the
+  public header declares them, where 1.x completed each as a `Copy`
+  struct.
 
 ### Fixed
 
