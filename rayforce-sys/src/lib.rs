@@ -10,9 +10,11 @@
 //! `RAY_VERSION_NUMBER` are the version the core was compiled with: the
 //! pinned release for the vendored core. For a core built from `RAYFORCE_SRC`
 //! they are the definitions that checkout's Makefile compiles with, asked of
-//! `make` itself. A tag made in that checkout later reaches neither the library
-//! nor the constants until something else rebuilds the core, such as an edit
-//! under its `src/`.
+//! `make` itself. A version the checkout's Makefile reads from outside what the
+//! build script watches, such as a git tag made later, reaches neither the
+//! library nor the constants until the build script runs again: an edit to
+//! that checkout's `Makefile`, `include/` or `src/`, or a change of
+//! `RAY_VERSION`, makes it run.
 //!
 //! The header's function-like macros (`ray_type`, `ray_len`, `ray_data`,
 //! `RAY_IS_ERR`, `RAY_IS_NULL`, …) are not emitted by bindgen — the safe crate
