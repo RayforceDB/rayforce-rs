@@ -238,7 +238,11 @@ impl Value<Dict> {
     /// the core's error when it fails to produce the value, such as
     /// [`ErrorCode::Oom`](crate::ErrorCode::Oom).
     pub fn get(&self, key: impl TryInto<Value, Error: Into<Error>>) -> Result<Option<Value>> {
-        let key: Value = key.try_into().map_err(Into::into)?;
+        self.lookup(&key.try_into().map_err(Into::into)?)
+    }
+
+    /// The value at `key`, as [`get`](Self::get) answers once `key` is a value.
+    fn lookup(&self, key: &Value) -> Result<Option<Value>> {
         // SAFETY: `self` (a dict) and `key` are live on the runtime's thread;
         // the core borrows both and answers an owned value, an owned error, or
         // NULL for a missing key.

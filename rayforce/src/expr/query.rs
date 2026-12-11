@@ -850,6 +850,12 @@ impl Value<Table> {
     pub fn upsert_columns(&self, key_columns: usize, columns: impl AsRef<[Value]>) -> Result<Self> {
         let columns = columns.as_ref();
         self.check_width("upsert_columns", columns)?;
+        self.upsert_data(key_columns, columns)
+    }
+
+    /// Insert or update `columns`, matched on the first `key_columns`,
+    /// through the core's `upsert`.
+    fn upsert_data(&self, key_columns: usize, columns: &[Value]) -> Result<Self> {
         let keys = Value::i64(count_i64(key_columns, "upsert_columns")?)?;
         let data = Value::list(columns)?;
         let mut args = [self.as_ptr(), keys.as_ptr(), data.as_ptr()];
