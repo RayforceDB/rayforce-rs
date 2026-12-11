@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -190,7 +191,7 @@ fn main() {
     let include = core.join("include");
 
     sanitize_libclang_path();
-    let version = build_core_lib(&core, core_is_vendored);
+    let version_defines = build_core_lib(&core, core_is_vendored);
 
     // --- Q IPC client + server (rayforce-q's q.c / q_server.c) ---
     // Linked BEFORE librayforce so their undefined `ray_*` symbols resolve from
@@ -305,25 +306,14 @@ fn main() {
     println!("cargo:root={}", core.display());
 
     // --- bindgen ---
-    // `rayforce.h` reads 0.0.0 unless the version is defined before it, as
-    // `make lib` defines it on the command line from the same `RAY_VERSION`.
-    // Defined in a header of its own rather than with `-D`, so bindgen sees
-    // the macros and computes `RAY_VERSION_NUMBER` from them.
-    let mut parts = version.split('.');
-    let defines: String = ["MAJOR", "MINOR", "PATCH"]
-        .iter()
-        .map(|name| {
-            format!(
-                "#define RAY_VERSION_{name} {}\n",
-                parts.next().unwrap_or("0")
-            )
-        })
-        .collect();
-
     // The public header into the crate root and the private symbols into
     // `unstable`, one run each, as bindgen writes one file per run.
     let public = bindings_builder(&include, &core)
-        .header_contents("ray_version.h", &defines)
+        // `rayforce.h` reads 0.0.0 unless the version is defined before it,
+        // as `make lib` defines it on the command line. The same definitions,
+        // in a header of its own rather than as `-D` arguments, so bindgen
+        // sees the macros and computes `RAY_VERSION_NUMBER` from them.
+        .header_contents("ray_version.h", &version_defines)
         .allowlist_var("RAY_VERSION_.*")
         // Everything the public header declares. This bound is load-bearing:
         // the private headers declare the core's internal functions and
@@ -646,8 +636,8 @@ fn core_flavour() -> Flavour {
     }
 }
 
-/// Run the core's `make lib`, and answer the version it compiled the library
-/// with: `RAY_VERSION` as make resolves it, see [`ray_version`].
+/// Run the core's `make lib`, and answer the `RAY_VERSION_*` definitions it
+/// compiled the library with, as `#define` lines; see [`version_defines`].
 ///
 /// `stamp_version` is set when the core is our pinned submodule staged under
 /// OUT_DIR, rather than a `RAYFORCE_SRC` checkout building in place with its
@@ -722,34 +712,63 @@ fn build_core_lib(core: &Path, stamp_version: bool) -> String {
         "make lib succeeded but librayforce.a is missing in {}",
         core.display()
     );
-    ray_version(make())
+    version_defines(make())
 }
 
-/// `RAY_VERSION` as the core's Makefile resolves it, asked of `make`: the
-/// rule stays the Makefile's alone, so the bindings cannot drift from the
-/// version the library was compiled with when a core changes it.
-fn ray_version(mut make: Command) -> String {
-    let probe = out_dir().join("print-ray-version.mk");
-    fs::write(&probe, "print-ray-version:\n\t@echo '$(RAY_VERSION)'\n")
-        .unwrap_or_else(|e| panic!("failed to write {}: {e}", probe.display()));
-    // An outer make's `-w`, inherited through MAKEFLAGS, would print the
-    // directory make enters on stdout, around the version.
-    let out = make
-        .args(["-s", "--no-print-directory", "-f", "Makefile", "-f"])
+/// The `-DRAY_VERSION_*` arguments the core's Makefile compiles with, asked
+/// of `make` and turned into `#define` lines: the rule stays the Makefile's
+/// alone, so the bindings cannot drift from the version the library was
+/// compiled with when a core changes it.
+///
+/// The probe writes them to a file, not to stdout: make's stdout also carries
+/// whatever MAKEFLAGS asks of it, such as `--debug`'s trace.
+fn version_defines(mut make: Command) -> String {
+    let probe = out_dir().join("ray-version-defs.mk");
+    fs::write(
+        &probe,
+        "ray-version-defs:\n\
+         \t@printf '%s\\n' $(filter -DRAY_VERSION_%,$(DEFS)) > \"$$RAY_VERSION_DEFS\"\n",
+    )
+    .unwrap_or_else(|e| panic!("failed to write {}: {e}", probe.display()));
+    let defs_file = out_dir().join("ray-version-defs");
+    // A file an earlier build left would answer for a run that wrote none.
+    if let Err(e) = fs::remove_file(&defs_file) {
+        assert!(
+            e.kind() == io::ErrorKind::NotFound,
+            "failed to remove {}: {e}",
+            defs_file.display()
+        );
+    }
+    let status = make
+        .env("RAY_VERSION_DEFS", &defs_file)
+        .args(["-f", "Makefile", "-f"])
         .arg(&probe)
-        .arg("print-ray-version")
-        .output()
-        .expect("failed to invoke `make` for the core's RAY_VERSION");
+        .arg("ray-version-defs")
+        .status()
+        .expect("failed to invoke `make` for the core's RAY_VERSION_* definitions");
     assert!(
-        out.status.success(),
-        "`make print-ray-version` failed (exit {:?}): {}",
-        out.status.code(),
-        String::from_utf8_lossy(&out.stderr)
+        status.success(),
+        "`make ray-version-defs` failed (exit {:?})",
+        status.code()
     );
-    let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    assert!(
-        !version.is_empty(),
-        "the core's Makefile resolves no RAY_VERSION"
-    );
-    version
+    let defs = fs::read_to_string(&defs_file).unwrap_or_else(|e| {
+        panic!(
+            "`make ray-version-defs` wrote no {}: {e}",
+            defs_file.display()
+        )
+    });
+    // One argument per line, as the compiler receives it. A core that defines
+    // none leaves an empty line, and compiles with the header's fallback, as
+    // the bindings then do.
+    defs.lines()
+        .filter(|def| !def.is_empty())
+        .map(|def| {
+            let def = def
+                .strip_prefix("-D")
+                .expect("the probe writes -D arguments alone");
+            // `-DX` alone defines X as 1, as the compiler reads it.
+            let (name, value) = def.split_once('=').unwrap_or((def, "1"));
+            format!("#define {name} {value}\n")
+        })
+        .collect()
 }
