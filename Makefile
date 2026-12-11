@@ -190,8 +190,6 @@ docs-build: ## Build the docs site, failing on any warning, as CI does
 bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
 
-# The dev -> master pull request's check runs it, as make release does before
-# it opens the pull request into dev.
 check-guide: ## Refuse VERSION unless it is a release whose docs site at REF names no pre-release
 	MKDOCS_YML=$(MKDOCS_YML) ./scripts/check-guide.sh "$(VERSION)" "$(REF)"
 
