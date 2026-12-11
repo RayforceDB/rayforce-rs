@@ -697,13 +697,13 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when `values` holds
-    /// another count than the table has columns, and
+    /// [`ErrorCode::Length`](crate::ErrorCode::Length) when `values` holds
+    /// another count than the table has columns, before the core sees
+    /// them, and when the values would give the columns different row
+    /// counts, as a vector of two beside atoms does;
     /// [`ErrorCode::Type`](crate::ErrorCode::Type) when a value's type is
-    /// not its column's; [`ErrorCode::Length`](crate::ErrorCode::Length)
-    /// when the values would give the columns different row counts, as a
-    /// vector of two beside atoms does; [`ErrorCode::Oom`](crate::ErrorCode::Oom)
-    /// when the core cannot allocate the query it builds.
+    /// not its column's; [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the
+    /// core cannot allocate the query it builds.
     ///
     /// ```
     /// # use rayforce::types::Table;
@@ -711,13 +711,15 @@ impl Value<Table> {
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
     /// let err = t.insert_row(rayforce::row![3_i64]).unwrap_err();
-    /// assert_eq!(err.code(), ErrorCode::Domain);
+    /// assert_eq!(err.code(), ErrorCode::Length);
     /// # Ok(())
     /// # }).unwrap();
     /// ```
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_row(&self, values: impl AsRef<[Value]>) -> Result<Self> {
-        self.insert_data("insert_row", values.as_ref())
+        let values = values.as_ref();
+        self.check_width("insert_row", values)?;
+        self.insert_data("insert_row", values)
     }
 
     /// Append rows given column-wise, returning the new table; `self` is
@@ -760,17 +762,18 @@ impl Value<Table> {
         self.insert_data("insert_columns", columns)
     }
 
-    /// Refuse with `Length` columns of another count than this table's.
-    fn check_width(&self, op: &str, columns: &[Value]) -> Result<()> {
+    /// Refuse with `Length` `values`, one per column, of another count than
+    /// this table's columns: a row's atoms or the vectors of the columns.
+    fn check_width(&self, op: &str, values: &[Value]) -> Result<()> {
         let width = self.ncols();
-        if columns.len() == width {
+        if values.len() == width {
             return Ok(());
         }
         Err(Error::msg(
             ErrorCode::Length,
             format!(
-                "{op}: {} columns where the table has {width}",
-                columns.len()
+                "{op}: {} values where the table has {width} columns",
+                values.len()
             ),
         ))
     }

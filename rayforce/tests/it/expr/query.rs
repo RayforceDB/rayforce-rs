@@ -562,8 +562,8 @@ fn a_row_or_columns_is_an_array_a_slice_or_a_vec_of_values() -> rayforce::Result
         let owned = cols.to_vec();
         assert_eq!(t.insert_columns(owned)?.nrows(), 3);
         assert_eq!(t.upsert_columns(1, &cols)?.nrows(), 3);
-        // An empty row infers, and the core refuses its count.
-        assert_eq!(t.insert_row(&[]).unwrap_err().code(), ErrorCode::Domain);
+        // An empty row infers, and its count is refused.
+        assert_eq!(t.insert_row(&[]).unwrap_err().code(), ErrorCode::Length);
         Ok(())
     })
 }
@@ -595,6 +595,29 @@ fn columns_of_another_count_than_the_tables_are_length() {
             let err = t.upsert_columns(1, cols).unwrap_err();
             assert_eq!(err.code(), ErrorCode::Length, "upsert: {err}");
         }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The count is checked first, as `insert_columns` checks it, whatever the
+/// values hold.
+#[test]
+fn a_row_of_another_count_than_the_tables_columns_is_length() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        for (row, count) in [
+            (row![3_i64].to_vec(), 1),
+            (row![3_i64, 4_i64, 5_i64].to_vec(), 3),
+        ] {
+            let err = t.insert_row(&row).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Length, "{err}");
+            assert_eq!(
+                err.to_string(),
+                format!("length: insert_row: {count} values where the table has 2 columns")
+            );
+        }
+        assert_eq!(t.shape(), (1, 2));
         Ok(())
     })
     .unwrap();

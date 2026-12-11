@@ -408,7 +408,9 @@ and `q` keep theirs.
     a retry loop tells the two apart. A nested scope, a bug, keeps
     `ErrorCode::Other`.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
-  send that timed out, which gives `ErrorCode::Io` now.
+  send that timed out, which gives `ErrorCode::Io` now, and `insert_row`,
+  `insert_columns` or `upsert_columns` given another count of values than
+  the table has columns, which give `ErrorCode::Length`.
 - Still compiles: a handler's sync send on a `q::Subscription` whose own
   send is waiting fails with `ErrorCode::Domain`, where it was
   `ErrorCode::Io`.
@@ -1461,11 +1463,11 @@ and `q` keep theirs.
   of two beside one of one did it, and so did `insert_columns` given a list
   for a list column, which the core boxes as one cell whatever its length.
   The check reads the table the core built, and goes once the core refuses
-  them (RayforceDB/rayforce#2606). `insert_columns` and `upsert_columns` also
-  refuse another count of columns than the table has with
-  `ErrorCode::Length`, before the core sees them, where the core answered
-  `ErrorCode::Domain`: the compiler cannot see a table's width, so the
-  count is checked when the call runs.
+  them (RayforceDB/rayforce#2606). `insert_row`, `insert_columns` and
+  `upsert_columns` also refuse another count of values than the table has
+  columns with `ErrorCode::Length`, before the core sees them, where the
+  core answered `ErrorCode::Domain`: the compiler cannot see a table's
+  width, so the count is checked when the call runs.
 
 - **Breaking: `Value::table` takes arrays, and the compiler checks that
   names and columns are as many.** `Value::table(["sym", "px"], [a, b])`
