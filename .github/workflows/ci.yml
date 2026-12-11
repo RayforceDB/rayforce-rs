@@ -348,3 +348,17 @@ jobs:
         env:
           DENY_CHECKS: ${{ matrix.checks }}
         run: make deny
+
+  # The release scripts, run offline in scratch repositories; the header of
+  # scripts/test-release.sh lists them and the tools the test needs, which the
+  # runner image carries. It builds no Rust.
+  release-scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the release scripts
+        run: make test-scripts
