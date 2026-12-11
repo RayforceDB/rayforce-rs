@@ -131,6 +131,13 @@ make release VERSION=X.Y.Z   # opens "release: X.Y.Z" into dev
 make ship                    # after it is merged: opens the dev -> master pull request "X.Y.Z"
 ```
 
+A pre-release does not deploy the docs site, so a guide that names a pre-release first
+goes live with the next stable release. Before you run `make release` for it, set each
+install line under `docs/` on `dev` to the release's major version, which is `"2"` for
+2.0.0, or to a plain `cargo add rayforce`, and drop the pre-release paragraph. Until then,
+`make release` refuses a stable version and prints each line in `docs/` that names a
+pre-release.
+
 `make release` bumps the version in `Cargo.toml` and `Cargo.lock` and turns the
 changelog's `## Unreleased` heading into `## X.Y.Z - <date>`. The `dev` → `master` pull
 request is checked for its title, the version and the changelog section, and is merged
