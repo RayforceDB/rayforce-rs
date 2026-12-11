@@ -609,12 +609,12 @@ impl Error {
         // ray_release is a no-op for error objects; free explicitly.
         // SAFETY: this function owns `err` (its contract) and reads it no more.
         unsafe { sys::ray_error_free(err) };
-        Self::msg(
-            code,
-            message
-                .map(|m| m.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        )
+        // A message in UTF-8 moves into the error without a copy.
+        let message = message.map(|m| {
+            m.into_string()
+                .unwrap_or_else(|m| m.to_string_lossy().into_owned())
+        });
+        Self::msg(code, message.unwrap_or_default())
     }
 }
 

@@ -1048,7 +1048,7 @@ fn text_of(payload: &Value) -> TextBuf {
             .flatten()
             .map_or_else(|| TextBuf::from(Text::new(b"")), TextBuf::from)
     } else {
-        TextBuf::from(Text::new(payload.to_string().as_bytes()))
+        TextBuf::from(payload.to_string())
     }
 }
 
