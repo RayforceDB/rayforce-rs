@@ -549,10 +549,10 @@ fn walk(root: &Path, visit: &mut dyn FnMut(&Path)) {
 /// string baked into objects that `make` still considers up to date.
 ///
 /// The same blindness is what makes a [`Flavour`] switch or a `RAY_MARCH`
-/// change unsafe: release and debug objects, and objects built for two CPUs,
-/// share every filename, so make would archive a mixed library. Flavour,
-/// `RAY_MARCH` and version ride in the one stamp, so one comparison covers all
-/// three.
+/// change unsafe: release and debug objects, and objects built for different
+/// CPUs, share every filename, so make would archive a mixed library. Every
+/// definition passed to make rides in the one stamp, the flavour, `RAY_MARCH`
+/// and the version among them, so one comparison covers each.
 ///
 /// # This runs for a `RAYFORCE_SRC` checkout too
 ///
@@ -612,7 +612,7 @@ fn sanitize_libclang_path() {
 /// allocator, which ASan and Valgrind are structurally blind to. Opt in with
 /// `RAYFORCE_CORE_DEBUG=1`, then run with `RAY_DFD=1` to arm the detector.
 ///
-/// Both flavours compile to the same object names, so switching forces a full
+/// The flavours compile to the same object names, so switching forces a full
 /// rebuild of the core — the flavour rides in the stamp
 /// [`invalidate_on_stamp_change`] compares, and a change drops every object.
 /// CI never pays that: each matrix leg is a fresh checkout building one
@@ -648,8 +648,8 @@ fn core_flavour() -> Flavour {
 /// [`invalidate_on_stamp_change`].
 fn build_core_lib(core: &Path, stamp_version: bool) -> String {
     // Cargo budgets build-script parallelism via NUM_JOBS. Without it make runs
-    // serially — minutes of wall clock for ~100 translation units at -O3, which
-    // matters inside docs.rs's capped build.
+    // serially — minutes of wall clock for the core's translation units at -O3,
+    // which matters inside docs.rs's capped build.
     let jobs = env::var("NUM_JOBS").unwrap_or_else(|_| "1".to_string());
 
     // Make command-line assignments override the Makefile's own definitions,
