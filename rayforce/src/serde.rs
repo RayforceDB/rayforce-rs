@@ -21,7 +21,11 @@ use ::serde::forward_to_deserialize_any;
 /// names to `T`'s fields: `#[serde(rename = "...")]` names the column a
 /// field reads, a column `T` has no field for is ignored and never read,
 /// and a field no column names is an error unless it is an `Option` or
-/// has a `#[serde(default)]`.
+/// has a `#[serde(default)]`. A `T` that buffers the row first, as
+/// `#[serde(flatten)]` and untagged or internally tagged enums do, reads
+/// every cell before any field asks for it, those of the columns it lacks
+/// included, so a cell that fails to read on its own, such as a dict, text
+/// that is not UTF-8 or a time outside one day, fails the row.
 ///
 /// | Cell | Offered as |
 /// |---|---|

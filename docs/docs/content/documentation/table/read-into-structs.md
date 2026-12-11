@@ -15,7 +15,11 @@ Each row is a map from column name to cell, read by index from its column, so
 no row is copied out first. Serde's own rules match the names to the fields:
 `#[serde(rename = "...")]` names the column a field reads, a column the type
 has no field for is ignored and never read, and a field no column names is an
-error unless it is an `Option` or has a `#[serde(default)]`.
+error unless it is an `Option` or has a `#[serde(default)]`. A type that buffers
+the row first, as `#[serde(flatten)]` and untagged or internally tagged enums
+do, reads every cell before any field asks for it, those of the columns it lacks
+included, so a cell that fails to read on its own, such as a dict, text that is
+not UTF-8 or a time outside one day, fails the row.
 
 ```rust
 use rayforce::types::Table;
