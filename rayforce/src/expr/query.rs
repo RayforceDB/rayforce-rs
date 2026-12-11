@@ -717,9 +717,7 @@ impl Value<Table> {
     /// ```
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_row(&self, values: impl AsRef<[Value]>) -> Result<Self> {
-        let values = values.as_ref();
-        self.check_width("insert_row", values)?;
-        self.insert_data("insert_row", values)
+        self.insert_data("insert_row", values.as_ref())
     }
 
     /// Append rows given column-wise, returning the new table; `self` is
@@ -757,9 +755,7 @@ impl Value<Table> {
     /// [`ErrorCode::Oom`] when the core cannot allocate the query it builds.
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_columns(&self, columns: impl AsRef<[Value]>) -> Result<Self> {
-        let columns = columns.as_ref();
-        self.check_width("insert_columns", columns)?;
-        self.insert_data("insert_columns", columns)
+        self.insert_data("insert_columns", columns.as_ref())
     }
 
     /// Refuse with `Length` `values`, one per column, of another count than
@@ -778,8 +774,10 @@ impl Value<Table> {
         ))
     }
 
-    /// Append `values`, one per column, through the core's `insert`.
+    /// Append `values`, one per column, through the core's `insert`, their
+    /// count checked first.
     fn insert_data(&self, op: &str, values: &[Value]) -> Result<Self> {
+        self.check_width(op, values)?;
         let data = Value::list(values)?;
         let mut args = [self.as_ptr(), data.as_ptr()];
         // SAFETY: on the runtime's thread (building `data` asserted it). It is
@@ -851,14 +849,13 @@ impl Value<Table> {
     /// [`ErrorCode::Oom`] when the core cannot allocate the query it builds.
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn upsert_columns(&self, key_columns: usize, columns: impl AsRef<[Value]>) -> Result<Self> {
-        let columns = columns.as_ref();
-        self.check_width("upsert_columns", columns)?;
-        self.upsert_data(key_columns, columns)
+        self.upsert_data(key_columns, columns.as_ref())
     }
 
     /// Insert or update `columns`, matched on the first `key_columns`,
-    /// through the core's `upsert`.
+    /// through the core's `upsert`, their count checked first.
     fn upsert_data(&self, key_columns: usize, columns: &[Value]) -> Result<Self> {
+        self.check_width("upsert_columns", columns)?;
         let keys = Value::i64(count_i64(key_columns, "upsert_columns")?)?;
         let data = Value::list(columns)?;
         let mut args = [self.as_ptr(), keys.as_ptr(), data.as_ptr()];
