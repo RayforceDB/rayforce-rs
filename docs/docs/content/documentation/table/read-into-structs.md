@@ -122,10 +122,10 @@ Runtime::scope(|_rt| {
     let t = rayforce::table! { "span" => [Timespan::try_from(1_500_000_000)?] }?;
     let err = rayforce::serde::from_table::<Wait<std::time::Duration>>(&t).unwrap_err();
     assert_eq!(err.code(), ErrorCode::Domain);
-    # let err = rayforce::serde::from_table::<Wait<jiff::SignedDuration>>(&t).unwrap_err();
-    # assert_eq!(err.code(), ErrorCode::Domain);
-    # let err = rayforce::serde::from_table::<Wait<chrono::TimeDelta>>(&t).unwrap_err();
-    # assert_eq!(err.code(), ErrorCode::Domain);
+    let err = rayforce::serde::from_table::<Wait<jiff::SignedDuration>>(&t).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Domain);
+    let err = rayforce::serde::from_table::<Wait<chrono::TimeDelta>>(&t).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Domain);
     let waits = rayforce::serde::from_table::<Wait<i64>>(&t)?;
     let span = jiff::SignedDuration::from_nanos(waits[0].span);
     assert_eq!(span, jiff::SignedDuration::from_millis(1500));
