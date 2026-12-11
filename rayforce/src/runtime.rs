@@ -265,9 +265,13 @@ impl Runtime {
     ///
     /// What `f` returns, and when no runtime could start:
     ///
-    /// - [`ErrorCode::Limit`]: a scope is running on another thread. The
-    ///   runtime is busy, not broken: back off and retry, or send the work to
-    ///   one long-lived scope instead of opening one per caller.
+    /// - [`ErrorCode::Limit`]: a scope is running on another thread, and `f`
+    ///   did not run. A retry once that scope ends gets the runtime, but a
+    ///   thread that scope waits on, as by `join`, never gets it. `f` can
+    ///   return `Limit` too, as for a size or a depth the core refuses, so a
+    ///   retry loop tells the two apart by a flag `f` sets as it starts, and
+    ///   bounds its tries. Or send the work to one long-lived scope instead
+    ///   of opening one per caller.
     /// - [`ErrorCode::Other`]: a scope is already running on this thread (a
     ///   nested call, a bug a retry cannot fix); the core could not create
     ///   the runtime; or the thread could not start, wrapping the OS error,

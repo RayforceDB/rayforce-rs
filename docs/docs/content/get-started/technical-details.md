@@ -139,8 +139,9 @@ compile. A value constructor such as `Value::try_from(42)` takes no runtime: cal
 a thread with no live runtime, it panics rather than working against a
 runtime nobody owns. A nested `Runtime::scope` returns an error rather than
 starting a second runtime, and so does one called while another thread's scope
-runs: that one is `ErrorCode::Limit`, a busy runtime to back off from and
-retry, where the nested one, a bug, is `ErrorCode::Other`.
+runs. The nested one, a bug, is `ErrorCode::Other`. The other is
+`ErrorCode::Limit`: a retry gets the runtime once that scope ends, though never
+from a thread that scope waits on, as by `join`.
 
 !!! note "Why single-thread?"
     The engine's VM state is thread-local. Rather than hide this behind locks,

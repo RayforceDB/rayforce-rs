@@ -398,7 +398,10 @@ and `q` keep theirs.
   - `ErrorCode::Length` for `insert_row` and `insert_columns` given values
     that would give the table's columns different row counts;
   - `ErrorCode::Limit` for a `Runtime::scope` called while another
-    thread's scope runs: back off and retry. A nested scope, a bug, keeps
+    thread's scope runs; the closure does not run. A retry gets the runtime
+    once that scope ends, though never from a thread that scope waits on.
+    The closure can return `Limit` too, and `Runtime::scope`'s docs say how
+    a retry loop tells the two apart. A nested scope, a bug, keeps
     `ErrorCode::Other`.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `ErrorCode::Io` now.
@@ -1194,9 +1197,13 @@ and `q` keep theirs.
 - **Breaking: a `Runtime::scope` called while another thread's runs fails
   with `ErrorCode::Limit`**, where it was `ErrorCode::Other`, the code a
   nested scope keeps. The core permits one live runtime per process, so the
-  second caller meets a busy runtime, not a bug: back off and retry, or send
-  the work to one long-lived scope. A nested scope cannot succeed however
-  often it is retried, and stays `Other`.
+  second caller meets a busy runtime, not a bug, and its closure does not
+  run. A retry once the other scope ends gets the runtime; a thread that
+  scope waits on, as by `join`, never does. The closure can return `Limit`
+  too, so a retry loop tells the two apart by a flag the closure sets as it
+  starts, and bounds its tries. Or send the work to one long-lived scope. A
+  nested scope cannot succeed however often it is retried, and stays
+  `Other`.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
