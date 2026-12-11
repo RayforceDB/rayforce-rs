@@ -3,7 +3,9 @@
 
 use rayforce::serde::from_table;
 use rayforce::text::{string, sym};
-use rayforce::types::{Guid, Str, Sym, Table, Timespan, Vector, B8, F32, I16, I32, U8};
+use rayforce::types::{
+    Date, Guid, Str, Sym, Table, Time, Timespan, Timestamp, Vector, B8, F32, I16, I32, U8,
+};
 use rayforce::{ErrorCode, Runtime, Value};
 use serde::Deserialize;
 
@@ -275,4 +277,150 @@ fn a_timespan_cell_reads_as_i64_nanoseconds() {
         Wait { span: None },
     ];
     assert_eq!(rows, want);
+}
+
+/// 2024-02-29: 24 years past 2000-01-01, six of them leap (2000 to 2020),
+/// then January's 31 days and February's first 28.
+const LEAP_DAY: i32 = 24 * 365 + 6 + 31 + 28;
+/// 12:30:45.123 in milliseconds.
+const HALF_PAST_NOON: i32 = (12 * 3600 + 30 * 60 + 45) * 1000 + 123;
+/// 2024-02-29T12:30:45.123456789Z in nanoseconds since 2000-01-01.
+const LEAP_DAY_NOON_NS: i64 =
+    LEAP_DAY as i64 * 86_400_000_000_000 + (12 * 3600 + 30 * 60 + 45) * 1_000_000_000 + 123_456_789;
+
+/// One row: a date, a time and a timestamp, the leap day at half past noon.
+fn leap_day() -> rayforce::Result<Value<Table>> {
+    rayforce::table! {
+        "date" => [Date::try_from(LEAP_DAY)?],
+        "time" => [Time::try_from(HALF_PAST_NOON)?],
+        "ts" => [Timestamp::try_from(LEAP_DAY_NOON_NS)?],
+    }
+}
+
+#[test]
+fn date_time_and_timestamp_cells_read_as_iso_8601_text() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct When {
+        date: String,
+        time: String,
+        ts: String,
+    }
+    let rows = Runtime::scope(|_rt| {
+        let t = rayforce::table! {
+            "date" => [Date::try_from(0)?, Date::try_from(LEAP_DAY)?, Date::try_from(-1)?],
+            "time" => [Time::try_from(0)?, Time::try_from(HALF_PAST_NOON)?, Time::try_from(86_399_999)?],
+            "ts" => [Timestamp::try_from(1)?, Timestamp::try_from(LEAP_DAY_NOON_NS)?, Timestamp::try_from(-1)?],
+        }?;
+        from_table::<When>(&t)
+    })
+    .unwrap();
+    let when = |date: &str, time: &str, ts: &str| When {
+        date: date.into(),
+        time: time.into(),
+        ts: ts.into(),
+    };
+    let want = [
+        when(
+            "2000-01-01",
+            "00:00:00.000",
+            "2000-01-01T00:00:00.000000001Z",
+        ),
+        when(
+            "2024-02-29",
+            "12:30:45.123",
+            "2024-02-29T12:30:45.123456789Z",
+        ),
+        when(
+            "1999-12-31",
+            "23:59:59.999",
+            "1999-12-31T23:59:59.999999999Z",
+        ),
+    ];
+    assert_eq!(rows, want);
+}
+
+#[test]
+fn a_date_past_four_digit_years_carries_a_sign_and_six_digits() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Day {
+        date: String,
+    }
+    // A Gregorian 400 years are 146_097 days: 2000 years back is 0000-01-01,
+    // 8000 years on is 10000-01-01.
+    let rows = Runtime::scope(|_rt| {
+        let days = [-5 * 146_097, -5 * 146_097 - 1, 20 * 146_097];
+        let dates = days
+            .map(Date::try_from)
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()?;
+        from_table::<Day>(&rayforce::table! { "date" => dates }?)
+    })
+    .unwrap();
+    let dates: Vec<&str> = rows.iter().map(|d| d.date.as_str()).collect();
+    assert_eq!(dates, ["0000-01-01", "-000001-12-31", "+010000-01-01"]);
+    // jiff reads the expanded form back as the same days.
+    let back: jiff::civil::Date = dates[1].parse().unwrap();
+    assert_eq!(back, jiff::civil::date(-1, 12, 31));
+}
+
+#[test]
+fn time_cells_read_into_jiffs_types_with_jiffs_own_serde() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct When {
+        date: jiff::civil::Date,
+        time: jiff::civil::Time,
+        ts: jiff::Timestamp,
+    }
+    let rows = Runtime::scope(|_rt| from_table::<When>(&leap_day()?)).unwrap();
+    let want = When {
+        date: jiff::civil::date(2024, 2, 29),
+        time: jiff::civil::time(12, 30, 45, 123_000_000),
+        ts: "2024-02-29T12:30:45.123456789Z".parse().unwrap(),
+    };
+    assert_eq!(rows, [want]);
+}
+
+#[test]
+fn time_cells_read_into_chronos_types_with_chronos_own_serde() {
+    use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct When {
+        date: NaiveDate,
+        time: NaiveTime,
+        ts: DateTime<Utc>,
+    }
+    let rows = Runtime::scope(|_rt| from_table::<When>(&leap_day()?)).unwrap();
+    let date = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
+    let want = When {
+        date,
+        time: NaiveTime::from_hms_milli_opt(12, 30, 45, 123).unwrap(),
+        ts: date
+            .and_hms_nano_opt(12, 30, 45, 123_456_789)
+            .unwrap()
+            .and_utc(),
+    };
+    assert_eq!(rows, [want]);
+}
+
+#[test]
+fn a_time_outside_one_day_has_no_iso_8601_form() {
+    #[derive(Debug, Deserialize)]
+    struct Clock {
+        #[expect(dead_code, reason = "the read fails at the time")]
+        time: String,
+    }
+    Runtime::scope(|_rt| {
+        for ms in [86_400_000, -1] {
+            let t = rayforce::table! { "time" => [Time::try_from(0)?, Time::try_from(ms)?] }?;
+            let err = from_table::<Clock>(&t).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Range, "{err}");
+            let shown = err.to_string();
+            assert!(
+                shown.starts_with("range: row 1: column \"time\": "),
+                "{shown}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
 }

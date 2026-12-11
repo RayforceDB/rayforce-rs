@@ -4,13 +4,15 @@
 use crate::error::{Error, ErrorCode, Result};
 use crate::text::{Text, TextBuf};
 use crate::types::{
-    Guid, Str, Sym, Table, Timespan, Type, Vector, B8, F32, F64, I16, I32, I64, U8,
+    Date, Guid, Str, Sym, Table, Time, Timespan, Timestamp, Type, Vector, B8, F32, F64, I16, I32,
+    I64, U8,
 };
 use crate::value::Value;
 use ::serde::de::value::{BytesDeserializer, SeqDeserializer};
 use ::serde::de::Visitor;
 use ::serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess};
 use ::serde::forward_to_deserialize_any;
+use std::fmt;
 
 /// Every row of `table`, each read into a `T`, in row order.
 ///
@@ -26,10 +28,16 @@ use ::serde::forward_to_deserialize_any;
 /// | `B8` | `bool` |
 /// | `U8`, `I16`, `I32`, `I64` | the matching integer |
 /// | `F32`, `F64` | the matching float |
+/// | `Date`, `Time`, `Timestamp` | ISO 8601 text, as RFC 3339 writes it: `2024-02-29`, `12:30:45.123`, `2024-02-29T12:30:45.123456789Z` |
 /// | `Timespan` | `i64` nanoseconds |
 /// | `Guid` | its 16 bytes: `bytes`, or a sequence of `u8` to a target that asks for one, as `[u8; 16]` does |
 /// | `Sym`, `Str` | `str`, refused with [`ErrorCode::Domain`] when not UTF-8; `bytes`, as they are, to a target that asks for bytes |
 /// | the element's null | `none` |
+///
+/// Text is what the time cells are offered as, so jiff's and chrono's types
+/// read them through those crates' own `serde` features, whether or not
+/// rayforce's `jiff` or `chrono` feature is on. A date past the years 0 to
+/// 9999 carries a sign and six digits, `+010000-01-01`.
 ///
 /// A null reads as `None` into an `Option` field. A field that is no
 /// `Option` refuses it with [`ErrorCode::Domain`]. The null of a symbol or
@@ -64,6 +72,8 @@ use ::serde::forward_to_deserialize_any;
 /// - [`ErrorCode::Domain`] for what `T` refuses, a null in a field that is
 ///   no `Option` and a missing field included, and for text that is not
 ///   UTF-8 read as a `str`;
+/// - [`ErrorCode::Range`] for a time outside one day, which the core
+///   holds and ISO 8601 has no form for;
 /// - [`ErrorCode::Type`] for a cell of a type no cell is read from;
 /// - [`ErrorCode::Oom`] when the core cannot make the text of a column name
 ///   or a symbol;
@@ -194,7 +204,7 @@ macro_rules! fixed_cells {
 }
 fixed_cells!(
     B8 => Bool, U8 => U8, I16 => I16, I32 => I32, I64 => I64, F32 => F32, F64 => F64,
-    Timespan => I64, Guid => Guid,
+    Date => Date, Time => Time, Timestamp => Timestamp, Timespan => I64, Guid => Guid,
 );
 
 /// Cell `idx` of `cells`, read only when the target asks for it: a column
@@ -255,6 +265,12 @@ enum Cell<'t> {
     I64(i64),
     F32(f32),
     F64(f64),
+    /// Days since 2000-01-01.
+    Date(i32),
+    /// Milliseconds since midnight.
+    Time(i32),
+    /// Nanoseconds since 2000-01-01 00:00 UTC.
+    Timestamp(i64),
     Guid([u8; 16]),
     Text(&'t Text),
 }
@@ -279,6 +295,9 @@ impl<'de> Deserializer<'de> for Cell<'_> {
             Self::I64(x) => visitor.visit_i64(x),
             Self::F32(x) => visitor.visit_f32(x),
             Self::F64(x) => visitor.visit_f64(x),
+            Self::Date(days) => visitor.visit_string(IsoDate(i64::from(days)).to_string()),
+            Self::Time(ms) => visitor.visit_string(IsoTime::new(ms)?.to_string()),
+            Self::Timestamp(ns) => visitor.visit_string(IsoTimestamp(ns).to_string()),
             Self::Guid(g) => visitor.visit_bytes(&g),
             Self::Text(t) => visitor.visit_str(t.as_str()?),
         }
@@ -325,5 +344,88 @@ impl<'de> Deserializer<'de> for Cell<'_> {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
         unit unit_struct newtype_struct tuple_struct map struct enum identifier
         ignored_any
+    }
+}
+
+// ---- ISO 8601 ----
+
+/// Days from 1970-01-01 to 2000-01-01, the core's epoch.
+const DAYS_1970_TO_2000: i64 = 10_957;
+/// Nanoseconds in a day.
+const NS_PER_DAY: i64 = 86_400_000_000_000;
+
+/// A date, in the core's days since 2000-01-01, as ISO 8601 writes it:
+/// `YYYY-MM-DD`, and past the years 0 to 9999 a sign and six digits,
+/// `+010000-01-01`, the expanded form jiff and chrono read.
+struct IsoDate(i64);
+
+impl fmt::Display for IsoDate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Howard Hinnant's `civil_from_days`: a proleptic Gregorian date of
+        // days since 1970-01-01, counted in 400-year eras of 146_097 days
+        // that start on 0000-03-01, so a leap day ends its year.
+        let z = self.0 + DAYS_1970_TO_2000 + 719_468;
+        let era = z.div_euclid(146_097);
+        let doe = z.rem_euclid(146_097);
+        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+        let mp = (5 * doy + 2) / 153;
+        let day = doy - (153 * mp + 2) / 5 + 1;
+        let month = if mp < 10 { mp + 3 } else { mp - 9 };
+        let year = yoe + era * 400 + i64::from(month <= 2);
+        if (0..=9999).contains(&year) {
+            write!(f, "{year:04}-{month:02}-{day:02}")
+        } else {
+            write!(f, "{year:+07}-{month:02}-{day:02}")
+        }
+    }
+}
+
+/// A time of day, in milliseconds since midnight, as ISO 8601 writes it:
+/// `HH:MM:SS.mmm`.
+struct IsoTime(i32);
+
+impl IsoTime {
+    /// `ms` as a time of day.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a time outside one day, which the core holds
+    /// and ISO 8601 has no form for.
+    fn new(ms: i32) -> Result<Self> {
+        if (0..86_400_000).contains(&ms) {
+            Ok(Self(ms))
+        } else {
+            Err(Error::msg(
+                ErrorCode::Range,
+                format!("time {ms} ms is outside one day, so it has no ISO 8601 form"),
+            ))
+        }
+    }
+}
+
+impl fmt::Display for IsoTime {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ms = self.0;
+        let (h, m, s) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
+        write!(f, "{h:02}:{m:02}:{s:02}.{:03}", ms % 1000)
+    }
+}
+
+/// An instant, in nanoseconds since 2000-01-01 00:00 UTC, as RFC 3339
+/// writes it in UTC: `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`.
+struct IsoTimestamp(i64);
+
+impl fmt::Display for IsoTimestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (days, ns) = (self.0.div_euclid(NS_PER_DAY), self.0.rem_euclid(NS_PER_DAY));
+        let secs = ns / 1_000_000_000;
+        let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+        write!(
+            f,
+            "{}T{h:02}:{m:02}:{s:02}.{:09}Z",
+            IsoDate(days),
+            ns % 1_000_000_000
+        )
     }
 }
