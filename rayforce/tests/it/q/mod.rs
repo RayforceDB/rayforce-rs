@@ -884,6 +884,38 @@ fn a_refused_connect_carries_the_os_error() {
     .unwrap();
 }
 
+/// The thread's errno set to `code`, as an earlier, unrelated call that
+/// failed would leave it.
+fn set_errno(code: libc::c_int) {
+    #[cfg(target_os = "linux")]
+    // SAFETY: no precondition; answers the calling thread's errno slot.
+    let slot = unsafe { libc::__errno_location() };
+    #[cfg(target_os = "macos")]
+    // SAFETY: no precondition; answers the calling thread's errno slot.
+    let slot = unsafe { libc::__error() };
+    // SAFETY: `slot` is this thread's own errno, live while the thread is.
+    unsafe { *slot = code };
+}
+
+/// rayforce-q answers a host that does not resolve with its socket code and
+/// sets no errno, which glibc's getaddrinfo leaves as it found it: the cause
+/// was whatever an earlier call had left there, a stale `EBADF` here, or
+/// `Undefined error: 0 (os error 0)`.
+#[test]
+fn a_host_that_does_not_resolve_names_no_os_error() {
+    Runtime::scope(|rt| {
+        let addr = "no-such-host.invalid:5010";
+        let opts = q::ConnectOptions::default();
+        set_errno(libc::EBADF);
+        let e = q::Connection::connect(rt, addr, &opts).expect_err("unresolved");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert!(!e.to_string().contains("os error"), "{e}");
+        assert_eq!(support::io_kind(&e), Some(std::io::ErrorKind::Other), "{e}");
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn connect_refuses_a_zero_keepalive_budget() {
     Runtime::scope(|rt| {

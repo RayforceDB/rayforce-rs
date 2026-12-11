@@ -347,21 +347,40 @@ impl ConnectOptions {
     }
 }
 
+/// Set the calling thread's errno to 0, so a failure that sets none reads
+/// as 0 rather than as an earlier call's: the guard in [`connect_error`].
+fn clear_errno() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: no precondition; answers the calling thread's errno slot.
+    let slot = unsafe { libc::__errno_location() };
+    #[cfg(target_os = "macos")]
+    // SAFETY: no precondition; answers the calling thread's errno slot.
+    let slot = unsafe { libc::__error() };
+    // SAFETY: `slot` is this thread's own errno, live while the thread is.
+    unsafe { *slot = 0 };
+}
+
 /// The error for a failed `q_connect_opts`, which answered `code`; `os` is
 /// `errno` as the call left it. A failure of the link carries a
 /// `std::io::Error` of its kind as the cause, as an ipc connect's does.
 fn connect_error(code: c_int, os: std::io::Error, context: String) -> Error {
     match code {
-        // Guard for a rayforce-q bug: its connect with a timeout reads the
-        // failure with SO_ERROR and leaves errno at the EINPROGRESS of its
-        // non-blocking connect, which names no failure, so the cause says
-        // only that it failed. Remove at the rayforce-q pin bump that fixes
-        // it; `a_refused_connect_carries_the_os_error` fails then.
-        sys::Q_ERR_SOCKET if os.raw_os_error() == Some(libc::EINPROGRESS) => Error::caused(
-            ErrorCode::Io,
-            context,
-            std::io::Error::other("connection failed"),
-        ),
+        // Guard for two rayforce-q bugs that leave errno naming no failure,
+        // so the cause says only that it failed: a host that does not
+        // resolve fails in getaddrinfo, which answers its own code and
+        // leaves errno as it found it, 0 by `clear_errno`, and a connect with
+        // a timeout reads the failure with SO_ERROR and leaves errno at the
+        // EINPROGRESS of its non-blocking connect. Remove at the rayforce-q
+        // pin bump that fixes them, with `clear_errno`;
+        // `a_host_that_does_not_resolve_names_no_os_error` and
+        // `a_refused_connect_carries_the_os_error` fail then.
+        sys::Q_ERR_SOCKET if matches!(os.raw_os_error(), Some(0 | libc::EINPROGRESS)) => {
+            Error::caused(
+                ErrorCode::Io,
+                context,
+                std::io::Error::other("connection failed"),
+            )
+        }
         sys::Q_ERR_SOCKET => Error::caused(ErrorCode::Io, context, os),
         sys::Q_ERR_TIMEOUT => Error::caused(
             ErrorCode::Io,
@@ -466,9 +485,10 @@ impl Connection {
     /// - [`ErrorCode::Io`]: the socket failed or the connect timed out. It
     ///   carries a `std::io::Error` as its cause, which
     ///   [`Error::get_ref`](crate::Error::get_ref) returns: the OS error,
-    ///   such as `std::io::ErrorKind::ConnectionRefused`, or `TimedOut`. With
-    ///   a connect timeout set, rayforce-q keeps no OS error for a refused
-    ///   connect, and the cause's kind is `Other`.
+    ///   such as `std::io::ErrorKind::ConnectionRefused`, or `TimedOut`.
+    ///   rayforce-q keeps no OS error for a host that does not resolve, nor,
+    ///   with a connect timeout set, for a refused connect, and there the
+    ///   cause's kind is `Other`.
     /// - [`ErrorCode::Access`]: the handshake failed. rayforce-q has one code
     ///   for a rejected login and a peer that hung up during the handshake.
     /// - [`ErrorCode::Range`]: a zero timeout or keepalive budget, a timeout
@@ -491,6 +511,7 @@ impl Connection {
             .map_or((std::ptr::null(), std::ptr::null()), |(user, password)| {
                 (user.as_ptr(), password.as_ptr())
             });
+        clear_errno();
         // SAFETY: `host` is NUL-terminated and `user` and `password` null or
         // NUL-terminated, all outliving the call, which only reads them; the
         // fd it answers is ours to close.
