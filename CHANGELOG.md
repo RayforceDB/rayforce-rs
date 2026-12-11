@@ -15,8 +15,8 @@ else, which the compiler will not point out.
 #### Imports
 
 The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
-`Result`, and the macros `row!` and `columns!`, which `#[macro_export]`
-places there. Every other item has one path, in its module; `env`, `ipc`
+`Result`, and the macros `row!`, `columns!` and `table!`, which
+`#[macro_export]` places there. Every other item has one path, in its module; `env`, `ipc`
 and `q` keep theirs.
 
 - `rayforce::Guid` and `rayforce::VecElem` → `rayforce::types::Guid` and
@@ -134,7 +134,7 @@ and `q` keep theirs.
   anything that converts into a value, so `get(&k)` still compiles and
   `get(sym("a"))` needs no `Value` built first.
   `Value::dict(keys, values)` returns a `Result`: add `?`.
-- `insert_row(&[Value::try_from(sym("A"))?, Value::try_from(1.5)?])` →
+- `insert_row(&[Value::sym("A"), Value::f64(1.5)])` →
   `insert_row(row![sym("A"), 1.5])`, and
   `insert_columns(&[..])` and `upsert_columns(n, &[..])` the same with
   `columns![..]`. The `&[Value]` forms still compile, as does an array, a
@@ -391,8 +391,7 @@ and `q` keep theirs.
   - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
     `bind_unary`;
   - `ErrorCode::Length` for `insert_columns` given columns of different
-    lengths, and for `insert_columns` and `upsert_columns` given another
-    count of columns than the table has;
+    lengths;
   - `ErrorCode::Limit` for a `Runtime::scope` called while another
     thread's scope runs: back off and retry. A nested scope, a bug, keeps
     `ErrorCode::Other`.
@@ -524,7 +523,7 @@ and `q` keep theirs.
   element types, query builders, expression functions, the runtime's free
   functions and the q and IPC types side by side. The root now holds
   `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and `Result`, beside the
-  macros `row!` and `columns!`;
+  macros `row!`, `columns!` and `table!`;
   `rayforce::types` holds the kinds, the element types with `Sym` and
   `Str`, `Type`, `Elem` and the iterators; `rayforce::text` holds `sym`,
   `string` and the text types; `rayforce::expr` holds `col`, `lit`,
@@ -680,8 +679,8 @@ and `q` keep theirs.
   1.x `read_csv`, `write_csv`, `save_splayed`, `load_splayed` and
   `load_parted` are gone. A setter takes the value and returns it, so one
   value, kept in a `let`, serves both directions and save and load agree on
-  the layout. `Parted` has no `save`, as the core has none; each partition
-  is written with `Splayed::in_db(root)`.
+  the layout. `Parted` has no `save` in this release; each partition is
+  written with `Splayed::in_db(root)`.
   - `Csv::new().load(rt, path)` leaves each column's type to the core,
     which reads text as symbols; `column_types(&[Elem])` names them, as
     `read_csv` required, and a save ignores them.
@@ -1166,8 +1165,10 @@ and `q` keep theirs.
 - **`RequestEnd::error()` gives the error a failed request ended with**,
   its code and the core's message, where the end kept the code alone. For an
   ASYNC request it is the only record: the core frees the error
-  (RayforceDB/rayforce#1962). A request the loop runs nested in another has
-  no end of its own, so its error is not recorded.
+  (RayforceDB/rayforce#1962). It is the core's copy: `ErrorCode::Other`
+  reads back as `ErrorCode::Domain`, the message holds at most 255 bytes,
+  and a cause is gone. A request the loop runs nested in another has no end
+  of its own, so its error is not recorded.
 
 - **Breaking: a `Runtime::scope` called while another thread's runs fails
   with `ErrorCode::Limit`**, where it was `ErrorCode::Other`, the code a
@@ -1379,10 +1380,12 @@ and `q` keep theirs.
   listener or the hooks failed, `.serve.guard`, the native function the
   hooks call, stayed bound; it is removed with the hooks now.
 
-- **Breaking: `Value::table` refuses names and columns of different counts,
-  or columns of different lengths, with `ErrorCode::Domain`**, the code the
-  core's own `table` gives, where it gave `ErrorCode::Other`. Match on
-  `ErrorCode::Domain` where you matched `ErrorCode::Other`.
+- **Breaking: `Value::table` and `Value::table_from` refuse columns of
+  different lengths, and `table_from` names and columns of different
+  counts, with `ErrorCode::Domain`**, the code the core's own `table`
+  gives, where it gave `ErrorCode::Other`. Match on `ErrorCode::Domain`
+  where you matched `ErrorCode::Other`. `Value::table` takes arrays, so a
+  count that differs there does not compile.
 
 - **Breaking: binding a handler takes the names `set_global` takes.**
   `bind_vary` and `bind_unary` refuse a name under `.`, the system
