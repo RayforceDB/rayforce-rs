@@ -131,16 +131,17 @@ make release VERSION=X.Y.Z   # opens "release: X.Y.Z" into dev
 make ship                    # after it is merged: opens the dev -> master pull request "X.Y.Z"
 ```
 
+A stable release after a pre-release first sets the guide's install lines in
+`docs/docs/content` back to the major version (`"2"`, `cargo add rayforce`) on `dev`, and
+drops its pre-release note, since a pre-release does not deploy the docs site;
+`make release` refuses until it does.
+
 `make release` bumps the version in `Cargo.toml` and `Cargo.lock` and turns the
 changelog's `## Unreleased` heading into `## X.Y.Z - <date>`. The `dev` → `master` pull
 request is checked for its title, the version and the changelog section, and is merged
 with a **merge commit**, never a squash: the merge commit's second parent is `dev`'s head,
 so the next release shows only what is new. A squash would leave `master` with a commit
 `dev` does not have, and the next release would show conflicts that are not real.
-
-A stable release after a pre-release first sets the guide's install lines in
-`docs/docs/content` back to the major version (`"2"`, `cargo add rayforce`) on `dev`, since
-a pre-release does not deploy the docs site; `make release` refuses until it does.
 
 The merge starts `.github/workflows/release.yml`, which runs the whole of CI again,
 publishes `rayforce-sys` and `rayforce` to crates.io, and creates the tag and the GitHub
