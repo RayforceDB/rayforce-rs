@@ -190,7 +190,7 @@ fn main() {
     let include = core.join("include");
 
     sanitize_libclang_path();
-    build_core_lib(&core, core_is_vendored);
+    let version = build_core_lib(&core, core_is_vendored);
 
     // --- Q IPC client + server (rayforce-q's q.c / q_server.c) ---
     // Linked BEFORE librayforce so their undefined `ray_*` symbols resolve from
@@ -309,7 +309,6 @@ fn main() {
     // `make lib` defines it on the command line from the same `RAY_VERSION`.
     // Defined in a header of its own rather than with `-D`, so bindgen sees
     // the macros and computes `RAY_VERSION_NUMBER` from them.
-    let version = core_version(&core, core_is_vendored);
     let mut parts = version.split('.');
     let defines: String = ["MAJOR", "MINOR", "PATCH"]
         .iter()
@@ -401,41 +400,6 @@ fn write_bindings(builder: bindgen::Builder, file: &str) {
         .unwrap_or_else(|e| panic!("failed to generate {file}: {e}"))
         .write_to_file(out_dir().join(file))
         .unwrap_or_else(|e| panic!("failed to write {file}: {e}"));
-}
-
-/// The version `make lib` compiles the core with. The vendored core is
-/// [`CORE_VERSION`], passed to make as `RAY_VERSION`. A `RAYFORCE_SRC`
-/// checkout gets what its Makefile picks itself: `RAY_VERSION` from the
-/// environment when set, else the checkout's newest `vX.Y.Z` tag, and 0.0.0
-/// for an empty answer, a set but empty `RAY_VERSION` included (make's `?=`
-/// keeps a set variable). A tag made after the build does not rebuild the
-/// bindings.
-fn core_version(core: &Path, vendored: bool) -> String {
-    if vendored {
-        return CORE_VERSION.to_string();
-    }
-    println!("cargo:rerun-if-env-changed=RAY_VERSION");
-    let version = env::var("RAY_VERSION").unwrap_or_else(|_| {
-        Command::new("git")
-            .args([
-                "tag",
-                "--list",
-                "v[0-9]*.[0-9]*.[0-9]*",
-                "--sort=-v:refname",
-            ])
-            .current_dir(core)
-            .output()
-            .ok()
-            .and_then(|out| {
-                let tags = String::from_utf8(out.stdout).ok()?;
-                Some(tags.lines().next()?.trim_start_matches('v').to_string())
-            })
-            .unwrap_or_default()
-    });
-    match version.trim() {
-        "" => "0.0.0".to_string(),
-        v => v.to_string(),
-    }
 }
 
 /// Types the `RAY_FN_*` constants `u8`, the `uint8_t fn_attrs` that
@@ -682,13 +646,17 @@ fn core_flavour() -> Flavour {
     }
 }
 
-/// Run the core's `make lib`. `stamp_version` is set when the core is our
-/// pinned submodule staged under OUT_DIR, rather than a `RAYFORCE_SRC`
-/// checkout building in place with its own git history. It selects whether to
-/// pass `RAY_VERSION`/`GIT_HASH`, and nothing else — object invalidation is
-/// deliberately not gated on it, because either tree can flip [`Flavour`] or
-/// `RAY_MARCH`. See [`invalidate_on_stamp_change`].
-fn build_core_lib(core: &Path, stamp_version: bool) {
+/// Run the core's `make lib`, and answer the version it compiled the library
+/// with: `RAY_VERSION` as make resolves it, see [`ray_version`].
+///
+/// `stamp_version` is set when the core is our pinned submodule staged under
+/// OUT_DIR, rather than a `RAYFORCE_SRC` checkout building in place with its
+/// own git history. It selects whether to pass `RAY_VERSION`/`GIT_HASH`, or
+/// leave make to read `RAY_VERSION` from the environment, and nothing else —
+/// object invalidation is deliberately not gated on it, because
+/// either tree can flip [`Flavour`] or `RAY_MARCH`. See
+/// [`invalidate_on_stamp_change`].
+fn build_core_lib(core: &Path, stamp_version: bool) -> String {
     // Cargo budgets build-script parallelism via NUM_JOBS. Without it make runs
     // serially — minutes of wall clock for ~100 translation units at -O3, which
     // matters inside docs.rs's capped build.
@@ -723,17 +691,24 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
         // repository rather than falling back to "unknown".
         defs.push(format!("RAY_VERSION={CORE_VERSION}"));
         defs.push(format!("GIT_HASH={CORE_COMMIT}"));
+    } else {
+        // Undefined here, make takes it from the environment.
+        println!("cargo:rerun-if-env-changed=RAY_VERSION");
     }
     invalidate_on_stamp_change(core, &defs.join(" "));
 
-    // The definition above is make's only source of `RAY_MARCH`: `?=` would
-    // keep an empty value from the environment and compile a bare `-march=`.
-    let status = Command::new("make")
-        .env_remove("RAY_MARCH")
+    // The build and the version query are this one command, so the version
+    // is make's answer under the definitions it compiled with.
+    let make = || {
+        let mut make = Command::new("make");
+        // The definition above is make's only source of `RAY_MARCH`: `?=` would
+        // keep an empty value from the environment and compile a bare `-march=`.
+        make.env_remove("RAY_MARCH").args(&defs).current_dir(core);
+        make
+    };
+    let status = make()
         .arg("lib")
         .arg(format!("-j{jobs}"))
-        .args(&defs)
-        .current_dir(core)
         .status()
         .expect("failed to invoke `make` to build librayforce.a");
     assert!(
@@ -747,4 +722,34 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
         "make lib succeeded but librayforce.a is missing in {}",
         core.display()
     );
+    ray_version(make())
+}
+
+/// `RAY_VERSION` as the core's Makefile resolves it, asked of `make`: the
+/// rule stays the Makefile's alone, so the bindings cannot drift from the
+/// version the library was compiled with when a core changes it.
+fn ray_version(mut make: Command) -> String {
+    let probe = out_dir().join("print-ray-version.mk");
+    fs::write(&probe, "print-ray-version:\n\t@echo '$(RAY_VERSION)'\n")
+        .unwrap_or_else(|e| panic!("failed to write {}: {e}", probe.display()));
+    // An outer make's `-w`, inherited through MAKEFLAGS, would print the
+    // directory make enters on stdout, around the version.
+    let out = make
+        .args(["-s", "--no-print-directory", "-f", "Makefile", "-f"])
+        .arg(&probe)
+        .arg("print-ray-version")
+        .output()
+        .expect("failed to invoke `make` for the core's RAY_VERSION");
+    assert!(
+        out.status.success(),
+        "`make print-ray-version` failed (exit {:?}): {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(
+        !version.is_empty(),
+        "the core's Makefile resolves no RAY_VERSION"
+    );
+    version
 }

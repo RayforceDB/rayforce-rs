@@ -9,8 +9,12 @@
 //! `RAY_VERSION_MAJOR`, `RAY_VERSION_MINOR`, `RAY_VERSION_PATCH` and
 //! `RAY_VERSION_NUMBER` are the version the core was compiled with: the
 //! pinned release for the vendored core. For a core built from `RAYFORCE_SRC`
-//! they are what that checkout's Makefile stamps: `RAY_VERSION` from the
-//! environment, else the checkout's newest `vX.Y.Z` tag, else 0.0.0.
+//! they are the `RAY_VERSION` that checkout's Makefile resolves, asked of
+//! `make` itself. The core's rule today takes `RAY_VERSION` from the
+//! environment when set, else the checkout's newest `vX.Y.Z` tag, and reads an
+//! empty answer as 0.0.0. A tag made later reaches neither the library nor the
+//! constants until something else rebuilds the core, such as an edit under its
+//! `src/`.
 //!
 //! The header's function-like macros (`ray_type`, `ray_len`, `ray_data`,
 //! `RAY_IS_ERR`, `RAY_IS_NULL`, …) are not emitted by bindgen — the safe crate
