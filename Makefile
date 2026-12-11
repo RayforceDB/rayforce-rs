@@ -61,6 +61,17 @@ export RUST_TEST_THREADS := 1
 # Generated bindings and the -sys crate's shim are not what the tests are for.
 COV_IGNORE := --ignore-filename-regex '(rayforce-sys/|/out/bindings\.rs)'
 
+# The opt-in features: `check` lints each alone and `test-features` tests each
+# alone, so a feature named here gets both.
+OPT_FEATURES := jiff chrono serde
+
+# A line break: a $(foreach) that ends each word with it writes one recipe line
+# per word, each echoed and run on its own, the first to fail stopping make.
+define newline
+
+
+endef
+
 help: ## List the targets
 	@awk -F':.*## ' '/^[a-z-]+:.*## / { printf "  %-14s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
@@ -84,9 +95,7 @@ tool-spec: ## Print a pinned tool's install spec, name@version: TOOL=cargo-deny
 check: ## Formatting, clippy and rustdoc, with warnings denied
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
-	cargo clippy --workspace --all-targets --features jiff --locked -- -D warnings
-	cargo clippy --workspace --all-targets --features chrono --locked -- -D warnings
-	cargo clippy --workspace --all-targets --features serde --locked -- -D warnings
+	$(foreach f,$(OPT_FEATURES),cargo clippy --workspace --all-targets --features $(f) --locked -- -D warnings$(newline))
 	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 
 test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go to cargo test
@@ -97,9 +106,7 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 # CI's feature legs, one per opt-in feature: the default features have none,
 # so each feature's code compiles only in its own leg.
 test-features: ## The suite once per opt-in feature, each alone; ARGS go to cargo test
-	$(MAKE) test ARGS="--features jiff $(ARGS)"
-	$(MAKE) test ARGS="--features chrono $(ARGS)"
-	$(MAKE) test ARGS="--features serde $(ARGS)"
+	$(foreach f,$(OPT_FEATURES),$(MAKE) test ARGS="--features $(f) $(ARGS)"$(newline))
 
 # A pull request's `make test` runs the property-based lifecycle test at a few
 # hundred cases; this is the weekly run's count. CORE=debug arms the detector,
