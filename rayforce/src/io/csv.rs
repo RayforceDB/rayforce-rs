@@ -4,6 +4,8 @@ use super::path_atom;
 use crate::error::{owned, Result};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::types::{Elem, Sym, Table, Type, Vector};
+#[cfg(doc)]
+use crate::types::{Str, B8, F64, I32, I64, U8};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::path::Path;
@@ -12,8 +14,11 @@ use std::path::Path;
 /// per row. A load parses the whole file into memory.
 ///
 /// Without [`column_types`](Self::column_types) a load leaves the core to
-/// detect each column's type, and text reads back as [`Sym`]; name the
-/// types to keep a [`Str`](crate::types::Str) column.
+/// detect each column's type by how its text looks, so a save and a load
+/// keep a column's type only when `column_types` names it: a [`Str`] column
+/// reads back as [`Sym`], a [`Sym`] that looks like a number, a date or a
+/// boolean as that type, `007` as the [`I64`] 7, and a whole-number [`F64`]
+/// or an [`I32`] as an `I64`.
 ///
 /// ```
 /// use rayforce::io::Csv;
@@ -58,14 +63,39 @@ impl Csv {
 
     /// Read the table at `path`.
     ///
+    /// The core reads leniently, and says nothing of a cell it could not
+    /// keep: a cell that does not read as its column's type, or holds a
+    /// number past the type's range, loads as a null, or as `false` in a
+    /// [`B8`] column and `0` in a [`U8`] one, which have no null. A short
+    /// row is padded with nulls, and cells past the last column are
+    /// dropped.
+    ///
+    /// ```
+    /// use rayforce::io::Csv;
+    /// use rayforce::types::Elem;
+    /// use rayforce::Runtime;
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let path = std::env::temp_dir().join(format!("rayforce-doc-lenient-{}.csv", std::process::id()));
+    ///     std::fs::write(&path, "a,b\nabc,1\n2\n").expect("a temporary file");
+    ///     let t = Csv::new().column_types(&[Elem::I64, Elem::I64]).load(rt, &path)?;
+    ///     assert_eq!(t.column("a")?.expect("a").to_string(), "[0Nl 2]");
+    ///     assert_eq!(t.column("b")?.expect("b").to_string(), "[1 0Nl]");
+    ///     # std::fs::remove_file(&path).ok();
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
     /// # Errors
     ///
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) when the file cannot be
-    /// read; [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a path
-    /// holding a NUL; the core's error for a file it cannot parse, or not
-    /// as the column types named;
-    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot
-    /// allocate the string that carries the path.
+    /// read, an empty path included;
+    /// [`ErrorCode::Length`](crate::ErrorCode::Length) when
+    /// [`column_types`](Self::column_types) names another count of columns
+    /// than the file has; [`ErrorCode::Domain`](crate::ErrorCode::Domain)
+    /// for a path holding a NUL; [`ErrorCode::Oom`](crate::ErrorCode::Oom)
+    /// when the core cannot allocate the string that carries the path.
     pub fn load(&self, _rt: &Runtime, path: impl AsRef<Path>) -> Result<Value<Table>> {
         self.load_at(path.as_ref())
     }
@@ -99,11 +129,19 @@ impl Csv {
     ///
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) when the file cannot be
     /// written, its directory missing included;
+    /// [`ErrorCode::Type`](crate::ErrorCode::Type), from the core, for an
+    /// empty path and for a table with no columns;
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a path holding a
     /// NUL; [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot
     /// allocate the string that carries the path.
     pub fn save(&self, table: &Value<Table>, path: impl AsRef<Path>) -> Result<()> {
-        let path = path_atom(path.as_ref())?;
+        Self::save_at(table, path.as_ref())
+    }
+
+    /// The save, which no setter changes: the column types are read side
+    /// only.
+    fn save_at(table: &Value<Table>, path: &Path) -> Result<()> {
+        let path = path_atom(path)?;
         let mut args = [table.as_ptr(), path.as_ptr()];
         // SAFETY: on the runtime's thread (building the path atom asserted
         // it). The builtin only reads its `n` arguments and keeps none

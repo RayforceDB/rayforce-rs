@@ -682,8 +682,12 @@ and `q` keep theirs.
   the layout. `Parted` has no `save` in this release; each partition is
   written with `Splayed::in_db(root)`.
   - `Csv::new().load(rt, path)` leaves each column's type to the core,
-    which reads text as symbols; `column_types(&[Elem])` names them, as
-    `read_csv` required, and a save ignores them.
+    which detects it by how the text looks, so a save and a load keep a
+    column's type only when `column_types(&[Elem])` names it: text reads
+    back as symbols, a symbol that looks like a number, a date or a boolean
+    as that type, and a whole-number `F64` or an `I32` as an `I64`.
+    `column_types` names the types, as `read_csv` required, and a save
+    ignores them.
   - `Splayed::new()` keeps a table at the directory given, its symbols in
     `<dir>/.sym`; `Splayed::in_db(root)` keeps each table at
     `<root>/<name>` and their symbols in one `<root>/.sym`. `sym(path)`

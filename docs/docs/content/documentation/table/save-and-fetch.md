@@ -33,10 +33,19 @@ Runtime::scope(|_rt| {
 ## Reading — `Csv::load`
 
 `Csv::new().load(rt, path)` reads a CSV and leaves each column's type to the
-core, which detects it: text reads back as symbols. `column_types(&[Elem])`
-names the type of each column instead, one per column in the file's order,
-which keeps a string column a string column. A `Csv` holds its column types for
-both directions, and a save ignores them.
+core, which detects it by how the text looks. A save and a load keep a column's
+type only when you name it: a string column reads back as symbols, a symbol
+that looks like a number, a date or a boolean as that type, `007` as the
+integer 7, and a whole-number `F64` or an `I32` as an `I64`.
+`column_types(&[Elem])` names the type of each column instead, one per column
+in the file's order. A `Csv` holds its column types for both directions, and a
+save ignores them.
+
+!!! warning "A load drops what it cannot read, with no error"
+    The core reads leniently. A cell that does not read as its column's type,
+    or a number past the type's range, loads as a null, or as `false` in a `B8`
+    column and `0` in a `U8` one, which have no null. A short row is padded
+    with nulls, and cells past the last column are dropped.
 
 ```rust
 # use rayforce::io::Csv;
