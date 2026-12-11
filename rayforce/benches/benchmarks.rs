@@ -3,7 +3,9 @@
 //! Run with `cargo bench -p rayforce`. Highlights the design's headline wins:
 //! single-`memcpy` column construction, chunked `collect` and `extend` (vs. a
 //! push per element), zero-copy `&[I64]` reads (vs. boxing each element),
-//! engine-side aggregation, group-by, and serialization.
+//! engine-side aggregation, group-by, and serialization; with the `serde`
+//! feature, `cargo bench -p rayforce --features serde`, a wide table's rows
+//! read into structs.
 //!
 //! The core is single-threaded with one live runtime per process; Criterion
 //! runs benchmark routines synchronously on one thread, so a single
@@ -164,6 +166,34 @@ fn bench_serde(c: &mut Criterion, rt: &Runtime) {
     g.finish();
 }
 
+/// A row of a 90-column table that names 5 of its columns: every row walks
+/// all 90 names, the 85 it lacks included.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+#[expect(dead_code, reason = "a field's read is the cost measured")]
+struct FiveOf90 {
+    c00: i64,
+    c22: i64,
+    c45: i64,
+    c67: i64,
+    c89: i64,
+}
+
+#[cfg(feature = "serde")]
+fn bench_from_table(c: &mut Criterion, rt: &Runtime) {
+    const ROWS: usize = 10_000;
+    let names: Vec<String> = (0..90).map(|i| format!("c{i:02}")).collect();
+    let column = rt.eval(&format!("(til {ROWS})")).unwrap();
+    let t = Value::table_from(&names, vec![column; names.len()]).unwrap();
+
+    let mut g = c.benchmark_group("from_table");
+    g.throughput(Throughput::Elements(ROWS as u64));
+    g.bench_function("90_columns_5_fields", |b| {
+        b.iter(|| black_box(rayforce::serde::from_table::<FiveOf90>(&t).unwrap().len()));
+    });
+    g.finish();
+}
+
 // Hand-rolled `criterion_main!`: every benchmark has to run inside one scope,
 // since the runtime is torn down when it ends.
 fn main() {
@@ -174,6 +204,8 @@ fn main() {
         bench_aggregation(&mut c, rt);
         bench_query(&mut c);
         bench_serde(&mut c, rt);
+        #[cfg(feature = "serde")]
+        bench_from_table(&mut c, rt);
         c.final_summary();
         Ok(())
     })
