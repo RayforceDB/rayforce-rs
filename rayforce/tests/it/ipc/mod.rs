@@ -454,6 +454,34 @@ fn a_handshake_cut_short_carries_connection_aborted() {
     .unwrap();
 }
 
+/// A peer that answers the handshake with an auth byte no client knows,
+/// 0x05: the server spoke, so nothing was cut short.
+#[test]
+fn a_handshake_reply_this_client_does_not_know_carries_invalid_data() {
+    fn odd_reply(sock: &mut TcpStream) -> bool {
+        let mut hs = [0u8; 2];
+        sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x05]).is_ok()
+    }
+    Runtime::scope(|rt| {
+        let port = support::peer(odd_reply, support::linger);
+        let e = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .expect_err("the reply is not one the client knows");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert!(e.to_string().ends_with("unexpected handshake reply"), "{e}");
+        assert_eq!(
+            support::io_kind(&e),
+            Some(std::io::ErrorKind::InvalidData),
+            "{e}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_timeout_of_zero_or_past_i32_max_ms_is_range() {
     Runtime::scope(|rt| {

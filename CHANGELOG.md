@@ -1174,10 +1174,11 @@ and `q` keep theirs.
   A failed connect carries a code a caller can match, where every one
   carried `ErrorCode::Other`. `ipc::Connection::connect` gives
   `ErrorCode::Io` for a refused connection, a timeout, a socket error
-  (wrapping the OS error), a handshake cut short, a transport policy refusal
-  and a failed upgrade; `ErrorCode::Access` for a missing or rejected
-  password; `ErrorCode::Version` for another wire version;
-  `ErrorCode::Range` for a `user:password` past 254 bytes; and
+  (wrapping the OS error), a handshake cut short, a handshake reply it does
+  not know, a transport policy refusal and a failed upgrade;
+  `ErrorCode::Access` for a missing or rejected password;
+  `ErrorCode::Version` for another wire version; `ErrorCode::Range` for a
+  `user:password` past 254 bytes; and
   `ErrorCode::Limit` when the core runs out of memory or connections.
   `q::Connection::connect` gives `ErrorCode::Io` for a socket failure or a
   timeout, and `ErrorCode::Access` for a failed login, which rayforce-q also
@@ -1189,11 +1190,12 @@ and `q` keep theirs.
   Each `ErrorCode::Io` failure of the link carries a `std::io::Error` as its
   cause, which `Error::get_ref` returns, so a retry tells a refusal from a
   timeout by its `std::io::ErrorKind`, not by the text: `ConnectionRefused`,
-  `TimedOut`, `ConnectionAborted` for a handshake cut short, `Unsupported`
-  for a transport policy refusal, `Other` for a failed upgrade, and the OS
-  error's own kind for a socket error. A q connect gets `Other` for a host
-  that does not resolve, and, with a connect timeout set, for a refusal, as
-  rayforce-q keeps no OS error then. The ipc messages read as before; a q
+  `TimedOut`, `ConnectionAborted` for a handshake cut short, `InvalidData`
+  for a handshake reply it does not know, `Unsupported` for a transport
+  policy refusal, `Other` for a failed upgrade, and the OS error's own kind
+  for a socket error. A q connect gets `Other` for a host that does not
+  resolve, and, with a connect timeout set, for a refusal, as rayforce-q
+  keeps no OS error then. The ipc messages read as before; a q
   one gains a colon after the address, `Q: connect to host:5010: timed
   out`, and a refused or failed socket ends with the OS error's text, where
   1.x printed `connection failed`.
