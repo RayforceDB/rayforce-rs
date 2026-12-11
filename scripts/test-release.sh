@@ -1,0 +1,349 @@
+#!/usr/bin/env bash
+# Test the release scripts end to end: `make release` (scripts/release-pr.sh),
+# scripts/check-guide.sh, and the check .github/workflows/release-pr.yml runs on
+# the dev -> master pull request, against the deploy rule in
+# .github/workflows/docs.yml.
+#
+# Each case runs in a scratch repository seeded from a snapshot of this worktree
+# as it stands, untracked files included and tmp/ left out, with no history.
+# `make release` runs in a clone of a scratch bare origin. gh and cargo are
+# stubs first on PATH, and git reads no global or system config, so the test
+# reaches no network and runs none of the user's hooks. Every scratch file sits
+# in one directory under tmp/, removed on exit.
+#
+# Needs bash, git, make, perl, ruby (to read the workflows' YAML) and tar.
+# usage: make test-scripts
+set -uo pipefail
+
+# A variable git sets for a hook, GIT_INDEX_FILE or GIT_DIR, would point the
+# scratch repositories' git at this one. An outer make's flags, -i or -k among
+# them, would reach the scratch makes.
+# shellcheck disable=SC2046 # one variable name per word
+unset $(git rev-parse --local-env-vars) MAKEFLAGS MFLAGS MAKELEVEL
+
+repo="$(cd "$(dirname "$0")/.." && pwd)"
+made_tmp=
+[ -d "$repo/tmp" ] || { mkdir "$repo/tmp" && made_tmp=1; } || exit 1
+work="$(mktemp -d "$repo/tmp/test-release.XXXXXX")" || exit 1
+cleanup() {
+  rm -rf "$work"
+  [ -z "$made_tmp" ] || rmdir "$repo/tmp" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+# The snapshot: the worktree as it stands, through a scratch index, before git
+# stops reading the user's config, so the user's ignore rules still apply. Not
+# `git add -A`, which refuses a pathspec naming an ignored tmp/.
+(cd "$repo" && cp "$(git rev-parse --git-path index)" "$work/index") || exit 1
+git -C "$repo" ls-files -z --cached --others --exclude-standard -- . ':(exclude)tmp' |
+  GIT_INDEX_FILE="$work/index" git -C "$repo" update-index -z --add --remove --stdin || exit 1
+tree="$(GIT_INDEX_FILE="$work/index" git -C "$repo" write-tree)" || exit 1
+git -C "$repo" archive --format=tar "$tree" >"$work/snapshot.tar" || exit 1
+
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
+  GIT_AUTHOR_NAME=test-release GIT_AUTHOR_EMAIL=test-release@example.invalid \
+  GIT_COMMITTER_NAME=test-release GIT_COMMITTER_EMAIL=test-release@example.invalid
+
+mkdir "$work/bin"
+cat >"$work/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+echo "gh stub: $*" >>"$GH_LOG"
+echo "https://example.invalid/pull/1"
+EOF
+cat >"$work/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+echo "cargo stub: $*" >>"$CARGO_LOG"
+EOF
+chmod +x "$work/bin/gh" "$work/bin/cargo"
+export PATH="$work/bin:$PATH" GH_LOG="$work/gh.log" CARGO_LOG="$work/cargo.log"
+stubs_first() {
+  if [ "$(command -v gh)" != "$work/bin/gh" ] || [ "$(command -v cargo)" != "$work/bin/cargo" ]; then
+    echo "test-release: the stubs are not first on PATH" >&2
+    exit 1
+  fi
+}
+stubs_first
+
+pre='[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+'
+inject='rayforce = { version = "2.0.0-beta.7", features = ["test"] }'
+page=docs/docs/content/get-started/installation.md
+
+# States of a seeded repository, each run in a fresh copy of the snapshot.
+# Every seed starts as dev before a release: at 1.9.0, with one changelog entry
+# under Unreleased, whatever this worktree's Cargo.toml and CHANGELOG.md hold.
+set_version() {
+  V="$1" perl -pi -e 's/^version = "[^"]*"$/version = "$ENV{V}"/;
+    s/^(rayforce-sys = \{ path = "rayforce-sys", version = ")[^"]*"/$1$ENV{V}"/' Cargo.toml
+}
+before_release() {
+  set_version 1.9.0
+  printf '# Changelog\n\n## Unreleased\n\n### Added\n\n- **An entry.** For the notes.\n' >CHANGELOG.md
+}
+# Cargo.toml carries the version and the changelog its section, as dev does
+# once the release pull request is merged.
+at_version() {
+  set_version "$1"
+  V="$1" perl -pi -e 's/^## Unreleased$/## $ENV{V} - 2026-12-11/' CHANGELOG.md
+}
+# A TOML block on the installation page, holding $1.
+# shellcheck disable=SC2016 # a Markdown fence, not a command
+add_line() { printf '\n```toml\n%s\n```\n' "$1" >>"$page"; }
+clean_guide() {
+  grep -rlE "$pre" docs | xargs -r perl -pi -e "s/$pre/2/g"
+  ! grep -rqE "$pre" docs || { echo "test-release: clean_guide left a pre-release" >&2; exit 1; }
+}
+beta_guide() {
+  clean_guide
+  add_line "$inject"
+}
+no_site() {
+  beta_guide
+  rm docs/mkdocs.yml
+}
+# The guide names $GUIDE_V.
+guide_names() {
+  clean_guide
+  add_line "rayforce = \"$GUIDE_V\""
+}
+
+# A repository holding the snapshot after "$@" ran in it, as one commit on dev.
+seed() { # dir, command...
+  local dir="$1"
+  shift
+  mkdir -p "$dir"
+  tar -x -C "$dir" -f "$work/snapshot.tar"
+  (cd "$dir" && before_release && "$@") || { echo "test-release: seeding $dir failed" >&2; exit 1; }
+  git -C "$dir" init -q -b dev
+  git -C "$dir" add -A
+  git -C "$dir" commit -q -m snapshot
+}
+
+pass=0
+failed=0
+check() { # name, command...
+  local name="$1"
+  shift
+  if "$@"; then
+    echo "PASS  $name"
+    pass=$((pass + 1))
+  else
+    echo "FAIL  $name"
+    failed=$((failed + 1))
+  fi
+}
+has() { grep -qF -- "$2" "$1"; }
+lacks() { ! grep -qF -- "$2" "$1"; }
+
+# make release: dev on a scratch bare origin, make run in a clone of it.
+release_case() { # name, version, state
+  local d="$work/release-$1"
+  seed "$d/seed" eval "$3"
+  git init -q --bare "$d/origin.git"
+  git -C "$d/seed" push -q "$d/origin.git" dev
+  git clone -q -b dev "$d/origin.git" "$d/clone"
+  [ "$(git -C "$d/clone" remote get-url origin)" = "$d/origin.git" ] ||
+    { echo "test-release: origin is not the scratch bare repository" >&2; exit 1; }
+  stubs_first
+  : >"$GH_LOG"
+  (cd "$d/clone" && make release VERSION="$2") >"$d/out" 2>"$d/err"
+  echo $? >"$d/rc"
+  cp "$GH_LOG" "$d/gh.log"
+  git -C "$d/origin.git" branch --list "release/$2" >"$d/branches"
+}
+proceeds() { [ "$(cat "$work/release-$1/rc")" = 0 ]; }
+stops() { ! proceeds "$1"; }
+no_gh() { [ ! -s "$work/release-$1/gh.log" ]; }
+pushed() { [ -s "$work/release-$1/branches" ]; }
+not_pushed() { ! pushed "$1"; }
+
+release_case stable-beta 2.0.0 beta_guide
+check "make release, stable VERSION, beta guide: stops" stops stable-beta
+check "  prints the guide's line" has "$work/release-stable-beta/err" "$inject"
+check "  says it names a pre-release" has "$work/release-stable-beta/err" "names a pre-release"
+check "  no gh call" no_gh stable-beta
+check "  no release branch pushed" not_pushed stable-beta
+
+release_case stable-clean 2.0.0 clean_guide
+check "make release, stable VERSION, clean guide: proceeds" proceeds stable-clean
+check "  gh pr create ran (stub)" has "$work/release-stable-clean/gh.log" "gh stub: pr create --base dev"
+check "  release/2.0.0 pushed" pushed stable-clean
+
+release_case pre-beta 2.0.0-beta.8 beta_guide
+check "make release, pre-release VERSION, beta guide: skips the check" proceeds pre-beta
+check "  gh pr create ran (stub)" has "$work/release-pre-beta/gh.log" "gh stub: pr create --base dev"
+check "  no guide lines printed" lacks "$work/release-pre-beta/err" "$inject"
+
+release_case no-site 2.0.0 no_site
+check "make release, stable VERSION, site missing: stops" stops no-site
+check "  names the missing config" has "$work/release-no-site/err" "has no docs/mkdocs.yml"
+check "  no gh call" no_gh no-site
+
+release_case bad-kind 2.0.0-gamma.1 clean_guide
+check "make release, VERSION outside the grammar: stops" stops bad-kind
+check "  prints the usage line" has "$work/release-bad-kind/err" "usage: make release"
+check "  prints the grammar check-guide.sh owns" has "$work/release-bad-kind/err" "(alpha|beta|rc)"
+check "  no gh call" no_gh bad-kind
+
+# release-pr.yml: the check step's script, run as Actions runs it, where
+# actions/checkout leaves the pull request's head.
+ruby -ryaml -e '
+  steps = YAML.load_file(ARGV[0])["jobs"]["version"]["steps"]
+  print steps.find { |s| s["name"] == "Check the pull request is a release of dev" }["run"]
+' "$repo/.github/workflows/release-pr.yml" >"$work/step.sh" || exit 1
+
+step_case() { # name, version, state
+  local d="$work/step-$1"
+  seed "$d" eval "$3 && at_version $2"
+  (cd "$d" && TITLE="$2" HEAD_REF=dev HEAD_REPO=o/r GITHUB_REPOSITORY=o/r \
+    bash --noprofile --norc -eo pipefail "$work/step.sh") >"$d.out" 2>"$d.err"
+  echo $? >"$d.rc"
+}
+src() { [ "$(cat "$work/step-$1.rc")" = "$2" ]; }
+
+step_case stable-beta 2.0.0 beta_guide
+check "release-pr.yml, stable version, beta guide: fails" src stable-beta 1
+check "  ::error:: annotation" has "$work/step-stable-beta.out" "::error::"
+check "  prints the guide's line" has "$work/step-stable-beta.err" "$inject"
+
+step_case stable-clean 2.0.0 clean_guide
+check "release-pr.yml, stable version, clean guide: OK" src stable-clean 0
+check "  OK: releases 2.0.0" has "$work/step-stable-clean.out" "OK: releases 2.0.0"
+
+step_case pre-beta 2.0.0-beta.8 beta_guide
+check "release-pr.yml, pre-release version, beta guide: skips the check" src pre-beta 0
+check "  OK: releases 2.0.0-beta.8" has "$work/step-pre-beta.out" "OK: releases 2.0.0-beta.8"
+check "  no guide lines printed" lacks "$work/step-pre-beta.err" "$inject"
+
+step_case no-site 2.0.0 no_site
+check "release-pr.yml, missing docs/mkdocs.yml: fails" src no-site 1
+check "  ::error:: annotation" has "$work/step-no-site.out" "::error::"
+check "  names the missing config" has "$work/step-no-site.err" "has no docs/mkdocs.yml"
+
+# check-guide.sh alone, run in the seeded repositories above.
+guide() { # name, dir, args...
+  local name="$1" dir="$2"
+  shift 2
+  (cd "$work/$dir" && ./scripts/check-guide.sh "$@") >"$work/cg-$name.out" 2>"$work/cg-$name.err"
+  echo $? >"$work/cg-$name.rc"
+}
+grc() { [ "$(cat "$work/cg-$1.rc")" = "$2" ]; }
+
+guide badref step-stable-clean 2.0.0 nosuchref
+check "check-guide.sh, unknown ref: refused" grc badref 1
+check "  says it names no commit" has "$work/cg-badref.err" "nosuchref names no commit"
+
+# check-guide.sh owns the deploy rule: a version with a `-` skips.
+guide rc-beta step-stable-beta 2.1.0-rc.1 HEAD
+check "check-guide.sh 2.1.0-rc.1 HEAD, beta guide: exits 0" grc rc-beta 0
+check "  prints no guide line" lacks "$work/cg-rc-beta.err" "$inject"
+guide stable-beta step-stable-beta 2.0.0 HEAD
+check "check-guide.sh 2.0.0 HEAD, beta guide: exits 1" grc stable-beta 1
+check "  prints the guide's line" has "$work/cg-stable-beta.err" "$inject"
+guide stable-clean step-stable-clean 2.0.0 HEAD
+check "check-guide.sh 2.0.0 HEAD, clean guide: exits 0" grc stable-clean 0
+
+# Usage: --grammar, or exactly <version> <ref>.
+guide grammar step-stable-clean --grammar
+check "check-guide.sh --grammar: exits 0" grc grammar 0
+check "  prints the ERE" has "$work/cg-grammar.out" "(alpha|beta|rc)"
+usage_case() { # name, args...
+  local name="$1"
+  shift
+  guide "usage-$name" step-stable-clean "$@"
+  check "check-guide.sh usage, $name: exits 2" grc "usage-$name" 2
+  check "  prints the usage line" has "$work/cg-usage-$name.err" "usage:"
+}
+usage_case "no arguments"
+usage_case "ref alone" HEAD
+usage_case "three arguments" 2.0.0 HEAD extra
+usage_case "version starts with -" -x HEAD
+usage_case "empty version" "" HEAD
+usage_case "ref starts with -" 2.0.0 --output=x
+usage_case "--grammar with more" --grammar HEAD
+
+# docs.yml and check-guide.sh agree on which versions deploy: run docs.yml's
+# step on Cargo.toml at each version, and check-guide.sh on a beta guide; it
+# refuses exactly the versions docs.yml deploys.
+ruby -ryaml -e '
+  steps = YAML.load_file(ARGV[0])["jobs"]["build"]["steps"]
+  print steps.find { |s| s["name"] == "Read whether the version is a pre-release" }["run"]
+' "$repo/.github/workflows/docs.yml" >"$work/docs-step.sh" || exit 1
+for v in 2.0.0 3.1.4 2.0.0-beta.1 2.1.0-rc.1 2.0.0-alpha.3; do
+  d="$work/agree-$v"
+  seed "$d" eval "beta_guide && at_version $v"
+  (cd "$d" && GITHUB_OUTPUT="$d.gh-output" bash -e "$work/docs-step.sh") >/dev/null 2>&1
+  (cd "$d" && ./scripts/check-guide.sh "$v" HEAD) >/dev/null 2>&1
+  cg=$?
+  if grep -qx 'prerelease=false' "$d.gh-output"; then want=1; else want=0; fi
+  check "$v: check-guide.sh exits $want, as docs.yml $([ "$want" = 1 ] && echo deploys || echo skips) it" \
+    eval "[ $cg = $want ]"
+done
+
+# One owner of the skip: docs.yml set to deploy -rc.N, mirrored by one edit of
+# the skip in check-guide.sh, reaches both callers. The guide names a beta.
+rc_deploys() {
+  GUIDE_V=2.1.0-beta.2 guide_names
+  perl -pi -e 's/^(\s*)\*-\*\) exit 0 ;;$/$1*-alpha.* | *-beta.*) exit 0 ;;/' scripts/check-guide.sh
+}
+release_case rc-deploys 2.1.0-rc.1 rc_deploys
+check "rc deploys: the skip in check-guide.sh took the edit" \
+  grep -q 'alpha.\* | \*-beta.\*) exit 0' "$work/release-rc-deploys/clone/scripts/check-guide.sh"
+check "rc deploys: make release 2.1.0-rc.1 stops" stops rc-deploys
+check "  prints the beta line" has "$work/release-rc-deploys/err" 'rayforce = "2.1.0-beta.2"'
+check "  no gh call" no_gh rc-deploys
+step_case rc-deploys 2.1.0-rc.1 rc_deploys
+check "rc deploys: release-pr.yml 2.1.0-rc.1 fails" src rc-deploys 1
+check "  no OK line" lacks "$work/step-rc-deploys.out" "OK: releases"
+release_case rc-deploys-beta 2.1.0-beta.3 rc_deploys
+check "rc deploys: a beta VERSION still skips" proceeds rc-deploys-beta
+
+# The advice names the version's own major: a 3.0.0 release whose guide names
+# 3.0.0-beta.2.
+v3_guide() { GUIDE_V=3.0.0-beta.2 guide_names; }
+step_case v3 3.0.0 v3_guide
+check "release-pr.yml 3.0.0, guide names 3.0.0-beta.2: fails" src v3 1
+check "  advice says \"3\"" has "$work/step-v3.err" 'set each line to "3"'
+check "  names 3.0.0 as the release that deploys it" has "$work/step-v3.err" "3.0.0 is the release that deploys it"
+check "  never says \"2\"" lacks "$work/step-v3.err" '"2"'
+release_case v3 3.0.0 v3_guide
+check "make release 3.0.0: stops" stops v3
+check "  advice says \"3\"" has "$work/release-v3/err" 'set each line to "3"'
+
+# A kind added in check-guide.sh reaches make release's check and its text.
+add_pre_kind() {
+  clean_guide
+  perl -pi -e 's/\(alpha\|beta\|rc\)/(alpha|beta|rc|pre)/' scripts/check-guide.sh
+}
+release_case kind-pre 2.0.0-pre.1 add_pre_kind
+check "kind 'pre' added: make release 2.0.0-pre.1 proceeds" proceeds kind-pre
+release_case kind-pre-bad 2.0.0-gamma.1 add_pre_kind
+check "kind 'pre' added: make release 2.0.0-gamma.1 stops" stops kind-pre-bad
+check "  the usage text names pre" has "$work/release-kind-pre-bad/err" "(alpha|beta|rc|pre)"
+
+# check-guide.sh without its exec bit stops both callers.
+noexec() { clean_guide && chmod -x scripts/check-guide.sh; }
+release_case noexec 2.0.0 noexec
+check "no exec bit: make release stops" stops noexec
+check "  no gh call" no_gh noexec
+step_case noexec 2.0.0 noexec
+check "no exec bit: release-pr.yml fails" src noexec 1
+
+# The step's ::error:: holds for every way check-guide.sh fails, at any
+# version: it points at the lines above for the reason and guesses none.
+step_case noexec-pre 2.0.0-beta.8 noexec
+check "no exec bit, pre-release: release-pr.yml fails" src noexec-pre 1
+blames_nothing() { # step name
+  local out="$work/step-$1.out"
+  grep -q '^::error::' "$out" &&
+    grep '^::error::' "$out" | grep -qF 'above' &&
+    ! grep '^::error::' "$out" | grep -qE "dev's docs|fix them on dev|deploys the docs site"
+}
+check "beta guide: ::error:: points above, blames no cause" blames_nothing stable-beta
+check "site missing: ::error:: points above, blames no cause" blames_nothing no-site
+check "no exec bit: ::error:: points above, blames no cause" blames_nothing noexec
+check "no exec bit, pre-release: ::error:: points above, blames no cause" blames_nothing noexec-pre
+check "  names the version" has "$work/step-noexec-pre.out" "2.0.0-beta.8"
+
+echo "passed $pass, failed $failed"
+[ "$failed" -eq 0 ]

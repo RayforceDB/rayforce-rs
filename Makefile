@@ -4,7 +4,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tool-spec check test test-features fuzz coverage msrv \
 	miri deny semver vendored-pin packaged-crate ci docs docs-build bump-core \
-	release ship
+	release ship test-scripts
 
 # Pins. A tool's version is written once: in the tool's own file if it reads
 # one, otherwise here. Everything else, CI included, reads it from there.
@@ -158,6 +158,9 @@ vendored-pin: ## Check the vendored core submodule matches the pin in rayforce-s
 packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; ALLOW_DIRTY=1 for a working tree
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
+test-scripts: ## Test make release and the release PR check in scratch repositories, offline
+	./scripts/test-release.sh
+
 # The gate: every target ci.yml and docs.yml require of a pull request, in one
 # run. In a serial run, the checks that build no Rust come first, so a broken
 # docs link or a dependency deny.toml refuses fails before the Rust build. The
@@ -168,7 +171,7 @@ ci: ALLOW_DIRTY = 1
 # them, so a new advisory does not fail the gate; `make deny` still checks them.
 # `make ci DENY_CHECKS=...` on the command line overrides the list below.
 ci: DENY_CHECKS = bans licenses sources
-ci: vendored-pin docs-build deny check test msrv miri packaged-crate ## The gate: every target CI requires of a pull request
+ci: vendored-pin test-scripts docs-build deny check test msrv miri packaged-crate ## The gate: every target CI requires of a pull request
 	$(MAKE) test-features
 	$(MAKE) test CORE=debug
 
