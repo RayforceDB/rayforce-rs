@@ -78,14 +78,14 @@ tools: ## Install the cargo tools the Pins block names, at their pinned versions
 tool-spec: ## Print a pinned tool's install spec, name@version: TOOL=cargo-deny
 	@$(if $(PIN_$(TOOL)),echo '$(TOOL)@$(PIN_$(TOOL))',echo "TOOL is '$(TOOL)', expected one of: $(TOOLS)" >&2; exit 1)
 
-# clippy runs with default features (jiff alone), with none, and with chrono
-# alone: the lint table must hold in each build, and each feature gates code
-# only its builds compile.
+# clippy runs with the default features, which build no time library, with
+# jiff alone, and with chrono alone: the lint table must hold in each build,
+# and each feature gates code only its builds compile.
 check: ## Formatting, clippy and rustdoc, with warnings denied
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
-	cargo clippy --workspace --all-targets --no-default-features --locked -- -D warnings
-	cargo clippy --workspace --all-targets --no-default-features --features chrono --locked -- -D warnings
+	cargo clippy --workspace --all-targets --features jiff --locked -- -D warnings
+	cargo clippy --workspace --all-targets --features chrono --locked -- -D warnings
 	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 
 test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go to cargo test
@@ -93,11 +93,11 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
 	  cargo test --workspace --locked $(ARGS)
 
-# CI's feature legs. Without default features, no time library is built;
-# with chrono alone, chrono's code is, which no other test run compiles.
-test-features: ## The suite without default features, then with chrono alone; ARGS go to cargo test
-	$(MAKE) test ARGS="--no-default-features $(ARGS)"
-	$(MAKE) test ARGS="--no-default-features --features chrono $(ARGS)"
+# CI's feature legs, one per opt-in time library: the default features have
+# none, so jiff's code and chrono's each compile only in their own leg.
+test-features: ## The suite with jiff, then with chrono; ARGS go to cargo test
+	$(MAKE) test ARGS="--features jiff $(ARGS)"
+	$(MAKE) test ARGS="--features chrono $(ARGS)"
 
 # A pull request's `make test` runs the property-based lifecycle test at a few
 # hundred cases; this is the weekly run's count. CORE=debug arms the detector,

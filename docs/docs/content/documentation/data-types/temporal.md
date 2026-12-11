@@ -49,9 +49,39 @@ assert_eq!(Timespan::try_from(&Value::from(Timespan::NULL))?.get(), None);
 A timespan is what subtracting two timestamps yields, and what a q timespan
 decodes to.
 
+## std conversions
+
+With no feature, a `Timestamp` converts to and from std's `SystemTime`, and a
+`Timespan` to and from `std::time::Duration`, with the epoch shift handled for
+you. Into a temporal type is `TryFrom`, which refuses a value past the ±292
+years an `i64` of nanoseconds holds, and the one instant the core reserves for
+its null. Out is `TryFrom` into an `Option`, so the null comes out as `None`,
+and a negative span, which a `Duration` cannot hold, is refused.
+
+```rust
+# use rayforce::types::{Timespan, Timestamp};
+# use rayforce::{ErrorCode, Runtime, Value};
+# Runtime::scope(|rt| {
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+let at = UNIX_EPOCH + Duration::from_secs(1_623_763_845); // 2021-06-15T13:30:45Z
+let atom = Value::from(Timestamp::try_from(at)?);
+assert_eq!(Option::<SystemTime>::try_from(Timestamp::try_from(&atom)?)?, Some(at));
+
+let span = Duration::from_millis(250);
+assert_eq!(Option::<Duration>::try_from(Timespan::try_from(span)?)?, Some(span));
+
+assert_eq!(Option::<SystemTime>::try_from(Timestamp::NULL)?, None);
+let back = Timespan::try_from(-1)?;
+assert_eq!(Option::<Duration>::try_from(back).unwrap_err().code(), ErrorCode::Range);
+# Ok(())
+# }).unwrap();
+```
+
 ## jiff conversions
 
-With the `jiff` feature, on by default, the temporal types convert to and from
+With the `jiff` feature, which is off by default (`features = ["jiff"]`), the
+temporal types convert to and from
 [`jiff`](https://docs.rs/jiff)'s, with the epoch shift handled for you:
 `civil::Date` and `Date`, `civil::Time` and `Time`, `jiff::Timestamp` and
 `Timestamp`, `SignedDuration` and `Timespan`. Into a temporal type is
@@ -151,5 +181,5 @@ assert!(Value::<Vector<Timestamp>>::try_from(v).is_err());
 
 !!! tip "Everything is relative to 2000-01-01"
     Unlike Unix time (epoch 1970), Rayforce dates and timestamps count from
-    2000-01-01. The jiff and chrono conversions adjust automatically; the raw
+    2000-01-01. The std, jiff and chrono conversions adjust automatically; the raw
     counts do not — pass an already-relative offset.

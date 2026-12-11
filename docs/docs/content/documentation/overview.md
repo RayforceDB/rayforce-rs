@@ -31,7 +31,7 @@ Runtime::scope(|rt| {
 ### :octicons-database-16: [Data Types](data-types/overview.md)
 
 The value model: atoms, vectors, lists, dicts, and tables, plus the std
-conversions and `jiff` temporal support, `chrono` optional. Start with
+conversions, std time, and `jiff` or `chrono` temporal support on request. Start with
 [Values & Conversions](data-types/values.md).
 
 ### :material-table: [Table](table/overview.md)

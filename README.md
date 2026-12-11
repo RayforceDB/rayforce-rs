@@ -44,7 +44,7 @@ zero-copy where it counts: a numeric column is borrowed as a slice of its elemen
 - **Zero-Copy & High Performance** — build a column in a single `memcpy`, read it back as a
   borrow; minimal overhead between Rust and the RayforceDB runtime via the C API.
 - **Type-Safe** — a full value model (atoms, vectors, lists, dicts, tables) with
-  std `From`/`TryFrom` conversions and `jiff` temporals, `chrono` optional.
+  std `From`/`TryFrom` conversions, std time, and `jiff` or `chrono` temporals on request.
 - **Lightweight** — the core is less than a 1 MB footprint.
 - **Batteries included** — CSV & splayed I/O, binary serialization, and clients and servers
   for RayforceDB's own IPC and for the q wire.
@@ -175,8 +175,9 @@ Command Line Tools installed (`xcode-select --install`), nothing needs setting. 
 and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `libclang`, see
 [Installation](https://rs.rayforcedb.com/content/get-started/installation.html).
 
-The `jiff` feature, on by default, adds date/time/timestamp conversions to and from jiff's
-types; the `chrono` feature, off by default, adds the same for chrono's.
+With no feature, a timestamp converts to and from std's `SystemTime` and a timespan to
+and from its `Duration`. The opt-in `jiff` feature adds date/time/timestamp conversions to
+and from jiff's types, and the opt-in `chrono` feature the same for chrono's.
 
 ---
 

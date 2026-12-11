@@ -186,9 +186,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 #### Time
 
-- The `chrono` feature is off by default and `jiff` is on: add
+- No time feature is on by default, where `chrono` was: add
   `features = ["chrono"]` to the `rayforce` dependency to keep the chrono
-  conversions.
+  conversions, or `features = ["jiff"]` for jiff's. A `Timestamp` converts
+  to and from std's `SystemTime`, and a `Timespan` to and from its
+  `Duration`, with neither.
 - `Value::from(naive_date)` → `Value::from(Date::try_from(naive_date)?)`,
   and `NaiveDate::try_from(&v)` →
   `Option::<NaiveDate>::try_from(Date::try_from(&v)?)?`; likewise
@@ -361,10 +363,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 #### Build and minimum Rust
 
-- The minimum supported Rust is 1.85, which jiff 1 needs. The 1.x
-  manifests said 1.74, though 1.x built on 1.83 and later only.
-- The default features are `jiff`; `default-features = false` builds with
-  no time library.
+- The minimum supported Rust is 1.85, which jiff 1, behind the `jiff`
+  feature, needs. The 1.x manifests said 1.74, though 1.x built on 1.83 and
+  later only.
+- The default features are none, where they were `chrono`: a
+  `default-features = false` written for 1.x changes nothing, and can go.
 - `rayforce::sys` → gone: depend on `rayforce-sys` and name
   `rayforce_sys`.
 - `rayforce_sys::ray_eval`, and every other binding the core's private
@@ -420,8 +423,16 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `Option::<i64>::try_from(&v)` reads the untyped null or a null i64 atom as
   `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
-- **The time types convert to and from jiff's.** With the `jiff` feature,
-  on by default, `Date::try_from(civil::Date)`,
+- **`Timestamp` and `Timespan` convert to and from std's `SystemTime` and
+  `Duration`, with no feature.** `Timestamp::try_from(SystemTime)` and
+  `Timespan::try_from(Duration)` refuse a value past the core's `i64`
+  nanoseconds, about 292 years, or on its reserved value with an
+  `ErrorCode::Range` error, and `Option::<SystemTime>::try_from(ts)` and
+  `Option::<Duration>::try_from(span)` read the null as `None`, refusing a
+  negative span, which a `Duration` cannot hold.
+
+- **The time types convert to and from jiff's.** With the opt-in `jiff`
+  feature, `Date::try_from(civil::Date)`,
   `Time::try_from(civil::Time)`, `Timestamp::try_from(jiff::Timestamp)` and
   `Timespan::try_from(SignedDuration)` refuse a value outside the type's
   range or on its reserved value with an `ErrorCode::Range` error, and
@@ -451,7 +462,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   *Migrating from 1.x*, under *Imports*, maps each 1.x path.
 
 - **Breaking: the minimum supported Rust is 1.85, where it was 1.83.**
-  jiff 1, the time library the crate converts to by default, needs it.
+  jiff 1, which the opt-in `jiff` feature builds, needs it.
   `rust-version` in the manifests, the README and the installation page say
   1.85, and CI compiles the workspace with it on every pull request.
 
@@ -911,11 +922,12 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   table: applying a fresh lambda object per request grows that table by one
   entry per object.
 
-- **Breaking: `jiff` is the default time feature, and `chrono` is off by
-  default.** A new project gets jiff's conversions with no configuration.
-  Code that uses the chrono conversions turns that feature on:
-  `rayforce = { version = "1", features = ["chrono"] }`. Either feature
-  builds alone, and both build together.
+- **Breaking: no time feature is on by default, where `chrono` was.** std's
+  `SystemTime` and `Duration` convert with no feature, and a time library is
+  one a project asks for: code that uses the chrono conversions adds
+  `features = ["chrono"]` to its `rayforce` dependency, and jiff's
+  `features = ["jiff"]`. Either feature builds alone, and both build
+  together.
 
 - **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
   where it was an error, and interns nothing to find out.

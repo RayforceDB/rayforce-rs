@@ -172,19 +172,26 @@ or in `Cargo.toml`:
 rayforce = "1"
 ```
 
+### Time and its features
+
+No feature is on by default. With none, a `Timestamp` converts to and from
+std's `SystemTime`, and a `Timespan` to and from `std::time::Duration`. Each
+feature below adds the conversions of one time library, and you turn on the
+one your code uses.
+
 ### The `jiff` feature
 
-The `jiff` feature is on by default. It adds conversions between the
+The `jiff` feature is off by default. It adds conversions between the
 RayforceDB temporal types and [`jiff`](https://docs.rs/jiff) types:
 `civil::Date` and `Date`, `civil::Time` and `Time`, `jiff::Timestamp` and
 `Timestamp`, `SignedDuration` and `Timespan` (the RayforceDB epoch is
 `2000-01-01`). It builds jiff without its time zone database.
 
-To build without it:
+To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "1", default-features = false }
+rayforce = { version = "1", features = ["jiff"] }
 ```
 
 ### The `chrono` feature
