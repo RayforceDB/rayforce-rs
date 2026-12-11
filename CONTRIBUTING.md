@@ -140,12 +140,12 @@ pre-release. The `dev` → `master` pull request's check does the same, since a 
 request merged into `dev` after `make release` can name a pre-release again.
 
 `make release` bumps the version in `Cargo.toml` and `Cargo.lock` and turns the
-changelog's `## Unreleased` heading into `## X.Y.Z - <date>`. The `dev` → `master` pull
-request is checked for its title, the version, the changelog section and, for a stable
-version, the guide, and is merged with a **merge commit**, never a squash: the merge
-commit's second parent is `dev`'s head, so the next release shows only what is new. A
-squash would leave `master` with a commit `dev` does not have, and the next release
-would show conflicts that are not real.
+changelog's `## Unreleased` heading into `## X.Y.Z - <date>`. CI checks the `dev` →
+`master` pull request's title, the version and the changelog section. For a stable
+version, it checks the guide too. Merge the pull request with a **merge commit**,
+never a squash. The merge commit's second parent is `dev`'s head, so the next release
+shows only what is new. A squash would leave `master` with a commit `dev` does not have,
+and the next release would show conflicts that are not real.
 
 The merge starts `.github/workflows/release.yml`, which runs the whole of CI again,
 publishes `rayforce-sys` and `rayforce` to crates.io, and creates the tag and the GitHub
