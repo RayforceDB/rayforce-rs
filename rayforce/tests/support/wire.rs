@@ -74,6 +74,14 @@ pub(crate) fn dict(keys: Vec<u8>, vals: Vec<u8>) -> Vec<u8> {
     b
 }
 
+/// Table: type 98, attrs, then a dict from the column names to a general list
+/// of the columns.
+pub(crate) fn table(names: &[&str], cols: &[Vec<u8>]) -> Vec<u8> {
+    let mut b = vec![98u8, 0u8];
+    b.extend(dict(sym_vec(names), list(cols)));
+    b
+}
+
 /// Wrap a serialized object in the 8-byte Q wire header.
 pub(crate) fn frame(msgtype: u8, body: &[u8]) -> Vec<u8> {
     let size = u32::try_from(8 + body.len()).unwrap();

@@ -21,7 +21,7 @@ use rayforce::{q, ErrorCode, Runtime, Value};
 use support::linger;
 use support::wire::{
     answer_first, char_vec, dict, drain_one, frame, list, long_vec, q_peer, read_frame, sym_vec,
-    RESPONSE, SYNC,
+    table, RESPONSE, SYNC,
 };
 
 // --- Q wire-format builders (server side) ---------------------------------
@@ -53,14 +53,6 @@ fn timespan_vec(vals: &[i64]) -> Vec<u8> {
 /// String column: a general list (type 0) of char vectors (type 10).
 fn string_col(vals: &[&str]) -> Vec<u8> {
     list(&vals.iter().map(|v| char_vec(v)).collect::<Vec<_>>())
-}
-
-/// Table: type 98, attrs, then a dict from the column names to a general list
-/// of the columns.
-fn table(names: &[&str], cols: &[Vec<u8>]) -> Vec<u8> {
-    let mut b = vec![98u8, 0u8];
-    b.extend(dict(sym_vec(names), list(cols)));
-    b
 }
 
 /// Wrap a serialized object as a Q response message (8-byte header + body).
