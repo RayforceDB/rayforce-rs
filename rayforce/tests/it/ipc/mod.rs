@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use support::ipc::{handshake_peer, late_peer, silent_peer};
+use support::ipc::{answer_handshake, handshake_peer, late_peer, silent_peer};
 use support::{free_port, pump_until, IPC_PORTS};
 
 fn binary_path() -> Option<PathBuf> {
@@ -315,12 +315,8 @@ fn connect_reports_a_wire_version_mismatch() {
 /// The server's side of a handshake that asks for a password and rejects
 /// whatever comes, as a server given other credentials does.
 fn reject_credentials(sock: &mut TcpStream) -> bool {
-    let mut hs = [0u8; 2];
     let mut len = [0u8; 1];
-    if sock.read_exact(&mut hs).is_err()
-        || sock.write_all(&[hs[0], 0x01]).is_err()
-        || sock.read_exact(&mut len).is_err()
-    {
+    if !ask_password(sock) || sock.read_exact(&mut len).is_err() {
         return false;
     }
     let mut cred = vec![0u8; usize::from(len[0])];
@@ -349,8 +345,7 @@ fn a_rejected_password_is_access() {
 /// The server's side of a handshake that asks for a password: the client
 /// then sends its credentials, or hangs up when it has none.
 fn ask_password(sock: &mut TcpStream) -> bool {
-    let mut hs = [0u8; 2];
-    sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x01]).is_ok()
+    answer_handshake(sock, 0x01)
 }
 
 #[test]
@@ -459,8 +454,7 @@ fn a_handshake_cut_short_carries_connection_aborted() {
 #[test]
 fn a_handshake_reply_this_client_does_not_know_carries_invalid_data() {
     fn odd_reply(sock: &mut TcpStream) -> bool {
-        let mut hs = [0u8; 2];
-        sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x05]).is_ok()
+        answer_handshake(sock, 0x05)
     }
     Runtime::scope(|rt| {
         let port = support::peer(odd_reply, support::linger);
