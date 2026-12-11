@@ -140,19 +140,29 @@ vendored-pin: ## Check the vendored core submodule matches the pin in rayforce-s
 packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; ALLOW_DIRTY=1 for a working tree
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
-# The second and third `test` are CI's two feature legs. Without default
-# features, no time library is built; with chrono alone, chrono's code is,
-# which no other build compiles. The default build is jiff's.
+# The gate: every target ci.yml and docs.yml require of a pull request, in one
+# run. The quick ones come first, so a broken docs link or a dependency
+# deny.toml refuses fails before anything compiles. The recipe's `test` calls
+# with ARGS are CI's feature legs. Without default features, no time library
+# is built; with chrono alone, chrono's code is, which no other build compiles.
+# The default build is jiff's. The debug core's leg runs last, after every
+# release build: build.rs rebuilds the archive whenever the flavour changes.
 ci: ALLOW_DIRTY = 1
-ci: check test msrv miri vendored-pin packaged-crate deny ## Everything CI requires of a pull request
+# On a pull request, ci.yml's deny job reports advisories without requiring
+# them, so a new advisory does not fail the gate; `make deny` still checks them.
+ci: DENY_CHECKS = bans licenses sources
+ci: vendored-pin docs-build deny check test msrv miri packaged-crate ## The gate: every target CI requires of a pull request
 	$(MAKE) test ARGS=--no-default-features
 	$(MAKE) test ARGS="--no-default-features --features chrono"
+	$(MAKE) test CORE=debug
 
-docs: ## Serve the docs site locally (pip install -r docs/requirements.txt)
-	mkdocs serve -f docs/mkdocs.yml
+# mkdocs runs from docs/.venv, which scripts/docs-venv.sh makes and keeps.
+MKDOCS = bin="$$(./scripts/docs-venv.sh)" && "$$bin/mkdocs"
+docs: ## Serve the docs site locally
+	$(MKDOCS) serve -f docs/mkdocs.yml
 
 docs-build: ## Build the docs site, failing on any warning, as CI does
-	mkdocs build --strict -f docs/mkdocs.yml
+	$(MKDOCS) build --strict -f docs/mkdocs.yml
 
 bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
