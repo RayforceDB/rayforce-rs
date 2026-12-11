@@ -1481,7 +1481,7 @@ and `q` keep theirs.
   column with `Value::try_from(x)?`, whose `?` returns from the function it
   is written in. `Value::table_from(&names, &cols)` takes slices or `Vec`s
   and checks the count when it runs, with `ErrorCode::Domain`. It is the
-  way to zero columns, which state the name type, as neither
+  simpler way to zero columns, which state the name type, as neither
   `Value::table([], [])` nor `Value::table_from(&[], [])` can infer it:
   `Value::table_from::<&str>(&[], [])`. A table's `column_names()` feed it
   through `as_str()?`. Nothing caps a table's width.
