@@ -352,9 +352,11 @@ impl ConnectOptions {
 /// `std::io::Error` of its kind as the cause, as an ipc connect's does.
 fn connect_error(code: c_int, os: std::io::Error, context: String) -> Error {
     match code {
-        // rayforce-q's connect with a timeout reads the failure with
-        // SO_ERROR and leaves errno at the EINPROGRESS of its non-blocking
-        // connect, which names no failure: the cause says only that it failed.
+        // Guard for a rayforce-q bug: its connect with a timeout reads the
+        // failure with SO_ERROR and leaves errno at the EINPROGRESS of its
+        // non-blocking connect, which names no failure, so the cause says
+        // only that it failed. Remove at the rayforce-q pin bump that fixes
+        // it; `a_refused_connect_carries_the_os_error` fails then.
         sys::Q_ERR_SOCKET if os.raw_os_error() == Some(libc::EINPROGRESS) => Error::caused(
             ErrorCode::Io,
             context,

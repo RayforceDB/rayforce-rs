@@ -343,7 +343,7 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
     use std::io::ErrorKind::{ConnectionAborted, ConnectionRefused, Other, TimedOut, Unsupported};
     // The link's failures name a `std::io::ErrorKind`; the server's answers
     // and the options' refusals have none.
-    let (code_of, link, reason) = match i32::try_from(code) {
+    let (error_code, link, reason) = match i32::try_from(code) {
         Ok(sys::RAY_IPC_ERR_SOCKET) => return Error::caused(ErrorCode::Io, context, os),
         Ok(sys::RAY_IPC_ERR_REFUSED) => {
             (ErrorCode::Io, Some(ConnectionRefused), "connection refused")
@@ -373,8 +373,8 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
         _ => return Error::msg(ErrorCode::Other, format!("{context}: error {code}")),
     };
     match link {
-        Some(kind) => Error::caused(code_of, context, std::io::Error::new(kind, reason)),
-        None => Error::msg(code_of, format!("{context}: {reason}")),
+        Some(kind) => Error::caused(error_code, context, std::io::Error::new(kind, reason)),
+        None => Error::msg(error_code, format!("{context}: {reason}")),
     }
 }
 
