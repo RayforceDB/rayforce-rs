@@ -140,7 +140,7 @@ a thread with no live runtime, it panics rather than working against a
 runtime nobody owns. A nested `Runtime::scope` returns an error rather than
 starting a second runtime, and so does one called while another thread's scope
 runs. The nested one, a bug, is `ErrorCode::Other`. The other is
-`ErrorCode::Limit`: a retry gets the runtime once that scope ends, though never
+`ErrorCode::Busy`: a retry gets the runtime once that scope ends, though never
 from a thread that scope waits on, as by `join`.
 
 !!! note "Why single-thread?"

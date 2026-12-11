@@ -128,9 +128,9 @@ fn a_second_thread_cannot_start_a_runtime() {
             .join()
             .expect("the second thread must be refused, not crash");
         let refused = nested.expect_err("a second runtime must not be creatable");
-        // Another thread's scope is a busy runtime, not a bug: back off
-        // and retry.
-        assert_eq!(refused.code(), ErrorCode::Limit, "{refused}");
+        // Another thread's scope holds the runtime: Busy, which this thread,
+        // joined by that scope, never gets past however often it retries.
+        assert_eq!(refused.code(), ErrorCode::Busy, "{refused}");
         // The refusal left the first runtime intact.
         assert_eq!(i64::try_from(&rt.eval("(+ 2 3)")?)?, 5);
         Ok(())

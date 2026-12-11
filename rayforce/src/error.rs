@@ -20,8 +20,9 @@ use std::fmt;
 ///
 /// Every error has one, read with [`Error::code`]. An error the core raised
 /// keeps the core's code. One the bindings raise takes the core code that
-/// names the failure, or [`ErrorCode::Other`] when none does, as for a
-/// closed event loop. Each
+/// names the failure, [`ErrorCode::Busy`] for a runtime another thread
+/// holds, or [`ErrorCode::Other`] when none does, as for a closed event
+/// loop. Each
 /// fallible function lists the codes it returns in its `# Errors` section.
 ///
 /// The core adds codes, and a variant follows each, so a `match` on this
@@ -86,12 +87,8 @@ pub enum ErrorCode {
     /// A name that is not bound, such as an undefined global.
     Name,
     /// One of the core's limits reached: an input or output size, a nesting
-    /// depth, the number of connections, or the one live runtime a process
-    /// may have, held by another thread's [`Runtime::scope`](crate::Runtime::scope).
-    /// A retry gets the runtime once that scope ends, though never from a
-    /// thread that scope waits on; a size or a depth does not change with a
-    /// retry. `scope`'s errors say how a retry tells its refusal from a
-    /// `Limit` its closure returns.
+    /// depth or the number of connections. A size or a depth does not change
+    /// with a retry.
     Limit,
     /// A reserved name: binding, setting or deleting a name that starts with
     /// `.` (the system namespaces' prefix), or writing a stored column whose
@@ -108,6 +105,11 @@ pub enum ErrorCode {
     /// Refused in restricted mode, or a connect whose credentials the peer
     /// asked for or rejected.
     Access,
+    /// The one live runtime a process may have is held by another thread's
+    /// [`Runtime::scope`](crate::Runtime::scope). A retry gets it once that
+    /// scope ends, though never from a thread that scope waits on, as by
+    /// `join`. The bindings alone raise it; its code string is `busy`.
+    Busy,
     /// Any other failure: one the bindings raise that no core code names, or
     /// a core code this crate does not map yet. Its code string is `error`,
     /// the word the core answers past its last code.
@@ -142,7 +144,8 @@ impl ErrorCode {
 
     /// The core's code string for this code (`ray_err_code_str`), the word
     /// the core's own logs show: `"type"`, `"io"`, `"reserve"`, and `"error"`
-    /// for [`ErrorCode::Other`]. It is also what [`Display`](fmt::Display)
+    /// for [`ErrorCode::Other`]; `"busy"` for [`ErrorCode::Busy`], which the
+    /// core has no code for. It is also what [`Display`](fmt::Display)
     /// prints, and what an [`Error`]'s text starts with.
     ///
     /// ```
@@ -173,6 +176,7 @@ impl ErrorCode {
             Self::Version => "version",
             Self::FpEnv => "fpenv",
             Self::Access => "access",
+            Self::Busy => "busy",
             Self::Other => "error",
         }
     }

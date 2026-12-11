@@ -399,12 +399,10 @@ and `q` keep theirs.
     setting than the runtime's first;
   - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
     `bind_unary`;
-  - `ErrorCode::Limit` for a `Runtime::scope` called while another
-    thread's scope runs; the closure does not run. A retry gets the runtime
-    once that scope ends, though never from a thread that scope waits on.
-    The closure can return `Limit` too, and `Runtime::scope`'s docs say how
-    a retry loop tells the two apart. A nested scope, a bug, keeps
-    `ErrorCode::Other`.
+  - `ErrorCode::Busy`, a new code, for a `Runtime::scope` called while
+    another thread's scope runs; the closure does not run. A retry gets the
+    runtime once that scope ends, though never from a thread that scope
+    waits on. A nested scope, a bug, keeps `ErrorCode::Other`.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `ErrorCode::Io` now, and `insert_row`,
   `insert_columns` or `upsert_columns` given another count of values than
@@ -1225,15 +1223,15 @@ and `q` keep theirs.
   of its own, so its error is not recorded.
 
 - **Breaking: a `Runtime::scope` called while another thread's runs fails
-  with `ErrorCode::Limit`**, where it was `ErrorCode::Other`, the code a
-  nested scope keeps. The core permits one live runtime per process, so the
-  second caller meets a busy runtime, not a bug, and its closure does not
-  run. A retry once the other scope ends gets the runtime; a thread that
-  scope waits on, as by `join`, never does. The closure can return `Limit`
-  too, so a retry loop tells the two apart by a flag the closure sets as it
-  starts, and bounds its tries. Or send the work to one long-lived scope. A
-  nested scope cannot succeed however often it is retried, and stays
-  `Other`.
+  with `ErrorCode::Busy`, a new code**, where it was `ErrorCode::Other`, the
+  code a nested scope keeps. The core permits one live runtime per process,
+  so the second caller meets a busy runtime, not a bug, and its closure does
+  not run. A retry once the other scope ends gets the runtime; a thread that
+  scope waits on, as by `join`, never does, so a retry loop bounds its
+  tries. Or send the work to one long-lived scope. A nested scope cannot
+  succeed however often it is retried, and stays `Other`. `ErrorCode::Limit`
+  names only the core's own limits: a size, a depth or a count of
+  connections.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
