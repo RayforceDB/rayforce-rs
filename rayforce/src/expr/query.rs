@@ -83,6 +83,32 @@ fn lower_query_expr(e: &Expr) -> Result<Value> {
     dag_rewrite(e).lower()
 }
 
+/// A query's `where` clause: every predicate a builder's `filter` was given,
+/// joined with `and` as each is added, so a builder run again lowers the
+/// chain only.
+#[derive(Debug, Default)]
+struct Where(Option<Expr>);
+
+impl Where {
+    /// Join `predicate` to the predicates held.
+    fn and(&mut self, predicate: Expr) {
+        self.0 = Some(match self.0.take() {
+            Some(held) => held.and(predicate),
+            None => predicate,
+        });
+    }
+
+    /// Add the clause, lowered, to a query dict's `keys` and `vals`; nothing
+    /// when no predicate was added.
+    fn lower_into(&self, keys: &mut Vec<String>, vals: &mut Vec<Value>) -> Result<()> {
+        if let Some(predicate) = &self.0 {
+            keys.push("where".to_string());
+            vals.push(lower_query_expr(predicate)?);
+        }
+        Ok(())
+    }
+}
+
 /// The direction of [`Select::order_by`].
 ///
 /// ```
@@ -163,9 +189,7 @@ assert_send_sync!(Order);
 pub struct Select {
     from: Value,
     proj: Vec<(String, Expr)>,
-    /// Every [`filter`](Self::filter) predicate, joined with `and` as each
-    /// is added.
-    filter: Option<Expr>,
+    filter: Where,
     by: Vec<(String, Expr)>,
     order: Option<(Vec<String>, Order)>,
 }
@@ -175,7 +199,7 @@ impl Select {
         Self {
             from,
             proj: Vec::new(),
-            filter: None,
+            filter: Where::default(),
             by: Vec::new(),
             order: None,
         }
@@ -272,11 +296,7 @@ impl Select {
     /// # }).unwrap();
     /// ```
     pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
-        let predicate = predicate.into();
-        self.filter = Some(match self.filter.take() {
-            Some(filter) => filter.and(predicate),
-            None => predicate,
-        });
+        self.filter.and(predicate.into());
         self
     }
 
@@ -386,10 +406,7 @@ impl Select {
         keys.push("from".to_string());
         vals.push(self.from.clone());
 
-        if let Some(filter) = &self.filter {
-            keys.push("where".to_string());
-            vals.push(lower_query_expr(filter)?);
-        }
+        self.filter.lower_into(&mut keys, &mut vals)?;
 
         let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
         Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
@@ -476,9 +493,7 @@ impl Select {
 pub struct Update {
     from: Value,
     sets: Vec<(String, Expr)>,
-    /// Every [`filter`](Self::filter) predicate, joined with `and` as each
-    /// is added.
-    filter: Option<Expr>,
+    filter: Where,
 }
 
 impl Update {
@@ -486,7 +501,7 @@ impl Update {
         Self {
             from,
             sets: Vec::new(),
-            filter: None,
+            filter: Where::default(),
         }
     }
 
@@ -529,11 +544,7 @@ impl Update {
     /// # }).unwrap();
     /// ```
     pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
-        let predicate = predicate.into();
-        self.filter = Some(match self.filter.take() {
-            Some(filter) => filter.and(predicate),
-            None => predicate,
-        });
+        self.filter.and(predicate.into());
         self
     }
 
@@ -547,10 +558,7 @@ impl Update {
         }
         keys.push("from".to_string());
         vals.push(self.from.clone());
-        if let Some(filter) = &self.filter {
-            keys.push("where".to_string());
-            vals.push(lower_query_expr(filter)?);
-        }
+        self.filter.lower_into(&mut keys, &mut vals)?;
         let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
         Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
     }

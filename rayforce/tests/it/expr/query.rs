@@ -238,6 +238,28 @@ fn update_adds_column() {
     .unwrap();
 }
 
+#[test]
+fn update_where_combined() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        // price > 150 AND size < 45 -> rows 1 and 3; row 4 passes the first
+        // alone, rows 0 and 2 the second alone.
+        let r = t
+            .update()
+            .set("size", 0)
+            .filter(col("price").gt(150.0))
+            .filter(col("size").lt(45))
+            .execute()?;
+        let sizes = column::<I64>(&r, "size")
+            .iter()
+            .filter_map(I64::get)
+            .collect::<Vec<_>>();
+        assert_eq!(sizes, vec![10, 0, 30, 0, 50]);
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A builder refuses a column name used twice, which the core's query dict
 /// would carry twice (RayforceDB/rayforce#2607), and a name the core reads
 /// as a clause of the query, whose column it would drop or misread.
