@@ -56,7 +56,7 @@ macro_rules! row {
     ($($x:expr),* $(,)?) => {
         [$(
             <$crate::Value as ::core::convert::TryFrom<_>>::try_from($x)
-                .map_err($crate::Error::from)?
+                .map_err(<$crate::Error as ::core::convert::From<_>>::from)?
         ),*]
     };
 }

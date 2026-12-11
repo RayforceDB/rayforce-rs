@@ -519,6 +519,33 @@ fn row_returns_into_an_error_type_of_the_callers() {
     .unwrap();
 }
 
+/// A caller with no prelude: the macros name every path they expand to in
+/// full.
+mod no_prelude {
+    #![no_implicit_prelude]
+
+    use ::rayforce::text::sym;
+    use ::rayforce::types::Table;
+    use ::rayforce::Value;
+
+    pub(super) fn build(px: f64) -> ::rayforce::Result<Value<Table>> {
+        let t = ::rayforce::table! { "sym" => [sym("A")], "px" => [px] }?;
+        let t = t.insert_row(::rayforce::row![sym("B"), px])?;
+        t.insert_columns(::rayforce::columns![[sym("C")], [px]])
+    }
+}
+
+#[test]
+fn the_macros_expand_in_a_module_with_no_prelude() {
+    Runtime::scope(|_rt| {
+        assert_eq!(no_prelude::build(1.5)?.nrows(), 3);
+        let err = no_prelude::build(f64::NAN).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_row_or_columns_is_an_array_a_slice_or_a_vec_of_values() -> rayforce::Result<()> {
     Runtime::scope(|rt| {
