@@ -357,7 +357,10 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
     `bind_unary`;
   - `ErrorCode::Length` for `insert_columns` given columns of different
-    lengths.
+    lengths;
+  - `ErrorCode::Limit` for a `Runtime::scope` called while another
+    thread's scope runs: back off and retry. A nested scope, a bug, keeps
+    `ErrorCode::Other`.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `ErrorCode::Io` now.
 - Still compiles: a handler's sync send on a `q::Subscription` whose own
@@ -1088,6 +1091,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   set gets `Other` for a refusal, as rayforce-q keeps no OS error then. The
   ipc messages read as before; a q one gains a colon after the address,
   `Q: connect to host:5010: timed out`.
+
+- **Breaking: a `Runtime::scope` called while another thread's runs fails
+  with `ErrorCode::Limit`**, where it was `ErrorCode::Other`, the code a
+  nested scope keeps. The core permits one live runtime per process, so the
+  second caller meets a busy runtime, not a bug: back off and retry, or send
+  the work to one long-lived scope. A nested scope cannot succeed however
+  often it is retried, and stays `Other`.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is

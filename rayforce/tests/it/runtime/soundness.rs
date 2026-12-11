@@ -14,7 +14,7 @@
 
 use rayforce::text::sym;
 use rayforce::types::{List, Vector, I64};
-use rayforce::{ipc, Runtime, Value};
+use rayforce::{ipc, ErrorCode, Runtime, Value};
 
 #[test]
 fn values_built_in_a_scope_are_dropped_with_it() {
@@ -127,7 +127,10 @@ fn a_second_thread_cannot_start_a_runtime() {
         let nested = std::thread::spawn(|| Runtime::scope(|rt| i64::try_from(&rt.eval("1")?)))
             .join()
             .expect("the second thread must be refused, not crash");
-        assert!(nested.is_err(), "a second runtime must not be creatable");
+        let refused = nested.expect_err("a second runtime must not be creatable");
+        // Another thread's scope is a busy runtime, not a bug: back off
+        // and retry.
+        assert_eq!(refused.code(), ErrorCode::Limit, "{refused}");
         // The refusal left the first runtime intact.
         assert_eq!(i64::try_from(&rt.eval("(+ 2 3)")?)?, 5);
         Ok(())

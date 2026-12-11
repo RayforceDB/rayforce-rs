@@ -86,7 +86,9 @@ pub enum ErrorCode {
     /// A name that is not bound, such as an undefined global.
     Name,
     /// One of the core's limits reached: an input or output size, a nesting
-    /// depth, or the number of connections.
+    /// depth, the number of connections, or the one live runtime a process
+    /// may have, held by another thread's [`Runtime::scope`](crate::Runtime::scope).
+    /// Back off and retry.
     Limit,
     /// A reserved name: binding, setting or deleting a name that starts with
     /// `.` (the system namespaces' prefix), or writing a stored column whose

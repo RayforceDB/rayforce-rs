@@ -262,14 +262,16 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// What `f` returns, and [`ErrorCode::Other`] when no runtime could start:
+    /// What `f` returns, and when no runtime could start:
     ///
-    /// - a scope is already running on this thread (a nested call);
-    /// - a scope is running on another thread;
-    /// - the core could not create the runtime;
-    /// - the thread could not start, wrapping the OS error, which
-    ///   [`Error::get_ref`] returns. The stack-size item below
-    ///   names the usual cause.
+    /// - [`ErrorCode::Limit`]: a scope is running on another thread. The
+    ///   runtime is busy, not broken: back off and retry, or send the work to
+    ///   one long-lived scope instead of opening one per caller.
+    /// - [`ErrorCode::Other`]: a scope is already running on this thread (a
+    ///   nested call, a bug a retry cannot fix); the core could not create
+    ///   the runtime; or the thread could not start, wrapping the OS error,
+    ///   which [`Error::get_ref`] returns. The stack-size item below names
+    ///   the usual cause.
     ///
     /// ```
     /// use rayforce::{ErrorCode, Runtime};
@@ -279,6 +281,12 @@ impl Runtime {
     ///     Ok(inner.unwrap_err().code())
     /// })?;
     /// assert_eq!(nested, ErrorCode::Other);
+    ///
+    /// let busy = Runtime::scope(|_rt| {
+    ///     let other = std::thread::spawn(|| Runtime::scope(|_rt| Ok(()))).join();
+    ///     Ok(other.expect("the thread ran").unwrap_err().code())
+    /// })?;
+    /// assert_eq!(busy, ErrorCode::Limit);
     /// # Ok::<(), rayforce::Error>(())
     /// ```
     ///
@@ -575,7 +583,7 @@ impl Runtime {
             .is_err()
         {
             return Err(Error::fixed(
-                ErrorCode::Other,
+                ErrorCode::Limit,
                 &"a rayforce runtime is already live on another thread — \
                  the core permits one per process",
             ));
