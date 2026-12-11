@@ -113,7 +113,7 @@ impl Value<Table> {
                     // SAFETY: `tbl` is the owned, unfinished table, used no
                     // more.
                     unsafe { sys::ray_release(tbl) };
-                    return Err(e.context("table"));
+                    return Err(e);
                 }
             };
             // SAFETY: `tbl` is owned here and the call consumes it on every

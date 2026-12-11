@@ -354,7 +354,7 @@ fn bind_obj(name: &str, f: *mut sys::ray_t) -> Result<()> {
             // SAFETY: ends the reference `ray_fn_*` handed over, which
             // nothing else holds yet; `f` is not used after.
             unsafe { sys::ray_release(f) };
-            return Err(e.context(&format!("could not bind `{name}`")));
+            return Err(e);
         }
     };
     // SAFETY: `f` is a live function object; the binder takes a reference of
