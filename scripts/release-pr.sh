@@ -7,18 +7,17 @@
 # other. Once it is merged, `make ship` opens the dev -> master pull request,
 # and that one's merge starts .github/workflows/release.yml.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
-# A release is X.Y.Z or a pre-release of it. The guide check below looks for
-# the same pre-releases on dev, so a kind added here reaches it too.
-stable='[0-9]+\.[0-9]+\.[0-9]+'
-pre_release="$stable-(alpha|beta|rc)\.[0-9]+"
+# A release is X.Y.Z or a pre-release of it, in the grammar the guide check
+# below looks for pre-releases with.
+grammar="$(./scripts/check-guide.sh --grammar)"
 version="${1:-}"
-if ! grep -qE "^($stable|$pre_release)\$" <<<"$version"; then
+if ! grep -qE "$grammar" <<<"$version"; then
   echo "usage: make release VERSION=X.Y.Z   (or X.Y.Z-alpha.N, -beta.N, -rc.N)" >&2
   exit 2
 fi
 
-cd "$(dirname "$0")/.."
 die() { echo "$1" >&2; exit 1; }
 
 [ -z "$(git status --porcelain)" ] || die "the working tree has changes; commit or stash them first"
@@ -29,28 +28,10 @@ fi
 current="$(git show origin/dev:Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)"
 [ "$current" != "$version" ] || die "dev is already at $version"
 
-# .github/workflows/docs.yml deploys the docs site only for a version without
-# a `-`, so the guide first goes live with the next stable release and must not
-# name a pre-release by then. mkdocs builds the pages from docs/docs, since
-# mkdocs.yml sets no docs_dir, and theme overrides from docs/overrides. The
-# check reads the whole folder that holds mkdocs.yml, the file the Makefile
-# passes to mkdocs with -f, so it covers both, and a page moved anywhere inside
-# it. It refuses when dev lacks mkdocs.yml, since git grep reads a missing
-# folder as no match, and a site moved out of docs/ can leave files such as
-# rust-version-checklist.md behind. The changelog page holds a heading and a
-# `--8<--` include of the root CHANGELOG.md, so the grep never sees the
-# versions CHANGELOG.md lists. README.md stays out, as its docs.rs links name a
-# caret requirement a stable release satisfies. Without --no-pager, git pages
-# matches bound for a terminal, so make release can stop at the pager's
-# prompt, and less may wipe the lines on exit.
-mkdocs_yml=docs/mkdocs.yml
-guide="$(dirname "$mkdocs_yml")"
+# A stable release deploys the docs site, which must not name a pre-release by
+# then; scripts/check-guide.sh says why.
 if [[ "$version" != *-* ]]; then
-  git cat-file -e "origin/dev:$mkdocs_yml" 2>/dev/null ||
-    die "dev has no $mkdocs_yml; set mkdocs_yml= in scripts/release-pr.sh to the file the Makefile passes to mkdocs with -f"
-  if git --no-pager grep -I -nE "$pre_release" origin/dev -- "$guide" >&2; then
-    die "$guide/ names a pre-release in the lines above, and $version is the release that deploys it; on dev, set each line to \"${version%%.*}\" or \`cargo add rayforce\`, and drop the pre-release paragraph"
-  fi
+  ./scripts/check-guide.sh origin/dev
 fi
 
 # What is released must be written down: stop if nothing sits under Unreleased.
