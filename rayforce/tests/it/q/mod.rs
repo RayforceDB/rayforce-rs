@@ -8,6 +8,7 @@
 mod serve;
 mod subscribe;
 
+use crate::common::col;
 use crate::support;
 
 use std::io::{Read, Write};
@@ -16,7 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::q::{Keepalive, MsgType};
-use rayforce::types::{Elem, Kind, List, Str, Sym, Table, Timespan, Type, Vector, F64, I64};
+use rayforce::types::{Elem, List, Str, Sym, Table, Timespan, Type, Vector, F64, I64};
 use rayforce::{q, ErrorCode, Runtime, Value};
 use support::linger;
 use support::wire::{
@@ -96,13 +97,13 @@ fn q_pulls_a_table() {
         let t: Value<Table> = v.try_into().unwrap();
         assert_eq!(t.shape(), (3, 2));
         assert_eq!(
-            col::<Vector<I64>>(&t, "seq")
+            col::<I64>(&t, "seq")
                 .iter()
                 .map(I64::get)
                 .collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3)]
         );
-        let sym = col::<Vector<Sym>>(&t, "sym");
+        let sym = col::<Sym>(&t, "sym");
         assert_eq!(sym.get(0)?.flatten().unwrap(), "AAPL");
         assert_eq!(sym.get(2)?.flatten().unwrap(), "GOOG");
         Ok(())
@@ -437,14 +438,6 @@ fn wire(v: &Value) -> Vec<u8> {
     v.serialize().unwrap()
 }
 
-/// `t`'s column `name`, which it has, narrowed to `K`.
-fn col<K: Kind>(t: &Value<Table>, name: &str) -> Value<K>
-where
-    Value<K>: TryFrom<Value, Error = rayforce::Error>,
-{
-    t.column(name).unwrap().unwrap().try_into().unwrap()
-}
-
 #[test]
 fn decode_response_cols_keeps_the_named_columns_in_order() {
     Runtime::scope(|rt| {
@@ -454,23 +447,23 @@ fn decode_response_cols_keeps_the_named_columns_in_order() {
         assert_eq!(t.shape(), (3, 4));
         assert_eq!(t.column_names()?, ["px", "note", "seq", "sym"]);
         assert_eq!(
-            col::<Vector<F64>>(&t, "px")
+            col::<F64>(&t, "px")
                 .iter()
                 .map(F64::get)
                 .collect::<Vec<_>>(),
             [Some(1.5), Some(2.5), Some(3.5)]
         );
         assert_eq!(
-            col::<Vector<I64>>(&t, "seq")
+            col::<I64>(&t, "seq")
                 .iter()
                 .map(I64::get)
                 .collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3)]
         );
-        let sym = col::<Vector<Sym>>(&t, "sym");
+        let sym = col::<Sym>(&t, "sym");
         assert_eq!(sym.get(1)?.flatten().unwrap(), "MSFT");
         // A string vector, as `decode_response` gives it, not a list.
-        let note = col::<Vector<Str>>(&t, "note");
+        let note = col::<Str>(&t, "note");
         assert_eq!(note.get(0)?.flatten().unwrap(), "a");
         assert_eq!(note.get(1)?.flatten().unwrap(), "bc");
         assert_eq!(note.get(2)?, Some(None), "the empty string is the null");
@@ -517,7 +510,7 @@ fn decode_response_decodes_a_timespan_column() {
             &msg(&table(&["span"], &[timespan_vec(&[1_500, i64::MIN, -7])])),
         )?
         .try_into()?;
-        let span = col::<Vector<Timespan>>(&t, "span");
+        let span = col::<Timespan>(&t, "span");
         assert_eq!(span.ty(), Type::Vector(Elem::Timespan));
         assert_eq!(span.len(), 3);
         // 0Nn is the null timespan.
@@ -615,7 +608,7 @@ fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q
             &[long_vec(&[1, 2, 3]), char_vec("abc")],
         ));
         let whole: Value<Table> = q::decode_response(rt, &m)?.try_into()?;
-        let c = col::<Vector<Str>>(&whole, "c");
+        let c = col::<Str>(&whole, "c");
         assert_eq!(c.ty(), Type::Vector(Elem::Str));
         assert_eq!(c.get(2)?.flatten().unwrap(), "c");
 
@@ -725,13 +718,10 @@ fn decode_response_cols_projects_a_keyed_tables_value_side() {
         let v: Value<q::KeyedTable> = v.try_into().unwrap();
         let (key, val) = (v.keys(), v.values());
         assert_eq!(key.column_names()?, ["k"]);
-        assert_eq!(
-            col::<Vector<Sym>>(&key, "k").get(1)?.flatten().unwrap(),
-            "y"
-        );
+        assert_eq!(col::<Sym>(&key, "k").get(1)?.flatten().unwrap(), "y");
         assert_eq!(val.column_names()?, ["c", "a"]);
         assert_eq!(
-            col::<Vector<F64>>(&val, "c")
+            col::<F64>(&val, "c")
                 .iter()
                 .map(F64::get)
                 .collect::<Vec<_>>(),

@@ -11,9 +11,10 @@
 # CI and the release workflow both run this. Of the core, build.rs reads the
 # Makefile and every .c and .h under include/ and src/ (`stage_core`, which
 # mirrors them into OUT_DIR), so that part of the list is the core's tracked
-# files rather than a copy that would go stale with each pin. Of rayforce-q it
-# reads five files, listed by hand: a file build.rs starts reading joins that
-# list, beside `include`. So does a module build.rs gains under build/.
+# files rather than a copy that would go stale with each pin; build.rs's own
+# modules are the tracked files under build/. Of rayforce-q it reads five
+# files, listed by hand: a file build.rs starts reading joins that list,
+# beside `include`.
 #
 # Usage: check-packaged-crate.sh [--allow-dirty]
 #
@@ -42,8 +43,10 @@ if [ -z "$core_sources" ]; then
   exit 1
 fi
 
+modules="$(git -C "$root/rayforce-sys" ls-files -- 'build/*.rs')"
+
 required="LICENSE
-build/version_probe.rs
+$modules
 vendor/rayforce/Makefile
 $(sed 's|^|vendor/rayforce/|' <<<"$core_sources")
 vendor/rayforce-q/q.c

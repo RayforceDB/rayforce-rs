@@ -7,7 +7,7 @@ by hand.
 
 ```toml
 [dependencies]
-rayforce = { version = "2", features = ["serde"] }
+rayforce = { version = "2.0.0-beta.1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 ```
 
@@ -15,11 +15,11 @@ Each row is a map from column name to cell, read by index from its column, so
 no row is copied out first. Serde's own rules match the names to the fields:
 `#[serde(rename = "...")]` names the column a field reads, a column the type
 has no field for is ignored and never read, and a field no column names is an
-error unless it is an `Option` or has a `#[serde(default)]`. A type that buffers
-the row first, as `#[serde(flatten)]` and untagged or internally tagged enums
-do, reads every cell before any field asks for it, those of the columns it lacks
-included, so a cell that fails to read on its own, such as a dict, text that is
-not UTF-8 or a time outside one day, fails the row.
+error unless it is an `Option` or has a `#[serde(default)]`. A type that
+buffers cells to read later, as `#[serde(flatten)]` and untagged or internally
+tagged enums do, reads every cell, those of the columns it lacks included. A
+cell that fails to read on its own, such as a dict, text that is not UTF-8 or a
+time outside one day, then fails the row.
 
 ```rust
 use rayforce::types::Table;
@@ -103,12 +103,44 @@ assert_eq!(prints[0].ts.to_string(), "2024-02-29T12:30:45.123456789Z");
 # Ok::<(), rayforce::Error>(())
 ```
 
+A timespan is offered as its `i64` nanoseconds alone, which no duration type
+reads: std's `Duration` reads a struct of seconds and nanoseconds, jiff's
+`SignedDuration` text, and chrono's `TimeDelta` a pair. A field of one of them
+refuses a timespan with `ErrorCode::Domain`; read an `i64` and convert it.
+
+```rust
+use rayforce::types::Timespan;
+use rayforce::{ErrorCode, Runtime};
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+struct Wait<D> {
+    span: D,
+}
+
+Runtime::scope(|_rt| {
+    let t = rayforce::table! { "span" => [Timespan::try_from(1_500_000_000)?] }?;
+    let err = rayforce::serde::from_table::<Wait<std::time::Duration>>(&t).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Domain);
+    let err = rayforce::serde::from_table::<Wait<jiff::SignedDuration>>(&t).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Domain);
+    let err = rayforce::serde::from_table::<Wait<chrono::TimeDelta>>(&t).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Domain);
+    let waits = rayforce::serde::from_table::<Wait<i64>>(&t)?;
+    let span = jiff::SignedDuration::from_nanos(waits[0].span);
+    assert_eq!(span, jiff::SignedDuration::from_millis(1500));
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
 ## Errors
 
-An error names the row, counted from 0, and the column it met, so a null in a
-field that is no `Option` reads
-`domain: row 1: column "qty": invalid type: Option value, expected i64`. What
-the target refuses is `ErrorCode::Domain`; `rayforce::Error` implements
+An error names the row, counted from 0, and the column whose cell or name it
+met, so a null in a field that is no `Option` reads
+`domain: row 1: column "qty": invalid type: Option value, expected i64`. A
+missing field's error names its row only, and an out-of-memory error neither.
+What the target refuses is `ErrorCode::Domain`; `rayforce::Error` implements
 `serde::de::Error`, and its `custom` answers `Domain`. A dict, a table or a
 lambda in a list column is refused with `ErrorCode::Type`, and so is a cell of
 a column that is neither a vector nor a list, such as a parted table's.

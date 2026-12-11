@@ -101,6 +101,29 @@ fn a_panicking_handler_answers_an_error_naming_it_and_the_panic() {
     .unwrap();
 }
 
+/// Answers `ErrorCode::Busy` on every call.
+struct Held;
+
+impl UnaryFn for Held {
+    fn call(_rt: &Runtime, _arg: Value) -> rayforce::Result<Value> {
+        Err(Error::new(ErrorCode::Busy, "held elsewhere"))
+    }
+}
+
+/// `ErrorCode::Busy` travels as `busy`, a code the core does not know, so
+/// it reads back as `domain`, as `ErrorCode::Other`'s `error` does.
+#[test]
+fn a_handlers_busy_reads_back_as_domain() {
+    Runtime::scope(|rt| {
+        rt.bind_unary::<Held>("held")?;
+        let err = rt.eval("(held 1)").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        assert!(err.to_string().contains("held elsewhere"), "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A panic payload whose own `Drop` panics.
 struct PanicsOnDrop;
 

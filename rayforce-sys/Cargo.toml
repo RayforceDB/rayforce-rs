@@ -26,14 +26,14 @@ build = "build.rs"
 #
 # scripts/check-packaged-crate.sh, which CI and the release workflow run, fails
 # unless the package carries build.rs's own modules under build/ and every
-# vendored file build.rs reads. It takes the core's from git and lists the
-# modules and rayforce-q's files by hand, so a module build.rs gains or a
-# rayforce-q file it starts reading goes on its list as well as here.
+# vendored file build.rs reads. It takes the modules and the core's files from
+# git and lists rayforce-q's by hand, so a rayforce-q file build.rs starts
+# reading goes on its list as well as here.
 include = [
     "src/**",
     "tests/**",
     "build.rs",
-    "build/version_probe.rs",
+    "build/*.rs",
     "Cargo.toml",
     "LICENSE",
     "vendor/rayforce/src/**/*.c",

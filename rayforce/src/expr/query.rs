@@ -697,13 +697,13 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when `values` holds
-    /// another count than the table has columns, and
+    /// [`ErrorCode::Length`](crate::ErrorCode::Length) when `values` holds
+    /// another count than the table has columns, before the core sees
+    /// them, and when the values would give the columns different row
+    /// counts, as a vector of two beside atoms does;
     /// [`ErrorCode::Type`](crate::ErrorCode::Type) when a value's type is
-    /// not its column's; [`ErrorCode::Length`](crate::ErrorCode::Length)
-    /// when the values would give the columns different row counts, as a
-    /// vector of two beside atoms does; [`ErrorCode::Oom`](crate::ErrorCode::Oom)
-    /// when the core cannot allocate the query it builds.
+    /// not its column's; [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the
+    /// core cannot allocate the query it builds.
     ///
     /// ```
     /// # use rayforce::types::Table;
@@ -711,7 +711,7 @@ impl Value<Table> {
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
     /// let err = t.insert_row(rayforce::row![3_i64]).unwrap_err();
-    /// assert_eq!(err.code(), ErrorCode::Domain);
+    /// assert_eq!(err.code(), ErrorCode::Length);
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -755,28 +755,29 @@ impl Value<Table> {
     /// [`ErrorCode::Oom`] when the core cannot allocate the query it builds.
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_columns(&self, columns: impl AsRef<[Value]>) -> Result<Self> {
-        let columns = columns.as_ref();
-        self.check_width("insert_columns", columns)?;
-        self.insert_data("insert_columns", columns)
+        self.insert_data("insert_columns", columns.as_ref())
     }
 
-    /// Refuse with `Length` columns of another count than this table's.
-    fn check_width(&self, op: &str, columns: &[Value]) -> Result<()> {
+    /// Refuse with `Length` `values`, one per column, of another count than
+    /// this table's columns: a row's atoms or the vectors of the columns.
+    fn check_width(&self, op: &str, values: &[Value]) -> Result<()> {
         let width = self.ncols();
-        if columns.len() == width {
+        if values.len() == width {
             return Ok(());
         }
         Err(Error::msg(
             ErrorCode::Length,
             format!(
-                "{op}: {} columns where the table has {width}",
-                columns.len()
+                "{op}: {} values where the table has {width} columns",
+                values.len()
             ),
         ))
     }
 
-    /// Append `values`, one per column, through the core's `insert`.
+    /// Append `values`, one per column, through the core's `insert`, their
+    /// count checked first.
     fn insert_data(&self, op: &str, values: &[Value]) -> Result<Self> {
+        self.check_width(op, values)?;
         let data = Value::list(values)?;
         let mut args = [self.as_ptr(), data.as_ptr()];
         // SAFETY: on the runtime's thread (building `data` asserted it). It is
@@ -848,14 +849,13 @@ impl Value<Table> {
     /// [`ErrorCode::Oom`] when the core cannot allocate the query it builds.
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn upsert_columns(&self, key_columns: usize, columns: impl AsRef<[Value]>) -> Result<Self> {
-        let columns = columns.as_ref();
-        self.check_width("upsert_columns", columns)?;
-        self.upsert_data(key_columns, columns)
+        self.upsert_data(key_columns, columns.as_ref())
     }
 
     /// Insert or update `columns`, matched on the first `key_columns`,
-    /// through the core's `upsert`.
+    /// through the core's `upsert`, their count checked first.
     fn upsert_data(&self, key_columns: usize, columns: &[Value]) -> Result<Self> {
+        self.check_width("upsert_columns", columns)?;
         let keys = Value::i64(count_i64(key_columns, "upsert_columns")?)?;
         let data = Value::list(columns)?;
         let mut args = [self.as_ptr(), keys.as_ptr(), data.as_ptr()];

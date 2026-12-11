@@ -163,15 +163,20 @@ nothing is stamped from it, so moving the submodule is the whole change.
 Add `rayforce` to your crate:
 
 ```sh
-cargo add rayforce
+cargo add rayforce@2.0.0-beta.1
 ```
 
 or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-rayforce = "2"
+rayforce = "2.0.0-beta.1"
 ```
+
+The 2.0 line is in beta. Cargo picks a pre-release only for a requirement that
+names one, so `"2"` finds no version until 2.0.0 is out, and `cargo add
+rayforce` alone adds 1.x. `"2.0.0-beta.1"` also takes a later beta and 2.0.0
+itself.
 
 ### Time and its features
 
@@ -192,7 +197,7 @@ To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "2", features = ["jiff"] }
+rayforce = { version = "2.0.0-beta.1", features = ["jiff"] }
 ```
 
 ### The `chrono` feature
@@ -207,7 +212,7 @@ To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "2", features = ["chrono"] }
+rayforce = { version = "2.0.0-beta.1", features = ["chrono"] }
 ```
 
 ### The `serde` feature
@@ -222,7 +227,7 @@ To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "2", features = ["serde"] }
+rayforce = { version = "2.0.0-beta.1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 ```
 

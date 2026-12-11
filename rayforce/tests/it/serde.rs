@@ -43,8 +43,8 @@ fn the_rows_are_allocated_once_for_the_tables_length() {
     })
     .unwrap();
     assert!(rows.iter().map(|r| r.qty).eq(0..1025));
-    // `Vec::with_capacity(n)` asks for room for exactly n; a `Vec` grown by
-    // doubling holds 2048 rows' room for 1025.
+    // `try_reserve_exact(n)` on an empty `Vec` asks for room for exactly n; a
+    // `Vec` grown by doubling holds 2048 rows' room for 1025.
     assert!(rows.capacity() < 2048, "{}", rows.capacity());
 }
 

@@ -5,9 +5,11 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
+// `col` here is the query builder's; the test helper reads a result column.
+use crate::common::col as column;
 use rayforce::expr::{col, sum, Expr, Operation, Order};
 use rayforce::text::sym;
-use rayforce::types::{Sym, Table, VecElem, Vector, F64, I64};
+use rayforce::types::{Sym, Table, Vector, F64, I64};
 use rayforce::{columns, row, ErrorCode, Runtime, Value};
 
 fn trades() -> Value<Table> {
@@ -23,14 +25,6 @@ fn trades() -> Value<Table> {
     let price = Value::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
     let size = Value::try_from([10i64, 20, 30, 40, 50]).unwrap();
     Value::table(["sym", "price", "size"], [sym, price, size]).unwrap()
-}
-
-/// Column `name` of `t`, as a vector of `E`s.
-fn column<E: VecElem>(t: &Value<Table>, name: &str) -> Value<Vector<E>>
-where
-    Value<Vector<E>>: TryFrom<Value, Error = rayforce::Error>,
-{
-    t.column(name).unwrap().unwrap().try_into().unwrap()
 }
 
 #[test]
@@ -562,8 +556,8 @@ fn a_row_or_columns_is_an_array_a_slice_or_a_vec_of_values() -> rayforce::Result
         let owned = cols.to_vec();
         assert_eq!(t.insert_columns(owned)?.nrows(), 3);
         assert_eq!(t.upsert_columns(1, &cols)?.nrows(), 3);
-        // An empty row infers, and the core refuses its count.
-        assert_eq!(t.insert_row(&[]).unwrap_err().code(), ErrorCode::Domain);
+        // An empty row infers, and its count is refused.
+        assert_eq!(t.insert_row(&[]).unwrap_err().code(), ErrorCode::Length);
         Ok(())
     })
 }
@@ -595,6 +589,29 @@ fn columns_of_another_count_than_the_tables_are_length() {
             let err = t.upsert_columns(1, cols).unwrap_err();
             assert_eq!(err.code(), ErrorCode::Length, "upsert: {err}");
         }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The count is checked first, as `insert_columns` checks it, whatever the
+/// values hold.
+#[test]
+fn a_row_of_another_count_than_the_tables_columns_is_length() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        for (row, count) in [
+            (row![3_i64].to_vec(), 1),
+            (row![3_i64, 4_i64, 5_i64].to_vec(), 3),
+        ] {
+            let err = t.insert_row(&row).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Length, "{err}");
+            assert_eq!(
+                err.to_string(),
+                format!("length: insert_row: {count} values where the table has 2 columns")
+            );
+        }
+        assert_eq!(t.shape(), (1, 2));
         Ok(())
     })
     .unwrap();

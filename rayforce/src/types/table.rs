@@ -6,7 +6,6 @@ use crate::error::{check, Error, ErrorCode, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::text::{Text, TextBuf};
-use crate::types::lambda::sealed::Args;
 use crate::types::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -87,7 +86,10 @@ impl Value<Table> {
         C: TryInto<Value, Error: Into<Error>>,
     {
         assert_on_runtime_thread("Value::table");
-        let columns: Vec<Value> = Args::into_args(columns)?;
+        let columns = columns
+            .into_iter()
+            .map(|c| c.try_into().map_err(Into::into))
+            .collect::<Result<Vec<Value>>>()?;
         Self::from_columns(&names, &columns)
     }
 

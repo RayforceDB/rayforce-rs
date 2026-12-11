@@ -3,12 +3,14 @@
 //! so the bindings cannot drift from the version the library was compiled with
 //! when a core changes it.
 //!
-//! The build script and `tests/version_probe.rs` both include this file.
+//! The build script and `tests/version_probe.rs` both include this file, each
+//! beside `stale.rs`.
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+use crate::stale::remove_stale;
 
 /// The make goal that writes the answer.
 pub const GOAL: &str = "ray-version-defs";
@@ -45,13 +47,7 @@ impl VersionProbe {
         .unwrap_or_else(|e| panic!("failed to write {}: {e}", probe.display()));
         let answer = dir.join(GOAL);
         // A file an earlier build left would answer for a run that wrote none.
-        if let Err(e) = fs::remove_file(&answer) {
-            assert!(
-                e.kind() == io::ErrorKind::NotFound,
-                "failed to remove {}: {e}",
-                answer.display()
-            );
-        }
+        remove_stale(&answer);
         make.current_dir(core)
             .env(ANSWER_ENV, &answer)
             .args(["-f", makefile(core), "-f"])

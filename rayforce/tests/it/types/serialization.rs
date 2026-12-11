@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 
+use crate::common::col;
 use rayforce::env::UnaryFn;
 use rayforce::text::{string, sym};
 use rayforce::types::{Dict, Kind, List, Str, Sym, Table, Type, Vector, WithCapacity, F64, I64};
@@ -148,7 +149,7 @@ fn table_roundtrip() {
         .unwrap();
         let bt: Value<Table> = roundtrip(rt, &t).try_into().unwrap();
         assert_eq!(bt.shape(), (2, 2));
-        let px: Value<Vector<F64>> = bt.column("px").unwrap().unwrap().try_into().unwrap();
+        let px = col::<F64>(&bt, "px");
         assert_eq!(
             px.iter().map(F64::get).collect::<Vec<_>>(),
             [Some(100.0), Some(200.0)]

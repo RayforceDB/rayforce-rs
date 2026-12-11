@@ -9,6 +9,7 @@ mod scalars;
 mod serialization;
 mod table;
 
+use crate::common::sym_count;
 use rayforce::text::sym;
 use rayforce::types::{
     Any, Date, Dict, Elem, Guid, Lambda, List, Str, Sym, Table, Time, Timespan, Timestamp, Type,
@@ -412,11 +413,6 @@ fn a_dict_lookup_miss_is_none() {
 
 /// A narrowing of a value of unknown kind, its result dropped.
 type Narrow = fn(Value) -> rayforce::Result<()>;
-
-/// The core's symbol table size, as `.sys.mem` reports it.
-fn sym_count(rt: &Runtime) -> rayforce::Result<i64> {
-    i64::try_from(&rt.eval("(at (.sys.mem) 'sym-count)")?)
-}
 
 #[test]
 fn a_column_lookup_miss_is_none_and_interns_nothing() {

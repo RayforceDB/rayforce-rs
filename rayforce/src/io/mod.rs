@@ -56,13 +56,30 @@ use crate::error::{Error, ErrorCode, Result};
 use crate::value::Value;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 assert_send_sync!(Csv, Splayed, Parted);
 
 /// The symbol file's name, in a splayed table's directory or a database
 /// root, as the core writes it (`splay_resolve_sym`, src/ops/system.c).
 const SYM_FILE: &str = ".sym";
+
+/// The deepest symbol file in a directory from `<root>/<first component of
+/// name>` down to `<root>/<name>`, the root's own left out.
+fn own_sym_file(root: &Path, name: &Path) -> Option<PathBuf> {
+    let mut dir = root.to_path_buf();
+    let mut found = None;
+    for c in name.components() {
+        if let Component::Normal(part) = c {
+            dir.push(part);
+            let sym = dir.join(SYM_FILE);
+            if sym.exists() {
+                found = Some(sym);
+            }
+        }
+    }
+    found
+}
 
 /// The longest path the core's splayed and parted builtins hold:
 /// `char dir[1024]` and `char path[1024]` with the NUL (src/ops/system.c,

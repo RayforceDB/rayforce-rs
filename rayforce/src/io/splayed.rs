@@ -1,6 +1,6 @@
 //! The splayed format.
 
-use super::{check_path, path_atom, SYM_FILE};
+use super::{check_path, own_sym_file, path_atom, SYM_FILE};
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::types::Table;
@@ -277,21 +277,4 @@ fn refused_name(name: &Path) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-/// The deepest symbol file in a directory from `<root>/<first component of
-/// name>` down to `<root>/<name>`, the root's own left out.
-fn own_sym_file(root: &Path, name: &Path) -> Option<PathBuf> {
-    let mut dir = root.to_path_buf();
-    let mut found = None;
-    for c in name.components() {
-        if let Component::Normal(part) = c {
-            dir.push(part);
-            let sym = dir.join(SYM_FILE);
-            if sym.exists() {
-                found = Some(sym);
-            }
-        }
-    }
-    found
 }

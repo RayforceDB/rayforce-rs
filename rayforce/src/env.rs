@@ -41,9 +41,10 @@
 //!   when there is nothing to answer, as for an async push.
 //! - Its `Err` is raised in the core as the call's error, with its code and
 //!   message: the Rayfall caller sees it, `try` catches it, and
-//!   [`Runtime::eval`] returns it. [`ErrorCode::Other`] travels as the
-//!   core's code `error`, which reads back as [`ErrorCode::Domain`], as any
-//!   code the core does not know does.
+//!   [`Runtime::eval`] returns it. [`ErrorCode::Other`] and
+//!   [`ErrorCode::Busy`] have no code in the core: they travel as `error`
+//!   and `busy`, which read back as [`ErrorCode::Domain`], as any code the
+//!   core does not know does.
 //! - A message a peer pushes has no caller waiting for the answer, so its
 //!   handler's `Err` reaches no one: the core frees it, and its only trace
 //!   is one line on stderr

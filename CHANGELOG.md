@@ -144,9 +144,9 @@ and `q` keep theirs.
   `Vec` or a `&Vec` of `Value`. The macros convert each argument with
   `Value::try_from(x)?`, so the function they are written in must return a
   `Result` whose error converts from `rayforce::Error`.
-- Still compiles: `insert_columns` and `upsert_columns` given another count
-  of columns than the table has fail with `ErrorCode::Length`, where the
-  core answered `ErrorCode::Domain`.
+- Still compiles: `insert_row`, `insert_columns` and `upsert_columns` given
+  another count of values than the table has columns fail with
+  `ErrorCode::Length`, where the core answered `ErrorCode::Domain`.
 - `type_code()` and `abs_type()` → `ty()`, a `Type`; `is_atom()`,
   `is_vec()`, `is_list()`, `is_dict()` and `is_table()` → `ty()` or
   `downcast_ref`; `is_atom_null()` → `v.ty() == Type::Null`.
@@ -372,9 +372,10 @@ and `q` keep theirs.
 - `RayError` → `Error`. `err.code` → `err.code()`, `err.code_str` →
   `err.code().as_str()`, and `err.message` → `err.to_string()`, which reads
   `<code>: <message>`, where an error the bindings raised read
-  `rayforce error: ...`. The printed code is the core's word, which is not
-  always the variant's name: `ErrorCode::Reserved` prints `reserve`, and
-  `ErrorCode::Other` prints `error`.
+  `rayforce error: ...`. The printed code is `ErrorCode::as_str()`, which is
+  not always the variant's name: `ErrorCode::Reserved` prints the core's
+  `reserve`, `ErrorCode::Other` its `error`, and `ErrorCode::Busy`, which
+  the core has no code for, `busy`.
 - `err.clone()` and `err == other` → gone: compare `err.code()`s.
 - An error of your own → `Error::other(e)` or `Error::new(code, e)`, which
   leaves a `Runtime::scope` closure with `?`. `err.get_ref()`, `get_mut()`
@@ -399,16 +400,14 @@ and `q` keep theirs.
     setting than the runtime's first;
   - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
     `bind_unary`;
-  - `ErrorCode::Length` for `insert_row` and `insert_columns` given values
-    that would give the table's columns different row counts;
-  - `ErrorCode::Limit` for a `Runtime::scope` called while another
-    thread's scope runs; the closure does not run. A retry gets the runtime
-    once that scope ends, though never from a thread that scope waits on.
-    The closure can return `Limit` too, and `Runtime::scope`'s docs say how
-    a retry loop tells the two apart. A nested scope, a bug, keeps
-    `ErrorCode::Other`.
+  - `ErrorCode::Busy`, a new code, for a `Runtime::scope` called while
+    another thread's scope runs; the closure does not run. A retry gets the
+    runtime once that scope ends, though never from a thread that scope
+    waits on. A nested scope, a bug, keeps `ErrorCode::Other`.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
-  send that timed out, which gives `ErrorCode::Io` now.
+  send that timed out, which gives `ErrorCode::Io` now, and `insert_row`,
+  `insert_columns` or `upsert_columns` given another count of values than
+  the table has columns, which give `ErrorCode::Length`.
 - Still compiles: a handler's sync send on a `q::Subscription` whose own
   send is waiting fails with `ErrorCode::Domain`, where it was
   `ErrorCode::Io`.
@@ -416,8 +415,9 @@ and `q` keep theirs.
 #### Build and minimum Rust
 
 - The minimum supported Rust is 1.85, which jiff 1, behind the `jiff`
-  feature, needs. The 1.x manifests said 1.74, though 1.x built on 1.83 and
-  later only.
+  feature, needs. The 1.x manifests said 1.74, though 1.x from 1.4.0 on
+  built on 1.83 and later only: the bindings bindgen 0.73 generates hold a
+  `const fn` taking `&mut self`.
 - The default features are none, where they were `chrono`: a
   `default-features = false` written for 1.x changes nothing, and can go.
 - `rayforce::sys` → gone: depend on `rayforce-sys` and name
@@ -539,9 +539,12 @@ and `q` keep theirs.
   asks for bytes, a GUID as its 16 bytes, a date, time or timestamp as ISO
   8601 text that jiff's and chrono's own `serde` features read, a timespan
   as `i64` nanoseconds, a vector or list cell as a sequence, and a null as
-  `none`. An error names its row and the column it met; a missing
-  field's names its row only. `Error` implements `serde::de::Error`, and
-  its `custom` answers `ErrorCode::Domain`.
+  `none`. An error names the row, counted from 0, and the column whose
+  cell or name it met; a missing field's error names its row only, and an
+  out-of-memory error neither. `Error` implements `serde::de::Error`, and
+  its `custom` answers `ErrorCode::Domain`. Room for every row is reserved
+  once row 0 has read; when the allocator refuses it, the rows grow one by
+  one, so a later row's error still answers rather than aborting.
 
 ### Changed
 
@@ -559,9 +562,11 @@ and `q` keep theirs.
   *Migrating from 1.x*, under *Imports*, maps each 1.x path.
 
 - **Breaking: the minimum supported Rust is 1.85.** The 1.x manifests said
-  1.74, though 1.x built on 1.83 and later only. jiff 1, which the opt-in
-  `jiff` feature builds, needs 1.85. `rust-version` in the manifests says
-  1.85, and CI compiles the workspace with it on every pull request.
+  1.74, though 1.x from 1.4.0 on built on 1.83 and later only: the bindings
+  bindgen 0.73 generates hold a `const fn` taking `&mut self`. jiff 1,
+  which the opt-in `jiff` feature builds, needs 1.85. `rust-version` in the
+  manifests says 1.85, and CI compiles the workspace with it on every pull
+  request.
 
 - **Breaking: `Type` and `Elem` name the engine's types, and the raw
   bindings are no longer re-exported.** `value.ty()` returns a `Type`:
@@ -1124,9 +1129,10 @@ and `q` keep theirs.
   `std::io::Error`.** Its fields are private: read the code with
   `err.code()`, the text with `Display`, and a wrapped error with
   `err.get_ref()` (`get_mut()`, `into_inner()`). `Display` is one line,
-  `<code>: <message>`, where the code is `ErrorCode::as_str()`, the core's
+  `<code>: <message>`, where the code is `ErrorCode::as_str()`: the core's
   own word (`type`, `io`, `reserve` for `ErrorCode::Reserved`, and `error`
-  for `ErrorCode::Other`). An error the bindings raised printed
+  for `ErrorCode::Other`), or `busy` for `ErrorCode::Busy`, which the core
+  has no code for. An error the bindings raised printed
   `rayforce error: ...` before. `code_str` is gone; use
   `err.code().as_str()`. `Error` is no longer `Clone` or `PartialEq`, as
   `std::io::Error` is neither: compare `err.code()`s. `ErrorCode` gains
@@ -1174,10 +1180,11 @@ and `q` keep theirs.
   A failed connect carries a code a caller can match, where every one
   carried `ErrorCode::Other`. `ipc::Connection::connect` gives
   `ErrorCode::Io` for a refused connection, a timeout, a socket error
-  (wrapping the OS error), a handshake cut short, a transport policy refusal
-  and a failed upgrade; `ErrorCode::Access` for a missing or rejected
-  password; `ErrorCode::Version` for another wire version;
-  `ErrorCode::Range` for a `user:password` past 254 bytes; and
+  (wrapping the OS error), a handshake cut short, a handshake reply it does
+  not know, a transport policy refusal and a failed upgrade;
+  `ErrorCode::Access` for a missing or rejected password;
+  `ErrorCode::Version` for another wire version; `ErrorCode::Range` for a
+  `user:password` past 254 bytes; and
   `ErrorCode::Limit` when the core runs out of memory or connections.
   `q::Connection::connect` gives `ErrorCode::Io` for a socket failure or a
   timeout, and `ErrorCode::Access` for a failed login, which rayforce-q also
@@ -1189,14 +1196,17 @@ and `q` keep theirs.
   Each `ErrorCode::Io` failure of the link carries a `std::io::Error` as its
   cause, which `Error::get_ref` returns, so a retry tells a refusal from a
   timeout by its `std::io::ErrorKind`, not by the text: `ConnectionRefused`,
-  `TimedOut`, `ConnectionAborted` for a handshake cut short, `Unsupported`
-  for a transport policy refusal, `Other` for a failed upgrade, and the OS
-  error's own kind for a socket error. A q connect gets `Other` for a host
-  that does not resolve, and, with a connect timeout set, for a refusal, as
-  rayforce-q keeps no OS error then. The ipc messages read as before; a q
-  one gains a colon after the address, `Q: connect to host:5010: timed
-  out`, and a refused or failed socket ends with the OS error's text, where
-  1.x printed `connection failed`.
+  `TimedOut`, `ConnectionAborted` for a handshake cut short, `InvalidData`
+  for a handshake reply it does not know, `Unsupported` for a transport
+  policy refusal, `Other` for a failed upgrade, and the OS error's own kind
+  for a socket error. A q connect gets `Other` for a host that does not
+  resolve, and, with a connect timeout set, for a refusal, as rayforce-q
+  keeps no OS error then. The ipc messages read as before, but for a
+  handshake reply the client does not know, which reads `unexpected
+  handshake reply` where it read `handshake cut short`. A q one gains a
+  colon after the address, `Q: connect to host:5010: timed out`, and a
+  refused or failed socket ends with the OS error's text, where 1.x printed
+  `connection failed`.
 
 - **Breaking: an IPC server's request log is opt-in and capped.**
   `ipc::ServeOptions::request_log(cap)` keeps the ends of the last `cap`
@@ -1212,20 +1222,21 @@ and `q` keep theirs.
   its code and the core's message, where the end kept the code alone. For an
   ASYNC request it is the only record: the core frees the error
   (RayforceDB/rayforce#1962). It is the core's copy: `ErrorCode::Other`
-  reads back as `ErrorCode::Domain`, the message holds at most 255 bytes,
-  and a cause is gone. A request the loop runs nested in another has no end
-  of its own, so its error is not recorded.
+  and `ErrorCode::Busy` read back as `ErrorCode::Domain`, the message holds
+  at most 255 bytes, and a cause is gone. A request the loop runs nested in
+  another has no end of its own, so its error is not recorded.
 
 - **Breaking: a `Runtime::scope` called while another thread's runs fails
-  with `ErrorCode::Limit`**, where it was `ErrorCode::Other`, the code a
-  nested scope keeps. The core permits one live runtime per process, so the
-  second caller meets a busy runtime, not a bug, and its closure does not
-  run. A retry once the other scope ends gets the runtime; a thread that
-  scope waits on, as by `join`, never does. The closure can return `Limit`
-  too, so a retry loop tells the two apart by a flag the closure sets as it
-  starts, and bounds its tries. Or send the work to one long-lived scope. A
-  nested scope cannot succeed however often it is retried, and stays
-  `Other`.
+  with `ErrorCode::Busy`, a new code**, where it was `ErrorCode::Other`, the
+  code a nested scope keeps. The core permits one live runtime per process,
+  so the second caller meets a busy runtime, not a bug, and its closure does
+  not run. A retry once the other scope ends gets the runtime; a thread that
+  scope waits on, as by `join`, never does, so a retry loop bounds its
+  tries. Or send the work to one long-lived scope. A nested scope cannot
+  succeed however often it is retried, and stays `Other`. `ErrorCode::Limit`
+  names the core's own limits: a size, a depth or a count of connections,
+  and for a connect also out of memory, which the core reports with the
+  same code as a poll that takes no more connections.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
@@ -1459,11 +1470,11 @@ and `q` keep theirs.
   of two beside one of one did it, and so did `insert_columns` given a list
   for a list column, which the core boxes as one cell whatever its length.
   The check reads the table the core built, and goes once the core refuses
-  them (RayforceDB/rayforce#2606). `insert_columns` and `upsert_columns` also
-  refuse another count of columns than the table has with
-  `ErrorCode::Length`, before the core sees them, where the core answered
-  `ErrorCode::Domain`: the compiler cannot see a table's width, so the
-  count is checked when the call runs.
+  them (RayforceDB/rayforce#2606). `insert_row`, `insert_columns` and
+  `upsert_columns` also refuse another count of values than the table has
+  columns with `ErrorCode::Length`, before the core sees them, where the
+  core answered `ErrorCode::Domain`: the compiler cannot see a table's
+  width, so the count is checked when the call runs.
 
 - **Breaking: `Value::table` takes arrays, and the compiler checks that
   names and columns are as many.** `Value::table(["sym", "px"], [a, b])`
@@ -1475,7 +1486,7 @@ and `q` keep theirs.
   column with `Value::try_from(x)?`, whose `?` returns from the function it
   is written in. `Value::table_from(&names, &cols)` takes slices or `Vec`s
   and checks the count when it runs, with `ErrorCode::Domain`. It is the
-  way to zero columns, which state the name type, as neither
+  simpler way to zero columns, which state the name type, as neither
   `Value::table([], [])` nor `Value::table_from(&[], [])` can infer it:
   `Value::table_from::<&str>(&[], [])`. A table's `column_names()` feed it
   through `as_str()?`. Nothing caps a table's width.
@@ -1748,6 +1759,21 @@ and `q` keep theirs.
   rides in the stamp beside the core flavour, so setting or changing it drops
   the core's objects, in a `RAYFORCE_SRC` checkout too. An empty `RAY_MARCH`
   now means unset; it used to pass a bare `-march=`, which clang rejects.
+
+- **A stale core file the build script cannot remove fails the build,
+  rather than building into the library.** After a flavour or `RAY_MARCH`
+  change the build script drops the core's objects and archive, and on a
+  core bump the staged sources the new core no longer has. A removal that
+  failed, as in a read-only directory, was ignored: the new stamp was
+  written, and make archived the previous flavour's object beside the new
+  ones. It now panics, naming the file; a file already gone is fine.
+
+- **The core builds under an outer `make -e`.** Cargo sets `TARGET` to the
+  target triple for the build script, and with `-e` in `MAKEFLAGS` the
+  environment overrode the core Makefile's `TARGET = rayforce`: the library
+  was archived as `lib<triple>.a`, and the build failed with "librayforce.a
+  is missing", or linked the previous build's archive. The build script
+  keeps `TARGET` out of the core's make.
 
 - **The published crates carry the MIT licence text.** `rayforce` and
   `rayforce-sys` named MIT in their manifests, but a crate unpacked from

@@ -36,7 +36,7 @@ use proptest::prelude::*;
 use proptest::test_runner::Config;
 use rayforce::env::UnaryFn;
 use rayforce::types::{Vector, I64};
-use rayforce::{ipc, Runtime, Value};
+use rayforce::{ipc, ErrorCode, Runtime, Value};
 use support::ipc::silent_peer;
 use support::{panic_message, run_child, set_close_hook};
 
@@ -290,10 +290,7 @@ impl Scope {
         };
         match ended {
             Ok(Ok(())) => End::Ran,
-            Ok(Err(e))
-                if matches!(overlap, Overlap::Possible)
-                    && e.to_string().contains("already live on another thread") =>
-            {
+            Ok(Err(e)) if matches!(overlap, Overlap::Possible) && e.code() == ErrorCode::Busy => {
                 End::Refused
             }
             Ok(Err(e)) => panic!("the scope failed: {e}"),

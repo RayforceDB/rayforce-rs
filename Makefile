@@ -101,12 +101,14 @@ check: ## Formatting, clippy and rustdoc, with warnings denied
 test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go to cargo test
 	core="$$(./scripts/core-server.sh)" && \
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
-	  cargo test --workspace --locked $(ARGS)
+	  cargo test --workspace --locked $(FEATURE_ARGS) $(ARGS)
 
 # CI's feature legs, one per opt-in feature: the default features have none,
-# so each feature's code compiles only in its own leg.
+# so each feature's code compiles only in its own leg. A leg's feature rides in
+# FEATURE_ARGS; the caller's ARGS reaches each sub-make through MAKEFLAGS as it
+# was given, so quotes inside it survive.
 test-features: ## The suite once per opt-in feature, each alone; ARGS go to cargo test
-	$(foreach f,$(OPT_FEATURES),$(MAKE) test ARGS="--features $(f) $(ARGS)"$(newline))
+	$(foreach f,$(OPT_FEATURES),$(MAKE) test FEATURE_ARGS="--features $(f)"$(newline))
 
 # A pull request's `make test` runs the property-based lifecycle test at a few
 # hundred cases; this is the weekly run's count. CORE=debug arms the detector,

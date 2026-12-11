@@ -3,7 +3,8 @@
 //! Core operations return a `*mut ray_t` that may be a `RAY_ERROR` object. The
 //! bindings detect it ([`raw::is_err`]), read its code and the per-thread
 //! message, free it, and surface an [`Error`]. Errors the bindings raise
-//! themselves carry the core code that names the failure.
+//! themselves carry the core code that names the failure, or one of the two
+//! codes the core has none for, [`ErrorCode::Busy`] and [`ErrorCode::Other`].
 
 use crate::raw::{self, Raw};
 use crate::types::Kind;
@@ -15,14 +16,17 @@ use std::error::Error as StdError;
 use std::ffi::{CStr, NulError};
 use std::fmt;
 
-/// What kind of failure an [`Error`] is: the core's error categories
-/// (`ray_err_t`), and the short code each `RAY_ERROR` object carries.
+/// What kind of failure an [`Error`] is: one of the core's error categories
+/// (`ray_err_t`), each with the short code a `RAY_ERROR` object carries, or
+/// [`ErrorCode::Busy`] or [`ErrorCode::Other`], which the core has no code
+/// for.
 ///
 /// Every error has one, read with [`Error::code`]. An error the core raised
 /// keeps the core's code. One the bindings raise takes the core code that
-/// names the failure, or [`ErrorCode::Other`] when none does, as for a
-/// closed event loop. Each
-/// fallible function lists the codes it returns in its `# Errors` section.
+/// names the failure, or [`ErrorCode::Busy`] for a runtime another thread
+/// holds, or [`ErrorCode::Other`] when no code names it, as for a closed
+/// event loop. Each fallible function lists the codes it returns in its
+/// `# Errors` section.
 ///
 /// The core adds codes, and a variant follows each, so a `match` on this
 /// outside the crate needs a `_` arm:
@@ -86,12 +90,10 @@ pub enum ErrorCode {
     /// A name that is not bound, such as an undefined global.
     Name,
     /// One of the core's limits reached: an input or output size, a nesting
-    /// depth, the number of connections, or the one live runtime a process
-    /// may have, held by another thread's [`Runtime::scope`](crate::Runtime::scope).
-    /// A retry gets the runtime once that scope ends, though never from a
-    /// thread that scope waits on; a size or a depth does not change with a
-    /// retry. `scope`'s errors say how a retry tells its refusal from a
-    /// `Limit` its closure returns.
+    /// depth or the number of connections. For a connect it also covers out
+    /// of memory, which the core reports with the same code as a poll that
+    /// takes no more connections. A size or a depth does not change with a
+    /// retry.
     Limit,
     /// A reserved name: binding, setting or deleting a name that starts with
     /// `.` (the system namespaces' prefix), or writing a stored column whose
@@ -108,6 +110,10 @@ pub enum ErrorCode {
     /// Refused in restricted mode, or a connect whose credentials the peer
     /// asked for or rejected.
     Access,
+    /// The one live runtime a process may have is held by another thread's
+    /// [`Runtime::scope`](crate::Runtime::scope), whose errors say when a
+    /// retry gets it.
+    Busy,
     /// Any other failure: one the bindings raise that no core code names, or
     /// a core code this crate does not map yet. Its code string is `error`,
     /// the word the core answers past its last code.
@@ -142,7 +148,8 @@ impl ErrorCode {
 
     /// The core's code string for this code (`ray_err_code_str`), the word
     /// the core's own logs show: `"type"`, `"io"`, `"reserve"`, and `"error"`
-    /// for [`ErrorCode::Other`]. It is also what [`Display`](fmt::Display)
+    /// for [`ErrorCode::Other`]; `"busy"` for [`ErrorCode::Busy`], which the
+    /// core has no code for. It is also what [`Display`](fmt::Display)
     /// prints, and what an [`Error`]'s text starts with.
     ///
     /// ```
@@ -173,6 +180,7 @@ impl ErrorCode {
             Self::Version => "version",
             Self::FpEnv => "fpenv",
             Self::Access => "access",
+            Self::Busy => "busy",
             Self::Other => "error",
         }
     }
@@ -462,6 +470,17 @@ impl Error {
         }
     }
 
+    /// An error the core reported: its `code` and its message, if any. A
+    /// message in UTF-8 moves in without a copy; other bytes are copied with
+    /// U+FFFD in their place.
+    pub(crate) fn from_core(code: ErrorCode, message: Option<crate::text::TextBuf>) -> Self {
+        let message = message.map(|m| {
+            m.into_string()
+                .unwrap_or_else(|m| m.to_string_lossy().into_owned())
+        });
+        Self::msg(code, message.unwrap_or_default())
+    }
+
     /// An error with `code` and a message fixed at compile time, `&"…"`, held
     /// inline: it allocates nothing, as the bindings' own out-of-memory errors
     /// must not.
@@ -609,12 +628,7 @@ impl Error {
         // ray_release is a no-op for error objects; free explicitly.
         // SAFETY: this function owns `err` (its contract) and reads it no more.
         unsafe { sys::ray_error_free(err) };
-        Self::msg(
-            code,
-            message
-                .map(|m| m.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        )
+        Self::from_core(code, message)
     }
 }
 

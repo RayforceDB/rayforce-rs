@@ -68,10 +68,11 @@ println!("{r}");
 
 !!! warning "Order and type must match the schema"
     The row has one entry per column, in declaration order, and each atom's
-    type must match its column. Another count is an `ErrorCode::Domain`
-    error, a type that does not match an `ErrorCode::Type` error, and a
-    vector of two among atoms, which would give its column two rows where
-    the others gain one, an `ErrorCode::Length` error.
+    type must match its column. Another count is an `ErrorCode::Length`
+    error, before the core sees the row; a type that does not match is an
+    `ErrorCode::Type` error, and a vector of two among atoms, which would
+    give its column two rows where the others gain one, an
+    `ErrorCode::Length` error.
 
 /// note | `row!` hides a `?`
 Each argument goes through `Value::try_from(x)?`, and that `?` returns from

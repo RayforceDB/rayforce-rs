@@ -20,7 +20,7 @@
 
 [![CI](https://github.com/RayforceDB/rayforce-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/RayforceDB/rayforce-rs/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/rayforce.svg)](https://crates.io/crates/rayforce)
-[![Docs.rs](https://img.shields.io/docsrs/rayforce)](https://docs.rs/rayforce/2)
+[![Docs.rs](https://img.shields.io/docsrs/rayforce)](https://docs.rs/rayforce/%5E2.0.0-beta.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-e5601f.svg)](LICENSE)
 [![MSRV](https://img.shields.io/crates/msrv/rayforce)](https://crates.io/crates/rayforce)
 
@@ -34,7 +34,7 @@ zero-copy where it counts: a numeric column is borrowed as a slice of its elemen
 `&[I64]` or `&[F64]`, rather than copied element by element.
 
 **Guide:** https://rs.rayforcedb.com/ \
-**API reference:** https://docs.rs/rayforce/2 \
+**API reference:** [docs.rs/rayforce](https://docs.rs/rayforce/%5E2.0.0-beta.1) \
 **Upgrading from 1.x:** [Migrating from 1.x](CHANGELOG.md#migrating-from-1x) maps each 1.x call to its 2.0 form.
 
 ## Features

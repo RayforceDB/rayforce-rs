@@ -185,18 +185,24 @@ fn set_socket_option<T>(sock: &TcpStream, option: libc::c_int, value: &T, what: 
     assert_eq!(set, 0, "{what}");
 }
 
-/// The server's side of the handshake, as a server without authentication
-/// answers it. False if the client hung up first or the answer could not be
-/// written.
+/// The server's side of the handshake: read the client's two bytes and
+/// answer with `auth` as the second. False if the client hung up first or the
+/// answer could not be written.
 ///
 /// The reply echoes the client's wire version, the one byte a server of that
 /// version answers with (`RAY_SERDE_WIRE_VERSION`, 4 since core #1107, was 3),
-/// so a later bump does not turn this into a version-mismatch peer. Its second
-/// byte is 0x00: no auth required and no transport capability shared, so the
-/// connection stays on TCP however the client's capabilities read.
-pub(crate) fn accept_handshake(sock: &mut TcpStream) -> bool {
+/// so a later bump does not turn this into a version-mismatch peer.
+pub(crate) fn answer_handshake(sock: &mut TcpStream, auth: u8) -> bool {
     let mut hs = [0u8; 2];
-    sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0x00]).is_ok()
+    sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], auth]).is_ok()
+}
+
+/// The server's side of the handshake, as a server without authentication
+/// answers it ([`answer_handshake`]): 0x00, no auth required and no transport
+/// capability shared, so the connection stays on TCP however the client's
+/// capabilities read.
+pub(crate) fn accept_handshake(sock: &mut TcpStream) -> bool {
+    answer_handshake(sock, 0x00)
 }
 
 /// A [`super::peer`] that completes each client's handshake

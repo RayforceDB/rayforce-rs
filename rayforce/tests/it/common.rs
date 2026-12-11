@@ -37,3 +37,8 @@ pub(crate) fn fresh_dir(tag: &str) -> PathBuf {
 pub(crate) fn bytes_allocated(rt: &Runtime) -> i64 {
     i64::try_from(&rt.eval("(at (.sys.mem) 'bytes-allocated)").unwrap()).unwrap()
 }
+
+/// The core's symbol table size, as `.sys.mem` reports it.
+pub(crate) fn sym_count(rt: &Runtime) -> rayforce::Result<i64> {
+    i64::try_from(&rt.eval("(at (.sys.mem) 'sym-count)")?)
+}

@@ -1,6 +1,6 @@
 //! The parted format.
 
-use super::{check_path, path_atom, SYM_FILE};
+use super::{check_path, own_sym_file, path_atom, SYM_FILE};
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::text::sym;
@@ -9,7 +9,7 @@ use crate::value::Value;
 use rayforce_sys as sys;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A table kept in partitions: each subdirectory of a database root, such
 /// as `2024.01.15`, holds a splayed copy of the table, and the root's
@@ -105,13 +105,14 @@ impl Parted {
         unsafe { owned(r) }?.try_into()
     }
 
-    /// A symbol file at `<partition>/.sym` or `<partition>/<name>/.sym`, for
-    /// each entry of the root the core reads as a partition: a name of
-    /// digits and dots (`collect_part_dirs`, src/store/part.c). `None` when
-    /// the root cannot be read, or `name` is not one the core takes, which
-    /// the core then reports: it refuses a name with a `/`, a `\` or a `..`,
-    /// or that starts with `.` (`ray_read_parted`, src/store/part.c), and
-    /// `<partition>/../.sym` would be the root's own.
+    /// A symbol file at `<partition>/.sym` or `<partition>/<name>/.sym`, the
+    /// deeper when both are there, for each entry of the root the core reads
+    /// as a partition: a name of digits and dots (`collect_part_dirs`,
+    /// src/store/part.c). `None` when the root cannot be read, or `name` is
+    /// not one the core takes, which the core then reports: it refuses a
+    /// name with a `/`, a `\` or a `..`, or that starts with `.`
+    /// (`ray_read_parted`, src/store/part.c), and `<partition>/../.sym` would
+    /// be the root's own.
     fn partition_sym_file(&self, name: &str) -> Option<PathBuf> {
         if name.contains(['/', '\\']) || name.contains("..") || name.starts_with('.') {
             return None;
@@ -124,11 +125,8 @@ impl Parted {
             if !partition {
                 continue;
             }
-            let dir = self.root.join(&part);
-            for sym in [dir.join(SYM_FILE), dir.join(name).join(SYM_FILE)] {
-                if sym.exists() {
-                    return Some(sym);
-                }
+            if let Some(sym) = own_sym_file(&self.root, &Path::new(&part).join(name)) {
+                return Some(sym);
             }
         }
         None

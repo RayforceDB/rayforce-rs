@@ -1,6 +1,6 @@
 //! Table construction and accessors; the storage formats are in `io.rs`.
 
-use crate::common::{col, sample_table};
+use crate::common::{col, sample_table, sym_count};
 
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, Vector, F64, I64};
@@ -170,13 +170,12 @@ fn column_access() {
 fn a_missing_column_is_none_and_interns_nothing() {
     Runtime::scope(|rt| {
         let t = sample_table();
-        let symbols = |rt: &Runtime| i64::try_from(&rt.eval("(at (.sys.mem) 'sym-count)")?);
         let name = format!("no_such_column_{}", std::process::id());
         // The first read interns `.sys.mem`'s own keys after counting.
-        symbols(rt)?;
-        let before = symbols(rt)?;
+        sym_count(rt)?;
+        let before = sym_count(rt)?;
         assert!(t.column(&name)?.is_none());
-        assert_eq!(symbols(rt)?, before, "the lookup interned {name}");
+        assert_eq!(sym_count(rt)?, before, "the lookup interned {name}");
         Ok(())
     })
     .unwrap();

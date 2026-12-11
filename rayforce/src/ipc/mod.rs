@@ -340,7 +340,9 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 /// the link carries a `std::io::Error` of its kind as the cause, so a caller
 /// tells a refusal from a timeout by `kind()`, not by the text.
 fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
-    use std::io::ErrorKind::{ConnectionAborted, ConnectionRefused, Other, TimedOut, Unsupported};
+    use std::io::ErrorKind::{
+        ConnectionAborted, ConnectionRefused, InvalidData, Other, TimedOut, Unsupported,
+    };
     // The link's failures name a `std::io::ErrorKind`; the server's answers
     // and the options' refusals have none.
     let (error_code, link, reason) = match i32::try_from(code) {
@@ -349,6 +351,13 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
             (ErrorCode::Io, Some(ConnectionRefused), "connection refused")
         }
         Ok(sys::RAY_IPC_ERR_TIMEOUT) => (ErrorCode::Io, Some(TimedOut), "timed out"),
+        // errno 0 for a reply this client does not know, ECONNRESET for a
+        // server that closed (`RAY_IPC_ERR_HANDSHAKE`, include/rayforce.h).
+        Ok(sys::RAY_IPC_ERR_HANDSHAKE) if os.raw_os_error() == Some(0) => (
+            ErrorCode::Io,
+            Some(InvalidData),
+            "unexpected handshake reply",
+        ),
         Ok(sys::RAY_IPC_ERR_HANDSHAKE) => (
             ErrorCode::Io,
             Some(ConnectionAborted),
@@ -500,13 +509,15 @@ impl Connection {
     /// sorts it:
     ///
     /// - [`Io`](crate::ErrorCode::Io): the server refused the connection, did
-    ///   not answer in time, cut the handshake short, or the socket failed
-    ///   with some other OS error; also a transport the link cannot take, or
-    ///   a failed move off TCP. Each carries a `std::io::Error` as its
-    ///   cause, which [`Error::get_ref`](crate::Error::get_ref) returns, so
-    ///   a retry decides by its `std::io::ErrorKind`: `ConnectionRefused`,
-    ///   `TimedOut`, `ConnectionAborted` for the handshake, `Unsupported`
-    ///   for the transport, `Other` for the move, and the OS error's own.
+    ///   not answer in time, cut the handshake short or answered it with a
+    ///   reply this client does not know, or the socket failed with some
+    ///   other OS error; also a transport the link cannot take, or a failed
+    ///   move off TCP. Each carries a `std::io::Error` as its cause, which
+    ///   [`Error::get_ref`](crate::Error::get_ref) returns, so a retry
+    ///   decides by its `std::io::ErrorKind`: `ConnectionRefused`,
+    ///   `TimedOut`, `ConnectionAborted` for a handshake cut short,
+    ///   `InvalidData` for a reply not understood, `Unsupported` for the
+    ///   transport, `Other` for the move, and the OS error's own.
     /// - [`Access`](crate::ErrorCode::Access): the server requires
     ///   credentials and `opts` has none, or it rejected the ones given.
     /// - [`Version`](crate::ErrorCode::Version): the server speaks a

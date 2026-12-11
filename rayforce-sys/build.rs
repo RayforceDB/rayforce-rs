@@ -17,9 +17,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "build/stale.rs"]
+mod stale;
 #[path = "build/version_probe.rs"]
 mod version_probe;
 
+use stale::remove_stale;
 use version_probe::{VersionProbe, GOAL};
 
 /// Version stamped into the vendored core at compile time. The core's Makefile
@@ -523,7 +526,7 @@ fn prune_stale(dst: &Path, staged: &HashSet<PathBuf>) {
     for root in [dst.join("src"), dst.join("include")] {
         walk(&root, &mut |path| {
             if is_source(path) && !staged.contains(path) {
-                let _ = fs::remove_file(path);
+                remove_stale(path);
             }
         });
     }
@@ -547,16 +550,14 @@ fn walk(root: &Path, visit: &mut dyn FnMut(&Path)) {
     }
 }
 
-/// Drop the compiled objects when the flags stamped into them change. The
+/// Drop the compiled objects when the definitions passed to make change. The
 /// Makefile tracks header dependencies (`Makefile:69`) but not flag changes,
-/// so editing [`CORE_VERSION`] on its own would otherwise leave the previous
-/// string baked into objects that `make` still considers up to date.
-///
-/// The same blindness is what makes a [`Flavour`] switch or a `RAY_MARCH`
-/// change unsafe: release and debug objects, and objects built for different
-/// CPUs, share every filename, so make would archive a mixed library. Every
-/// definition passed to make rides in the one stamp, the flavour, `RAY_MARCH`
-/// and the version among them, so one comparison covers each.
+/// so a [`Flavour`] switch or a `RAY_MARCH` change is unsafe: release and
+/// debug objects, and objects built for different CPUs, share every filename,
+/// so make would archive a mixed library. Every definition passed to make
+/// rides in the one stamp, so one comparison covers each. The version rides
+/// in it too, though the core's own `build/.build-info` stamp already
+/// rebuilds the objects that embed it.
 ///
 /// # This runs for a `RAYFORCE_SRC` checkout too
 ///
@@ -575,10 +576,10 @@ fn invalidate_on_stamp_change(core: &Path, stamp: &str) {
     }
     walk(&core.join("src"), &mut |path| {
         if path.extension().is_some_and(|e| e == "o") {
-            let _ = fs::remove_file(path);
+            remove_stale(path);
         }
     });
-    let _ = fs::remove_file(core.join("librayforce.a"));
+    remove_stale(&core.join("librayforce.a"));
     fs::write(&marker, stamp)
         .unwrap_or_else(|e| panic!("failed to write {}: {e}", marker.display()));
 }
@@ -696,7 +697,11 @@ fn build_core_lib(core: &Path, stamp_version: bool) -> String {
     let mut make = Command::new("make");
     // The definition above is make's only source of `RAY_MARCH`: `?=` would
     // keep an empty value from the environment and compile a bare `-march=`.
+    // Cargo sets TARGET to the target triple; under an outer `make -e` it
+    // would override the Makefile's `TARGET = rayforce`, and `lib` would
+    // write another archive.
     make.env_remove("RAY_MARCH")
+        .env_remove("TARGET")
         .args(&defs)
         .arg(format!("-j{jobs}"))
         .arg("lib");
