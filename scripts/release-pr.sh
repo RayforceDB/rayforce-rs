@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 # grammar. Its guide check looks for pre-releases of the same kinds.
 grammar="$(./scripts/check-guide.sh --grammar)"
 version="${1:-}"
-if ! grep -qE "$grammar" <<<"$version"; then
+if ! [[ $version =~ $grammar ]]; then
   printf 'usage: make release VERSION=X.Y.Z, or a pre-release of it\nVERSION must match %s\n' "$grammar" >&2
   exit 2
 fi

@@ -6,7 +6,8 @@
 # pre-release.
 #
 # Each case runs in a scratch repository seeded from a snapshot of this worktree
-# as it stands, untracked files included and tmp/ left out, with no history.
+# as it stands, with no history: its tracked files, tmp/ left out, and the
+# untracked files under the paths the release scripts read.
 # `make release` runs in a clone of a scratch bare origin. gh, cargo and curl
 # are stubs first on PATH, and git reads no global or system config, so the test
 # reaches no network and runs none of the user's hooks. Every scratch file sits
@@ -19,9 +20,10 @@ set -uo pipefail
 # A variable git sets for a hook, GIT_INDEX_FILE or GIT_DIR, would point the
 # scratch repositories' git at this one. An outer make's flags, -i or -k among
 # them, would reach the scratch makes, and the MKDOCS_YML it exports would let
-# check-guide.sh run outside make.
+# check-guide.sh run outside make. A GIT_TEMPLATE_DIR would copy its hooks into
+# every scratch repository.
 # shellcheck disable=SC2046 # one variable name per word
-unset $(git rev-parse --local-env-vars) MAKEFLAGS MFLAGS MAKELEVEL MKDOCS_YML
+unset $(git rev-parse --local-env-vars) MAKEFLAGS MFLAGS MAKELEVEL MKDOCS_YML GIT_TEMPLATE_DIR
 
 repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 made_tmp=
@@ -38,14 +40,17 @@ trap 'exit 1' HUP INT TERM
 # stops reading the user's config, so the user's ignore rules still apply. Not
 # `git add -A`, which refuses a pathspec naming an ignored tmp/. The objects it
 # writes go to a scratch store that borrows the repository's as an alternate,
-# so the repository gains none.
+# so the repository gains none. Untracked files come only from the paths the
+# release scripts read: every seed holds the whole snapshot, so a large
+# untracked file elsewhere would be copied into each.
 (
   cd "$repo" || exit 1
   cp "$(git rev-parse --git-path index)" "$work/index" || exit 1
   mkdir "$work/objects" || exit 1
   GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --path-format=absolute --git-common-dir)/objects" || exit 1
   export GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_INDEX_FILE="$work/index" GIT_OBJECT_DIRECTORY="$work/objects"
-  git ls-files -z --cached --others --exclude-standard -- . ':(exclude)tmp' |
+  { git ls-files -z --cached -- . ':(exclude)tmp' &&
+    git ls-files -z --others --exclude-standard -- Makefile Cargo.toml CHANGELOG.md scripts docs .github; } |
     git update-index -z --add --remove --stdin || exit 1
   tree="$(git write-tree)" || exit 1
   git archive --format=tar "$tree" >"$work/snapshot.tar"
@@ -86,7 +91,23 @@ stubs_first() {
 }
 stubs_first
 
-pre='[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)[.0-9]*'
+# The grammar and its kinds, read from check-guide.sh, so a kind added there
+# needs no edit here. `added` is a kind a case adds to the grammar, `off` one
+# that stays outside it; neither is in the grammar already.
+grammar="$("$repo/scripts/check-guide.sh" --grammar)" || exit 1
+kinds="$(sed -n 's/.*-(\([a-z|]*\)).*/\1/p' <<<"$grammar")"
+[ -n "$kinds" ] || { echo "test-release: no kinds in $grammar" >&2; exit 1; }
+pre="[0-9]+\.[0-9]+\.[0-9]+-($kinds)[.0-9]*"
+absent() { # kinds; prints the first the grammar lacks
+  local kind
+  for kind in "$@"; do
+    case "|$kinds|" in *"|$kind|"*) ;; *) echo "$kind" && return ;; esac
+  done
+  echo "test-release: the grammar holds every kind of: $*" >&2
+  return 1
+}
+added="$(absent pre dev next)" || exit 1
+off="$(absent gamma delta omega)" || exit 1
 inject='rayforce = { version = "2.0.0-beta.7", features = ["test"] }'
 page=docs/docs/content/get-started/installation.md
 
@@ -203,14 +224,14 @@ check "make release, stable VERSION, site missing: stops" stops no-site
 check "  names the missing config" has "$work/release-no-site/err" "has no docs/mkdocs.yml"
 check "  no gh call" no_gh no-site
 
-release_case bad-kind 2.0.0-gamma.1 clean_guide
+release_case bad-kind "2.0.0-$off.1" clean_guide
 check "make release, VERSION outside the grammar: stops" stops bad-kind
 check "  prints the usage line" has "$work/release-bad-kind/err" "usage: make release"
-check "  prints the grammar check-guide.sh owns" has "$work/release-bad-kind/err" "(alpha|beta|rc)"
+check "  prints the grammar check-guide.sh owns" has "$work/release-bad-kind/err" "$grammar"
 check "  no gh call" no_gh bad-kind
 
-# release-pr.yml: the check step's script, run as Actions runs it, where
-# actions/checkout leaves the pull request's head.
+# release-pr.yml: the check step's script, run as Actions runs a step that
+# names no shell, `bash -e`, where actions/checkout leaves the pull request's head.
 ruby -ryaml -e '
   steps = YAML.load_file(ARGV[0])["jobs"]["version"]["steps"]
   print steps.find { |s| s["name"] == "Check the pull request is a release of dev" }["run"]
@@ -220,7 +241,7 @@ step_case() { # name, version, state
   local d="$work/step-$1"
   seed "$d" eval "$3 && at_version $2"
   (cd "$d" && TITLE="$2" HEAD_REF=dev HEAD_REPO=o/r GITHUB_REPOSITORY=o/r \
-    bash --noprofile --norc -eo pipefail "$work/step.sh") >"$d.out" 2>"$d.err"
+    bash -e "$work/step.sh") >"$d.out" 2>"$d.err"
   echo $? >"$d.rc"
 }
 src() { [ "$(cat "$work/step-$1.rc")" = "$2" ]; }
@@ -246,7 +267,7 @@ check "  names the missing config" has "$work/step-no-site.err" "has no docs/mkd
 
 # A version outside the release grammar is refused on both paths, before the
 # pre-release skip could let it through.
-for v in 2.0.0-rc1 2.0.0-pre.1 2.0.0-beta; do
+for v in 2.0.0-rc1 "2.0.0-$off.1" 2.0.0-beta; do
   step_case "outside-$v" "$v" clean_guide
   check "release-pr.yml, $v outside the grammar: fails" src "outside-$v" 1
   check "  says it is not a release version" has "$work/step-outside-$v.err" "'$v' is not a release version"
@@ -256,6 +277,11 @@ release_case outside 2.0.0-beta clean_guide
 check "make release 2.0.0-beta, outside the grammar: stops" stops outside
 check "  prints the usage line" has "$work/release-outside/err" "usage: make release"
 check "  no gh call" no_gh outside
+# A version of two lines, one a release, is not one.
+release_case two-lines $'2.0.0\nx' clean_guide
+check "make release, a VERSION of two lines: stops" stops two-lines
+check "  prints the usage line" has "$work/release-two-lines/err" "usage: make release"
+check "  no gh call" no_gh two-lines
 
 # The guide check finds a pre-release written without its number, which a
 # version requirement and `cargo add` both take, on both paths.
@@ -347,7 +373,6 @@ check "check-guide.sh, a version of two lines: exits 2" grc two-lines 2
 # Usage: --grammar, or exactly <version> <ref>.
 script grammar step-stable-clean --grammar
 check "check-guide.sh --grammar: exits 0" grc grammar 0
-check "  prints the ERE" has "$work/cg-grammar.out" "(alpha|beta|rc)"
 usage_case() { # name, args...
   local name="$1"
   shift
@@ -411,15 +436,15 @@ check "make release 3.0.0: stops" stops v3
 check "  advice says \"3\"" has "$work/release-v3/err" 'set each line to "3"'
 
 # A kind added in check-guide.sh reaches make release's check and its text.
-add_pre_kind() {
+add_kind() {
   clean_guide
-  perl -pi -e 's/\(alpha\|beta\|rc\)/(alpha|beta|rc|pre)/' scripts/check-guide.sh
+  K="$added" perl -pi -e 's/-\(([a-z|]+)\)/-($1|$ENV{K})/' scripts/check-guide.sh
 }
-release_case kind-pre 2.0.0-pre.1 add_pre_kind
-check "kind 'pre' added: make release 2.0.0-pre.1 proceeds" proceeds kind-pre
-release_case kind-pre-bad 2.0.0-gamma.1 add_pre_kind
-check "kind 'pre' added: make release 2.0.0-gamma.1 stops" stops kind-pre-bad
-check "  the usage text names pre" has "$work/release-kind-pre-bad/err" "(alpha|beta|rc|pre)"
+release_case kind-added "2.0.0-$added.1" add_kind
+check "kind '$added' added: make release 2.0.0-$added.1 proceeds" proceeds kind-added
+release_case kind-added-off "2.0.0-$off.1" add_kind
+check "kind '$added' added: make release 2.0.0-$off.1 stops" stops kind-added-off
+check "  the usage text names $added" has "$work/release-kind-added-off/err" "$kinds|$added)"
 
 # announce-release.sh labels a pre-release with its kind, for each kind the
 # grammar names and for one added to it, and a stable release with none.
@@ -430,16 +455,15 @@ announce_case() { # name, version, state
   (cd "$d" && ZULIP_BOT_API_KEY='' ./scripts/announce-release.sh "$2" 1) >"$d.out" 2>"$d.err"
 }
 heading() { [ "$(head -1 "$work/announce-$1.out")" = "**$2New Rayforce-Rs Version is Released!**" ]; }
-IFS='|' read -ra kinds <<<"$("$work/step-stable-clean/scripts/check-guide.sh" --grammar |
-  sed -n 's/.*-(\([a-z|]*\)).*/\1/p')"
-check "check-guide.sh --grammar names the kinds" test "${#kinds[@]}" -gt 0
-for kind in "${kinds[@]}"; do
+IFS='|' read -ra kind_list <<<"$kinds"
+for kind in "${kind_list[@]}"; do
   announce_case "$kind" "2.0.0-$kind.1" clean_guide
   label="$(tr '[:lower:]' '[:upper:]' <<<"$kind")"
   check "announce-release.sh 2.0.0-$kind.1: labelled [$label]" heading "$kind" "[$label] "
 done
-announce_case pre 2.0.0-pre.1 add_pre_kind
-check "kind 'pre' added: announce-release.sh 2.0.0-pre.1 labelled [PRE]" heading pre "[PRE] "
+announce_case "added-$added" "2.0.0-$added.1" add_kind
+label="$(tr '[:lower:]' '[:upper:]' <<<"$added")"
+check "kind '$added' added: announce-release.sh 2.0.0-$added.1 labelled [$label]" heading "added-$added" "[$label] "
 announce_case stable 2.0.0 clean_guide
 check "announce-release.sh 2.0.0: no label" heading stable ""
 check "  curl never ran" test ! -s "$CURL_LOG"
