@@ -4,13 +4,15 @@
 use crate::error::{Error, ErrorCode, Result};
 use crate::text::{Text, TextBuf};
 use crate::types::{
-    Date, Guid, Str, Sym, Table, Time, Timespan, Timestamp, Type, Vector, B8, F32, F64, I16, I32,
-    I64, U8,
+    Date, Elem, Guid, List, Str, Sym, Table, Time, Timespan, Timestamp, Type, Vector, B8, F32, F64,
+    I16, I32, I64, U8,
 };
 use crate::value::Value;
 use ::serde::de::value::{BytesDeserializer, SeqDeserializer};
 use ::serde::de::Visitor;
-use ::serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess};
+use ::serde::de::{
+    DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess, SeqAccess,
+};
 use ::serde::forward_to_deserialize_any;
 use std::fmt;
 
@@ -32,6 +34,7 @@ use std::fmt;
 /// | `Timespan` | `i64` nanoseconds |
 /// | `Guid` | its 16 bytes: `bytes`, or a sequence of `u8` to a target that asks for one, as `[u8; 16]` does |
 /// | `Sym`, `Str` | `str`, refused with [`ErrorCode::Domain`] when not UTF-8; `bytes`, as they are, to a target that asks for bytes |
+/// | a vector or a list, in a list column | a sequence of its cells, each by this table |
 /// | the element's null | `none` |
 ///
 /// Text is what the time cells are offered as, so jiff's and chrono's types
@@ -74,7 +77,8 @@ use std::fmt;
 ///   UTF-8 read as a `str`;
 /// - [`ErrorCode::Range`] for a time outside one day, which the core
 ///   holds and ISO 8601 has no form for;
-/// - [`ErrorCode::Type`] for a cell of a type no cell is read from;
+/// - [`ErrorCode::Type`] for a cell no type reads: a dict, a table or a
+///   lambda in a list column;
 /// - [`ErrorCode::Oom`] when the core cannot make the text of a column name
 ///   or a symbol;
 /// - [`ErrorCode::Corrupt`] for a string with bytes and no pool in its
@@ -168,6 +172,7 @@ macro_rules! fixed_cells {
             $($e(&'a [$e]),)+
             Sym(&'a Value<Vector<Sym>>),
             Str(&'a Value<Vector<Str>>),
+            List(&'a Value<List>),
             /// A column of a type no cell is read from, refused only when a
             /// cell of it is read, so a row type that lacks the column
             /// ignores it.
@@ -185,7 +190,21 @@ macro_rules! fixed_cells {
                 if let Some(v) = v.downcast_ref::<Vector<Str>>() {
                     return Self::Str(v);
                 }
+                if let Some(v) = v.downcast_ref::<List>() {
+                    return Self::List(v);
+                }
                 Self::Other(v.ty())
+            }
+
+            /// How many cells there are.
+            fn len(&self) -> usize {
+                match self {
+                    $(Self::$e(s) => s.len(),)+
+                    Self::Sym(v) => v.len(),
+                    Self::Str(v) => v.len(),
+                    Self::List(v) => v.len(),
+                    Self::Other(_) => 0,
+                }
             }
 
             /// Lends cell `idx` to `f`, and answers what `f` answers. A text
@@ -196,7 +215,27 @@ macro_rules! fixed_cells {
                     $(Self::$e(s) => f(s.get(idx).ok_or_else(short)?.get().map_or(Cell::Null, Cell::$cell)),)+
                     Self::Sym(v) => v.with_text(idx, |t| f(Cell::text(t)))?.ok_or_else(short)?,
                     Self::Str(v) => v.with_text(idx, |t| f(Cell::text(t)))?.ok_or_else(short)?,
+                    Self::List(v) => Cell::read(&v.get(idx).ok_or_else(short)?, f),
                     Self::Other(ty) => Err(Error::mismatch(&"a vector or LIST column", *ty)),
+                }
+            }
+        }
+
+        impl Cell<'_> {
+            /// Lends `v`, a list's item, to `f` as a cell: an atom as its
+            /// element's cell, a vector or a list as a sequence. Any null
+            /// is [`Cell::Null`], the untyped one included.
+            fn read<R>(v: &Value, f: impl FnOnce(Cell<'_>) -> Result<R>) -> Result<R> {
+                if v.is_null() {
+                    return f(Cell::Null);
+                }
+                match v.ty() {
+                    $(Type::Atom(Elem::$e) => f($e::try_from(v)?.get().map_or(Cell::Null, Cell::$cell)),)+
+                    Type::Atom(Elem::Sym | Elem::Str) => v.with_text(|t| f(Cell::text(t)))?,
+                    _ => match Cells::of(v) {
+                        Cells::Other(ty) => Err(Error::mismatch(&"an atom, a vector or a LIST", ty)),
+                        cells => f(Cell::Seq(cells)),
+                    },
                 }
             }
         }
@@ -273,6 +312,8 @@ enum Cell<'t> {
     Timestamp(i64),
     Guid([u8; 16]),
     Text(&'t Text),
+    /// A vector or a list, offered as a sequence of its cells.
+    Seq(Cells<'t>),
 }
 
 impl<'t> Cell<'t> {
@@ -300,6 +341,10 @@ impl<'de> Deserializer<'de> for Cell<'_> {
             Self::Timestamp(ns) => visitor.visit_string(IsoTimestamp(ns).to_string()),
             Self::Guid(g) => visitor.visit_bytes(&g),
             Self::Text(t) => visitor.visit_str(t.as_str()?),
+            Self::Seq(cells) => visitor.visit_seq(Seq {
+                cells: &cells,
+                idx: 0,
+            }),
         }
     }
 
@@ -427,5 +472,33 @@ impl fmt::Display for IsoTimestamp {
             IsoDate(days),
             ns % 1_000_000_000
         )
+    }
+}
+
+/// A vector or a list cell as a sequence: its cells front to back, each
+/// read only when the target asks for it.
+struct Seq<'a> {
+    cells: &'a Cells<'a>,
+    /// The next cell's index.
+    idx: usize,
+}
+
+impl<'de> SeqAccess<'de> for Seq<'_> {
+    type Error = Error;
+
+    fn next_element_seed<T: DeserializeSeed<'de>>(&mut self, seed: T) -> Result<Option<T::Value>> {
+        if self.idx == self.cells.len() {
+            return Ok(None);
+        }
+        let at = At {
+            cells: self.cells,
+            idx: self.idx,
+        };
+        self.idx += 1;
+        seed.deserialize(at).map(Some)
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.cells.len() - self.idx)
     }
 }

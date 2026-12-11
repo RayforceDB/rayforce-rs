@@ -424,3 +424,57 @@ fn a_time_outside_one_day_has_no_iso_8601_form() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_vector_or_list_cell_reads_as_a_sequence() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Basket {
+        qtys: Vec<i64>,
+        syms: Vec<String>,
+        mixed: (i64, String, Option<f64>),
+        n: Option<i64>,
+    }
+    let rows = Runtime::scope(|rt| {
+        let t = table(
+            rt,
+            "(table [qtys syms mixed n] (list (list [1 2] []) (list ['a 'b] ['c]) \
+             (list (list 1 'x 0Nf) (list 2 'y 1.5)) (list 7 0Nl)))",
+        )?;
+        from_table::<Basket>(&t)
+    })
+    .unwrap();
+    let want = [
+        Basket {
+            qtys: vec![1, 2],
+            syms: vec!["a".into(), "b".into()],
+            mixed: (1, "x".into(), None),
+            n: Some(7),
+        },
+        Basket {
+            qtys: vec![],
+            syms: vec!["c".into()],
+            mixed: (2, "y".into(), Some(1.5)),
+            n: None,
+        },
+    ];
+    assert_eq!(rows, want);
+}
+
+#[test]
+fn a_dict_cell_is_refused_naming_its_row_and_column() {
+    #[derive(Debug, Deserialize)]
+    struct Holder {
+        #[expect(dead_code, reason = "the read fails at the dict")]
+        d: Vec<i64>,
+    }
+    Runtime::scope(|rt| {
+        let t = table(rt, "(table [d] (list (list [1] (dict [a] (list 1)))))")?;
+        let err = from_table::<Holder>(&t).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
+        let shown = err.to_string();
+        assert!(shown.starts_with("type: row 1: column \"d\": "), "{shown}");
+        assert!(shown.ends_with("found DICT"), "{shown}");
+        Ok(())
+    })
+    .unwrap();
+}
