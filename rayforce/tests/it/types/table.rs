@@ -97,6 +97,9 @@ fn table_from_takes_names_and_columns_known_at_run_time() {
         let again = Value::table_from(&names, t.columns()?)?;
         assert_eq!(again.shape(), (3, 3));
         assert_eq!(again.column_names()?, vec!["sym", "price", "size"]);
+        // Names, as columns, go in by value too.
+        let owned = Value::table_from(names, t.columns()?)?;
+        assert_eq!(owned.shape(), (3, 3));
         let empty = Value::table_from::<&str>(&[], [])?;
         assert_eq!(empty.shape(), (0, 0));
         Ok(())
@@ -139,7 +142,7 @@ fn mismatched_names_or_columns_are_domain() {
         assert_eq!(core.code(), ErrorCode::Domain, "{core}");
         let a = Value::try_from([1i64, 2])?;
         let short = Value::try_from([1i64])?;
-        let counts = Value::table_from(&["a", "b"], std::slice::from_ref(&a)).unwrap_err();
+        let counts = Value::table_from(["a", "b"], std::slice::from_ref(&a)).unwrap_err();
         assert_eq!(counts.code(), ErrorCode::Domain, "{counts}");
         assert_eq!(counts.to_string(), "domain: table: 2 names but 1 columns");
         let rows = Value::table(["a", "b"], [a, short]).unwrap_err();

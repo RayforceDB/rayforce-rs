@@ -6,6 +6,7 @@ use crate::error::{check, Error, ErrorCode, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
 use crate::text::{Text, TextBuf};
+use crate::types::lambda::sealed::Args;
 use crate::types::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
@@ -85,10 +86,7 @@ impl Value<Table> {
         C: TryInto<Value, Error: Into<Error>>,
     {
         assert_on_runtime_thread("Value::table");
-        let columns = columns
-            .into_iter()
-            .map(|c| c.try_into().map_err(Into::into))
-            .collect::<Result<Vec<Value>>>()?;
+        let columns: Vec<Value> = Args::into_args(columns)?;
         Self::from_columns(&names, &columns)
     }
 
@@ -129,9 +127,12 @@ impl Value<Table> {
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn table_from<S: AsRef<str>>(names: &[S], columns: impl AsRef<[Value]>) -> Result<Self> {
+    pub fn table_from<S: AsRef<str>>(
+        names: impl AsRef<[S]>,
+        columns: impl AsRef<[Value]>,
+    ) -> Result<Self> {
         assert_on_runtime_thread("Value::table_from");
-        Self::from_columns(names, columns.as_ref())
+        Self::from_columns(names.as_ref(), columns.as_ref())
     }
 
     /// The table of `names` and `columns`, checked; on the runtime's thread.
