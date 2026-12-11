@@ -1,28 +1,10 @@
 //! Table construction and accessors; the storage formats are in `io.rs`.
-#![allow(
-    clippy::unwrap_used,
-    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
-)]
+
+use crate::common::{col, sample_table};
 
 use rayforce::text::sym;
-use rayforce::types::{Sym, Table, VecElem, Vector, F64, I64};
+use rayforce::types::{Sym, Table, Vector, F64, I64};
 use rayforce::{table, ErrorCode, Runtime, Value};
-
-fn sample_table() -> Value<Table> {
-    // 3 rows: sym, price (f64), size (i64)
-    let sym: Value = Value::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")]).unwrap();
-    let price = Value::try_from([101.5f64, 202.0, 303.25]).unwrap();
-    let size = Value::try_from([10i64, 20, 30]).unwrap();
-    Value::table(["sym", "price", "size"], [sym, price, size]).unwrap()
-}
-
-/// Column `name` of `t`, as a vector of `E`s.
-fn col<E: VecElem>(t: &Value<Table>, name: &str) -> Value<Vector<E>>
-where
-    Value<Vector<E>>: TryFrom<Value, Error = rayforce::Error>,
-{
-    t.column(name).unwrap().unwrap().try_into().unwrap()
-}
 
 #[test]
 fn construct_and_shape() {

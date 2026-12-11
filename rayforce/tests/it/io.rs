@@ -4,41 +4,20 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
+use crate::common::{bytes_allocated, col, sample_table};
+
 use rayforce::expr;
 use rayforce::io::{Csv, Parted, Splayed};
 use rayforce::text::sym;
-use rayforce::types::{Elem, Sym, Table, Type, VecElem, Vector, F64, I64};
+use rayforce::types::{Elem, Sym, Table, Type, Vector, F64, I64};
 use rayforce::{table, ErrorCode, Runtime, Value};
 use std::ffi::NulError;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-fn sample_table() -> Value<Table> {
-    // 3 rows: sym, price (f64), size (i64)
-    Value::table(
-        ["sym", "price", "size"],
-        [
-            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])
-                .unwrap()
-                .into_any(),
-            Value::try_from([101.5f64, 202.0, 303.25]).unwrap(),
-            Value::try_from([10i64, 20, 30]).unwrap(),
-        ],
-    )
-    .unwrap()
-}
-
 /// The CSV format with `sample_table`'s column types named.
 fn typed() -> Csv {
     Csv::new().column_types(&[Elem::Sym, Elem::F64, Elem::I64])
-}
-
-/// Column `name` of `t`, as a vector of `E`s.
-fn col<E: VecElem>(t: &Value<Table>, name: &str) -> Value<Vector<E>>
-where
-    Value<Vector<E>>: TryFrom<Value, Error = rayforce::Error>,
-{
-    t.column(name).unwrap().unwrap().try_into().unwrap()
 }
 
 /// A fresh directory for one test, named by `tag` and the process.
@@ -59,8 +38,8 @@ fn csv_roundtrip() {
     Runtime::scope(|rt| {
         let t = sample_table();
 
-        let dir = std::env::temp_dir();
-        let path = dir.join(format!("rayforce_rs_csv_{}.csv", std::process::id()));
+        let base = fresh_dir("csv");
+        let path = base.join("t.csv");
 
         Csv::new().save(&t, &path).unwrap();
         assert!(path.exists());
@@ -74,7 +53,7 @@ fn csv_roundtrip() {
             [Some(101.5), Some(202.0), Some(303.25)]
         );
 
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&base);
         Ok(())
     })
     .unwrap();
@@ -102,8 +81,8 @@ fn csv_column_types_take_every_element_type() {
             Elem::Str,
         ];
         let header: Vec<String> = (0..elems.len()).map(|i| format!("c{i}")).collect();
-        let path =
-            std::env::temp_dir().join(format!("rayforce_rs_csv_elems_{}.csv", std::process::id()));
+        let base = fresh_dir("csv_elems");
+        let path = base.join("t.csv");
         std::fs::write(
             &path,
             format!("{}\n{}\n", header.join(","), ",".repeat(elems.len() - 1)),
@@ -115,23 +94,18 @@ fn csv_column_types_take_every_element_type() {
         let expected: Vec<Type> = elems.iter().map(|&e| Type::Vector(e)).collect();
         assert_eq!(types, expected);
 
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&base);
         Ok(())
     })
     .unwrap();
-}
-
-/// The bytes the core's heap holds, as `.sys.mem` reports them.
-fn bytes_allocated(rt: &Runtime) -> i64 {
-    i64::try_from(&rt.eval("(at (.sys.mem) 'bytes-allocated)").unwrap()).unwrap()
 }
 
 #[test]
 fn a_csv_save_leaks_nothing() {
     Runtime::scope(|rt| {
         let t = sample_table();
-        let path =
-            std::env::temp_dir().join(format!("rayforce_rs_csv_leak_{}.csv", std::process::id()));
+        let base = fresh_dir("csv_leak");
+        let path = base.join("t.csv");
 
         // The first write warms whatever the writer keeps for the process.
         Csv::new().save(&t, &path).unwrap();
@@ -145,7 +119,7 @@ fn a_csv_save_leaks_nothing() {
             "each write left its answer behind"
         );
 
-        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_dir_all(&base);
         Ok(())
     })
     .unwrap();
@@ -155,9 +129,7 @@ fn a_csv_save_leaks_nothing() {
 fn a_splayed_save_keeps_no_reference_to_the_table() {
     Runtime::scope(|_rt| {
         let t = sample_table();
-        let base =
-            std::env::temp_dir().join(format!("rayforce_rs_splay_rc_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = fresh_dir("splay_rc");
         let dir = base.join("t");
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -180,8 +152,7 @@ fn splayed_roundtrip() {
     Runtime::scope(|rt| {
         let t = sample_table();
 
-        let base = std::env::temp_dir().join(format!("rayforce_rs_splay_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = fresh_dir("splay");
         let dir = base.join("t");
         std::fs::create_dir_all(&dir).unwrap();
         // Symbol columns require a symfile; supply an explicit one for both ends.
@@ -222,9 +193,7 @@ fn splayed_sym_values_roundtrip() {
         )
         .unwrap();
 
-        let base =
-            std::env::temp_dir().join(format!("rayforce_rs_splay_sym_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = fresh_dir("splay_sym");
         let dir = base.join("t");
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -286,11 +255,7 @@ fn assert_refused_for_length(err: &rayforce::Error, len: usize, limit: usize) {
 #[test]
 fn a_splayed_save_refuses_a_dir_with_no_room_for_its_files() {
     Runtime::scope(|rt| {
-        let base =
-            std::env::temp_dir().join(format!("rayforce_rs_splay_len_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        let base = base.canonicalize().unwrap();
+        let base = fresh_dir("splay_len").canonicalize().unwrap();
 
         // Short names: `/.write.lock`, 12 bytes, is the longest suffix.
         let t = sample_table();
@@ -345,8 +310,8 @@ fn an_empty_splayed_path_is_refused() {
     Runtime::scope(|rt| {
         let t = sample_table();
         let empty = Path::new("");
-        let ok =
-            std::env::temp_dir().join(format!("rayforce_rs_splay_empty_{}", std::process::id()));
+        let base = fresh_dir("splay_empty");
+        let ok = base.join("t");
         for err in [
             Splayed::new().save(&t, empty).unwrap_err(),
             Splayed::new().load(rt, empty).unwrap_err(),
@@ -358,6 +323,7 @@ fn an_empty_splayed_path_is_refused() {
             assert!(err.to_string().contains("empty"), "{err}");
         }
         assert!(!ok.exists(), "a refused save created its dir");
+        let _ = std::fs::remove_dir_all(&base);
         Ok(())
     })
     .unwrap();
@@ -371,9 +337,7 @@ fn an_empty_splayed_path_is_refused() {
 fn an_over_long_symbol_file_path_is_refused() {
     Runtime::scope(|rt| {
         let t = sample_table();
-        let base =
-            std::env::temp_dir().join(format!("rayforce_rs_splay_symlen_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
+        let base = fresh_dir("splay_symlen");
         let dir = base.join("t");
         let sym = path_of_len(&base, 1024);
         assert_refused_for_length(
@@ -415,10 +379,7 @@ fn a_path_with_an_interior_nul_is_refused_by_every_file_function() {
     // be `t`, a different file. `std::fs` refuses such a path; so do these.
     Runtime::scope(|rt| {
         let t = sample_table();
-        let base =
-            std::env::temp_dir().join(format!("rayforce_rs_nul_path_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+        let base = fresh_dir("nul_path");
         let nul = |name: &str| base.join(format!("{name}\0x"));
         // Files at the names the NUL would cut to, for a load to find.
         Csv::new().save(&t, base.join("r")).unwrap();
@@ -463,10 +424,7 @@ fn a_non_utf8_path_reads_back_what_was_written() {
 
     Runtime::scope(|rt| {
         let t = sample_table();
-        let base =
-            std::env::temp_dir().join(format!("rayforce_rs_non_utf8_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
+        let base = fresh_dir("non_utf8");
         let path = base.join(OsStr::from_bytes(b"t\xff.csv"));
 
         Csv::new().save(&t, &path).unwrap();
