@@ -133,7 +133,7 @@ impl<'a> Column<'a> {
     fn new(name: &'a TextBuf, column: &'a Value) -> Self {
         Self {
             name,
-            key: std::str::from_utf8(name.as_bytes()).map_err(|_| name.as_bytes()),
+            key: name.as_str().map_err(|_| name.as_bytes()),
             cells: Cells::of(column),
         }
     }
