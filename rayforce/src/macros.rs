@@ -95,10 +95,7 @@ macro_rules! row {
 #[macro_export]
 macro_rules! columns {
     ($($x:expr),* $(,)?) => {
-        [$(
-            <$crate::Value as ::core::convert::TryFrom<_>>::try_from($x)
-                .map_err($crate::Error::from)?
-        ),*]
+        $crate::row![$($x),*]
     };
 }
 
@@ -139,12 +136,6 @@ macro_rules! columns {
 #[macro_export]
 macro_rules! table {
     ($($name:expr => $column:expr),* $(,)?) => {
-        $crate::Value::table(
-            [$($name),*],
-            [$(
-                <$crate::Value as ::core::convert::TryFrom<_>>::try_from($column)
-                    .map_err($crate::Error::from)?
-            ),*],
-        )
+        $crate::Value::table([$($name),*], $crate::row![$($column),*])
     };
 }
