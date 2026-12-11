@@ -507,3 +507,18 @@ fn a_newtype_struct_reads_the_cell_it_wraps() {
     ];
     assert_eq!(rows, want);
 }
+
+#[test]
+fn a_column_the_target_lacks_is_never_read() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Px {
+        px: f64,
+    }
+    Runtime::scope(|rt| {
+        // A dict in `d` is refused when read, as the test above shows.
+        let t = table(rt, "(table [px d] (list [1.5] (list (dict [a] (list 1)))))")?;
+        assert_eq!(from_table::<Px>(&t)?, [Px { px: 1.5 }]);
+        Ok(())
+    })
+    .unwrap();
+}
