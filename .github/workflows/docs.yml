@@ -40,11 +40,17 @@ jobs:
       - name: Build the site
         run: make docs-build
 
-      # Read as release.yml reads it; a pre-release carries a `-`.
+      # Read as release.yml reads it; a pre-release carries a `-`. A line the
+      # pattern misses reads empty, which would pass for a stable version and
+      # deploy, so an empty read fails the job.
       - name: Read whether the version is a pre-release
         id: version
         run: |
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          if [ -z "$version" ]; then
+            echo "::error::no version read from Cargo.toml's 'version = \"...\"' line" >&2
+            exit 1
+          fi
           case "$version" in
             *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
             *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
