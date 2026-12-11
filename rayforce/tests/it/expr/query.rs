@@ -173,6 +173,37 @@ fn each_single_operand_aggregate_gives_one_row() {
     .unwrap();
 }
 
+/// The core answers an aggregate-only select with one row even when the
+/// filter keeps none, as 1.x's forced `take 1` did, so code that reads row 0
+/// of it still finds one: the sum and the count of nothing are 0, and every
+/// other aggregate the column's null.
+#[test]
+fn an_aggregate_only_select_over_no_rows_gives_one_row() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        for (op, shown) in [
+            (Operation::Sum, "[0]"),
+            (Operation::Count, "[0]"),
+            (Operation::Avg, "[0Nf]"),
+            (Operation::Min, "[0Nl]"),
+            (Operation::Max, "[0Nl]"),
+            (Operation::First, "[0Nl]"),
+            (Operation::Last, "[0Nl]"),
+            (Operation::Median, "[0Nf]"),
+        ] {
+            let none = t
+                .select()
+                .agg("x", Expr::op(op, [col("size")]))
+                .filter(col("size").gt(1000_i64))
+                .execute()?;
+            assert_eq!(none.nrows(), 1, "{op:?}");
+            assert_eq!(none.column("x")?.expect("x").to_string(), shown, "{op:?}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_cloned_builder_goes_on_apart_from_the_original() {
     Runtime::scope(|_rt| {
