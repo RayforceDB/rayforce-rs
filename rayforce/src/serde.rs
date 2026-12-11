@@ -15,7 +15,6 @@ use ::serde::de::{
     DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess, SeqAccess,
 };
 use ::serde::forward_to_deserialize_any;
-use std::fmt;
 
 /// Every row of `table`, each read into a `T`, in row order.
 ///
@@ -155,7 +154,7 @@ impl<'de> MapAccess<'de> for Row<'_> {
             ErrorCode::Other,
             &"a value asked for before its key",
         ))?;
-        seed.deserialize(At {
+        seed.deserialize(Unread {
             cells,
             idx: self.idx,
         })
@@ -167,19 +166,30 @@ impl<'de> MapAccess<'de> for Row<'_> {
     }
 }
 
-/// The fixed-width element types a column holds, each with the [`Cell`]
-/// its non-null value is read as.
+/// An element as the cell it is offered as, its null as [`Cell::Null`].
+trait ToCell {
+    fn to_cell(self) -> Result<Cell<'static>>;
+}
+
+/// The fixed-width element types, each with the cell its element `$x` is
+/// offered as, and what reads a column or a list's item as cells.
 macro_rules! fixed_cells {
-    ($($e:ident => $cell:ident),+ $(,)?) => {
+    ($($e:ident => |$x:ident| $cell:expr),+ $(,)?) => {
+        $(impl ToCell for $e {
+            fn to_cell(self) -> Result<Cell<'static>> {
+                let $x = self;
+                $cell
+            }
+        })+
+
         /// A column, or a vector or list cell, read one cell at a time.
         enum Cells<'a> {
             $($e(&'a [$e]),)+
             Sym(&'a Value<Vector<Sym>>),
             Str(&'a Value<Vector<Str>>),
             List(&'a Value<List>),
-            /// A column of a type no cell is read from, refused only when a
-            /// cell of it is read, so a row type that lacks the column
-            /// ignores it.
+            /// A column of a type no cell is read from, refused when a cell
+            /// of it is read.
             Other(Type),
         }
 
@@ -200,7 +210,6 @@ macro_rules! fixed_cells {
                 Self::Other(v.ty())
             }
 
-            /// How many cells there are.
             fn len(&self) -> usize {
                 match self {
                     $(Self::$e(s) => s.len(),)+
@@ -213,30 +222,30 @@ macro_rules! fixed_cells {
 
             /// Lends cell `idx` to `f`, and answers what `f` answers. A text
             /// cell is the engine's bytes, lent for the call alone.
-            fn read<R>(&self, idx: usize, f: impl FnOnce(Cell<'_>) -> Result<R>) -> Result<R> {
+            fn lend<R>(&self, idx: usize, f: impl FnOnce(Cell<'_>) -> Result<R>) -> Result<R> {
                 let short = || Error::fixed(ErrorCode::Length, &"a column is shorter than its table");
                 match self {
-                    $(Self::$e(s) => f(s.get(idx).ok_or_else(short)?.get().map_or(Cell::Null, Cell::$cell)),)+
+                    $(Self::$e(s) => f(s.get(idx).ok_or_else(short)?.to_cell()?),)+
                     Self::Sym(v) => v.with_text(idx, |t| f(Cell::text(t)))?.ok_or_else(short)?,
                     Self::Str(v) => v.with_text(idx, |t| f(Cell::text(t)))?.ok_or_else(short)?,
-                    Self::List(v) => Cell::read(&v.get(idx).ok_or_else(short)?, f),
+                    Self::List(v) => Cell::lend_item(&v.get(idx).ok_or_else(short)?, f),
                     Self::Other(ty) => Err(Error::mismatch(&"a vector or LIST column", *ty)),
                 }
             }
         }
 
         impl Cell<'_> {
-            /// Lends `v`, a list's item, to `f` as a cell: an atom as its
-            /// element's cell, a vector or a list as a sequence. Any null
-            /// is [`Cell::Null`], the untyped one included.
-            fn read<R>(v: &Value, f: impl FnOnce(Cell<'_>) -> Result<R>) -> Result<R> {
-                if v.is_null() {
+            /// Lends `item`, a list's, to `f` as a cell: an atom as its
+            /// element's cell, a vector or a list as a sequence, and any null,
+            /// the untyped one included, as [`Cell::Null`].
+            fn lend_item<R>(item: &Value, f: impl FnOnce(Cell<'_>) -> Result<R>) -> Result<R> {
+                if item.is_null() {
                     return f(Cell::Null);
                 }
-                match v.ty() {
-                    $(Type::Atom(Elem::$e) => f($e::try_from(v)?.get().map_or(Cell::Null, Cell::$cell)),)+
-                    Type::Atom(Elem::Sym | Elem::Str) => v.with_text(|t| f(Cell::text(t)))?,
-                    _ => match Cells::of(v) {
+                match item.ty() {
+                    $(Type::Atom(Elem::$e) => f($e::try_from(item)?.to_cell()?),)+
+                    Type::Atom(Elem::Sym | Elem::Str) => item.with_text(|t| f(Cell::text(t)))?,
+                    _ => match Cells::of(item) {
                         Cells::Other(ty) => Err(Error::mismatch(&"an atom, a vector or a LIST", ty)),
                         cells => f(Cell::Seq(cells)),
                     },
@@ -246,33 +255,43 @@ macro_rules! fixed_cells {
     };
 }
 fixed_cells!(
-    B8 => Bool, U8 => U8, I16 => I16, I32 => I32, I64 => I64, F32 => F32, F64 => F64,
-    Date => Date, Time => Time, Timestamp => Timestamp, Timespan => I64, Guid => Guid,
+    B8 => |x| Ok(x.get().map_or(Cell::Null, Cell::Bool)),
+    U8 => |x| Ok(x.get().map_or(Cell::Null, Cell::U8)),
+    I16 => |x| Ok(x.get().map_or(Cell::Null, Cell::I16)),
+    I32 => |x| Ok(x.get().map_or(Cell::Null, Cell::I32)),
+    I64 => |x| Ok(x.get().map_or(Cell::Null, Cell::I64)),
+    F32 => |x| Ok(x.get().map_or(Cell::Null, Cell::F32)),
+    F64 => |x| Ok(x.get().map_or(Cell::Null, Cell::F64)),
+    Date => |x| Ok(x.to_iso8601().map_or(Cell::Null, Cell::TimeText)),
+    Time => |x| Ok(x.to_iso8601()?.map_or(Cell::Null, Cell::TimeText)),
+    Timestamp => |x| Ok(x.to_iso8601().map_or(Cell::Null, Cell::TimeText)),
+    Timespan => |x| Ok(x.get().map_or(Cell::Null, Cell::I64)),
+    Guid => |x| Ok(x.get().map_or(Cell::Null, Cell::Guid)),
 );
 
-/// Cell `idx` of `cells`, read only when the target asks for it: a column
-/// the target ignores is never read.
-struct At<'a> {
+/// Cell `idx` of `cells`, not read yet: a target that ignores it never
+/// reads it.
+struct Unread<'a> {
     cells: &'a Cells<'a>,
     idx: usize,
 }
 
-impl<'de> Deserializer<'de> for At<'_> {
+impl<'de> Deserializer<'de> for Unread<'_> {
     type Error = Error;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         self.cells
-            .read(self.idx, |cell| cell.deserialize_any(visitor))
+            .lend(self.idx, |cell| cell.deserialize_any(visitor))
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         self.cells
-            .read(self.idx, |cell| cell.deserialize_option(visitor))
+            .lend(self.idx, |cell| cell.deserialize_option(visitor))
     }
 
     fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         self.cells
-            .read(self.idx, |cell| cell.deserialize_bytes(visitor))
+            .lend(self.idx, |cell| cell.deserialize_bytes(visitor))
     }
 
     fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
@@ -281,7 +300,7 @@ impl<'de> Deserializer<'de> for At<'_> {
 
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         self.cells
-            .read(self.idx, |cell| cell.deserialize_seq(visitor))
+            .lend(self.idx, |cell| cell.deserialize_seq(visitor))
     }
 
     fn deserialize_tuple<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value> {
@@ -306,7 +325,7 @@ impl<'de> Deserializer<'de> for At<'_> {
     }
 }
 
-/// One cell, read. Text is borrowed from its vector for the read alone.
+/// One cell, read.
 enum Cell<'t> {
     Null,
     Bool(bool),
@@ -316,15 +335,11 @@ enum Cell<'t> {
     I64(i64),
     F32(f32),
     F64(f64),
-    /// Days since 2000-01-01.
-    Date(i32),
-    /// Milliseconds since midnight.
-    Time(i32),
-    /// Nanoseconds since 2000-01-01 00:00 UTC.
-    Timestamp(i64),
     Guid([u8; 16]),
+    /// A symbol or a string, borrowed from its vector or atom.
     Text(&'t Text),
-    /// A vector or a list, offered as a sequence of its cells.
+    /// A date, a time or a timestamp as ISO 8601 text.
+    TimeText(String),
     Seq(Cells<'t>),
 }
 
@@ -348,11 +363,9 @@ impl<'de> Deserializer<'de> for Cell<'_> {
             Self::I64(x) => visitor.visit_i64(x),
             Self::F32(x) => visitor.visit_f32(x),
             Self::F64(x) => visitor.visit_f64(x),
-            Self::Date(days) => visitor.visit_string(IsoDate(i64::from(days)).to_string()),
-            Self::Time(ms) => visitor.visit_string(IsoTime::new(ms)?.to_string()),
-            Self::Timestamp(ns) => visitor.visit_string(IsoTimestamp(ns).to_string()),
             Self::Guid(g) => visitor.visit_bytes(&g),
             Self::Text(t) => visitor.visit_str(t.as_str()?),
+            Self::TimeText(s) => visitor.visit_string(s),
             Self::Seq(cells) => visitor.visit_seq(Seq {
                 cells: &cells,
                 idx: 0,
@@ -360,9 +373,8 @@ impl<'de> Deserializer<'de> for Cell<'_> {
         }
     }
 
-    /// The null is `None`; any other cell is `Some` of itself. A target that
-    /// is no `Option` gets the null from `deserialize_any`, as `none`, and
-    /// refuses it.
+    /// A target that is no `Option` gets the null from `deserialize_any`,
+    /// and refuses it.
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         match self {
             Self::Null => visitor.visit_none(),
@@ -370,8 +382,6 @@ impl<'de> Deserializer<'de> for Cell<'_> {
         }
     }
 
-    /// Text as its bytes, UTF-8 or not; any other cell as `deserialize_any`
-    /// offers it.
     fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         match self {
             Self::Text(t) => visitor.visit_bytes(t.as_bytes()),
@@ -383,9 +393,8 @@ impl<'de> Deserializer<'de> for Cell<'_> {
         self.deserialize_bytes(visitor)
     }
 
-    /// A GUID's 16 bytes one `u8` at a time, for a target that reads bytes
-    /// as a sequence, as `[u8; 16]` does; any other cell as
-    /// `deserialize_any` offers it.
+    /// A GUID one byte at a time, for a target that reads bytes as a
+    /// sequence.
     fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         match self {
             Self::Guid(g) => SeqDeserializer::new(g.into_iter()).deserialize_any(visitor),
@@ -397,7 +406,6 @@ impl<'de> Deserializer<'de> for Cell<'_> {
         self.deserialize_seq(visitor)
     }
 
-    /// A newtype struct is the cell it wraps, as serde's data model has it.
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -412,91 +420,7 @@ impl<'de> Deserializer<'de> for Cell<'_> {
     }
 }
 
-// ---- ISO 8601 ----
-
-/// Days from 1970-01-01 to 2000-01-01, the core's epoch.
-const DAYS_1970_TO_2000: i64 = 10_957;
-/// Nanoseconds in a day.
-const NS_PER_DAY: i64 = 86_400_000_000_000;
-
-/// A date, in the core's days since 2000-01-01, as ISO 8601 writes it:
-/// `YYYY-MM-DD`, and past the years 0 to 9999 a sign and six digits,
-/// `+010000-01-01`, the expanded form jiff and chrono read.
-struct IsoDate(i64);
-
-impl fmt::Display for IsoDate {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Howard Hinnant's `civil_from_days`: a proleptic Gregorian date of
-        // days since 1970-01-01, counted in 400-year eras of 146_097 days
-        // that start on 0000-03-01, so a leap day ends its year.
-        let z = self.0 + DAYS_1970_TO_2000 + 719_468;
-        let era = z.div_euclid(146_097);
-        let doe = z.rem_euclid(146_097);
-        let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let day = doy - (153 * mp + 2) / 5 + 1;
-        let month = if mp < 10 { mp + 3 } else { mp - 9 };
-        let year = yoe + era * 400 + i64::from(month <= 2);
-        if (0..=9999).contains(&year) {
-            write!(f, "{year:04}-{month:02}-{day:02}")
-        } else {
-            write!(f, "{year:+07}-{month:02}-{day:02}")
-        }
-    }
-}
-
-/// A time of day, in milliseconds since midnight, as ISO 8601 writes it:
-/// `HH:MM:SS.mmm`.
-struct IsoTime(i32);
-
-impl IsoTime {
-    /// `ms` as a time of day.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorCode::Range`] for a time outside one day, which the core holds
-    /// and ISO 8601 has no form for.
-    fn new(ms: i32) -> Result<Self> {
-        if (0..86_400_000).contains(&ms) {
-            Ok(Self(ms))
-        } else {
-            Err(Error::msg(
-                ErrorCode::Range,
-                format!("time {ms} ms is outside one day, so it has no ISO 8601 form"),
-            ))
-        }
-    }
-}
-
-impl fmt::Display for IsoTime {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let ms = self.0;
-        let (h, m, s) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
-        write!(f, "{h:02}:{m:02}:{s:02}.{:03}", ms % 1000)
-    }
-}
-
-/// An instant, in nanoseconds since 2000-01-01 00:00 UTC, as RFC 3339
-/// writes it in UTC: `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`.
-struct IsoTimestamp(i64);
-
-impl fmt::Display for IsoTimestamp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (days, ns) = (self.0.div_euclid(NS_PER_DAY), self.0.rem_euclid(NS_PER_DAY));
-        let secs = ns / 1_000_000_000;
-        let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
-        write!(
-            f,
-            "{}T{h:02}:{m:02}:{s:02}.{:09}Z",
-            IsoDate(days),
-            ns % 1_000_000_000
-        )
-    }
-}
-
-/// A vector or a list cell as a sequence: its cells front to back, each
-/// read only when the target asks for it.
+/// A vector or a list cell's cells, front to back.
 struct Seq<'a> {
     cells: &'a Cells<'a>,
     /// The next cell's index.
@@ -510,12 +434,12 @@ impl<'de> SeqAccess<'de> for Seq<'_> {
         if self.idx == self.cells.len() {
             return Ok(None);
         }
-        let at = At {
+        let cell = Unread {
             cells: self.cells,
             idx: self.idx,
         };
         self.idx += 1;
-        seed.deserialize(at).map(Some)
+        seed.deserialize(cell).map(Some)
     }
 
     fn size_hint(&self) -> Option<usize> {

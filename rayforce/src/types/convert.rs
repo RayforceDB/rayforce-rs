@@ -792,3 +792,84 @@ mod jiff_impls {
         }
     }
 }
+
+// ---- ISO 8601 text ----
+
+/// The time types as ISO 8601 text, in the forms RFC 3339 writes, for the
+/// `serde` feature, which offers a time cell as text: `None` for the null.
+#[cfg(feature = "serde")]
+mod iso8601 {
+    use super::{out_of_range, Result, EPOCH_UNIX_SECS};
+    use crate::types::{Date, Time, Timestamp};
+    use std::fmt;
+
+    const SECS_PER_DAY: i64 = 86_400;
+    const NS_PER_DAY: i64 = SECS_PER_DAY * 1_000_000_000;
+
+    impl Date {
+        /// `YYYY-MM-DD`, and past the years 0 to 9999 ISO 8601's expanded
+        /// form, a sign and at least six digits: `+010000-01-01`.
+        pub(crate) fn to_iso8601(self) -> Option<String> {
+            self.get().map(|days| Day(i64::from(days)).to_string())
+        }
+    }
+
+    impl Time {
+        /// `HH:MM:SS.mmm`.
+        ///
+        /// # Errors
+        ///
+        /// [`ErrorCode::Range`](crate::ErrorCode::Range) for a time outside
+        /// one day, which the core holds and ISO 8601 has no form for.
+        pub(crate) fn to_iso8601(self) -> Result<Option<String>> {
+            self.get()
+                .map(|ms| {
+                    if !(0..86_400_000).contains(&ms) {
+                        return Err(out_of_range("time"));
+                    }
+                    let (h, m, s) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
+                    Ok(format!("{h:02}:{m:02}:{s:02}.{:03}", ms % 1000))
+                })
+                .transpose()
+        }
+    }
+
+    impl Timestamp {
+        /// `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`, in UTC.
+        pub(crate) fn to_iso8601(self) -> Option<String> {
+            self.get().map(|ns| {
+                let (days, ns) = (ns.div_euclid(NS_PER_DAY), ns.rem_euclid(NS_PER_DAY));
+                let secs = ns / 1_000_000_000;
+                let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+                let frac = ns % 1_000_000_000;
+                format!("{}T{h:02}:{m:02}:{s:02}.{frac:09}Z", Day(days))
+            })
+        }
+    }
+
+    /// A day, counted from 2000-01-01, as the date [`Date::to_iso8601`]
+    /// writes.
+    struct Day(i64);
+
+    impl fmt::Display for Day {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            // Howard Hinnant's `civil_from_days`: a proleptic Gregorian date
+            // of days since 1970-01-01, counted in 400-year eras of 146_097
+            // days that start on 0000-03-01, so a leap day ends its year.
+            let z = self.0 + EPOCH_UNIX_SECS / SECS_PER_DAY + 719_468;
+            let era = z.div_euclid(146_097);
+            let doe = z.rem_euclid(146_097);
+            let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let day = doy - (153 * mp + 2) / 5 + 1;
+            let month = if mp < 10 { mp + 3 } else { mp - 9 };
+            let year = yoe + era * 400 + i64::from(month <= 2);
+            if (0..=9999).contains(&year) {
+                write!(f, "{year:04}-{month:02}-{day:02}")
+            } else {
+                write!(f, "{year:+07}-{month:02}-{day:02}")
+            }
+        }
+    }
+}
