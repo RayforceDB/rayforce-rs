@@ -393,6 +393,10 @@ fn dict_construction_and_lookup() {
         let got = d.get(&Value::try_from(sym("b"))?).unwrap();
         assert_eq!(i64::try_from(&got.unwrap()).unwrap(), 2);
         assert!(d.get(&Value::try_from(sym("missing"))?).unwrap().is_none());
+        // A key is anything that converts into a value, by the argument rule.
+        assert_eq!(i64::try_from(&d.get(sym("c"))?.unwrap())?, 3);
+        assert!(d.get(1_i64)?.is_none());
+        assert_eq!(d.get(i64::MIN).unwrap_err().code(), ErrorCode::Range);
         // a dict narrows from a value of unknown kind
         let any = d.into_any();
         assert!(any.downcast_ref::<Dict>().is_some());

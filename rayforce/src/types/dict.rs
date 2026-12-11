@@ -209,6 +209,10 @@ impl Value<Dict> {
     /// key misses `I64` keys; keys kept in a list compare numbers by value,
     /// so `1.0` finds `1`. With a key held twice, the first entry's value.
     ///
+    /// `key` is anything that converts into a value, by [the argument
+    /// rule](Value#the-argument-rule): `sym("b")`, an `i64`, or a handle, by
+    /// value or by reference.
+    ///
     /// ```
     /// use rayforce::text::sym;
     /// use rayforce::types::Dict;
@@ -216,10 +220,12 @@ impl Value<Dict> {
     ///
     /// Runtime::scope(|rt| {
     ///     let d: Value<Dict> = rt.eval("(dict ['a 'b] [1 2])")?.try_into()?;
-    ///     let b = d.get(&Value::try_from(sym("b"))?)?.unwrap();
+    ///     let b = d.get(sym("b"))?.unwrap();
     ///     assert_eq!(i64::try_from(&b)?, 2);
-    ///     assert!(d.get(&Value::try_from(sym("z"))?)?.is_none());
-    ///     assert!(d.get(&Value::try_from(1)?)?.is_none());
+    ///     assert!(d.get(sym("z"))?.is_none());
+    ///     assert!(d.get(1)?.is_none());
+    ///     let key = Value::try_from(sym("a"))?;
+    ///     assert!(d.get(&key)?.is_some());
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -227,9 +233,12 @@ impl Value<Dict> {
     ///
     /// # Errors
     ///
-    /// The core's error when it fails to produce the value, such as
+    /// The error converting `key`, such as
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) for an `i64::MIN`, and
+    /// the core's error when it fails to produce the value, such as
     /// [`ErrorCode::Oom`](crate::ErrorCode::Oom).
-    pub fn get(&self, key: &Value) -> Result<Option<Value>> {
+    pub fn get(&self, key: impl TryInto<Value, Error: Into<Error>>) -> Result<Option<Value>> {
+        let key: Value = key.try_into().map_err(Into::into)?;
         // SAFETY: `self` (a dict) and `key` are live on the runtime's thread;
         // the core borrows both and answers an owned value, an owned error, or
         // NULL for a missing key.

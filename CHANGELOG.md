@@ -15,8 +15,9 @@ else, which the compiler will not point out.
 #### Imports
 
 The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
-`Result`. Every other item has one path, in its module; `env`, `ipc` and
-`q` keep theirs.
+`Result`, and the macros `row!` and `columns!`, which `#[macro_export]`
+places there. Every other item has one path, in its module; `env`, `ipc`
+and `q` keep theirs.
 
 - `rayforce::Guid` and `rayforce::VecElem` → `rayforce::types::Guid` and
   `rayforce::types::VecElem`. `rayforce::Table`, a value type in 1.x, is
@@ -122,9 +123,21 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   end is an `ErrorCode::Range` error.
 - `set_null(i, true)` → `set_null(i)`; `set_null(i, false)`, which did
   nothing, → `set(i, value)`, which clears the null.
-- `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(k)` →
-  `keys()`, `values()`, `len()` and `get(k)` on `Value<Dict>`.
+- `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(&k)` →
+  `keys()`, `values()`, `len()` and `get(k)` on `Value<Dict>`. `get` takes
+  anything that converts into a value, so `get(&k)` still compiles and
+  `get(sym("a"))` needs no `Value` built first.
   `Value::dict(keys, values)` returns a `Result`: add `?`.
+- `insert_row(&[Value::try_from(sym("A"))?, Value::try_from(1.5)?])` →
+  `insert_row(row![sym("A"), 1.5])`, and
+  `insert_columns(&[..])` and `upsert_columns(n, &[..])` the same with
+  `columns![..]`. The `&[Value]` forms still compile, as does an array, a
+  `Vec` or a `&Vec` of `Value`. The macros convert each argument with
+  `Value::try_from(x)?`, so the function they are written in must return a
+  `Result` whose error converts from `rayforce::Error`.
+- Still compiles: `insert_columns` and `upsert_columns` given another count
+  of columns than the table has fail with `ErrorCode::Length`, where the
+  core answered `ErrorCode::Domain`.
 - `type_code()` and `abs_type()` → `ty()`, a `Type`; `is_atom()`,
   `is_vec()`, `is_list()`, `is_dict()` and `is_table()` → `ty()` or
   `downcast_ref`; `is_atom_null()` → `v.ty() == Type::Null`.
@@ -358,7 +371,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
     `bind_unary`;
   - `ErrorCode::Length` for `insert_columns` given columns of different
-    lengths;
+    lengths, and for `insert_columns` and `upsert_columns` given another
+    count of columns than the table has;
   - `ErrorCode::Limit` for a `Runtime::scope` called while another
     thread's scope runs: back off and retry. A nested scope, a bug, keeps
     `ErrorCode::Other`.
@@ -485,11 +499,12 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 ### Changed
 
-- **Breaking: the crate root keeps six items, and every other item is
-  imported from its module.** The 1.x root held some fifty items side by
-  side: values, element types, query builders, expression functions, the
-  runtime's free functions and the q and IPC types. The root now holds
-  `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and `Result`;
+- **Breaking: the crate root keeps the runtime, value and error types, and
+  every other item is imported from its module.** The 1.x root held values,
+  element types, query builders, expression functions, the runtime's free
+  functions and the q and IPC types side by side. The root now holds
+  `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and `Result`, beside the
+  macros `row!` and `columns!`;
   `rayforce::types` holds the kinds, the element types with `Sym` and
   `Str`, `Type`, `Elem` and the iterators; `rayforce::text` holds `sym`,
   `string` and the text types; and `rayforce::expr` holds `col`, `lit`,
@@ -1333,7 +1348,27 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   table's columns disagreed on its row count, and a later `select` with a
   filter failed with `ErrorCode::Length`; its docs said the core padded the
   short ones. The check goes once the core refuses them
-  (RayforceDB/rayforce#2606).
+  (RayforceDB/rayforce#2606). `insert_columns` and `upsert_columns` also
+  refuse another count of columns than the table has with
+  `ErrorCode::Length`, before the core sees them, where the core answered
+  `ErrorCode::Domain`: the compiler cannot see a table's width, so the
+  count is checked when the call runs.
+
+- **Breaking: a row and its columns are arrays of `Value`, built with
+  `row!` and `columns!`; a dict's key takes any value.** `insert_row`,
+  `insert_columns` and `upsert_columns` take `impl AsRef<[Value]>`: an
+  array, a slice or a `Vec` of `Value`, owned or borrowed, with no width
+  cap, so a table of 90 columns takes a row as one of 2.
+  `row![sym("AAPL"), 189.5, 100_i64]` builds the row from values of mixed
+  types, and `columns![syms, pxs]` the columns, a native `Vec<f64>` or
+  `Vec<i64>` included. Each macro converts every argument with
+  `Value::try_from(x)?`: the `?` returns from the function the macro is
+  written in, which must return a `Result` whose error converts from
+  `rayforce::Error`, and a NaN or an `i64::MIN`, the core's nulls, makes it
+  return `ErrorCode::Range`. `Value<Dict>::get` takes its key by the
+  argument rule, as `Value::dict` takes its keys, so `d.get(sym("a"))`
+  needs no `Value` built first and `d.get(&key)` still compiles. A lambda's
+  `call` and `apply` take `&[T; N]` and `&Vec<T>` too.
 
 - **Breaking: `set_null(i)` takes no flag.** `set_null(i, false)` did
   nothing, the core's documented no-op, as the core cannot know the value

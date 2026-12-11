@@ -70,7 +70,9 @@ assert_eq!(vals.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Som
 ## Lookup
 
 `get` returns `Result<Option<Value>>`: `Ok(Some(..))` on a hit, `Ok(None)`
-when the key is absent.
+when the key is absent. The key is anything that converts into a value, as an
+argument of a function that takes any value is: `sym("b")`, an `i64`, or a
+handle.
 
 ```rust
 # use rayforce::expr::{
@@ -84,10 +86,10 @@ let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 let vals = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
 let d = Value::dict(keys, vals)?;
 
-let got = d.get(&Value::try_from(sym("b"))?)?;
+let got = d.get(sym("b"))?;
 assert_eq!(i64::try_from(&got.unwrap())?, 2);
 
-assert!(d.get(&Value::try_from(sym("missing"))?)?.is_none());
+assert!(d.get(sym("missing"))?.is_none());
 # Ok(())
 # }).unwrap();
 ```

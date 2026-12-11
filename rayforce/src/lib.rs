@@ -356,6 +356,7 @@ pub mod env;
 mod error;
 pub mod expr;
 pub mod ipc;
+mod macros;
 mod poll;
 pub mod q;
 mod raw;

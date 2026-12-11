@@ -8,7 +8,7 @@
 use rayforce::expr::{col, sum, Expr, Operation, Order};
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, VecElem, Vector, F64, I64};
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::{columns, row, ErrorCode, Runtime, Value};
 
 fn trades() -> Value<Table> {
     // 5 rows
@@ -403,6 +403,115 @@ fn insert_row() {
             .unwrap();
         assert_eq!(r.nrows(), 6);
         assert_eq!(column::<Sym>(&r, "sym").get(5)?.flatten().unwrap(), "TSLA");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A row of mixed types through `row!`, whose `?` returns the conversion's
+/// refusal from the function that wrote it.
+fn add_trade(
+    t: &Value<Table>,
+    name: &str,
+    price: f64,
+    size: i64,
+) -> rayforce::Result<Value<Table>> {
+    t.insert_row(row![sym(name), price, size])
+}
+
+#[test]
+fn row_builds_a_row_of_mixed_types_and_returns_a_refusal() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        let r = add_trade(&t, "TSLA", 250.0, 60)?;
+        assert_eq!(r.nrows(), 6);
+        assert_eq!(column::<Sym>(&r, "sym").get(5)?.flatten().unwrap(), "TSLA");
+        for err in [
+            add_trade(&t, "TSLA", f64::NAN, 60).unwrap_err(),
+            add_trade(&t, "TSLA", 250.0, i64::MIN).unwrap_err(),
+        ] {
+            assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The caller's own error type, which `row!`'s `?` converts into.
+#[derive(Debug)]
+struct AppError(rayforce::Error);
+
+impl From<rayforce::Error> for AppError {
+    fn from(e: rayforce::Error) -> Self {
+        Self(e)
+    }
+}
+
+fn add_in_app(t: &Value<Table>, price: f64) -> Result<Value<Table>, AppError> {
+    Ok(t.insert_row(row![sym("APP"), price, 1_i64])?)
+}
+
+#[test]
+fn row_returns_into_an_error_type_of_the_callers() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        assert_eq!(add_in_app(&t, 1.0).unwrap().nrows(), 6);
+        let AppError(err) = add_in_app(&t, f64::NAN).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_row_or_columns_is_an_array_a_slice_or_a_vec_of_values() -> rayforce::Result<()> {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        let array = [Value::try_from(3)?, Value::try_from(4)?];
+        let vec = array.to_vec();
+        assert_eq!(t.insert_row(&array)?.nrows(), 2);
+        assert_eq!(t.insert_row(array.clone())?.nrows(), 2);
+        assert_eq!(t.insert_row(&array[..])?.nrows(), 2);
+        assert_eq!(t.insert_row(&vec)?.nrows(), 2);
+        assert_eq!(t.insert_row(vec)?.nrows(), 2);
+        let cols = columns![[5_i64, 6], vec![7_i64, 8]];
+        assert_eq!(t.insert_columns(&cols)?.nrows(), 3);
+        let owned = cols.to_vec();
+        assert_eq!(t.insert_columns(owned)?.nrows(), 3);
+        assert_eq!(t.upsert_columns(1, &cols)?.nrows(), 3);
+        // An empty row infers, and the core refuses its count.
+        assert_eq!(t.insert_row(&[]).unwrap_err().code(), ErrorCode::Domain);
+        Ok(())
+    })
+}
+
+#[test]
+fn columns_takes_native_vecs_and_refuses_the_reserved_value() {
+    fn add(t: &Value<Table>, xs: Vec<f64>) -> rayforce::Result<Value<Table>> {
+        t.insert_columns(columns![xs])
+    }
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [px] (list [1.0]))")?.try_into()?;
+        assert_eq!(add(&t, vec![2.0, 3.0])?.nrows(), 3);
+        let err = add(&t, vec![2.0, f64::NAN]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn columns_of_another_count_than_the_tables_are_length() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        let one = columns![[10_i64]];
+        let three = columns![[10_i64], [20_i64], [30_i64]];
+        for cols in [&one[..], &three[..]] {
+            let err = t.insert_columns(cols).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Length, "insert: {err}");
+            let err = t.upsert_columns(1, cols).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Length, "upsert: {err}");
+        }
         Ok(())
     })
     .unwrap();

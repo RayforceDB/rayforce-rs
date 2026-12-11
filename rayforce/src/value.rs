@@ -137,8 +137,8 @@ fn refcount_overflow() -> ! {
 /// [`q::Connection`](crate::q::Connection) and
 /// [`q::Subscription`](crate::q::Subscription), the arguments of
 /// [`Value<Lambda>::call`](Value::call), `push` on a
-/// [`Value<List>`](crate::types::List)
-/// and [`Value::dict`], takes `impl TryInto<Value, Error: Into<Error>>`: a
+/// [`Value<List>`](crate::types::List), [`Value::dict`] and a dict's
+/// [`get`](Value::get), takes `impl TryInto<Value, Error: Into<Error>>`: a
 /// handle of any kind, by value or by reference, an element newtype, an
 /// `i64`, `f64` or `bool`, or a `Vec`, array, slice, `&Vec` or `&[T; N]` of
 /// them. An unsuffixed

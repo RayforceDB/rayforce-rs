@@ -52,7 +52,7 @@ use sealed::{Arg, Args};
 
 /// The arguments of [`Value::<Lambda>::call`] (`T` is [`Value`]) and
 /// [`Value::<Lambda>::apply`] (`T` is [`Expr`]): `()`, a tuple of up to 8,
-/// an array, a `Vec`, or a slice of a `Clone` element.
+/// an array, a `Vec`, or a slice, `&[T; N]` or `&Vec` of a `Clone` element.
 ///
 /// For `call` each element is anything that converts into a [`Value`], by
 /// [the argument rule](Value#the-argument-rule); for `apply`, anything that
@@ -163,6 +163,18 @@ impl<T, X: Arg<T>> Args<T> for Vec<X> {
 impl<T, X: Arg<T> + Clone> Args<T> for &[X] {
     fn into_args(self) -> Result<Vec<T>> {
         self.iter().cloned().map(Arg::into_arg).collect()
+    }
+}
+
+impl<T, X: Arg<T> + Clone, const N: usize> Args<T> for &[X; N] {
+    fn into_args(self) -> Result<Vec<T>> {
+        self[..].into_args()
+    }
+}
+
+impl<T, X: Arg<T> + Clone> Args<T> for &Vec<X> {
+    fn into_args(self) -> Result<Vec<T>> {
+        self[..].into_args()
     }
 }
 
