@@ -26,11 +26,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 CHANGELOG_CONTENT=$("${SCRIPT_DIR}/changelog-section.sh" "${VERSION}") || exit 1
 
+# A pre-release is labelled with its kind, the word after the `-`, so a kind
+# added to the grammar in check-guide.sh gets its label with no list here.
 LABEL=""
 case "${VERSION}" in
-  *-alpha.*) LABEL="[ALPHA] " ;;
-  *-beta.*)  LABEL="[BETA] "  ;;
-  *-rc.*)    LABEL="[RC] "    ;;
+  *-*)
+    KIND="${VERSION#*-}"
+    LABEL="[$(tr '[:lower:]' '[:upper:]' <<<"${KIND%%.*}")] "
+    ;;
 esac
 
 CONTENT="**${LABEL}New Rayforce-Rs Version is Released!**

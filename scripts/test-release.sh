@@ -55,13 +55,21 @@ cat >"$work/bin/cargo" <<'EOF'
 #!/usr/bin/env bash
 echo "cargo stub: $*" >>"$CARGO_LOG"
 EOF
-chmod +x "$work/bin/gh" "$work/bin/cargo"
-export PATH="$work/bin:$PATH" GH_LOG="$work/gh.log" CARGO_LOG="$work/cargo.log"
+cat >"$work/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl stub: $*" >>"$CURL_LOG"
+exit 1
+EOF
+chmod +x "$work/bin/gh" "$work/bin/cargo" "$work/bin/curl"
+export PATH="$work/bin:$PATH" GH_LOG="$work/gh.log" CARGO_LOG="$work/cargo.log" CURL_LOG="$work/curl.log"
 stubs_first() {
-  if [ "$(command -v gh)" != "$work/bin/gh" ] || [ "$(command -v cargo)" != "$work/bin/cargo" ]; then
-    echo "test-release: the stubs are not first on PATH" >&2
-    exit 1
-  fi
+  local tool
+  for tool in gh cargo curl; do
+    if [ "$(command -v "$tool")" != "$work/bin/$tool" ]; then
+      echo "test-release: the $tool stub is not first on PATH" >&2
+      exit 1
+    fi
+  done
 }
 stubs_first
 
@@ -364,6 +372,29 @@ check "kind 'pre' added: make release 2.0.0-pre.1 proceeds" proceeds kind-pre
 release_case kind-pre-bad 2.0.0-gamma.1 add_pre_kind
 check "kind 'pre' added: make release 2.0.0-gamma.1 stops" stops kind-pre-bad
 check "  the usage text names pre" has "$work/release-kind-pre-bad/err" "(alpha|beta|rc|pre)"
+
+# announce-release.sh labels a pre-release with its kind, for each kind the
+# grammar names and for one added to it, and a stable release with none.
+announce_case() { # name, version, state
+  local d="$work/announce-$1"
+  seed "$d" eval "$3 && at_version $2"
+  stubs_first
+  (cd "$d" && ZULIP_BOT_API_KEY='' ./scripts/announce-release.sh "$2" 1) >"$d.out" 2>"$d.err"
+}
+heading() { [ "$(head -1 "$work/announce-$1.out")" = "**$2New Rayforce-Rs Version is Released!**" ]; }
+IFS='|' read -ra kinds <<<"$("$work/step-stable-clean/scripts/check-guide.sh" --grammar |
+  sed -n 's/.*-(\([a-z|]*\)).*/\1/p')"
+check "check-guide.sh --grammar names the kinds" test "${#kinds[@]}" -gt 0
+for kind in "${kinds[@]}"; do
+  announce_case "$kind" "2.0.0-$kind.1" clean_guide
+  label="$(tr '[:lower:]' '[:upper:]' <<<"$kind")"
+  check "announce-release.sh 2.0.0-$kind.1: labelled [$label]" heading "$kind" "[$label] "
+done
+announce_case pre 2.0.0-pre.1 add_pre_kind
+check "kind 'pre' added: announce-release.sh 2.0.0-pre.1 labelled [PRE]" heading pre "[PRE] "
+announce_case stable 2.0.0 clean_guide
+check "announce-release.sh 2.0.0: no label" heading stable ""
+check "  curl never ran" test ! -s "$CURL_LOG"
 
 # check-guide.sh without its exec bit stops both callers.
 noexec() { clean_guide && chmod -x scripts/check-guide.sh; }
