@@ -3,7 +3,9 @@
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::text::{Text, TextBuf};
-use crate::types::{Guid, Str, Sym, Table, Type, Vector, B8, F32, F64, I16, I32, I64, U8};
+use crate::types::{
+    Guid, Str, Sym, Table, Timespan, Type, Vector, B8, F32, F64, I16, I32, I64, U8,
+};
 use crate::value::Value;
 use ::serde::de::value::{BytesDeserializer, SeqDeserializer};
 use ::serde::de::Visitor;
@@ -24,6 +26,7 @@ use ::serde::forward_to_deserialize_any;
 /// | `B8` | `bool` |
 /// | `U8`, `I16`, `I32`, `I64` | the matching integer |
 /// | `F32`, `F64` | the matching float |
+/// | `Timespan` | `i64` nanoseconds |
 /// | `Guid` | its 16 bytes: `bytes`, or a sequence of `u8` to a target that asks for one, as `[u8; 16]` does |
 /// | `Sym`, `Str` | `str`, refused with [`ErrorCode::Domain`] when not UTF-8; `bytes`, as they are, to a target that asks for bytes |
 /// | the element's null | `none` |
@@ -191,7 +194,7 @@ macro_rules! fixed_cells {
 }
 fixed_cells!(
     B8 => Bool, U8 => U8, I16 => I16, I32 => I32, I64 => I64, F32 => F32, F64 => F64,
-    Guid => Guid,
+    Timespan => I64, Guid => Guid,
 );
 
 /// Cell `idx` of `cells`, read only when the target asks for it: a column

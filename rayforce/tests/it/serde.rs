@@ -3,7 +3,7 @@
 
 use rayforce::serde::from_table;
 use rayforce::text::{string, sym};
-use rayforce::types::{Guid, Str, Sym, Table, Vector, B8, F32, I16, I32, U8};
+use rayforce::types::{Guid, Str, Sym, Table, Timespan, Vector, B8, F32, I16, I32, U8};
 use rayforce::{ErrorCode, Runtime, Value};
 use serde::Deserialize;
 
@@ -248,6 +248,31 @@ fn a_guid_cell_reads_as_its_16_bytes() {
             id: None,
             raw: Bytes(vec![2; 16]),
         },
+    ];
+    assert_eq!(rows, want);
+}
+
+#[test]
+fn a_timespan_cell_reads_as_i64_nanoseconds() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Wait {
+        span: Option<i64>,
+    }
+    let rows = Runtime::scope(|_rt| {
+        let spans = [
+            Timespan::try_from(1_500_000_000)?,
+            Timespan::try_from(-7)?,
+            Timespan::NULL,
+        ];
+        from_table::<Wait>(&rayforce::table! { "span" => spans }?)
+    })
+    .unwrap();
+    let want = [
+        Wait {
+            span: Some(1_500_000_000),
+        },
+        Wait { span: Some(-7) },
+        Wait { span: None },
     ];
     assert_eq!(rows, want);
 }
