@@ -390,8 +390,8 @@ and `q` keep theirs.
     setting than the runtime's first;
   - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
     `bind_unary`;
-  - `ErrorCode::Length` for `insert_columns` given columns of different
-    lengths;
+  - `ErrorCode::Length` for `insert_row` and `insert_columns` given values
+    that would give the table's columns different row counts;
   - `ErrorCode::Limit` for a `Runtime::scope` called while another
     thread's scope runs: back off and retry. A nested scope, a bug, keeps
     `ErrorCode::Other`.
@@ -1406,12 +1406,16 @@ and `q` keep theirs.
   what has no `Result` to answer, as `Vec` does: `From` and `FromIterator`,
   `Extend`, `with_capacity` and the iterators.
 
-- **Breaking: `insert_columns` refuses columns of different lengths with
-  `ErrorCode::Length`.** The core appended each column as it was, so the
+- **Breaking: `insert_row` and `insert_columns` refuse values that would
+  give the table's columns different row counts with `ErrorCode::Length`,
+  the table unchanged.** The core appended each value as it was, so the
   table's columns disagreed on its row count, and a later `select` with a
-  filter failed with `ErrorCode::Length`; its docs said the core padded the
-  short ones. The check goes once the core refuses them
-  (RayforceDB/rayforce#2606). `insert_columns` and `upsert_columns` also
+  filter failed with `ErrorCode::Length` or a sum read past a column's end;
+  the docs said the core padded the short ones. `insert_row` given a vector
+  of two beside one of one did it, and so did `insert_columns` given a list
+  for a list column, which the core boxes as one cell whatever its length.
+  The check reads the table the core built, and goes once the core refuses
+  them (RayforceDB/rayforce#2606). `insert_columns` and `upsert_columns` also
   refuse another count of columns than the table has with
   `ErrorCode::Length`, before the core sees them, where the core answered
   `ErrorCode::Domain`: the compiler cannot see a table's width, so the

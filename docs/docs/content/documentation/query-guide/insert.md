@@ -69,7 +69,9 @@ println!("{r}");
 !!! warning "Order and type must match the schema"
     The row has one entry per column, in declaration order, and each atom's
     type must match its column. Another count is an `ErrorCode::Domain`
-    error, and a type that does not match an `ErrorCode::Type` error.
+    error, a type that does not match an `ErrorCode::Type` error, and a
+    vector of two among atoms, which would give its column two rows where
+    the others gain one, an `ErrorCode::Length` error.
 
 /// note | `row!` hides a `?`
 Each argument goes through `Value::try_from(x)?`, and that `?` returns from
@@ -97,10 +99,13 @@ assert_eq!(add(&t, f64::NAN).unwrap_err().code(), ErrorCode::Range);
 
 `insert_columns(columns)` appends several rows at once. Each element of
 `columns`, an array, a slice or a `Vec` of `Value`, is a **vector** for one
-column; all vectors must share the same length (the number of new rows). The
-`columns!` macro builds it, a native `Vec<f64>` or `Vec<i64>` included, with the
-same hidden `?` as `row!`. A count of columns other than the table's is an
-`ErrorCode::Length` error, before the core sees them:
+column; all vectors must share the same length (the number of new rows), or
+the call is an `ErrorCode::Length` error and the table stays as it was. A
+non-empty list column gains one row, whatever its value holds: the core boxes
+the value as one cell. The `columns!` macro builds `columns`, a native
+`Vec<f64>` or `Vec<i64>` included, with the same hidden `?` as `row!`. A count
+of columns other than the table's is an `ErrorCode::Length` error, before the
+core sees them:
 
 ```rust
 # use rayforce::expr::{

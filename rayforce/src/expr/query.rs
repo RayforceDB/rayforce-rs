@@ -11,7 +11,7 @@ use crate::expr::Operation;
 use crate::expr::{col, Expr, Node};
 use crate::runtime::eval_value;
 use crate::types::Sym;
-use crate::types::{Dict, Kind, List, Table, Vector};
+use crate::types::{Dict, Kind, Table, Vector};
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -700,8 +700,10 @@ impl Value<Table> {
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when `values` holds
     /// another count than the table has columns, and
     /// [`ErrorCode::Type`](crate::ErrorCode::Type) when a value's type is
-    /// not its column's; [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the
-    /// core cannot allocate the query it builds.
+    /// not its column's; [`ErrorCode::Length`](crate::ErrorCode::Length)
+    /// when the values would give the columns different row counts, as a
+    /// vector of two beside atoms does; [`ErrorCode::Oom`](crate::ErrorCode::Oom)
+    /// when the core cannot allocate the query it builds.
     ///
     /// ```
     /// # use rayforce::types::Table;
@@ -715,8 +717,7 @@ impl Value<Table> {
     /// ```
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_row(&self, values: impl AsRef<[Value]>) -> Result<Self> {
-        let data = Value::list(values.as_ref())?;
-        self.insert_data(&data)
+        self.insert_data("insert_row", values.as_ref())
     }
 
     /// Append rows given column-wise, returning the new table; `self` is
@@ -746,35 +747,17 @@ impl Value<Table> {
     /// # Errors
     ///
     /// [`ErrorCode::Length`] when `columns` holds another count than the
-    /// table has columns, or the columns differ in length, before the core
-    /// sees them; [`ErrorCode::Type`] when a column's type is not the
-    /// table's.
+    /// table has columns, before the core sees them, or when the columns
+    /// would gain different row counts; a non-empty list column gains one
+    /// row, the core boxing its value as one cell. [`ErrorCode::Type`] when
+    /// a column's type is not the table's.
     ///
     /// [`ErrorCode::Oom`] when the core cannot allocate the query it builds.
     #[must_use = "returns a new table; the original is unchanged"]
     pub fn insert_columns(&self, columns: impl AsRef<[Value]>) -> Result<Self> {
         let columns = columns.as_ref();
         self.check_width("insert_columns", columns)?;
-        // The core's `insert` appends each column as it is, so columns of
-        // different lengths leave a table whose columns disagree on its row
-        // count (RayforceDB/rayforce#2606). Drop this check at the core
-        // bump that refuses them (#89).
-        let mut lens = columns
-            .iter()
-            .filter(|c| c.is_vec_or_list())
-            .map(Value::count);
-        if let Some(first) = lens.next() {
-            if let Some(other) = lens.find(|&n| n != first) {
-                return Err(Error::msg(
-                    ErrorCode::Length,
-                    format!(
-                        "insert_columns: a column has {other} rows where the first has {first}"
-                    ),
-                ));
-            }
-        }
-        let data = Value::list(columns)?;
-        self.insert_data(&data)
+        self.insert_data("insert_columns", columns)
     }
 
     /// Refuse with `Length` columns of another count than this table's.
@@ -792,7 +775,9 @@ impl Value<Table> {
         ))
     }
 
-    fn insert_data(&self, data: &Value<List>) -> Result<Self> {
+    /// Append `values`, one per column, through the core's `insert`.
+    fn insert_data(&self, op: &str, values: &[Value]) -> Result<Self> {
+        let data = Value::list(values)?;
         let mut args = [self.as_ptr(), data.as_ptr()];
         // SAFETY: on the runtime's thread (building `data` asserted it). It is
         // `ray_insert`, which borrows its `n` forms (the header); both are
@@ -800,7 +785,32 @@ impl Value<Table> {
         let r = unsafe { sys::ray_insert(args.as_mut_ptr(), 2) };
         // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
-        unsafe { owned_materialized(r) }?.try_into()
+        let t: Self = unsafe { owned_materialized(r) }?.try_into()?;
+        // The core's `insert` appends what each value holds, so values that
+        // add different row counts leave a table whose columns disagree on
+        // its row count (RayforceDB/rayforce#2606). How many rows a value
+        // adds is the core's rule (a list column boxes a whole value as one
+        // cell), so the check reads the table it built. Drop it at the core
+        // bump that refuses them (#89).
+        t.check_rows_added(op, self.nrows())?;
+        Ok(t)
+    }
+
+    /// Refuse with `Length` this table, which an insert built from one of
+    /// `before` rows, when its columns gained different row counts.
+    fn check_rows_added(&self, op: &str, before: usize) -> Result<()> {
+        let columns = self.columns()?;
+        let mut added = columns.iter().map(|c| c.count().saturating_sub(before));
+        let Some(first) = added.next() else {
+            return Ok(());
+        };
+        match added.find(|&n| n != first) {
+            None => Ok(()),
+            Some(other) => Err(Error::msg(
+                ErrorCode::Length,
+                format!("{op}: a column gains {other} rows where the first gains {first}"),
+            )),
+        }
     }
 
     /// Insert or update rows given column-wise, returning the new table;

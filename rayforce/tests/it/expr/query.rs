@@ -371,7 +371,7 @@ fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
     .unwrap();
 }
 
-/// Columns of different lengths are refused before the core sees them: its
+/// Columns of different lengths are refused, the table as it was: the core's
 /// `insert` appends each as it is, leaving a table whose columns disagree on
 /// the row count (RayforceDB/rayforce#2606).
 #[test]
@@ -385,6 +385,62 @@ fn insert_columns_refuses_columns_of_different_lengths() {
         assert_eq!(t.shape(), (1, 2));
         let t = t.insert_columns(&[rt.eval("[10 11]")?, rt.eval("[20 21]")?])?;
         assert_eq!(t.shape(), (3, 2));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `insert_row` reaches the same `insert`: vectors of different lengths
+/// are refused there too, and the table is as it was.
+#[test]
+fn insert_row_refuses_values_of_different_row_counts() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        let err = t.insert_row(columns![[10_i64, 11], [20_i64]]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Length, "{err}");
+        assert_eq!(t.shape(), (1, 2));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The core boxes a list column's whole value as one cell, so the rows a
+/// column gains are not always its value's length.
+#[test]
+fn insert_columns_counts_the_rows_each_column_gains() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt
+            .eval("(table [n xs] (list [0] (list [9 9])))")?
+            .try_into()?;
+        let xs = rt.eval("(list [1 2] [3 4 5])")?;
+        let err = t
+            .insert_columns(columns![[1_i64, 2], xs.clone()])
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Length, "{err}");
+        assert_eq!(t.shape(), (1, 2));
+        assert_eq!(t.insert_columns(columns![[1_i64], xs])?.shape(), (2, 2));
+        // An empty list column takes its type from the first insert.
+        let empty: Value<Table> = rt.eval("(table [a b] (list (list) (list)))")?.try_into()?;
+        let err = empty
+            .insert_columns(columns![[1_i64, 2], [3_i64, 4, 5]])
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Length, "{err}");
+        let full = empty.insert_columns(columns![[1_i64, 2], [3_i64, 4]])?;
+        assert_eq!(full.shape(), (2, 2));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A string is an atom: a row of strings adds one row.
+#[test]
+fn insert_row_of_strings_adds_one_row() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt
+            .eval("(table [s n] (list (list \"x\") [1]))")?
+            .try_into()?;
+        let t = t.insert_row(row![rayforce::text::string("abc"), 2_i64])?;
+        assert_eq!(t.shape(), (2, 2));
         Ok(())
     })
     .unwrap();
