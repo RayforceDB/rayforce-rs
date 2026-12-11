@@ -709,7 +709,11 @@ fn build_core_lib(core: &Path, stamp_version: bool) -> String {
     let mut make = Command::new("make");
     // The definition above is make's only source of `RAY_MARCH`: `?=` would
     // keep an empty value from the environment and compile a bare `-march=`.
+    // Cargo sets TARGET to the target triple; under an outer `make -e` it
+    // would override the Makefile's `TARGET = rayforce`, and `lib` would
+    // write another archive.
     make.env_remove("RAY_MARCH")
+        .env_remove("TARGET")
         .args(&defs)
         .arg(format!("-j{jobs}"))
         .arg("lib");

@@ -1763,6 +1763,13 @@ and `q` keep theirs.
   written, and make archived the previous flavour's object beside the new
   ones. It now panics, naming the file; a file already gone is fine.
 
+- **The core builds under an outer `make -e`.** Cargo sets `TARGET` to the
+  target triple for the build script, and with `-e` in `MAKEFLAGS` the
+  environment overrode the core Makefile's `TARGET = rayforce`: the library
+  was archived as `lib<triple>.a`, and the build failed with "librayforce.a
+  is missing", or linked the previous build's archive. The build script
+  keeps `TARGET` out of the core's make.
+
 - **The published crates carry the MIT licence text.** `rayforce` and
   `rayforce-sys` named MIT in their manifests, but a crate unpacked from
   crates.io held no `LICENSE` of its own, only the vendored core's and
