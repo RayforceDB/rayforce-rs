@@ -67,3 +67,23 @@ fn version_constants_are_the_compiled_core_version() {
         header.0 * 10000 + header.1 * 100 + header.2
     );
 }
+
+/// The `RAY_FN_*` constants in `unstable` are the attributes `ray_fn_unary`
+/// and `ray_fn_vary` take, typed as their `uint8_t`, generated from the
+/// core's header. eval.h's `RAY_FN_COMPILED`, a lambda's own flag, and env.h's
+/// `RAY_FN_NAME_INLINE`, a name length, share the prefix and are no attribute.
+#[test]
+fn the_fn_constants_are_the_fn_attributes() {
+    let _: u8 = rayforce_sys::unstable::RAY_FN_ROWWISE;
+    let generated = include_str!(concat!(env!("OUT_DIR"), "/unstable.rs"));
+    assert!(
+        generated.contains("const RAY_FN_ROWWISE:"),
+        "a generated attribute reads as `const NAME:`"
+    );
+    for name in ["RAY_FN_COMPILED", "RAY_FN_NAME_INLINE"] {
+        assert!(
+            !generated.contains(&format!("const {name}:")),
+            "{name} is no fn attribute"
+        );
+    }
+}
