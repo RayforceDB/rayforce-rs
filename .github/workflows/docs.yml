@@ -1,7 +1,10 @@
 name: Docs
 
 # The site is built on every pull request, so a broken link or a missing page
-# fails before the merge, and built and deployed on a push to master.
+# fails before the merge, and built and deployed on a push to master. A master
+# whose version is a pre-release, such as 2.0.0-beta.1, builds the site but
+# does not deploy it: the guide of the last stable release stays live until
+# the next one ships.
 on:
   push:
     branches: [master, main]
@@ -20,6 +23,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,14 +40,24 @@ jobs:
       - name: Build the site
         run: make docs-build
 
+      # Read as release.yml reads it; a pre-release carries a `-`.
+      - name: Read whether the version is a pre-release
+        id: version
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
       - name: Upload artifact
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && steps.version.outputs.prerelease == 'false'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: docs/site
 
   deploy:
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && needs.build.outputs.prerelease == 'false'
     needs: build
     runs-on: ubuntu-latest
     # Only this job can publish to Pages; the build runs with a read-only token.
