@@ -21,7 +21,7 @@ git submodule update --init --recursive
 make tools
 ```
 
-`make tools` compiles the three tools, which takes a few minutes. With
+`make tools` compiles each tool the Makefile pins, which takes a few minutes. With
 [cargo-binstall](https://github.com/cargo-bins/cargo-binstall) installed,
 `make tools CARGO_INSTALL='cargo binstall --no-confirm --locked'` downloads prebuilt
 binaries of the same versions instead, as CI does.
@@ -73,8 +73,8 @@ public API with the newest release (CI reports it on a pull request without bloc
 `make docs` serves the documentation site locally, and `make docs-build` builds it with
 `--strict`, as CI does on every pull request. Both run mkdocs from `docs/.venv`, a
 virtualenv they make from `docs/requirements.txt` on the first run and again when that
-file changes. It uses the Python that `docs/.python-version` names, or `python3` with a
-notice when that one is not on PATH.
+file or the Python changes. It uses the Python that `docs/.python-version` names, or
+`python3` with a notice when that one is not on PATH.
 
 ### The docs site's examples
 

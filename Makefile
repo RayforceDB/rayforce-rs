@@ -141,7 +141,7 @@ packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; AL
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
 # The gate: every leg ci.yml and docs.yml require of a pull request, in one
-# run. The recipe's first two `test` calls are CI's feature legs. Without
+# run. The recipe's `test` calls with ARGS are CI's feature legs. Without
 # default features, no time library is built; with chrono alone, chrono's code
 # is, which no other build compiles. The default build is jiff's. The debug
 # core's leg runs last: build.rs rebuilds the archive when the flavour changes,
