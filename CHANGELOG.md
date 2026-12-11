@@ -1199,10 +1199,12 @@ and `q` keep theirs.
   policy refusal, `Other` for a failed upgrade, and the OS error's own kind
   for a socket error. A q connect gets `Other` for a host that does not
   resolve, and, with a connect timeout set, for a refusal, as rayforce-q
-  keeps no OS error then. The ipc messages read as before; a q
-  one gains a colon after the address, `Q: connect to host:5010: timed
-  out`, and a refused or failed socket ends with the OS error's text, where
-  1.x printed `connection failed`.
+  keeps no OS error then. The ipc messages read as before, but for a
+  handshake reply the client does not know, which reads `unexpected
+  handshake reply` where it read `handshake cut short`. A q one gains a
+  colon after the address, `Q: connect to host:5010: timed out`, and a
+  refused or failed socket ends with the OS error's text, where 1.x printed
+  `connection failed`.
 
 - **Breaking: an IPC server's request log is opt-in and capped.**
   `ipc::ServeOptions::request_log(cap)` keeps the ends of the last `cap`

@@ -351,9 +351,8 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
             (ErrorCode::Io, Some(ConnectionRefused), "connection refused")
         }
         Ok(sys::RAY_IPC_ERR_TIMEOUT) => (ErrorCode::Io, Some(TimedOut), "timed out"),
-        // The core sets errno 0 for a reply byte this client does not know,
-        // and ECONNRESET for a server that closed (`ray_ipc_connect_opts`,
-        // src/core/ipc.c).
+        // errno 0 for a reply this client does not know, ECONNRESET for a
+        // server that closed (`RAY_IPC_ERR_HANDSHAKE`, include/rayforce.h).
         Ok(sys::RAY_IPC_ERR_HANDSHAKE) if os.raw_os_error() == Some(0) => (
             ErrorCode::Io,
             Some(InvalidData),
