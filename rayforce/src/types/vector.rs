@@ -430,7 +430,7 @@ impl<E: VecElem> Value<Vector<E>> {
 /// `range` as start and end positions in a sequence of `len`, or a range
 /// error where indexing a slice of `len` with it would panic.
 fn checked_range(range: impl RangeBounds<usize>, len: usize) -> Result<Range<usize>> {
-    let past_max = || Error::msg(ErrorCode::Range, "slice: range bound overflows usize");
+    let past_max = || Error::fixed(ErrorCode::Range, &"slice: range bound overflows usize");
     let start = match range.start_bound() {
         Bound::Included(&s) => s,
         Bound::Excluded(&s) => s.checked_add(1).ok_or_else(past_max)?,

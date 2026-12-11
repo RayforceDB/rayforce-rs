@@ -236,9 +236,10 @@ pub struct Error {
 }
 
 /// What an [`Error`] holds, two words wide. A code with a fixed message and a
-/// mismatch are held inline and allocate nothing: a failed type check and an
-/// out-of-memory error must not. The rest is boxed, so a `Result` of a
-/// [`Value`] is no wider than the error.
+/// mismatch are held inline and allocate nothing: a failed type check and the
+/// bindings' own out-of-memory errors must not. The rest is boxed, the copy
+/// of a message the core wrote included, so a `Result` of a [`Value`] is no
+/// wider than the error.
 ///
 /// A `&'static str` behind a second reference is one word. The mismatch's
 /// fields sit in its variant, not in a struct of their own: rustc then places
@@ -261,10 +262,7 @@ enum Repr {
 enum Custom {
     /// A code and its message: the core's text, or one the bindings
     /// formatted.
-    Message {
-        code: ErrorCode,
-        message: Cow<'static, str>,
-    },
+    Message { code: ErrorCode, message: String },
     /// A cause, with what the bindings were doing when they met it, if they
     /// have that to say.
     Wrapped {
@@ -447,10 +445,10 @@ impl Error {
         }
     }
 
-    /// An error with `code` and `message`. A message made at run time is
-    /// boxed; [`fixed`](Self::fixed) takes one that allocates nothing.
-    pub(crate) fn msg(code: ErrorCode, message: impl Into<Cow<'static, str>>) -> Self {
-        let message = message.into();
+    /// An error with `code` and a message made at run time, boxed. A message
+    /// fixed at compile time goes to [`fixed`](Self::fixed), which allocates
+    /// nothing: `message` is a `String`, so a literal does not compile here.
+    pub(crate) fn msg(code: ErrorCode, message: String) -> Self {
         if message.is_empty() {
             return Self::fixed(code, &"");
         }
@@ -460,7 +458,8 @@ impl Error {
     }
 
     /// An error with `code` and a message fixed at compile time, `&"…"`, held
-    /// inline: it allocates nothing, as an out-of-memory error must not.
+    /// inline: it allocates nothing, as the bindings' own out-of-memory errors
+    /// must not.
     pub(crate) const fn fixed(code: ErrorCode, message: &'static &'static str) -> Self {
         Self {
             repr: Repr::Simple(code, message),
@@ -615,11 +614,11 @@ fn is_text<E>() -> bool {
 }
 
 /// `text` with `op` in front, or `op` alone for no text.
-fn prefixed(op: &str, text: &str) -> Cow<'static, str> {
+fn prefixed(op: &str, text: &str) -> String {
     if text.is_empty() {
-        op.to_owned().into()
+        op.to_owned()
     } else {
-        format!("{op}: {text}").into()
+        format!("{op}: {text}")
     }
 }
 
@@ -756,7 +755,10 @@ pub(crate) unsafe fn materialize(v: Raw) -> Result<Raw> {
     // owned value or error.
     let m = unsafe { sys::unstable::ray_lazy_materialize(v) };
     if m.is_null() {
-        return Err(Error::msg(ErrorCode::Other, "lazy materialization failed"));
+        return Err(Error::fixed(
+            ErrorCode::Other,
+            &"lazy materialization failed",
+        ));
     }
     // SAFETY: `m` is not null and owned, so live.
     if unsafe { raw::is_err(m) } {
@@ -833,7 +835,8 @@ pub(crate) unsafe fn owned_kind_or_panic<K: Kind>(v: Raw, what: &str) -> Value<K
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Elem;
+    use crate::text::sym;
+    use crate::types::{Elem, Sym, Vector};
     use crate::Runtime;
 
     #[test]
@@ -849,12 +852,12 @@ mod tests {
 
     #[test]
     fn context_names_the_operation_and_keeps_the_code() {
-        let err = Error::msg(ErrorCode::Range, "too far").context("set");
+        let err = Error::msg(ErrorCode::Range, "too far".to_owned()).context("set");
         assert_eq!(
             (err.code(), err.to_string()),
             (ErrorCode::Range, "range: set: too far".into())
         );
-        let err = Error::msg(ErrorCode::Oom, "").context("push");
+        let err = Error::msg(ErrorCode::Oom, String::new()).context("push");
         assert_eq!(err.to_string(), "oom: push");
         let err = Error::mismatch(&"i64", Type::Vector(Elem::Sym)).context("get");
         assert_eq!(err.code(), ErrorCode::Type);
@@ -865,7 +868,7 @@ mod tests {
 
     #[test]
     fn with_code_keeps_the_text() {
-        let err = Error::msg(ErrorCode::Domain, "timeout").with_code(ErrorCode::Io);
+        let err = Error::msg(ErrorCode::Domain, "timeout".to_owned()).with_code(ErrorCode::Io);
         assert_eq!(
             (err.code(), err.to_string()),
             (ErrorCode::Io, "io: timeout".into())
@@ -921,6 +924,18 @@ mod tests {
         let made = Error::msg(ErrorCode::Domain, format!("bad {}", 1));
         assert!(matches!(made.repr, Repr::Custom(_)));
         assert_eq!(made.with_code(ErrorCode::Range).to_string(), "range: bad 1");
+    }
+
+    #[test]
+    fn a_refusal_with_a_message_of_its_own_is_held_inline() {
+        Runtime::scope(|_rt| {
+            let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("a")])?;
+            let twice = Value::dict(keys, [1i64, 2]).unwrap_err();
+            assert_eq!(twice.to_string(), "domain: dict: a key is used twice");
+            assert!(matches!(twice.repr, Repr::Simple(..)));
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

@@ -500,9 +500,9 @@ impl Wire<'_> {
         debug_assert_on_runtime_thread(API);
         self.poll.check_current_for(API)?;
         if opts.budget == Some(Duration::ZERO) {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Range,
-                "IPC: a zero budget would cancel every request",
+                &"IPC: a zero budget would cancel every request",
             ));
         }
         self.poll.serve_with(API, &opts.access, || {
@@ -539,9 +539,9 @@ impl Wire<'_> {
             if installed.is_some() {
                 drop(installed);
                 ours.stop();
-                return Err(Error::msg(
+                return Err(Error::fixed(
                     ErrorCode::Other,
-                    "IPC: this process already serves IPC through ipc::Wire::serve",
+                    &"IPC: this process already serves IPC through ipc::Wire::serve",
                 ));
             }
             *installed = Some(ours);
@@ -602,7 +602,7 @@ fn listen(addr: SocketAddrV4) -> Result<i64> {
             Err(e) => last = Some(e),
         }
     }
-    Err(last.unwrap_or_else(|| Error::msg(ErrorCode::Io, "IPC: no port to listen on")))
+    Err(last.unwrap_or_else(|| Error::fixed(ErrorCode::Io, &"IPC: no port to listen on")))
 }
 
 /// Undo what `serve` did. Best effort: a hook that cannot be deleted is still

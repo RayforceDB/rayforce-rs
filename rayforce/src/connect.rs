@@ -103,7 +103,7 @@ pub(crate) fn c_password(password: &str) -> Result<Zeroizing<CString>> {
     // holds the whole password, and its buffer is wiped here.
     CString::new(password).map(Zeroizing::new).map_err(|e| {
         e.into_vec().zeroize();
-        Error::msg(ErrorCode::Domain, "password contains NUL")
+        Error::fixed(ErrorCode::Domain, &"password contains NUL")
     })
 }
 

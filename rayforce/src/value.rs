@@ -580,9 +580,9 @@ impl<K: Kind> Value<K> {
         assert_on_runtime_thread("Value::frame_len");
         // SAFETY: a live object, on the runtime's thread.
         if unsafe { raw::is_lazy(self.as_ptr()) } {
-            return Err(error::Error::msg(
+            return Err(error::Error::fixed(
                 error::ErrorCode::Other,
-                "frame_len: lazy value, refused rather than evaluated",
+                &"frame_len: lazy value, refused rather than evaluated",
             ));
         }
         // SAFETY: on the runtime's thread, where the size pass's fail code lives; it is
@@ -596,7 +596,9 @@ impl<K: Kind> Value<K> {
         usize::try_from(payload)
             .ok()
             .and_then(|p| p.checked_add(std::mem::size_of::<sys::unstable::ray_ipc_header_t>()))
-            .ok_or_else(|| error::Error::msg(error::ErrorCode::Other, "frame_len: size overflow"))
+            .ok_or_else(|| {
+                error::Error::fixed(error::ErrorCode::Other, &"frame_len: size overflow")
+            })
     }
 
     /// The error `ray_ser` makes when its size pass answers `payload` (`<= 0`): its code and
@@ -681,9 +683,9 @@ impl<K: Kind> Value<K> {
         // borrows it and answers an owned U8 vector or an owned error.
         let ser = unsafe { sys::unstable::ray_ser(self.as_ptr()) };
         if ser.is_null() {
-            return Err(crate::error::Error::msg(
+            return Err(crate::error::Error::fixed(
                 error::ErrorCode::Other,
-                "serialize returned null",
+                &"serialize returned null",
             ));
         }
         // SAFETY: `ray_ser`'s answer, owned and not yet used, on this thread:
@@ -819,9 +821,9 @@ impl Value {
         // above); `ray_de` borrows it and answers an owned value or error.
         let de = unsafe { sys::unstable::ray_de(buf.as_ptr()) };
         if de.is_null() {
-            return Err(crate::error::Error::msg(
+            return Err(crate::error::Error::fixed(
                 error::ErrorCode::Other,
-                "deserialize returned null",
+                &"deserialize returned null",
             ));
         }
         // SAFETY: `ray_de`'s answer, owned and not yet used, on this thread:

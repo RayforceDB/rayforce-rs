@@ -287,7 +287,7 @@ impl Value<Lambda> {
 /// The refusal of `apply` with no runtime to lend, which a handle, made on
 /// the runtime's thread and confined to it, never meets.
 fn off_thread() -> Error {
-    Error::msg(ErrorCode::Other, "apply: no live runtime on this thread")
+    Error::fixed(ErrorCode::Other, &"apply: no live runtime on this thread")
 }
 
 /// Counter for the generated `__rustfn_*` **Names**. Process-wide, so a

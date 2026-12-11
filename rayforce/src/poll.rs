@@ -274,7 +274,7 @@ impl Poll {
         // poll or NULL.
         let ptr = unsafe { sys::ray_poll_create() };
         if ptr.is_null() {
-            return Err(Error::msg(ErrorCode::Other, "ray_poll_create failed"));
+            return Err(Error::fixed(ErrorCode::Other, &"ray_poll_create failed"));
         }
         // The public header types `ray_poll_create` as `ray_poll_t*` while
         // `ray_runtime_set_poll` still takes `void*`, hence the cast.
@@ -375,7 +375,7 @@ impl Poll {
         // teardown destroys.
         let rc = unsafe { sys::ray_poll_run_for(self.ptr, slice_ms) };
         if rc < 0 {
-            return Err(Error::msg(ErrorCode::Other, "ray_poll_run_for failed"));
+            return Err(Error::fixed(ErrorCode::Other, &"ray_poll_run_for failed"));
         }
         Ok(())
     }

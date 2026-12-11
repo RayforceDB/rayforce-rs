@@ -325,9 +325,9 @@ const MAX_TIMEOUT_MS: i64 = i64::MAX / 2;
 /// as no deadline at all. Zero itself is refused for the same reason.
 fn timeout_ms(timeout: Duration) -> Result<i64> {
     if timeout.is_zero() {
-        return Err(Error::msg(
+        return Err(Error::fixed(
             ErrorCode::Range,
-            "ipc::Connection: a send timeout must be greater than zero",
+            &"ipc::Connection: a send timeout must be greater than zero",
         ));
     }
     let ms = timeout.as_nanos().div_ceil(1_000_000);
@@ -713,7 +713,7 @@ impl Connection {
         // connection in the open loop (`live_handle`). The answer is owned.
         let r = unsafe { sys::ray_ipc_send_timeout(handle, msg.as_ptr(), timeout_ms) };
         if r.is_null() {
-            return Err(Error::msg(ErrorCode::Other, "ipc send failed"));
+            return Err(Error::fixed(ErrorCode::Other, &"ipc send failed"));
         }
         // SAFETY: the send's answer, owned and not yet used: what `check` takes.
         let r = unsafe { check(r) };
@@ -756,9 +756,9 @@ impl Connection {
     fn live_handle(&self) -> Result<i64> {
         self.poll.check_current_for("ipc::Connection")?;
         if self.is_closed() {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Io,
-                "ipc::Connection: the connection is closed (a send timed out, or the \
+                &"ipc::Connection: the connection is closed (a send timed out, or the \
                  server went away)",
             ));
         }

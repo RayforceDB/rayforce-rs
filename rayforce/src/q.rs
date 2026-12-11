@@ -644,7 +644,7 @@ impl Connection {
             // SAFETY: on success `resp` is null or the body `q_exchange`
             // malloc'd for us, freed once here and not read.
             unsafe { libc_free(resp.cast()) };
-            return Err(Error::msg(ErrorCode::Io, "Q: empty reply"));
+            return Err(Error::fixed(ErrorCode::Io, &"Q: empty reply"));
         }
         // SAFETY: `resp` is non-null and points at the `len` bytes `q_exchange`
         // malloc'd and filled, which stay live until the free below. The
@@ -750,9 +750,9 @@ impl Connection {
             // fd that `self` owned and now hands over.
             let id = unsafe { sys::q_conn_attach(poll_ptr, fd) };
             if id < 0 {
-                return Err(Error::msg(
+                return Err(Error::fixed(
                     ErrorCode::Other,
-                    "Q: could not attach to the event loop",
+                    &"Q: could not attach to the event loop",
                 ));
             }
             Ok(id)
@@ -775,9 +775,9 @@ impl Connection {
             // SAFETY: `id` is the connection just attached to the live poll;
             // closing it releases the state the attach made, once.
             unsafe { sys::q_conn_close(poll_ptr, id) };
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Other,
-                "Q: attached selector did not resolve",
+                &"Q: attached selector did not resolve",
             ));
         };
         let token = claim_selector(id);
@@ -1252,9 +1252,9 @@ impl Subscription {
         // (a `Value`'s invariant), and the send borrows it. The answer is owned.
         let res = unsafe { sys::q_conn_send(poll, self.id, msg.as_ptr()) };
         if res.is_null() {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Other,
-                "Q: send on the attached connection failed",
+                &"Q: send on the attached connection failed",
             ));
         }
         // An error is either the peer's answer, with the connection intact, or
@@ -1284,7 +1284,7 @@ impl Subscription {
     fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
         let poll = self.poll.live_ptr(api)?;
         if !self.is_alive() {
-            return Err(Error::msg(ErrorCode::Io, "Q: subscription is closed"));
+            return Err(Error::fixed(ErrorCode::Io, &"Q: subscription is closed"));
         }
         Ok(poll)
     }
@@ -1623,7 +1623,7 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
         .collect::<Result<Vec<_>>>()?;
     let ptrs: Vec<*const c_char> = names.iter().map(|c| c.as_ptr()).collect();
     let ncols = c_int::try_from(ptrs.len())
-        .map_err(|_| Error::msg(ErrorCode::Range, "Q: too many column names"))?;
+        .map_err(|_| Error::fixed(ErrorCode::Range, &"Q: too many column names"))?;
     let mut err = [0 as c_char; 256];
     // SAFETY: `names` owns the strings `ptrs` points into and outlives the
     // call, which only reads them, as it reads `body` (q.c writes neither;
@@ -1898,15 +1898,15 @@ fn response_body(msg: &[u8]) -> Result<(&[u8], c_int)> {
     // `size` counts the whole message, header included. Little-endian wire only.
     const HEADER_LEN: usize = 8;
     if msg.len() < HEADER_LEN {
-        return Err(Error::msg(
+        return Err(Error::fixed(
             ErrorCode::Domain,
-            "Q: message shorter than wire header",
+            &"Q: message shorter than wire header",
         ));
     }
     if msg[0] != 1 {
-        return Err(Error::msg(
+        return Err(Error::fixed(
             ErrorCode::Domain,
-            "Q: only little-endian response messages are supported",
+            &"Q: only little-endian response messages are supported",
         ));
     }
     if msg[1] != 2 {
@@ -1917,15 +1917,15 @@ fn response_body(msg: &[u8]) -> Result<(&[u8], c_int)> {
     }
     let size = u32::from_le_bytes([msg[4], msg[5], msg[6], msg[7]]) as usize;
     if size != msg.len() {
-        return Err(Error::msg(
+        return Err(Error::fixed(
             ErrorCode::Domain,
-            "Q: message length does not match wire header",
+            &"Q: message length does not match wire header",
         ));
     }
     let compressed = c_int::from(msg[2] != 0);
     let body = &msg[HEADER_LEN..];
     if body.is_empty() {
-        return Err(Error::msg(ErrorCode::Domain, "Q: empty response body"));
+        return Err(Error::fixed(ErrorCode::Domain, &"Q: empty response body"));
     }
     Ok((body, compressed))
 }
