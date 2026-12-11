@@ -33,18 +33,21 @@ current="$(git show origin/dev:Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p'
 # a `-`, so the guide first goes live with the next stable release and must not
 # name a pre-release by then. mkdocs builds the pages from docs/docs, since
 # mkdocs.yml sets no docs_dir, and theme overrides from docs/overrides. The
-# check reads all of docs/, so it covers both, and a page moved anywhere inside
-# it. git grep reads a missing folder as no match, so the check refuses when the
-# folder is gone. The changelog page holds a heading and a `--8<--` include of
-# the root CHANGELOG.md, so the grep never sees the versions CHANGELOG.md lists.
-# README.md stays out, as its docs.rs links name a caret requirement a stable
-# release satisfies. Without --no-pager, git pages matches bound for a
-# terminal, so make release can stop at the pager's prompt, and less may wipe
-# the lines on exit.
-guide=docs
+# check reads the whole folder that holds mkdocs.yml, the file the Makefile
+# passes to mkdocs with -f, so it covers both, and a page moved anywhere inside
+# it. It refuses when dev lacks mkdocs.yml, since git grep reads a missing
+# folder as no match, and a site moved out of docs/ can leave files such as
+# rust-version-checklist.md behind. The changelog page holds a heading and a
+# `--8<--` include of the root CHANGELOG.md, so the grep never sees the
+# versions CHANGELOG.md lists. README.md stays out, as its docs.rs links name a
+# caret requirement a stable release satisfies. Without --no-pager, git pages
+# matches bound for a terminal, so make release can stop at the pager's
+# prompt, and less may wipe the lines on exit.
+mkdocs_yml=docs/mkdocs.yml
+guide="$(dirname "$mkdocs_yml")"
 if [[ "$version" != *-* ]]; then
-  git cat-file -e "origin/dev:$guide" 2>/dev/null ||
-    die "dev has no $guide/; set guide= in scripts/release-pr.sh to the folder the docs site moved to"
+  git cat-file -e "origin/dev:$mkdocs_yml" 2>/dev/null ||
+    die "dev has no $mkdocs_yml; set mkdocs_yml= in scripts/release-pr.sh to the file the Makefile passes to mkdocs with -f"
   if git --no-pager grep -I -nE "$pre_release" origin/dev -- "$guide" >&2; then
     die "$guide/ names a pre-release in the lines above, and $version is the release that deploys it; on dev, set each line to \"${version%%.*}\" or \`cargo add rayforce\`, and drop the pre-release paragraph"
   fi
