@@ -9,12 +9,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# A release is X.Y.Z or a pre-release of it, in the grammar the guide check
-# below looks for pre-releases with.
+# A release is X.Y.Z or a pre-release of it. scripts/check-guide.sh owns the
+# grammar. Its guide check looks for the same pre-releases.
 grammar="$(./scripts/check-guide.sh --grammar)"
 version="${1:-}"
 if ! grep -qE "$grammar" <<<"$version"; then
-  echo "usage: make release VERSION=X.Y.Z   (or X.Y.Z-alpha.N, -beta.N, -rc.N)" >&2
+  printf 'usage: make release VERSION=X.Y.Z, or a pre-release of it\nVERSION must match %s\n' "$grammar" >&2
   exit 2
 fi
 
@@ -28,11 +28,9 @@ fi
 current="$(git show origin/dev:Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)"
 [ "$current" != "$version" ] || die "dev is already at $version"
 
-# A stable release deploys the docs site, which must not name a pre-release by
-# then; scripts/check-guide.sh says why.
-if [[ "$version" != *-* ]]; then
-  ./scripts/check-guide.sh origin/dev
-fi
+# Refuse a release that deploys the docs site while the site names a
+# pre-release. scripts/check-guide.sh says which versions deploy it, and why.
+./scripts/check-guide.sh "$version" origin/dev
 
 # What is released must be written down: stop if nothing sits under Unreleased.
 entries="$(git show origin/dev:CHANGELOG.md | awk '/^## Unreleased$/ { on = 1; next } /^## / { on = 0 } on && /^- /' | wc -l)"

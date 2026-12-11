@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Fail when the docs site at <ref> names a pre-release, printing each line that
-# does. .github/workflows/docs.yml deploys the site only for a version without
-# a `-`, so the guide first goes live with the next stable release and must not
-# name a pre-release by then.
+# Fail when <version> deploys the docs site and the site at <ref> names a
+# pre-release, printing each line that does. .github/workflows/docs.yml deploys
+# the site only for a version without a `-`. So the guide first goes live with
+# the next stable release. By then it must name no pre-release.
 #
-# scripts/release-pr.sh runs it on origin/dev for a stable VERSION, and
-# .github/workflows/release-pr.yml on the dev -> master pull request's head for
-# a stable version: a pull request merged into dev after `make release` can
-# bring such a line back, and a release pull request opened by hand skips
-# `make release`.
+# scripts/release-pr.sh runs it on origin/dev before it opens the release pull
+# request. .github/workflows/release-pr.yml runs it again on the head of the
+# dev -> master pull request, to catch what `make release` misses. A pull
+# request merged into dev after `make release` can bring such a line back. A
+# release pull request opened by hand never runs `make release`.
 #
-# usage: check-guide.sh <ref>
+# usage: check-guide.sh <version> <ref>
 #        check-guide.sh --grammar   print the ERE a whole release version matches
 set -euo pipefail
 
@@ -19,17 +19,27 @@ set -euo pipefail
 stable='[0-9]+\.[0-9]+\.[0-9]+'
 pre_release="$stable-(alpha|beta|rc)\.[0-9]+"
 
-case "${1:-}" in
-  --grammar)
-    printf '%s\n' "^($stable|$pre_release)\$"
-    exit 0
-    ;;
-  '' | -*)
-    echo "usage: $0 <ref>   (or --grammar)" >&2
-    exit 2
-    ;;
+usage() {
+  printf 'usage: %s <version> <ref>\n   or: %s --grammar\n' "$0" "$0" >&2
+  exit 2
+}
+if [ $# -eq 1 ] && [ "$1" = --grammar ]; then
+  printf '%s\n' "^($stable|$pre_release)\$"
+  exit 0
+fi
+[ $# -eq 2 ] || usage
+case "$1" in '' | -*) usage ;; esac
+case "$2" in '' | -*) usage ;; esac
+version="$1"
+ref="$2"
+
+# The step "Read whether the version is a pre-release" in
+# .github/workflows/docs.yml tells which versions deploy the site. docs.yml
+# does not deploy it for a version with a `-`, so no guide goes live to check.
+# Change this skip with that step.
+case "$version" in
+  *-*) exit 0 ;;
 esac
-ref="$1"
 
 cd "$(dirname "$0")/.."
 die() { echo "$1" >&2; exit 1; }
@@ -52,5 +62,5 @@ git rev-parse -q --verify "$ref^{commit}" >/dev/null || die "$ref names no commi
 git cat-file -e "$ref:$mkdocs_yml" 2>/dev/null ||
   die "$ref has no $mkdocs_yml; set mkdocs_yml= in scripts/check-guide.sh to the file the Makefile passes to mkdocs with -f"
 if git --no-pager grep -I -nE "$pre_release" "$ref" -- "$guide" >&2; then
-  die "$guide/ names a pre-release in the lines above, and a stable release deploys it; on dev, set each line to the release's major version, \"2\" for 2.0.0, or to \`cargo add rayforce\`, and drop the pre-release paragraph"
+  die "$guide/ names a pre-release in the lines above, and $version is the release that deploys it; on dev, set each line to \"${version%%.*}\" or \`cargo add rayforce\`, and drop the pre-release paragraph"
 fi

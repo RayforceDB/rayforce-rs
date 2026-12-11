@@ -42,7 +42,9 @@ jobs:
 
       # Read as release.yml reads it; a pre-release carries a `-`. A line the
       # pattern misses reads empty, which would pass for a stable version and
-      # deploy, so an empty read fails the job.
+      # deploy, so an empty read fails the job. scripts/check-guide.sh skips
+      # its guide check for a version this step marks a pre-release, so change
+      # the two together.
       - name: Read whether the version is a pre-release
         id: version
         run: |

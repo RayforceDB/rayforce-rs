@@ -42,11 +42,9 @@ jobs:
             fail "$version is already released; run 'make release VERSION=...' and merge its pull request into dev first"
           fi
           ./scripts/changelog-section.sh "$version" > /dev/null
-          # A stable version deploys the docs site; scripts/check-guide.sh says
-          # why its guide is checked here as well as by make release.
-          case "$version" in
-            *-*) ;;
-            *) ./scripts/check-guide.sh HEAD ||
-                 fail "$version deploys the docs site, and scripts/check-guide.sh refused dev's docs for the reason printed above; fix them on dev" ;;
-          esac
+          # scripts/check-guide.sh skips a version that does not deploy the
+          # docs site. Its header says why both make release and this check
+          # run it.
+          ./scripts/check-guide.sh "$version" HEAD ||
+            fail "scripts/check-guide.sh failed for $version at HEAD; the lines above say why"
           echo "OK: releases $version"
