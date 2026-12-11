@@ -157,9 +157,10 @@ impl HostPort {
 
 /// `duration` in the whole milliseconds the C side takes: the rule for a
 /// connect or request timeout, a keepalive budget and a
-/// [`Poll::run_for`](crate::Poll::run_for) slice. Zero is refused, because the
-/// C side reads 0 as something other than zero: its default, no limit at all,
-/// or no wait. Every value rounds up to a whole millisecond, so a limit is never shorter
+/// [`Poll::run_for`](crate::Poll::run_for) slice past zero. Zero is refused,
+/// because the C side reads 0 as something other than zero: its default, no
+/// limit at all; `run_for` passes a zero slice as the core's no wait before
+/// it calls this. Every value rounds up to a whole millisecond, so a limit is never shorter
 /// than asked, and one under 1 ms does not truncate to that 0. One past
 /// `c_int::MAX` milliseconds is refused. `what` names the duration in the
 /// refusal.

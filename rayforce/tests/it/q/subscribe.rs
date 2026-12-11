@@ -131,14 +131,33 @@ fn an_idle_slice_returns_after_about_its_duration() {
 }
 
 #[test]
-fn a_slice_of_zero_or_past_i32_max_milliseconds_is_refused_with_range() {
+fn a_slice_past_i32_max_milliseconds_is_refused_with_range() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
         let past = Duration::from_millis(u64::try_from(i32::MAX).unwrap() + 1);
-        for slice in [Duration::ZERO, past] {
-            let refused = poll.run_for(slice).expect_err("refused");
-            assert_eq!(refused.code(), ErrorCode::Range, "{slice:?}: {refused}");
-        }
+        let refused = poll.run_for(past).expect_err("refused");
+        assert_eq!(refused.code(), ErrorCode::Range, "{refused}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A zero slice is one pass of the loop that waits for nothing: a timer
+/// already due fires in it, as 1.x's `run_for(0)` fired it.
+#[test]
+fn a_zero_slice_is_one_pass_that_fires_a_due_timer() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        rt.eval("(set fired 0)")?;
+        rt.eval("(.time.timer.set 1 1 (fn [t] (set fired 1)))")?;
+        thread::sleep(Duration::from_millis(20));
+        let start = Instant::now();
+        poll.run_for(Duration::ZERO)?;
+        assert!(
+            start.elapsed() < Duration::from_millis(500),
+            "the pass waited"
+        );
+        assert_eq!(i64::try_from(&rt.eval("fired")?)?, 1);
         Ok(())
     })
     .unwrap();

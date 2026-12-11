@@ -331,8 +331,9 @@ and `q` keep theirs.
   and `Value::deserialize(bytes)` → `Value::deserialize(rt, bytes)`.
 - `Subscription<'_>`, `QListener<'_>` and `IpcServer<'_>` → the same types
   with no lifetime.
-- `poll.run_for(200)` → `poll.run_for(Duration::from_millis(200))?`. A
-  negative slice and `Poll::exit` → gone.
+- `poll.run_for(200)` → `poll.run_for(Duration::from_millis(200))?`, and
+  `run_for(0)` → `run_for(Duration::ZERO)`, the same one pass with no
+  wait. A negative slice and `Poll::exit` → gone.
 - `Clock`, `Monotonic`, `ServeIpc::clock` and `QListener::selector_id` →
   gone.
 - A `match` on `Ended`, `By`, `RequestEnd` or `Keepalive` needs a `_` arm.
@@ -947,12 +948,13 @@ and `q` keep theirs.
   call that would reach the loop is refused, naming itself.
 
   `Poll::run_for` takes a `Duration` and returns `Result<()>`:
-  `run_for(200)` is `run_for(Duration::from_millis(200))`. The slice follows
-  the connect timeout's rule: zero and one past `i32::MAX` ms are refused
-  with `ErrorCode::Range`, and one under 1 ms rounds up. A negative slice
-  blocked until `Poll::exit`; both are gone, with the exit code `run_for`
-  returned. `q::Listener::selector_id` is gone too: no public call takes the
-  id.
+  `run_for(200)` is `run_for(Duration::from_millis(200))`. A slice under
+  1 ms rounds up, and one past `i32::MAX` ms is refused with
+  `ErrorCode::Range`. `Duration::ZERO` is one pass that waits for nothing,
+  handling the events ready and the timers due, as `run_for(0)` was. A
+  negative slice blocked until `Poll::exit`; both are gone, with the exit
+  code `run_for` returned. `q::Listener::selector_id` is gone too: no
+  public call takes the id.
 
   `Clock`, `Monotonic` and `ServeIpc::clock` are gone from the public
   API: a server measures its budget and each `RequestEnd::duration` on the
@@ -1337,7 +1339,7 @@ and `q` keep theirs.
 
 - **Breaking: a zero `send_timeout`, `execute_timeout` or server budget is
   refused with `ErrorCode::Range`**, as a zero connect or request timeout
-  and a zero `run_for` slice are, where it was `ErrorCode::Other`.
+  is, where it was `ErrorCode::Other`.
 
 - **Breaking: a q message that does not decode is `ErrorCode::Domain`,
   whatever the cause.** `q::decode_response`, `q::decode_response_cols` and
