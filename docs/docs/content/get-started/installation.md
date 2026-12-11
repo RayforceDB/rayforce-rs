@@ -74,7 +74,7 @@ does the same for the `rayforce-q` IPC client.
 /// warning | Switching core flavour or `RAY_MARCH` rebuilds your checkout from scratch
 
 The one exception to "incremental state is preserved". Release and debug
-objects share every filename, as do objects built for two CPUs, and `make`
+objects share every filename, as do objects built for different CPUs, and `make`
 tracks headers but not flags, so flipping `RAYFORCE_CORE_DEBUG` or setting
 or changing [`RAY_MARCH`](#prerequisites) would otherwise archive a mixed
 library. The build script therefore drops every object under `src/` and

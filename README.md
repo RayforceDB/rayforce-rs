@@ -160,7 +160,7 @@ export RAYFORCE_Q_SRC=/path/to/rayforce-q
 
 Such a checkout is built in place, so incremental state is preserved — except across a
 core-flavour or `RAY_MARCH` change. Release and debug objects share every filename, as do
-objects built for two CPUs, so the first build after `RAYFORCE_CORE_DEBUG` or
+objects built for different CPUs, so the first build after `RAYFORCE_CORE_DEBUG` or
 [`RAY_MARCH`](https://rs.rayforcedb.com/content/get-started/installation.html#prerequisites)
 changes drops every object under `src/` and the `librayforce.a` beside them, and records
 the flags in an untracked `.stamp`. Nothing tracked by git is touched.
