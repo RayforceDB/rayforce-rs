@@ -36,6 +36,7 @@ pub(crate) const IPC_PORTS: u16 = 22000;
 pub(crate) const IPC_SERVE_PORTS: u16 = 23000;
 pub(crate) const Q_SUBSCRIBE_PORTS: u16 = 24000;
 pub(crate) const LIFECYCLE_PORTS: u16 = 25000;
+pub(crate) const Q_PORTS: u16 = 27000;
 /// The library's own unit tests, `serve::tests`, which include this module.
 pub(crate) const SERVE_UNIT_PORTS: u16 = 26000;
 
@@ -263,6 +264,14 @@ pub(crate) fn other_local_address() -> Option<std::net::IpAddr> {
 /// The q listener refuses 0, so the number is chosen here: no two calls in this
 /// process share one, and the bind skips a port another process on the box
 /// already holds.
+/// The `std::io::ErrorKind` of the OS or socket error `e` carries as its
+/// cause, if it carries one.
+pub(crate) fn io_kind(e: &rayforce::Error) -> Option<std::io::ErrorKind> {
+    e.get_ref()?
+        .downcast_ref::<std::io::Error>()
+        .map(std::io::Error::kind)
+}
+
 pub(crate) fn free_port(base: u16) -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     loop {

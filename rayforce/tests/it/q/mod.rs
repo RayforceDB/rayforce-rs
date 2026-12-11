@@ -849,6 +849,41 @@ fn connect_times_out_on_the_timeout_not_the_keepalive() {
     .unwrap();
 }
 
+/// Nothing listens on the port, so the kernel refuses the connect: the error
+/// carries the OS error. With a connect timeout, rayforce-q reads the
+/// refusal with `SO_ERROR` and leaves `errno` at its non-blocking connect's
+/// `EINPROGRESS`, so the cause says only that the connect failed; this fails
+/// once rayforce-q stores the real error, and the guard in `connect_error`
+/// can go.
+#[test]
+fn a_refused_connect_carries_the_os_error() {
+    Runtime::scope(|rt| {
+        let port = support::free_port(support::Q_PORTS);
+        let addr = format!("127.0.0.1:{port}");
+        for (opts, kind) in [
+            (
+                q::ConnectOptions::default(),
+                std::io::ErrorKind::ConnectionRefused,
+            ),
+            (
+                q::ConnectOptions::default().connect_timeout(Duration::from_secs(2)),
+                std::io::ErrorKind::Other,
+            ),
+        ] {
+            let e = q::Connection::connect(rt, &addr, &opts).expect_err("refused");
+            assert_eq!(e.code(), ErrorCode::Io, "{e}");
+            assert!(
+                e.to_string()
+                    .starts_with(&format!("io: Q: connect to {addr}: ")),
+                "{e}"
+            );
+            assert_eq!(support::io_kind(&e), Some(kind), "{e}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn connect_refuses_a_zero_keepalive_budget() {
     Runtime::scope(|rt| {

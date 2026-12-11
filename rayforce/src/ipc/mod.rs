@@ -335,26 +335,46 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
 }
 
 /// The error for a failed `ray_ipc_connect`, which answered `code`; `os` is
-/// `errno` as the call left it, the cause of a socket error.
+/// `errno` as the call left it, the cause of a socket error. A failure of
+/// the link carries a `std::io::Error` of its kind as the cause, so a caller
+/// tells a refusal from a timeout by `kind()`, not by the text.
 fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
-    let (kind, reason) = match i32::try_from(code) {
+    use std::io::ErrorKind::{ConnectionAborted, ConnectionRefused, Other, TimedOut, Unsupported};
+    // The link's failures name a `std::io::ErrorKind`; the server's answers
+    // and the options' refusals have none.
+    let (code_of, link, reason) = match i32::try_from(code) {
         Ok(sys::RAY_IPC_ERR_SOCKET) => return Error::caused(ErrorCode::Io, context, os),
-        Ok(sys::RAY_IPC_ERR_REFUSED) => (ErrorCode::Io, "connection refused"),
-        Ok(sys::RAY_IPC_ERR_TIMEOUT) => (ErrorCode::Io, "timed out"),
-        Ok(sys::RAY_IPC_ERR_HANDSHAKE) => (ErrorCode::Io, "handshake cut short"),
-        Ok(sys::RAY_IPC_ERR_TRANSPORT) => (ErrorCode::Io, "transport not available on this link"),
-        Ok(sys::RAY_IPC_ERR_UPGRADE) => (ErrorCode::Io, "transport upgrade failed"),
-        Ok(sys::RAY_IPC_ERR_AUTH_NEEDED) => (ErrorCode::Access, "server requires authentication"),
-        Ok(sys::RAY_IPC_ERR_AUTH_FAILED) => (ErrorCode::Access, "authentication failed"),
-        Ok(sys::RAY_IPC_ERR_CREDENTIALS) => (ErrorCode::Range, "user:password too long"),
-        Ok(sys::RAY_IPC_ERR_WIRE) => (ErrorCode::Version, "wire version mismatch"),
-        Ok(sys::RAY_IPC_ERR_RESOURCES) => (ErrorCode::Limit, "out of memory or connections"),
+        Ok(sys::RAY_IPC_ERR_REFUSED) => {
+            (ErrorCode::Io, Some(ConnectionRefused), "connection refused")
+        }
+        Ok(sys::RAY_IPC_ERR_TIMEOUT) => (ErrorCode::Io, Some(TimedOut), "timed out"),
+        Ok(sys::RAY_IPC_ERR_HANDSHAKE) => (
+            ErrorCode::Io,
+            Some(ConnectionAborted),
+            "handshake cut short",
+        ),
+        Ok(sys::RAY_IPC_ERR_TRANSPORT) => (
+            ErrorCode::Io,
+            Some(Unsupported),
+            "transport not available on this link",
+        ),
+        Ok(sys::RAY_IPC_ERR_UPGRADE) => (ErrorCode::Io, Some(Other), "transport upgrade failed"),
+        Ok(sys::RAY_IPC_ERR_AUTH_NEEDED) => {
+            (ErrorCode::Access, None, "server requires authentication")
+        }
+        Ok(sys::RAY_IPC_ERR_AUTH_FAILED) => (ErrorCode::Access, None, "authentication failed"),
+        Ok(sys::RAY_IPC_ERR_CREDENTIALS) => (ErrorCode::Range, None, "user:password too long"),
+        Ok(sys::RAY_IPC_ERR_WIRE) => (ErrorCode::Version, None, "wire version mismatch"),
+        Ok(sys::RAY_IPC_ERR_RESOURCES) => (ErrorCode::Limit, None, "out of memory or connections"),
         // Cannot happen: `connect` installs the poll first.
-        Ok(sys::RAY_IPC_ERR_NO_POLL) => (ErrorCode::Other, "no poll attached"),
+        Ok(sys::RAY_IPC_ERR_NO_POLL) => (ErrorCode::Other, None, "no poll attached"),
         // a future core may return a code this build has never heard of
         _ => return Error::msg(ErrorCode::Other, format!("{context}: error {code}")),
     };
-    Error::msg(kind, format!("{context}: {reason}"))
+    match link {
+        Some(kind) => Error::caused(code_of, context, std::io::Error::new(kind, reason)),
+        None => Error::msg(code_of, format!("{context}: {reason}")),
+    }
 }
 
 /// A synchronous IPC connection to a RayforceDB server, made by
@@ -480,9 +500,12 @@ impl Connection {
     ///
     /// - [`Io`](crate::ErrorCode::Io): the server refused the connection, did
     ///   not answer in time, cut the handshake short, or the socket failed
-    ///   with some other OS error, which
-    ///   [`Error::get_ref`](crate::Error::get_ref) returns; also a transport
-    ///   the link cannot take, or a failed move off TCP.
+    ///   with some other OS error; also a transport the link cannot take, or
+    ///   a failed move off TCP. Each carries a `std::io::Error` as its
+    ///   cause, which [`Error::get_ref`](crate::Error::get_ref) returns, so
+    ///   a retry decides by its `std::io::ErrorKind`: `ConnectionRefused`,
+    ///   `TimedOut`, `ConnectionAborted` for the handshake, `Unsupported`
+    ///   for the transport, `Other` for the move, and the OS error's own.
     /// - [`Access`](crate::ErrorCode::Access): the server requires
     ///   credentials and `opts` has none, or it rejected the ones given.
     /// - [`Version`](crate::ErrorCode::Version): the server speaks a

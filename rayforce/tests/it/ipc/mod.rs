@@ -265,6 +265,11 @@ fn connect_failure_names_its_cause() {
             msg.contains(&port.to_string()),
             "message lost the port: {msg:?}"
         );
+        assert_eq!(
+            support::io_kind(&e),
+            Some(std::io::ErrorKind::ConnectionRefused),
+            "{e}"
+        );
         Ok(())
     })
     .unwrap();
@@ -410,12 +415,40 @@ fn a_connect_timeout_bounds_a_handshake_never_answered() {
         let waited = started.elapsed();
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
         assert!(e.to_string().contains("timed out"), "{e}");
+        assert_eq!(
+            support::io_kind(&e),
+            Some(std::io::ErrorKind::TimedOut),
+            "{e}"
+        );
         assert!(
             waited + Duration::from_millis(1) >= timeout,
             "gave up early, after {waited:?}"
         );
         // Well short of the core's 5 s default.
         assert!(waited < Duration::from_secs(3), "overran, {waited:?}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A peer that accepts and hangs up before the handshake's answer.
+#[test]
+fn a_handshake_cut_short_carries_connection_aborted() {
+    Runtime::scope(|rt| {
+        let port = support::peer(|_| false, drop);
+        let e = ipc::Connection::connect(
+            rt,
+            &format!("127.0.0.1:{port}"),
+            &ipc::ConnectOptions::default(),
+        )
+        .expect_err("the peer hung up");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert!(e.to_string().ends_with("handshake cut short"), "{e}");
+        assert_eq!(
+            support::io_kind(&e),
+            Some(std::io::ErrorKind::ConnectionAborted),
+            "{e}"
+        );
         Ok(())
     })
     .unwrap();

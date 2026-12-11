@@ -347,6 +347,33 @@ impl ConnectOptions {
     }
 }
 
+/// The error for a failed `q_connect_opts`, which answered `code`; `os` is
+/// `errno` as the call left it. A failure of the link carries a
+/// `std::io::Error` of its kind as the cause, as an ipc connect's does.
+fn connect_error(code: c_int, os: std::io::Error, context: String) -> Error {
+    match code {
+        // rayforce-q's connect with a timeout reads the failure with
+        // SO_ERROR and leaves errno at the EINPROGRESS of its non-blocking
+        // connect, which names no failure: the cause says only that it failed.
+        sys::Q_ERR_SOCKET if os.raw_os_error() == Some(libc::EINPROGRESS) => Error::caused(
+            ErrorCode::Io,
+            context,
+            std::io::Error::other("connection failed"),
+        ),
+        sys::Q_ERR_SOCKET => Error::caused(ErrorCode::Io, context, os),
+        sys::Q_ERR_TIMEOUT => Error::caused(
+            ErrorCode::Io,
+            context,
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out"),
+        ),
+        sys::Q_ERR_HANDSHAKE => Error::msg(
+            ErrorCode::Access,
+            format!("{context}: handshake/auth failed"),
+        ),
+        _ => Error::msg(ErrorCode::Other, format!("{context}: error {code}")),
+    }
+}
+
 /// An open connection to a Q server, made by [`Connection::connect`]. Closed
 /// on drop.
 ///
@@ -434,7 +461,12 @@ impl Connection {
     ///
     /// The options are checked before anything connects.
     ///
-    /// - [`ErrorCode::Io`]: the socket failed or the connect timed out.
+    /// - [`ErrorCode::Io`]: the socket failed or the connect timed out. It
+    ///   carries a `std::io::Error` as its cause, which
+    ///   [`Error::get_ref`](crate::Error::get_ref) returns: the OS error,
+    ///   such as `std::io::ErrorKind::ConnectionRefused`, or `TimedOut`. With
+    ///   a connect timeout set, rayforce-q keeps no OS error for a refused
+    ///   connect, and the cause's kind is `Other`.
     /// - [`ErrorCode::Access`]: the handshake failed. rayforce-q has one code
     ///   for a rejected login and a peer that hung up during the handshake.
     /// - [`ErrorCode::Range`]: a zero timeout or keepalive budget, a timeout
@@ -471,13 +503,9 @@ impl Connection {
             )
         };
         if fd < 0 {
-            let (code, reason) = match fd {
-                sys::Q_ERR_SOCKET => (ErrorCode::Io, "connection failed"),
-                sys::Q_ERR_TIMEOUT => (ErrorCode::Io, "timed out"),
-                sys::Q_ERR_HANDSHAKE => (ErrorCode::Access, "handshake/auth failed"),
-                _ => (ErrorCode::Other, "connection failed"),
-            };
-            return Err(Error::msg(code, format!("Q: connect to {addr} {reason}")));
+            // Read first: the formatting below allocates, which may set it.
+            let os = std::io::Error::last_os_error();
+            return Err(connect_error(fd, os, format!("Q: connect to {addr}")));
         }
         let conn = Self {
             fd,

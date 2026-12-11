@@ -317,6 +317,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   a `u8` of 2.
 - Still compiles: a connection with no credentials offers none, so a native
   IPC server that requires them answers `ErrorCode::Access`.
+- Still compiles: a q connect failure prints
+  `Q: connect to host:5010: timed out`, with a colon after the address,
+  where 1.x printed `Q: connect to host:5010 timed out`.
 - Still compiles: an IPC server's hook that the embedding calls itself,
   from its own eval or a timer, is no longer budgeted and has no
   `RequestEnd`.
@@ -1075,6 +1078,16 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   you matched `ErrorCode::Other` for a refused or timed-out connect, and on
   `ErrorCode::Access` for a rejected password. `q::Connection::execute`'s
   move to `ErrorCode::Io` is under #89, below.
+
+  Each `ErrorCode::Io` failure of the link carries a `std::io::Error` as its
+  cause, which `Error::get_ref` returns, so a retry tells a refusal from a
+  timeout by its `std::io::ErrorKind`, not by the text: `ConnectionRefused`,
+  `TimedOut`, `ConnectionAborted` for a handshake cut short, `Unsupported`
+  for a transport policy refusal, `Other` for a failed upgrade, and the OS
+  error's own kind for a socket error. A q connect with a connect timeout
+  set gets `Other` for a refusal, as rayforce-q keeps no OS error then. The
+  ipc messages read as before; a q one gains a colon after the address,
+  `Q: connect to host:5010: timed out`.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
