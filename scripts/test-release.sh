@@ -2,12 +2,13 @@
 # Test the release scripts end to end: `make release` (scripts/release-pr.sh),
 # scripts/check-guide.sh, and the check .github/workflows/release-pr.yml runs on
 # the dev -> master pull request, against the deploy rule in
-# .github/workflows/docs.yml.
+# .github/workflows/docs.yml; and the label scripts/announce-release.sh gives a
+# pre-release.
 #
 # Each case runs in a scratch repository seeded from a snapshot of this worktree
 # as it stands, untracked files included and tmp/ left out, with no history.
-# `make release` runs in a clone of a scratch bare origin. gh and cargo are
-# stubs first on PATH, and git reads no global or system config, so the test
+# `make release` runs in a clone of a scratch bare origin. gh, cargo and curl
+# are stubs first on PATH, and git reads no global or system config, so the test
 # reaches no network and runs none of the user's hooks. Every scratch file sits
 # in one directory under tmp/, removed on exit.
 #

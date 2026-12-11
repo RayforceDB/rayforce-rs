@@ -349,9 +349,9 @@ jobs:
           DENY_CHECKS: ${{ matrix.checks }}
         run: make deny
 
-  # make release, scripts/check-guide.sh and release-pr.yml's check, run in
-  # scratch repositories with gh and cargo stubbed: no Rust build and no
-  # network. The runner image carries the git, perl and ruby the test needs.
+  # The release scripts, run offline in scratch repositories; the header of
+  # scripts/test-release.sh lists them. It builds no Rust. The runner image
+  # carries the git, perl and ruby the test needs.
   release-scripts:
     runs-on: ubuntu-latest
     steps:

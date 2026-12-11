@@ -158,7 +158,7 @@ vendored-pin: ## Check the vendored core submodule matches the pin in rayforce-s
 packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; ALLOW_DIRTY=1 for a working tree
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
-test-scripts: ## Test make release and the release PR check in scratch repositories, offline
+test-scripts: ## Test the release scripts in scratch repositories, offline
 	./scripts/test-release.sh
 
 # The gate: every target ci.yml and docs.yml require of a pull request, in one
