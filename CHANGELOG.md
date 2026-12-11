@@ -712,6 +712,8 @@ and `q` keep theirs.
     with `ErrorCode::Range`, as `Splayed` refuses its paths. A partition
     with a symbol file of its own is refused with `ErrorCode::Domain`: the
     core decodes every partition with `<root>/.sym`.
+    A `name` holding a NUL is refused with `ErrorCode::Domain`, wrapping the
+    `NulError`, where the core cut it at the NUL and loaded another table.
 
 - **Breaking: counts are `usize`, paths are path-like, and CSV column
   types are element types.** Move each call:

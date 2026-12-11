@@ -689,6 +689,26 @@ fn a_parted_name_that_is_not_plain_is_the_cores_error() {
     .unwrap();
 }
 
+/// A parted name holding a NUL is refused as a path holding one is: the core
+/// stops at the NUL, so `trades\0junk` loaded `trades`.
+#[test]
+fn a_parted_name_with_an_interior_nul_is_refused() {
+    Runtime::scope(|rt| {
+        let db = fresh_dir("parted_nul_name");
+        Splayed::in_db(&db).save(&sample_table(), "2024.01.15/trades")?;
+        assert_eq!(Parted::in_db(&db).load(rt, "trades")?.nrows(), 3);
+        for name in ["trades\0junk", "trades\0/x"] {
+            let err = Parted::in_db(&db).load(rt, name).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "{name:?}: {err}");
+            let nul = err.get_ref().and_then(|s| s.downcast_ref::<NulError>());
+            assert!(nul.is_some(), "{err:?}");
+        }
+        let _ = std::fs::remove_dir_all(&db);
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A name with a component that starts with `.` is refused under `in_db`:
 /// the root's `.sym` and the core's other files have such names, and the
 /// core's parted loader refuses them too.

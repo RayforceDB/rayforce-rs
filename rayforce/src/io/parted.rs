@@ -7,6 +7,7 @@ use crate::text::sym;
 use crate::types::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
+use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
@@ -57,9 +58,9 @@ impl Parted {
     /// adds to it in the longest path it holds, as
     /// [`Splayed`'s lengths](super::Splayed#path-lengths) count it, and for
     /// an empty `name`, the symbol null;
-    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a root holding a
-    /// NUL, and for a partition holding a symbol file of its own, at
-    /// `<partition>/.sym` or `<partition>/<name>/.sym`, as
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a root or a
+    /// `name` holding a NUL, and for a partition holding a symbol file of
+    /// its own, at `<partition>/.sym` or `<partition>/<name>/.sym`, as
     /// [`Splayed::in_db`](super::Splayed::in_db) on the partition writes:
     /// the core decodes every partition with the root's `.sym`, which would
     /// read its symbols wrongly; the core's error for a name that is not a
@@ -76,6 +77,11 @@ impl Parted {
             "/".len() + SYM_FILE.len(),
         )?;
         let root = path_atom(&self.root)?;
+        // The core copies the name whole, but its checks and its lookup stop
+        // at a NUL: `trades\0junk` would load `trades`.
+        CString::new(name).map_err(|e| {
+            Error::nul(format!("Parted::load: table name {name:?} contains NUL"), e)
+        })?;
         let name_sym = Value::try_from(sym(name))?;
         if let Some(own) = self.partition_sym_file(name) {
             return Err(Error::msg(
