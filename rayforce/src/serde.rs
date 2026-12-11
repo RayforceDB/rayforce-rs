@@ -174,16 +174,23 @@ trait ToCell {
     fn to_cell(self) -> Result<Cell<'static>>;
 }
 
-/// The fixed-width element types, each with the cell its element `$x` is
-/// offered as, and what reads a column or a list's item as cells.
+/// The fixed-width element types, each with the cell it is offered as: the
+/// [`Cell`] variant that holds its value, or the cell its element `$x`
+/// makes; and what reads a column or a list's item as cells.
 macro_rules! fixed_cells {
-    ($($e:ident => |$x:ident| $cell:expr),+ $(,)?) => {
+    ($($e:ident => $($variant:ident)? $(|$x:ident| $cell:expr)?),+ $(,)?) => {
         $(impl ToCell for $e {
             fn to_cell(self) -> Result<Cell<'static>> {
-                let $x = self;
-                $cell
+                $(Ok(self.get().map_or(Cell::Null, Cell::$variant)))?
+                $(let $x = self; $cell)?
             }
         })+
+
+        // Every element type is listed, or is text: a new one does not
+        // compile until it is.
+        const _: () = match Elem::B8 {
+            $(Elem::$e)|+ | Elem::Sym | Elem::Str => (),
+        };
 
         /// A column, or a vector or list cell, read one cell at a time.
         enum Cells<'a> {
@@ -258,18 +265,18 @@ macro_rules! fixed_cells {
     };
 }
 fixed_cells!(
-    B8 => |x| Ok(x.get().map_or(Cell::Null, Cell::Bool)),
-    U8 => |x| Ok(x.get().map_or(Cell::Null, Cell::U8)),
-    I16 => |x| Ok(x.get().map_or(Cell::Null, Cell::I16)),
-    I32 => |x| Ok(x.get().map_or(Cell::Null, Cell::I32)),
-    I64 => |x| Ok(x.get().map_or(Cell::Null, Cell::I64)),
-    F32 => |x| Ok(x.get().map_or(Cell::Null, Cell::F32)),
-    F64 => |x| Ok(x.get().map_or(Cell::Null, Cell::F64)),
+    B8 => Bool,
+    U8 => U8,
+    I16 => I16,
+    I32 => I32,
+    I64 => I64,
+    F32 => F32,
+    F64 => F64,
     Date => |x| Ok(x.to_iso8601().map_or(Cell::Null, Cell::TimeText)),
     Time => |x| Ok(x.to_iso8601()?.map_or(Cell::Null, Cell::TimeText)),
     Timestamp => |x| Ok(x.to_iso8601().map_or(Cell::Null, Cell::TimeText)),
-    Timespan => |x| Ok(x.get().map_or(Cell::Null, Cell::I64)),
-    Guid => |x| Ok(x.get().map_or(Cell::Null, Cell::Guid)),
+    Timespan => I64,
+    Guid => Guid,
 );
 
 /// Cell `idx` of `cells`, not read yet: a target that ignores it never
