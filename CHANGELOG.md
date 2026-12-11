@@ -176,7 +176,8 @@ and `q` keep theirs.
   - `Table::load_parted(root, name)` → `Parted::in_db(root).load(rt,
     name)`.
 
-  Every path is `impl AsRef<Path>`.
+  A path given to `load` or `save` is `impl AsRef<Path>`, and a root or a
+  symbol file given to `in_db` or `sym` is `impl Into<PathBuf>`.
 - `len_raw()`, `Value::name_ref`, `VecIter` and `VecElem::RAY_TYPE` →
   gone from the public API.
 - Still compiles: `is_null()` is true for an empty string or symbol and for
@@ -732,8 +733,10 @@ and `q` keep theirs.
   - `slice(offset, len)` is `slice(range)` over any `usize` range:
     `v.slice(1, 3)` is `v.slice(1..4)`. A range that ends past the vector or
     starts after its end is an `ErrorCode::Range` error, never clamped.
-  - Every path of `rayforce::io` is `impl AsRef<Path>`, so a `PathBuf`
-    passes as is. A path with an interior NUL is an `ErrorCode::Domain`
+  - A path given to `load` or `save` in `rayforce::io` is
+    `impl AsRef<Path>`, and a root or a symbol file given to `in_db` or
+    `sym` is `impl Into<PathBuf>`, so a `PathBuf` passes as is to each. A
+    path with an interior NUL is an `ErrorCode::Domain`
     error, as `std::fs` refuses it, where the core cut it at the NUL and
     opened another file.
   - CSV column types `&["SYMBOL", "F64"]` are

@@ -37,7 +37,9 @@
 //! # .unwrap();
 //! ```
 //!
-//! Every path is `impl AsRef<Path>`, passed to the core as its exact bytes.
+//! A path given to `load` or `save` is `impl AsRef<Path>`, and a root or a
+//! symbol file a format keeps, given to `in_db` or `sym`, is
+//! `impl Into<PathBuf>`. The core gets each path as its exact bytes.
 //! A path with an interior NUL is refused with [`ErrorCode::Domain`], as
 //! `std::fs` refuses it: the core opens a path as a C string, which would
 //! end at the NUL and name another file.
