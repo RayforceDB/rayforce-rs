@@ -370,8 +370,9 @@ fn connect_error(code: c_int, os: std::io::Error, context: String) -> Error {
         // resolve fails in getaddrinfo, which answers its own code and
         // leaves errno as it found it, 0 by `clear_errno`, and a connect with
         // a timeout reads the failure with SO_ERROR and leaves errno at the
-        // EINPROGRESS of its non-blocking connect. Remove at the rayforce-q
-        // pin bump that fixes them, with `clear_errno`;
+        // EINPROGRESS of its non-blocking connect
+        // (RayforceDB/rayforce-q#82, tracked on #89). Remove at the
+        // rayforce-q pin bump that fixes them, with `clear_errno`;
         // `a_host_that_does_not_resolve_names_no_os_error` and
         // `a_refused_connect_carries_the_os_error` fail then.
         sys::Q_ERR_SOCKET if matches!(os.raw_os_error(), Some(0 | libc::EINPROGRESS)) => {
