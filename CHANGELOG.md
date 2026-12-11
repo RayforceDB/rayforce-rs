@@ -399,8 +399,6 @@ and `q` keep theirs.
     setting than the runtime's first;
   - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
     `bind_unary`;
-  - `ErrorCode::Length` for `insert_row` and `insert_columns` given values
-    that would give the table's columns different row counts;
   - `ErrorCode::Limit` for a `Runtime::scope` called while another
     thread's scope runs; the closure does not run. A retry gets the runtime
     once that scope ends, though never from a thread that scope waits on.
@@ -418,8 +416,9 @@ and `q` keep theirs.
 #### Build and minimum Rust
 
 - The minimum supported Rust is 1.85, which jiff 1, behind the `jiff`
-  feature, needs. The 1.x manifests said 1.74, though 1.x built on 1.83 and
-  later only.
+  feature, needs. The 1.x manifests said 1.74, though 1.x from 1.4.0 on
+  built on 1.83 and later only: the bindings bindgen 0.73 generates hold a
+  `const fn` taking `&mut self`.
 - The default features are none, where they were `chrono`: a
   `default-features = false` written for 1.x changes nothing, and can go.
 - `rayforce::sys` → gone: depend on `rayforce-sys` and name
@@ -564,9 +563,11 @@ and `q` keep theirs.
   *Migrating from 1.x*, under *Imports*, maps each 1.x path.
 
 - **Breaking: the minimum supported Rust is 1.85.** The 1.x manifests said
-  1.74, though 1.x built on 1.83 and later only. jiff 1, which the opt-in
-  `jiff` feature builds, needs 1.85. `rust-version` in the manifests says
-  1.85, and CI compiles the workspace with it on every pull request.
+  1.74, though 1.x from 1.4.0 on built on 1.83 and later only: the bindings
+  bindgen 0.73 generates hold a `const fn` taking `&mut self`. jiff 1,
+  which the opt-in `jiff` feature builds, needs 1.85. `rust-version` in the
+  manifests says 1.85, and CI compiles the workspace with it on every pull
+  request.
 
 - **Breaking: `Type` and `Elem` name the engine's types, and the raw
   bindings are no longer re-exported.** `value.ty()` returns a `Type`:
