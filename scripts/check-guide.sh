@@ -15,11 +15,12 @@
 #        check-guide.sh --grammar   print the ERE a whole release version matches
 set -euo pipefail
 
-# A release is X.Y.Z or a pre-release of it. The check looks for the same
-# pre-releases, so a kind added here reaches it too.
+# A release is X.Y.Z or a pre-release of it. The check looks for any
+# pre-release of these kinds, numbered or not, so a kind added here reaches it
+# too.
 stable='[0-9]+\.[0-9]+\.[0-9]+'
-pre_release="$stable-(alpha|beta|rc)\.[0-9]+"
-grammar="^($stable|$pre_release)\$"
+pre_release="$stable-(alpha|beta|rc)"
+grammar="^($stable|$pre_release\.[0-9]+)\$"
 
 usage() {
   printf 'usage: %s <version> <ref>\n   or: %s --grammar\n' "$0" "$0" >&2

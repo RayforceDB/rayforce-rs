@@ -10,7 +10,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 # A release is X.Y.Z or a pre-release of it. scripts/check-guide.sh owns the
-# grammar. Its guide check looks for the same pre-releases.
+# grammar. Its guide check looks for pre-releases of the same kinds.
 grammar="$(./scripts/check-guide.sh --grammar)"
 version="${1:-}"
 if ! grep -qE "$grammar" <<<"$version"; then

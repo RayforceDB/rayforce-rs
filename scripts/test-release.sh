@@ -65,7 +65,7 @@ stubs_first() {
 }
 stubs_first
 
-pre='[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+'
+pre='[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)[.0-9]*'
 inject='rayforce = { version = "2.0.0-beta.7", features = ["test"] }'
 page=docs/docs/content/get-started/installation.md
 
@@ -232,6 +232,31 @@ release_case outside 2.0.0-beta clean_guide
 check "make release 2.0.0-beta, outside the grammar: stops" stops outside
 check "  prints the usage line" has "$work/release-outside/err" "usage: make release"
 check "  no gh call" no_gh outside
+
+# The guide check finds a pre-release written without its number, which a
+# version requirement and `cargo add` both take, on both paths.
+names_line() { clean_guide && add_line "$GUIDE_LINE"; }
+n=0
+for GUIDE_LINE in 'rayforce = "2.0.0-beta"' 'cargo add rayforce@2.0.0-rc' 'rayforce = "2.0.0-beta1"'; do
+  n=$((n + 1))
+  release_case "unnumbered-$n" 2.0.0 names_line
+  check "make release 2.0.0, guide names $GUIDE_LINE: stops" stops "unnumbered-$n"
+  check "  prints the guide's line" has "$work/release-unnumbered-$n/err" "$GUIDE_LINE"
+  check "  no gh call" no_gh "unnumbered-$n"
+  step_case "unnumbered-$n" 2.0.0 names_line
+  check "release-pr.yml 2.0.0, guide names $GUIDE_LINE: fails" src "unnumbered-$n" 1
+  check "  prints the guide's line" has "$work/step-unnumbered-$n.err" "$GUIDE_LINE"
+done
+
+# It takes no toolchain name, target triple or distribution package version
+# for a pre-release.
+GUIDE_LINE='rustup toolchain install 1.85.0-aarch64-apple-darwin
+rustup target add x86_64-unknown-linux-gnu riscv64gc-unknown-linux-gnu
+clang 18.1.3-1ubuntu1, libclang 1:18.1.3-1'
+release_case triples 2.0.0 names_line
+check "make release 2.0.0, guide names toolchains and triples: proceeds" proceeds triples
+step_case triples 2.0.0 names_line
+check "release-pr.yml 2.0.0, guide names toolchains and triples: OK" src triples 0
 
 # check-guide.sh alone, run in the seeded repositories above.
 guide() { # name, dir, args...
