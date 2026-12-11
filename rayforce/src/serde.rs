@@ -98,10 +98,17 @@ pub fn from_table<T: DeserializeOwned>(table: &Value<Table>) -> Result<Vec<T>> {
     let columns = table.columns()?;
     let cells: Vec<Cells<'_>> = columns.iter().map(Cells::of).collect();
     let nrows = table.nrows();
-    let mut rows = Vec::with_capacity(nrows);
+    let mut rows = Vec::new();
     for row in 0..nrows {
         let read = T::deserialize(Row::new(&names, &cells, row));
-        rows.push(read.map_err(|e| e.context(format_args!("row {row}")))?);
+        let read = read.map_err(|e| e.context(format_args!("row {row}")))?;
+        if row == 0 {
+            // Only after a row has read. A parted table counts every
+            // partition's rows, more than memory may hold, and refuses its
+            // first cell.
+            rows.reserve_exact(nrows);
+        }
+        rows.push(read);
     }
     Ok(rows)
 }
