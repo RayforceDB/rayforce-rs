@@ -94,7 +94,7 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	  cargo test --workspace --locked $(ARGS)
 
 # CI's feature legs. Without default features, no time library is built;
-# with chrono alone, chrono's code is, which no other build compiles.
+# with chrono alone, chrono's code is, which no other test run compiles.
 test-features: ## The suite without default features, then with chrono alone
 	$(MAKE) test ARGS=--no-default-features
 	$(MAKE) test ARGS="--no-default-features --features chrono"
@@ -155,7 +155,7 @@ packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; AL
 ci: ALLOW_DIRTY = 1
 # On a pull request, ci.yml's deny job reports advisories without requiring
 # them, so a new advisory does not fail the gate; `make deny` still checks them.
-# `make ci DENY_CHECKS=...` on the command line overrides it.
+# `make ci DENY_CHECKS=...` on the command line overrides the list below.
 ci: DENY_CHECKS = bans licenses sources
 ci: vendored-pin docs-build deny check test msrv miri packaged-crate ## The gate: every target CI requires of a pull request
 	$(MAKE) test-features
