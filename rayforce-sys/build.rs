@@ -158,7 +158,7 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_cow",
     // src/store/enccol.h — test hook: the nth allocation inside an encoded column's
     // decode or materialization fails with `oom`, a transient failure (0 disarms).
-    // Compiled into both core flavours; the safe crate's tests arm it, and
+    // Compiled into every core flavour; the safe crate's tests arm it, and
     // nothing in this crate can be `cfg(test)` for another crate's tests.
     "ray_enccol_test_fail_alloc",
 ];
@@ -320,14 +320,14 @@ fn main() {
         })
         .collect();
 
-    // Two runs, as bindgen writes one file per run: the public header into
-    // the crate root, and the private symbols into `unstable`.
+    // The public header into the crate root and the private symbols into
+    // `unstable`, one run each, as bindgen writes one file per run.
     let public = bindings_builder(&include, &core)
         .header_contents("ray_version.h", &defines)
         .allowlist_var("RAY_VERSION_.*")
         // Everything the public header declares. This bound is load-bearing:
-        // the private headers declare hundreds of functions and constants
-        // between them, so a blanket `ray_.*` would drag in the whole internal
+        // the private headers declare the core's internal functions and
+        // constants, so a blanket `ray_.*` would drag in that whole
         // surface. Anchored loosely because the staged path lives under
         // OUT_DIR, which may itself contain regex metacharacters.
         .allowlist_file(PUBLIC_HEADER);
@@ -361,7 +361,7 @@ fn main() {
     private = private.allowlist_var("RAY_IPC_MSG_SYNC");
     // src/lang/eval.h — the attributes `ray_fn_unary` and `ray_fn_vary` take, as
     // `u8` (see [`FnAttrs`]). Every `RAY_FN_*` constant the private headers
-    // define, so a flag the core adds arrives with the bump, but the two that
+    // define, so a flag the core adds arrives with the bump, but those that
     // are no attribute: eval.h's `RAY_FN_COMPILED`, a lambda's own flag on
     // `RAY_FN_ROWWISE`'s bit, and env.h's `RAY_FN_NAME_INLINE`, a name length.
     private = private
@@ -376,7 +376,7 @@ fn main() {
 /// The core's public header, as bindgen's file patterns match it.
 const PUBLIC_HEADER: &str = ".*/include/rayforce\\.h";
 
-/// What both bindgen runs share: the public header, the include paths and
+/// What the bindgen runs share: the public header, the include paths and
 /// the layout options.
 fn bindings_builder(include: &Path, core: &Path) -> bindgen::Builder {
     bindgen::Builder::default()
