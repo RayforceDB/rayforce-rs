@@ -2,10 +2,11 @@
 //! `serde` feature: [`from_table`].
 
 use crate::error::{Error, ErrorCode, Result};
-use crate::text::TextBuf;
-use crate::types::{Table, Type, Vector, B8, F32, F64, I16, I32, I64, U8};
+use crate::text::{Text, TextBuf};
+use crate::types::{Str, Sym, Table, Type, Vector, B8, F32, F64, I16, I32, I64, U8};
 use crate::value::Value;
-use ::serde::de::{value::BytesDeserializer, Visitor};
+use ::serde::de::value::BytesDeserializer;
+use ::serde::de::Visitor;
 use ::serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess};
 use ::serde::forward_to_deserialize_any;
 
@@ -23,10 +24,12 @@ use ::serde::forward_to_deserialize_any;
 /// | `B8` | `bool` |
 /// | `U8`, `I16`, `I32`, `I64` | the matching integer |
 /// | `F32`, `F64` | the matching float |
+/// | `Sym`, `Str` | `str`, refused with [`ErrorCode::Domain`] when not UTF-8; `bytes`, as they are, to a target that asks for bytes |
 /// | the element's null | `none` |
 ///
 /// A null reads as `None` into an `Option` field. A field that is no
-/// `Option` refuses it with [`ErrorCode::Domain`].
+/// `Option` refuses it with [`ErrorCode::Domain`]. The null of a symbol or
+/// a string is its empty value.
 ///
 /// ```
 /// use rayforce::types::Table;
@@ -55,9 +58,13 @@ use ::serde::forward_to_deserialize_any;
 /// i64`:
 ///
 /// - [`ErrorCode::Domain`] for what `T` refuses, a null in a field that is
-///   no `Option` and a missing field included;
+///   no `Option` and a missing field included, and for text that is not
+///   UTF-8 read as a `str`;
 /// - [`ErrorCode::Type`] for a cell of a type no cell is read from;
-/// - [`ErrorCode::Oom`] when the core cannot make a column name's text.
+/// - [`ErrorCode::Oom`] when the core cannot make the text of a column name
+///   or a symbol;
+/// - [`ErrorCode::Corrupt`] for a string with bytes and no pool in its
+///   vector to hold them.
 pub fn from_table<T: DeserializeOwned>(table: &Value<Table>) -> Result<Vec<T>> {
     let names = table.column_names()?;
     let columns = table.columns()?;
@@ -145,6 +152,8 @@ macro_rules! fixed_cells {
         /// A column, or a vector or list cell, read one cell at a time.
         enum Cells<'a> {
             $($e(&'a [$e]),)+
+            Sym(&'a Value<Vector<Sym>>),
+            Str(&'a Value<Vector<Str>>),
             /// A column of a type no cell is read from, refused only when a
             /// cell of it is read, so a row type that lacks the column
             /// ignores it.
@@ -156,18 +165,25 @@ macro_rules! fixed_cells {
                 $(if let Some(v) = v.downcast_ref::<Vector<$e>>() {
                     return Self::$e(v.as_slice());
                 })+
+                if let Some(v) = v.downcast_ref::<Vector<Sym>>() {
+                    return Self::Sym(v);
+                }
+                if let Some(v) = v.downcast_ref::<Vector<Str>>() {
+                    return Self::Str(v);
+                }
                 Self::Other(v.ty())
             }
 
-            /// Cell `idx`.
-            fn get(&self, idx: usize) -> Result<Cell> {
+            /// Lends cell `idx` to `f`, and answers what `f` answers. A text
+            /// cell is the engine's bytes, lent for the call alone.
+            fn read<R>(&self, idx: usize, f: impl FnOnce(Cell<'_>) -> Result<R>) -> Result<R> {
                 let short = || Error::fixed(ErrorCode::Length, &"a column is shorter than its table");
-                Ok(match self {
-                    $(Self::$e(s) => s.get(idx).ok_or_else(short)?.get().map_or(Cell::Null, Cell::$cell),)+
-                    Self::Other(ty) => {
-                        return Err(Error::mismatch(&"a vector or LIST column", *ty));
-                    }
-                })
+                match self {
+                    $(Self::$e(s) => f(s.get(idx).ok_or_else(short)?.get().map_or(Cell::Null, Cell::$cell)),)+
+                    Self::Sym(v) => v.with_text(idx, |t| f(Cell::text(t)))?.ok_or_else(short)?,
+                    Self::Str(v) => v.with_text(idx, |t| f(Cell::text(t)))?.ok_or_else(short)?,
+                    Self::Other(ty) => Err(Error::mismatch(&"a vector or LIST column", *ty)),
+                }
             }
         }
     };
@@ -185,11 +201,22 @@ impl<'de> Deserializer<'de> for At<'_> {
     type Error = Error;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.cells.get(self.idx)?.deserialize_any(visitor)
+        self.cells
+            .read(self.idx, |cell| cell.deserialize_any(visitor))
     }
 
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.cells.get(self.idx)?.deserialize_option(visitor)
+        self.cells
+            .read(self.idx, |cell| cell.deserialize_option(visitor))
+    }
+
+    fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        self.cells
+            .read(self.idx, |cell| cell.deserialize_bytes(visitor))
+    }
+
+    fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        self.deserialize_bytes(visitor)
     }
 
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
@@ -198,13 +225,13 @@ impl<'de> Deserializer<'de> for At<'_> {
 
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct newtype_struct seq tuple
-        tuple_struct map struct enum identifier
+        unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
+        identifier
     }
 }
 
-/// One cell, read.
-enum Cell {
+/// One cell, read. Text is borrowed from its vector for the read alone.
+enum Cell<'t> {
     Null,
     Bool(bool),
     U8(u8),
@@ -213,9 +240,17 @@ enum Cell {
     I64(i64),
     F32(f32),
     F64(f64),
+    Text(&'t Text),
 }
 
-impl<'de> Deserializer<'de> for Cell {
+impl<'t> Cell<'t> {
+    /// A text element: [`Cell::Null`] for the empty value, the core's null.
+    fn text(t: Option<&'t Text>) -> Self {
+        t.map_or(Self::Null, Self::Text)
+    }
+}
+
+impl<'de> Deserializer<'de> for Cell<'_> {
     type Error = Error;
 
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
@@ -228,6 +263,7 @@ impl<'de> Deserializer<'de> for Cell {
             Self::I64(x) => visitor.visit_i64(x),
             Self::F32(x) => visitor.visit_f32(x),
             Self::F64(x) => visitor.visit_f64(x),
+            Self::Text(t) => visitor.visit_str(t.as_str()?),
         }
     }
 
@@ -241,9 +277,22 @@ impl<'de> Deserializer<'de> for Cell {
         }
     }
 
+    /// Text as its bytes, UTF-8 or not; any other cell as `deserialize_any`
+    /// offers it.
+    fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        match self {
+            Self::Text(t) => visitor.visit_bytes(t.as_bytes()),
+            cell => cell.deserialize_any(visitor),
+        }
+    }
+
+    fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        self.deserialize_bytes(visitor)
+    }
+
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf unit unit_struct newtype_struct seq tuple
-        tuple_struct map struct enum identifier ignored_any
+        unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
+        identifier ignored_any
     }
 }

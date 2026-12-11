@@ -2,7 +2,8 @@
 #![cfg(feature = "serde")]
 
 use rayforce::serde::from_table;
-use rayforce::types::{Table, B8, F32, I16, I32, U8};
+use rayforce::text::{string, sym};
+use rayforce::types::{Str, Sym, Table, Vector, B8, F32, I16, I32, U8};
 use rayforce::{ErrorCode, Runtime, Value};
 use serde::Deserialize;
 
@@ -133,6 +134,91 @@ fn a_null_cell_is_none_and_a_field_that_is_no_option_refuses_it() {
         assert_eq!(
             err.to_string(),
             "domain: row 1: column \"qty\": invalid type: Option value, expected i64"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn symbol_and_string_cells_read_as_str() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Quote {
+        sym: String,
+        note: Option<String>,
+    }
+    let rows = Runtime::scope(|_rt| {
+        let t = rayforce::table! {
+            "sym" => Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?,
+            "note" => Value::<Vector<Str>>::try_from([string("caf\u{e9}"), Str::NULL])?,
+        }?;
+        from_table::<Quote>(&t)
+    })
+    .unwrap();
+    let want = [
+        Quote {
+            sym: "AAPL".into(),
+            note: Some("caf\u{e9}".into()),
+        },
+        Quote {
+            sym: "MSFT".into(),
+            note: None,
+        },
+    ];
+    assert_eq!(rows, want);
+}
+
+/// Text read through `deserialize_bytes`, as `serde_bytes` reads it.
+#[derive(Debug, PartialEq)]
+struct Bytes(Vec<u8>);
+
+impl<'de> Deserialize<'de> for Bytes {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct Visit;
+        impl serde::de::Visitor<'_> for Visit {
+            type Value = Bytes;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("bytes")
+            }
+            fn visit_bytes<E>(self, v: &[u8]) -> Result<Bytes, E> {
+                Ok(Bytes(v.to_vec()))
+            }
+        }
+        d.deserialize_bytes(Visit)
+    }
+}
+
+#[test]
+fn text_that_is_not_utf8_reads_as_bytes_and_is_refused_as_str() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Raw {
+        note: Bytes,
+    }
+    #[derive(Debug, Deserialize)]
+    struct Utf8 {
+        #[expect(dead_code, reason = "the read fails at the bytes")]
+        note: String,
+    }
+    Runtime::scope(|_rt| {
+        let notes = Value::<Vector<Str>>::try_from([string("ok"), string(b"\xff\xfe")])?;
+        let t = Value::table(["note"], [notes])?;
+        let rows = from_table::<Raw>(&t)?;
+        let want = [
+            Raw {
+                note: Bytes(b"ok".to_vec()),
+            },
+            Raw {
+                note: Bytes(b"\xff\xfe".to_vec()),
+            },
+        ];
+        assert_eq!(rows, want);
+
+        let err = from_table::<Utf8>(&t).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain);
+        let shown = err.to_string();
+        assert!(
+            shown.starts_with("domain: row 1: column \"note\": text is not UTF-8"),
+            "{shown}"
         );
         Ok(())
     })
