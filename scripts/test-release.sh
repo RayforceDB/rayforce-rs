@@ -21,7 +21,7 @@ set -uo pipefail
 # shellcheck disable=SC2046 # one variable name per word
 unset $(git rev-parse --local-env-vars) MAKEFLAGS MFLAGS MAKELEVEL
 
-repo="$(cd "$(dirname "$0")/.." && pwd)"
+repo="$(cd "$(dirname "$0")/.." && pwd -P)"
 made_tmp=
 [ -d "$repo/tmp" ] || { mkdir "$repo/tmp" && made_tmp=1; } || exit 1
 work="$(mktemp -d "$repo/tmp/test-release.XXXXXX")" || exit 1
@@ -44,6 +44,9 @@ git -C "$repo" archive --format=tar "$tree" >"$work/snapshot.tar" || exit 1
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
   GIT_AUTHOR_NAME=test-release GIT_AUTHOR_EMAIL=test-release@example.invalid \
   GIT_COMMITTER_NAME=test-release GIT_COMMITTER_EMAIL=test-release@example.invalid
+# git looks for a repository no higher than the scratch directory: a scratch
+# repository that failed to start must not find this one above it.
+export GIT_CEILING_DIRECTORIES="$work"
 
 mkdir "$work/bin"
 cat >"$work/bin/gh" <<'EOF'
@@ -122,9 +125,10 @@ seed() { # dir, command...
   mkdir -p "$dir"
   tar -x -C "$dir" -f "$work/snapshot.tar"
   (cd "$dir" && before_release && "$@") || { echo "test-release: seeding $dir failed" >&2; exit 1; }
-  git -C "$dir" init -q -b dev
-  git -C "$dir" add -A
-  git -C "$dir" commit -q -m snapshot
+  if ! { git -C "$dir" init -q -b dev && git -C "$dir" add -A && git -C "$dir" commit -q -m snapshot; }; then
+    echo "test-release: committing $dir failed" >&2
+    exit 1
+  fi
 }
 
 pass=0
@@ -147,9 +151,11 @@ lacks() { ! grep -qF -- "$2" "$1"; }
 release_case() { # name, version, state
   local d="$work/release-$1"
   seed "$d/seed" eval "$3"
-  git init -q --bare "$d/origin.git"
-  git -C "$d/seed" push -q "$d/origin.git" dev
-  git clone -q -b dev "$d/origin.git" "$d/clone"
+  if ! { git init -q --bare "$d/origin.git" && git -C "$d/seed" push -q "$d/origin.git" dev &&
+    git clone -q -b dev "$d/origin.git" "$d/clone"; }; then
+    echo "test-release: making the scratch origin $d/origin.git failed" >&2
+    exit 1
+  fi
   [ "$(git -C "$d/clone" remote get-url origin)" = "$d/origin.git" ] ||
     { echo "test-release: origin is not the scratch bare repository" >&2; exit 1; }
   stubs_first
