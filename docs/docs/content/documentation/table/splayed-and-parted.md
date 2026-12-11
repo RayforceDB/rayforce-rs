@@ -97,8 +97,9 @@ A *parted* (partitioned) table is a database root whose subdirectories, the
 partitions (for example one per date), each hold a splayed copy of the table,
 with the symbols in the root's `.sym`. `Parted::in_db(root).load(rt, name)`
 loads the named table across every partition as one table, with the
-partition's key as its first column. The core has no parted save: write each
-partition with `Splayed::in_db(root)`, naming it `<partition>/<name>`.
+partition's key as its first column. `Parted` has no save in this release:
+write each partition with `Splayed::in_db(root)`, naming it
+`<partition>/<name>`.
 
 ```rust
 # use rayforce::io::{Parted, Splayed};

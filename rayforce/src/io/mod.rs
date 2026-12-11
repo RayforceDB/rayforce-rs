@@ -1,5 +1,7 @@
 //! How a table is kept on disk: one struct per storage format, each with
-//! its own `load`, and `save` where the core can write the format.
+//! its own `load`, and a `save` on [`Csv`] and [`Splayed`]. [`Parted`] has
+//! none in this release: each partition is a splayed table, which
+//! [`Splayed::in_db`] writes.
 //!
 //! - [`Csv`]: a text file, a header line of column names and a line per
 //!   row. A load parses the whole file into memory.
@@ -100,11 +102,9 @@ fn check_path(call: &str, what: &str, path: &Path, room: usize) -> Result<()> {
 }
 
 /// `path` as the string atom the core's file builtins take, its bytes
-/// exactly: a path is bytes on the targets the crate builds for.
-///
-/// A path with an interior NUL is [`ErrorCode::Domain`], as `std::fs`
-/// refuses it: the core opens the path as a C string, which would end at the
-/// NUL and name a different file.
+/// exactly: a path is bytes on the targets the crate builds for. A path
+/// with an interior NUL is [`ErrorCode::Domain`], for the reason the
+/// module's docs give.
 fn path_atom(path: &Path) -> Result<Value> {
     let c = CString::new(path.as_os_str().as_bytes()).map_err(|e| {
         let shown = path.as_os_str().as_bytes().escape_ascii();

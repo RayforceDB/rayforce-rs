@@ -52,9 +52,9 @@ use std::path::{Component, Path, PathBuf};
 /// directory that is `/.write.lock`, or `/<column>.tmp` for the longest
 /// column name if that is longer; a trailing `/` is not counted, as the
 /// core drops it. For the symbol file it is `.tmp`. A load does not know
-/// the columns before it reads them, so it checks 1023 bytes, and a
-/// directory too long for `<dir>/<column>` fails in the core, with its own
-/// error. Paths are counted as given, but the core writes the symbol file
+/// the columns before it reads them, so it checks the 1023 bytes alone,
+/// and a directory too long for `<dir>/<column>` fails in the core, with
+/// its own error. Paths are counted as given, but the core writes the symbol file
 /// at its real path, which a relative path or a symlink (`/var` is one on
 /// macOS) makes longer: when that does not fit, the core fails the save
 /// with [`ErrorCode::Io`]. Overwriting a saved table writes into a new
@@ -166,7 +166,8 @@ impl Splayed {
     ///
     /// [`ErrorCode::Io`] when `dir` or a column file cannot be read;
     /// [`ErrorCode::Range`], before anything is read, for an empty path or
-    /// one past 1023 bytes; [`ErrorCode::Domain`] for a path holding a NUL,
+    /// one past the [lengths](Self#path-lengths); [`ErrorCode::Domain`] for
+    /// a path holding a NUL,
     /// under `in_db` for a name that is empty, absolute or climbs out of the
     /// root with `..`, and under `in_db` with no [`sym`](Self::sym) for a
     /// table that has its own `<root>/<name>/.sym`, saved with

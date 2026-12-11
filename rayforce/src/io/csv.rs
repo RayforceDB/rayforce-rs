@@ -51,10 +51,9 @@ impl Csv {
     /// An empty slice is passed to the core as given, which answers
     /// [`ErrorCode::Length`](crate::ErrorCode::Length).
     #[must_use]
-    pub fn column_types(self, types: &[Elem]) -> Self {
-        Self {
-            column_types: Some(types.to_vec()),
-        }
+    pub fn column_types(mut self, types: &[Elem]) -> Self {
+        self.column_types = Some(types.to_vec());
+        self
     }
 
     /// Read the table at `path`.

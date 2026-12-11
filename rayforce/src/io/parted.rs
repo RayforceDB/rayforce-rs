@@ -12,7 +12,7 @@ use std::path::PathBuf;
 /// A table kept in partitions: each subdirectory of a database root, such
 /// as `2024.01.15`, holds a splayed copy of the table, and the root's
 /// `.sym` holds the symbols they share. A load maps every partition and
-/// answers them as one table. The core has no parted save; write each
+/// answers them as one table. It has no save in this release; write each
 /// partition with [`Splayed::in_db`](super::Splayed::in_db), whose symbol
 /// file is the root's:
 ///
@@ -52,7 +52,8 @@ impl Parted {
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) when the root cannot be read
     /// or holds no partition;
     /// [`ErrorCode::Range`](crate::ErrorCode::Range), before anything is
-    /// read, for an empty root or one past the 1023 bytes the core holds,
+    /// read, for an empty root or one past the longest path the core holds,
+    /// as [`Splayed`'s lengths](super::Splayed#path-lengths) count it,
     /// and for an empty `name`, the symbol null;
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a root holding a
     /// NUL; the core's error for a name that is not a plain name and for
