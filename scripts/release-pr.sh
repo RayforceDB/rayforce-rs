@@ -26,13 +26,17 @@ current="$(git show origin/dev:Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p'
 [ "$current" != "$version" ] || die "dev is already at $version"
 
 # A pre-release does not deploy the docs site (.github/workflows/docs.yml), so
-# the guide's install lines first go live with the next stable release, and
-# must name it by then. The changelog page only includes the root CHANGELOG.md,
+# the guide first goes live with the next stable release, and must not name a
+# pre-release by then. The changelog page only includes the root CHANGELOG.md,
 # so released pre-releases there are not matched; README.md stays out, as its
-# docs.rs links name a caret requirement a stable release satisfies.
-if [[ "$version" != *-* ]] &&
-  git grep -nE '[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+' origin/dev -- docs/docs/content >&2; then
-  die "the guide names a pre-release (above), and $version is the release that deploys it: on dev, set each line to \"${version%%.*}\" or \`cargo add rayforce\`, and drop the pre-release paragraph"
+# docs.rs links name a caret requirement a stable release satisfies. A guide
+# that moved would match nothing, so its absence stops the release too.
+if [[ "$version" != *-* ]]; then
+  git cat-file -e origin/dev:docs/docs/content 2>/dev/null ||
+    die "dev has no docs/docs/content; point this check at the guide's new place"
+  if git grep -nE '[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+' origin/dev -- docs/docs/content >&2; then
+    die "the guide names a pre-release (above), and $version is the release that deploys it: on dev, set each line to \"${version%%.*}\" or \`cargo add rayforce\`, and drop the pre-release paragraph"
+  fi
 fi
 
 # What is released must be written down: stop if nothing sits under Unreleased.
