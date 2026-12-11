@@ -212,6 +212,9 @@ pub struct RequestEnd {
     pub ended: Ended,
 }
 
+// Options are built before a scope and moved in; ends leave it.
+assert_send_sync!(ServeOptions, RequestEnd, Ended, By);
+
 impl Poll {
     /// Rayforce's own IPC on this loop, to [`serve`](Wire::serve):
     /// `poll.ipc().serve(addr, &opts)`. [`Poll::q`] is the q wire's twin.
@@ -259,9 +262,12 @@ pub struct ServeOptions {
 
 impl std::fmt::Debug for ServeOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Every field is named, so a new one does not compile until it is
+        // shown or redacted here.
+        let Self { access, budget } = self;
         let mut s = f.debug_struct("ServeOptions");
-        self.access.debug_fields(&mut s);
-        s.field("budget", &self.budget).finish()
+        access.debug_fields(&mut s);
+        s.field("budget", budget).finish()
     }
 }
 
@@ -494,9 +500,9 @@ impl Wire<'_> {
         debug_assert_on_runtime_thread(API);
         self.poll.check_current_for(API)?;
         if opts.budget == Some(Duration::ZERO) {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Range,
-                "IPC: a zero budget would cancel every request",
+                &"IPC: a zero budget would cancel every request",
             ));
         }
         self.poll.serve_with(API, &opts.access, || {
@@ -533,9 +539,9 @@ impl Wire<'_> {
             if installed.is_some() {
                 drop(installed);
                 ours.stop();
-                return Err(Error::msg(
+                return Err(Error::fixed(
                     ErrorCode::Other,
-                    "IPC: this process already serves IPC through ipc::Wire::serve",
+                    &"IPC: this process already serves IPC through ipc::Wire::serve",
                 ));
             }
             *installed = Some(ours);
@@ -596,7 +602,7 @@ fn listen(addr: SocketAddrV4) -> Result<i64> {
             Err(e) => last = Some(e),
         }
     }
-    Err(last.unwrap_or_else(|| Error::msg(ErrorCode::Io, "IPC: no port to listen on")))
+    Err(last.unwrap_or_else(|| Error::fixed(ErrorCode::Io, &"IPC: no port to listen on")))
 }
 
 /// Undo what `serve` did. Best effort: a hook that cannot be deleted is still
@@ -726,7 +732,7 @@ impl Running {
         // SAFETY: a socket this owns, open until `finish` drops it. The core
         // only polls it with no wait and peeks a byte, consuming nothing and
         // keeping no state, so it is safe off the loop's thread.
-        unsafe { sys::ray_sock_peer_closed(client.as_raw_fd()) == 1 }
+        unsafe { sys::unstable::ray_sock_peer_closed(client.as_raw_fd()) == 1 }
     }
 }
 
@@ -808,7 +814,7 @@ impl Shared {
         }
         // SAFETY: async-signal-safe (src/ops/ops.h); it only stores to the
         // core's atomics, and acts on the request being evaluated.
-        unsafe { sys::ray_cancel_request() };
+        unsafe { sys::unstable::ray_cancel_request() };
     }
 }
 
@@ -823,12 +829,12 @@ impl UnaryFn for Guard {
         };
         // SAFETY: reads the core's state of the request being evaluated, on
         // the loop's thread.
-        let kind = unsafe { sys::ray_ipc_request_kind() };
+        let kind = unsafe { sys::unstable::ray_ipc_request_kind() };
         // Outside an IPC request, a hook called by the embedding itself, no
         // client owns the request cancel, so there is nothing to budget. An
         // ASYNC request has no answer for its client to wait for, so its
         // client's hang-up is no reason to stop it.
-        let sync = i64::from(kind) == i64::from(sys::RAY_IPC_MSG_SYNC);
+        let sync = i64::from(kind) == i64::from(sys::unstable::RAY_IPC_MSG_SYNC);
         let registered = kind >= 0 && shared.begin(sync.then(client_socket).flatten());
         let answer = evaluate(&payload);
         if registered {
@@ -864,14 +870,14 @@ fn evaluate(payload: &Value) -> Value {
         unsafe { sys::ray_eval_str(source.as_ptr()) }
     } else {
         // SAFETY: a live object, on the runtime's thread.
-        let value = unsafe { sys::ray_eval(payload.as_ptr()) };
+        let value = unsafe { sys::unstable::ray_eval(payload.as_ptr()) };
         // `ray_eval` hands back a lazy chain unforced, where `ray_eval_str`
         // forces it. Forcing is the work, so it runs here, with the request
         // registered: the core forces what the hook returns too, but only
         // after `finish`, out of reach of the budget and the hangup check.
         // SAFETY: consumes an owned reference; null, an error or a value that
         // is not lazy comes back as it went in.
-        unsafe { sys::ray_lazy_materialize(value) }
+        unsafe { sys::unstable::ray_lazy_materialize(value) }
     };
     if raw.is_null() {
         Value::null()

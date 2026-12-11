@@ -30,3 +30,60 @@ fn eval_one_plus_one() {
         rayforce_sys::ray_runtime_destroy(rt);
     }
 }
+
+/// The header's version constants are the ones the library was compiled
+/// with: bindgen reads `rayforce.h`, whose fallback is 0.0.0 unless the
+/// version is defined on the command line, as `make lib` defines it.
+#[test]
+fn version_constants_are_the_compiled_core_version() {
+    // SAFETY: each answers a constant compiled into the library.
+    let compiled = unsafe {
+        (
+            rayforce_sys::ray_version_major(),
+            rayforce_sys::ray_version_minor(),
+            rayforce_sys::ray_version_patch(),
+        )
+    };
+    let header = (
+        rayforce_sys::RAY_VERSION_MAJOR,
+        rayforce_sys::RAY_VERSION_MINOR,
+        rayforce_sys::RAY_VERSION_PATCH,
+    );
+    assert_ne!(compiled, (0, 0, 0), "the library reports no version");
+    assert_eq!(
+        (
+            i64::from(header.0),
+            i64::from(header.1),
+            i64::from(header.2)
+        ),
+        (
+            i64::from(compiled.0),
+            i64::from(compiled.1),
+            i64::from(compiled.2)
+        )
+    );
+    assert_eq!(
+        rayforce_sys::RAY_VERSION_NUMBER,
+        header.0 * 10000 + header.1 * 100 + header.2
+    );
+}
+
+/// The `RAY_FN_*` constants in `unstable` are the attributes `ray_fn_unary`
+/// and `ray_fn_vary` take, typed as their `uint8_t`, generated from the
+/// core's header. eval.h's `RAY_FN_COMPILED`, a lambda's own flag, and env.h's
+/// `RAY_FN_NAME_INLINE`, a name length, share the prefix and are no attribute.
+#[test]
+fn the_fn_constants_are_the_fn_attributes() {
+    let _: u8 = rayforce_sys::unstable::RAY_FN_ROWWISE;
+    let generated = include_str!(concat!(env!("OUT_DIR"), "/unstable.rs"));
+    assert!(
+        generated.contains("const RAY_FN_ROWWISE:"),
+        "a generated attribute reads as `const NAME:`"
+    );
+    for name in ["RAY_FN_COMPILED", "RAY_FN_NAME_INLINE"] {
+        assert!(
+            !generated.contains(&format!("const {name}:")),
+            "{name} is no fn attribute"
+        );
+    }
+}

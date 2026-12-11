@@ -349,10 +349,10 @@ fn bind_obj(name: &str, f: *mut sys::ray_t) -> Result<()> {
     };
     // SAFETY: `f` is a live function object; the binder takes a reference of
     // its own when it stores it.
-    let a = unsafe { sys::ray_env_bind(id, f) };
+    let a = unsafe { sys::unstable::ray_env_bind(id, f) };
     // SAFETY: `f` is still live (released only below); the flat binder
     // also takes a reference of its own when it stores it.
-    let b = unsafe { sys::ray_env_bind_flat(id, f) };
+    let b = unsafe { sys::unstable::ray_env_bind_flat(id, f) };
     // SAFETY: ends the reference `ray_fn_*` handed over; the bindings keep
     // their own, and `f` is not used after.
     unsafe { sys::ray_release(f) };
@@ -375,9 +375,9 @@ pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
     // SAFETY: on the runtime's thread (`bind_name` asserted it); `obj_name` is
     // NUL-terminated, and the core copies at most 13 bytes of it.
     let f = unsafe {
-        sys::ray_fn_vary(
+        sys::unstable::ray_fn_vary(
             obj_name.as_ptr(),
-            sys::RAY_FN_NONE,
+            sys::unstable::RAY_FN_NONE,
             Some(vary_trampoline::<H>),
         )
     };
@@ -390,20 +390,12 @@ pub(crate) fn bind_vary<H: VaryFn>(name: &str) -> Result<()> {
 /// Requires a live [`Runtime`] on this thread.
 pub(crate) fn unbind(name: &str) -> Result<()> {
     assert_on_runtime_thread("unbind");
-    // SAFETY: on the runtime's thread (asserted); the core reads
-    // `name.len()` bytes of `name` during the call.
-    let id = unsafe { sys::ray_sym_intern(name.as_ptr().cast(), name.len()) };
-    if id < 0 {
-        return Err(Error::msg(
-            ErrorCode::Oom,
-            format!("could not unbind `{name}`: the core could not intern its name"),
-        ));
-    }
+    let id = crate::text::intern(name)?;
     // SAFETY: binding NULL removes the binding and releases the value it
     // held, which is the binders' own reference.
-    let a = unsafe { sys::ray_env_bind(id, std::ptr::null_mut()) };
+    let a = unsafe { sys::unstable::ray_env_bind(id, std::ptr::null_mut()) };
     // SAFETY: as above, for the flat binding.
-    let b = unsafe { sys::ray_env_bind_flat(id, std::ptr::null_mut()) };
+    let b = unsafe { sys::unstable::ray_env_bind_flat(id, std::ptr::null_mut()) };
     let op = || format!("could not unbind `{name}`");
     Error::check_code(a, op)?;
     Error::check_code(b, op)
@@ -417,9 +409,9 @@ pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
     // SAFETY: on the runtime's thread (`bind_name` asserted it); `obj_name` is
     // NUL-terminated, and the core copies at most 13 bytes of it.
     let f = unsafe {
-        sys::ray_fn_unary(
+        sys::unstable::ray_fn_unary(
             obj_name.as_ptr(),
-            sys::RAY_FN_NONE,
+            sys::unstable::RAY_FN_NONE,
             Some(unary_trampoline::<H>),
         )
     };

@@ -331,10 +331,10 @@ fn frame_len_reports_a_failed_materialization_without_building_the_frame() {
         );
 
         // SAFETY: a test hook; it only counts the core's decode allocations.
-        unsafe { sys::ray_enccol_test_fail_alloc(1) };
+        unsafe { sys::unstable::ray_enccol_test_fail_alloc(1) };
         let got = t.frame_len();
         // SAFETY: as above; 0 disarms.
-        unsafe { sys::ray_enccol_test_fail_alloc(0) };
+        unsafe { sys::unstable::ray_enccol_test_fail_alloc(0) };
         let err = got.expect_err("the size pass failed to materialize column `a`");
         assert_eq!(err.code(), ErrorCode::Oom, "{err:?}");
         // The core's message for the failed decode, naming frame_len.

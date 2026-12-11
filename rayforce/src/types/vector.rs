@@ -345,7 +345,7 @@ impl<E: VecElem> Value<Vector<E>> {
         // The core's setter writes in place and leaves the copy to us.
         // SAFETY: `self` is live and holds the reference `ray_cow` releases
         // when it copies; it answers `self`, a copy, NULL or an error.
-        let r = unsafe { sys::ray_cow(self.as_ptr()) };
+        let r = unsafe { sys::unstable::ray_cow(self.as_ptr()) };
         // SAFETY: `r` is what `ray_cow` answered for `self.as_ptr()`.
         unsafe { self.install_mutation(r, "set_null") }?;
         // SAFETY: after `ray_cow`, `self` holds the vector's only reference,
@@ -430,7 +430,7 @@ impl<E: VecElem> Value<Vector<E>> {
 /// `range` as start and end positions in a sequence of `len`, or a range
 /// error where indexing a slice of `len` with it would panic.
 fn checked_range(range: impl RangeBounds<usize>, len: usize) -> Result<Range<usize>> {
-    let past_max = || Error::msg(ErrorCode::Range, "slice: range bound overflows usize");
+    let past_max = || Error::fixed(ErrorCode::Range, &"slice: range bound overflows usize");
     let start = match range.start_bound() {
         Bound::Included(&s) => s,
         Bound::Excluded(&s) => s.checked_add(1).ok_or_else(past_max)?,
@@ -925,7 +925,7 @@ impl Value {
     /// Box element `idx` of a vector or a list as a [`Value`]. Bounds-checked.
     pub(crate) fn element(&self, idx: usize) -> Result<Self> {
         if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
-            return Err(Error::mismatch("vector or LIST", self.ty()));
+            return Err(Error::mismatch(&"vector or LIST", self.ty()));
         }
         let n = self.count();
         if idx >= n {

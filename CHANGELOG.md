@@ -367,6 +367,32 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   no time library.
 - `rayforce::sys` → gone: depend on `rayforce-sys` and name
   `rayforce_sys`.
+- `rayforce_sys::ray_eval`, and every other binding the core's private
+  headers declare, → `rayforce_sys::unstable::ray_eval`: the functions
+  `ray_eval`, `ray_read_csv_fn`, `ray_write_csv_fn`, `ray_set_splayed_fn`,
+  `ray_get_splayed_fn`, `ray_get_parted_fn`, `ray_lazy_materialize`,
+  `ray_ser`, `ray_de`, `ray_serde_size`, `ray_serde_fail_code`,
+  `ray_serde_fail_clear`, `ray_type_name`, `ray_ipc_tx_info`,
+  `ray_poll_get`, `ray_fn_unary`, `ray_fn_vary`, `ray_env_bind`,
+  `ray_env_bind_flat`, `ray_cow` and `ray_enccol_test_fail_alloc`;
+  rayforce-q's `q_env_register`; the constants `RAY_LAZY` and the
+  `RAY_FN_*` attributes; and the types `ray_ipc_header_t`,
+  `ray_ipc_tx_info_t`, `ray_selector`, `ray_selector_t`, `ray_unary_fn`,
+  `ray_vary_fn`, and the poll and transport types `ray_selector` reaches
+  (`ray_poll_frame`, `ray_poll_buf`, `ray_xport`, `ray_xport_ops`, their
+  `_t` aliases, and the callbacks `ray_io_fn`, `ray_read_fn`,
+  `ray_event_fn` and `ray_poll_data_fn`).
+- `rayforce_sys::ray_runtime_s` and `ray_poll`, with their `_t` aliases,
+  and `ray_file_map_s` → incomplete types, as the public header declares
+  them. In 1.x each was a complete `Copy` struct: the runtime and the poll
+  opaque blobs of 560 and 328 bytes, the file map its fields `base`,
+  `len`, `rc` and `next`. A pointer to one still works; a copy or a field
+  does not compile.
+- Still compiles: `size_of` of any of the three answers 0.
+- `rayforce_sys::ray_update_fn`, `ray_insert_fn` and `ray_upsert_fn` →
+  `rayforce_sys::ray_update`, `ray_insert` and `ray_upsert`, the public
+  functions they forwarded to. `ray_error_msg` stays at the root, public in
+  the core's header.
 
 ### Added
 
@@ -1291,7 +1317,39 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   leaves its null flag to the caller, so each chunk that holds a null
   raises it (RayforceDB/rayforce#2594).
 
+- **Breaking (`rayforce-sys`): the core's private symbols move to
+  `rayforce_sys::unstable`.** The crate root held the public header's
+  bindings and the private ones side by side, so nothing told a caller
+  which carried a promise. `unstable` holds what no public header
+  declares; the core may rename, remove or change any of it in any
+  release. The `RAY_FN_*` attributes are generated from the core's header,
+  where they were a hand copy that lacked `RAY_FN_ROWWISE`. The root's
+  `ray_runtime_s`, `ray_poll` and `ray_file_map_s` are incomplete, as the
+  public header declares them, where 1.x completed each as a `Copy`
+  struct.
+
 ### Fixed
+
+- **A `select` whose every projection was a two-operand `min` or `max`
+  returned one row; it returns one per row.** The builder cut a select of
+  aggregates alone to its first row, and counted `min` and `max` among
+  them, though with two operands each is element-wise:
+  `Expr::op(Operation::Min, [col("a"), col("b")])` gave the minimum of the
+  first row only. The cut is gone; the core already answers one row for a
+  select of aggregates.
+
+- **`rayforce_sys::RAY_VERSION_MAJOR`, `_MINOR`, `_PATCH` and
+  `RAY_VERSION_NUMBER` carry the core's version, where they read 0.** The
+  core's header falls back to 0.0.0 unless the version is defined before
+  it, as the core's `make lib` defines it, and bindgen read the header
+  without it. For a core built from `RAYFORCE_SRC` they are the version
+  that checkout's Makefile stamps.
+
+- **An error from the core carries its own message.** The crate read the
+  message the thread's last error left, not the one the error was made
+  with. An error read after another was made took the later one's text, and
+  the core's out-of-memory error, which has no message, took whatever an
+  unrelated earlier error said. Each error now reads the message it holds.
 
 - **`pmap` calls a bound handler as `map` does, whatever its name (#114).**
   The core picks the functions its parallel map runs on worker threads by

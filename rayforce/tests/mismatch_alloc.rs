@@ -5,11 +5,14 @@
 //! which every test in a binary would share. It counts on the scope's thread
 //! only, because other threads allocate meanwhile.
 
+mod support;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use rayforce::types::{Table, Vector, I64};
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::types::{List, Table, Vector, I64};
+use rayforce::{q, ErrorCode, Runtime, Value};
+use support::wire::{dict, frame, long_vec, table, RESPONSE};
 
 struct Counting;
 
@@ -69,6 +72,25 @@ fn a_failed_type_check_allocates_nothing() {
             assert!(vector.downcast_ref::<Table>().is_none());
         });
         assert_eq!(n, 0, "a failed type check allocated");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn refusing_a_keyed_table_as_a_list_allocates_nothing() {
+    Runtime::scope(|rt| {
+        // A keyed table: a dict from a key table to a value table.
+        let keyed = dict(
+            table(&["k"], &[long_vec(&[1, 2])]),
+            table(&["a"], &[long_vec(&[3, 4])]),
+        );
+        let keyed = q::decode_response(rt, &frame(RESPONSE, &keyed))?;
+        let n = allocations_in(|| {
+            let refused = <&Value<List>>::try_from(&keyed);
+            assert_eq!(refused.map_err(|e| e.code()).err(), Some(ErrorCode::Type));
+        });
+        assert_eq!(n, 0, "refusing a keyed table allocated");
         Ok(())
     })
     .unwrap();

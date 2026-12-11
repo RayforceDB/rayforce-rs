@@ -8,12 +8,6 @@ use rayforce::types::{Date, Elem, Guid, Str, Sym, Type, Vector, B8, F64, I32, I6
 use rayforce::{ErrorCode, Runtime, Value};
 
 #[test]
-fn an_expression_is_send_and_sync() {
-    fn assert_send_sync<T: Send + Sync + 'static>() {}
-    assert_send_sync::<Expr>();
-}
-
-#[test]
 fn an_expression_built_without_a_runtime_runs_in_a_scope() {
     // Built on a thread that never had a runtime, then moved into the scope.
     let (filter, total, names) = std::thread::spawn(|| {

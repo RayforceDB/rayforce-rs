@@ -287,7 +287,7 @@ impl Value<Lambda> {
 /// The refusal of `apply` with no runtime to lend, which a handle, made on
 /// the runtime's thread and confined to it, never meets.
 fn off_thread() -> Error {
-    Error::msg(ErrorCode::Other, "apply: no live runtime on this thread")
+    Error::fixed(ErrorCode::Other, &"apply: no live runtime on this thread")
 }
 
 /// Counter for the generated `__rustfn_*` **Names**. Process-wide, so a
@@ -418,6 +418,6 @@ fn unbound_name() -> Result<(String, i64)> {
 fn bound_to(id: i64, ptr: Raw) -> bool {
     // SAFETY: on the runtime's thread (each caller holds a handle confined to
     // it); answers a borrowed pointer or NULL, compared and not read.
-    let bound = unsafe { sys::ray_env_get_global(id) };
+    let bound = unsafe { sys::unstable::ray_env_get_global(id) };
     bound == ptr
 }

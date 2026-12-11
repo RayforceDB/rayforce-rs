@@ -402,7 +402,7 @@ impl Value<Table> {
         // SAFETY: on the runtime's thread (asserted above). The builtin only
         // reads its `n` arguments and keeps none (`ray_read_csv_fn`,
         // src/ops/builtins.c); both are live until the call returns.
-        let r = unsafe { sys::ray_read_csv_fn(args.as_mut_ptr(), 2) };
+        let r = unsafe { sys::unstable::ray_read_csv_fn(args.as_mut_ptr(), 2) };
         // SAFETY: the builtin answers an owned table or error, not yet used, on
         // this thread: what `owned` takes.
         unsafe { owned(r) }?.try_into()
@@ -440,7 +440,7 @@ impl Value<Table> {
         // builtin only reads its `n` arguments and keeps none
         // (`ray_write_csv_fn`, src/ops/builtins.c); both are live until the
         // call returns.
-        let r = unsafe { sys::ray_write_csv_fn(args.as_mut_ptr(), 2) };
+        let r = unsafe { sys::unstable::ray_write_csv_fn(args.as_mut_ptr(), 2) };
         // The builtin answers a fresh `0` atom on success; release it.
         // SAFETY: that atom, or an owned error, not yet used, on this thread:
         // what `owned` takes.
@@ -521,12 +521,12 @@ impl Value<Table> {
             // builtin only reads its `n` arguments, and keeps the table only by
             // a reference it takes (`ray_set_splayed_fn`, src/ops/system.c);
             // all are live until it returns.
-            unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 3) }
+            unsafe { sys::unstable::ray_set_splayed_fn(args.as_mut_ptr(), 3) }
         } else {
             let mut args = [dir_v.as_ptr(), self.as_ptr()];
             // SAFETY: on the runtime's thread; the builtin only reads its two
             // arguments and keeps the table only by a reference it takes.
-            unsafe { sys::ray_set_splayed_fn(args.as_mut_ptr(), 2) }
+            unsafe { sys::unstable::ray_set_splayed_fn(args.as_mut_ptr(), 2) }
         };
         // The builtin answers the table it saved, retained; release that.
         // SAFETY: that reference, or an owned error, not yet used, on this
@@ -571,12 +571,12 @@ impl Value<Table> {
             // SAFETY: on the runtime's thread (asserted above). The builtin
             // only reads its `n` arguments and keeps none (`ray_get_splayed_fn`,
             // src/ops/system.c); both are live until the call returns.
-            unsafe { sys::ray_get_splayed_fn(args.as_mut_ptr(), 2) }
+            unsafe { sys::unstable::ray_get_splayed_fn(args.as_mut_ptr(), 2) }
         } else {
             let mut args = [dir_v.as_ptr()];
             // SAFETY: on the runtime's thread; the builtin only reads its one
             // argument and keeps none.
-            unsafe { sys::ray_get_splayed_fn(args.as_mut_ptr(), 1) }
+            unsafe { sys::unstable::ray_get_splayed_fn(args.as_mut_ptr(), 1) }
         };
         // SAFETY: the builtin answers an owned table or error, not yet used, on
         // this thread: what `owned` takes.
@@ -613,7 +613,7 @@ impl Value<Table> {
         // SAFETY: on the runtime's thread (asserted above). The builtin only
         // reads its `n` arguments and keeps none (`ray_get_parted_fn`,
         // src/ops/system.c); both are live until the call returns.
-        let r = unsafe { sys::ray_get_parted_fn(args.as_mut_ptr(), 2) };
+        let r = unsafe { sys::unstable::ray_get_parted_fn(args.as_mut_ptr(), 2) };
         // SAFETY: the builtin answers an owned table or error, not yet used, on
         // this thread: what `owned` takes.
         unsafe { owned(r) }?.try_into()

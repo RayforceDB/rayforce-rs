@@ -527,9 +527,9 @@ impl Runtime {
         R: Send,
     {
         if on_runtime_thread() {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Other,
-                "a rayforce runtime is already live on this thread — \
+                &"a rayforce runtime is already live on this thread — \
                  Runtime::scope cannot be nested",
             ));
         }
@@ -574,9 +574,9 @@ impl Runtime {
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_err()
         {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Other,
-                "a rayforce runtime is already live on another thread — \
+                &"a rayforce runtime is already live on another thread — \
                  the core permits one per process",
             ));
         }
@@ -585,14 +585,14 @@ impl Runtime {
         let rt = unsafe { sys::ray_runtime_create(0, ptr::null_mut()) };
         if rt.is_null() {
             LIVE.store(false, Ordering::SeqCst);
-            return Err(Error::msg(ErrorCode::Other, "ray_runtime_create failed"));
+            return Err(Error::fixed(ErrorCode::Other, &"ray_runtime_create failed"));
         }
         // rayforce-q's `.q.*` verbs, in every runtime as in rayforce-q's own
         // binary, so a `.q.on` hook can take what a q connection pushes. It
         // also forgets the hooks an earlier runtime left behind.
         // SAFETY: on the thread that just created the runtime, once for it,
         // as q_server.h asks of every new runtime.
-        unsafe { sys::q_env_register() };
+        unsafe { sys::unstable::q_env_register() };
         // `ray_runtime_create` bound `__VM` to this thread and nowhere else.
         PHASE.set(Phase::Open);
         Ok(Self {
@@ -1134,7 +1134,7 @@ pub(crate) fn eval_value<K: Kind>(obj: &Value<K>) -> Result<Value> {
     assert_on_runtime_thread("eval_value");
     // SAFETY: on the runtime's thread (asserted above); `obj` is live and
     // borrowed. The answer is owned.
-    let r = unsafe { sys::ray_eval(obj.as_ptr()) };
+    let r = unsafe { sys::unstable::ray_eval(obj.as_ptr()) };
     // SAFETY: the evaluation's owned answer (NULL for void), on this thread:
     // what `owned_materialized` takes.
     unsafe { owned_materialized(r) }

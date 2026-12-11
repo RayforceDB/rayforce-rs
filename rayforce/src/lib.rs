@@ -330,6 +330,18 @@ extern crate self as rayforce;
 #[path = "../tests/support/mod.rs"]
 mod test_support;
 
+/// Compiles only for `Send + Sync` types. A plain-data type the docs let
+/// cross a [`Runtime::scope`] asserts it beside its definition, so a field
+/// that takes either away fails the build there.
+macro_rules! assert_send_sync {
+    ($($t:ty),+ $(,)?) => {
+        const _: () = {
+            const fn send_sync<T: Send + Sync>() {}
+            $(send_sync::<$t>();)+
+        };
+    };
+}
+
 mod connect;
 #[cfg(doctest)]
 mod docs_site;

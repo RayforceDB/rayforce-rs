@@ -118,9 +118,9 @@ pub(crate) fn intern(s: &str) -> Result<i64> {
     // reads the `s.len()` bytes at `s` during the call and copies them.
     let id = unsafe { sys::ray_sym_intern(s.as_ptr().cast(), s.len()) };
     if id < 0 {
-        return Err(Error::msg(
+        return Err(Error::fixed(
             ErrorCode::Oom,
-            "the core could not intern a symbol",
+            &"the core could not intern a symbol",
         ));
     }
     Ok(id)
@@ -441,9 +441,9 @@ impl Text {
         // any id, and answers the table's own string atom or NULL.
         let s = unsafe { sys::ray_sym_str(id) };
         if s.is_null() {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Oom,
-                format!("the text of symbol {id} could not be made"),
+                &"the text of a symbol could not be made",
             ));
         }
         // SAFETY: `s` is the table's string atom, which it never moves or
@@ -528,6 +528,9 @@ impl fmt::Debug for Text {
 /// ```
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextBuf(Vec<u8>);
+
+// Text read out of a scope leaves it.
+assert_send_sync!(TextBuf, SymText<'static>, StrText<'static>);
 
 impl TextBuf {
     /// The text as a `String`, without a copy, or the text itself back when
@@ -619,7 +622,7 @@ impl Value {
             // SAFETY: a live string atom, which `self` holds for the borrow;
             // nothing writes an atom.
             Type::Atom(Elem::Str) => unsafe { Text::of_str_atom(self.as_ptr()) },
-            other => return Err(Error::mismatch("sym or str", other)),
+            other => return Err(Error::mismatch(&"sym or str", other)),
         };
         Ok(text.non_null())
     }
@@ -698,7 +701,7 @@ impl TryFrom<&Value> for Option<String> {
 impl TryFrom<&Value> for String {
     type Error = Error;
     fn try_from(v: &Value) -> Result<Self> {
-        Option::<Self>::try_from(v)?.ok_or_else(|| Error::mismatch("sym or str", Type::Null))
+        Option::<Self>::try_from(v)?.ok_or_else(|| Error::mismatch(&"sym or str", Type::Null))
     }
 }
 
@@ -1037,7 +1040,13 @@ mod tests {
     fn a_read_the_core_cannot_answer_is_an_error_not_a_panic() {
         Runtime::scope(|_rt| {
             let v = a_symbol_with_no_text()?;
-            assert_eq!(v.get(0).unwrap_err().code(), ErrorCode::Oom);
+            let oom = v.get(0).unwrap_err();
+            assert_eq!(oom.code(), ErrorCode::Oom);
+            assert_eq!(
+                oom.to_string(),
+                "oom: the text of a symbol could not be made",
+                "an out-of-memory error's message is fixed, so making it allocates nothing"
+            );
             assert_eq!(v.with_text(0, |_| ()).unwrap_err().code(), ErrorCode::Oom);
             assert_eq!(v.get(1)?, None, "past the end is no error");
             Ok(())

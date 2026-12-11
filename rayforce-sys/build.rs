@@ -61,7 +61,6 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
     "lang/internal.h",
     "ops/ops.h",
     "store/serde.h",
-    "core/runtime.h",
     "core/ipc.h",
     "core/poll.h",
     "core/sock.h",
@@ -77,21 +76,18 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// name alone, so a hand-copied signature that drifts from the core is
 /// undefined behavior with no diagnostic anywhere in the build.
 ///
-/// Everything else bindgen generates comes from the public header; this list,
-/// with the `ray_ipc_header_t` type and the `RAY_LAZY`, `RAY_IPC_MSG_SYNC` and
-/// `RAY_ATTR_ARENA` constants allowlisted beside it in `main`, is the entire deliberate
-/// exception to that, so a core bump that renames or removes one of these
-/// fails the build rather than passing silently.
+/// Everything else bindgen generates comes from the public header, into the
+/// crate root. This list, with the `ray_ipc_header_t` type, the `RAY_LAZY` and
+/// `RAY_IPC_MSG_SYNC` constants and the `RAY_FN_*` attributes allowlisted
+/// beside it in `main`, is the entire deliberate exception to that, generated
+/// into `unstable`, so a core bump that renames or removes one of these fails
+/// the build rather than passing silently.
 ///
 /// The serve guard's watcher alone uses `ray_cancel_request`, `ray_ipc_request_kind` and
 /// `ray_sock_peer_closed`; they go once a core release has RayforceDB/rayforce#2505 (#89).
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",
-    // src/lang/internal.h — query builtins (variadic arg-array form)
-    "ray_update_fn",
-    "ray_insert_fn",
-    "ray_upsert_fn",
     // src/lang/internal.h — CSV + on-disk table I/O
     "ray_read_csv_fn",
     "ray_write_csv_fn",
@@ -119,9 +115,8 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_serde_fail_clear",
     // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
     "ray_type_name",
-    // src/core/runtime.h — last per-VM error message (set with a RAY_ERROR)
-    "ray_error_msg",
-    // src/core/ipc.h — whether a handle still names a live connection
+    // src/core/ipc.h — a handle's connection facts; the safe crate reads the
+    // time it opened, as the connection's identity
     "ray_ipc_tx_info",
     // src/core/ipc.h — the message type of the IPC request being evaluated:
     // RAY_IPC_MSG_SYNC or RAY_IPC_MSG_ASYNC, or -1 when none is running. The
@@ -151,7 +146,9 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_env_bind_flat",
     // The global binding of a name alone, past any local frame that
     // shadows it: what the safe crate checks before it reuses or deletes a
-    // global it generated.
+    // global it generated. The public `ray_env_get` sees the local, and a
+    // local holding the lambda under its generated name would then get the
+    // user's global of that name deleted.
     "ray_env_get_global",
     // src/mem/heap.h — copy a shared block before an in-place write. Answers
     // its argument when the caller holds the only reference or the block is an
@@ -161,7 +158,8 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_cow",
     // src/store/enccol.h — test hook: the nth allocation inside an encoded column's
     // decode or materialization fails with `oom`, a transient failure (0 disarms).
-    // Compiled into both core flavours; the safe crate's tests arm it.
+    // Compiled into every core flavour; the safe crate's tests arm it, and
+    // nothing in this crate can be `cfg(test)` for another crate's tests.
     "ray_enccol_test_fail_alloc",
 ];
 
@@ -192,7 +190,7 @@ fn main() {
     let include = core.join("include");
 
     sanitize_libclang_path();
-    build_core_lib(&core, core_is_vendored);
+    let version = build_core_lib(&core, core_is_vendored);
 
     // --- Q IPC client + server (rayforce-q's q.c / q_server.c) ---
     // Linked BEFORE librayforce so their undefined `ray_*` symbols resolve from
@@ -307,59 +305,113 @@ fn main() {
     println!("cargo:root={}", core.display());
 
     // --- bindgen ---
-    let mut builder = bindgen::Builder::default()
+    // `rayforce.h` reads 0.0.0 unless the version is defined before it, as
+    // `make lib` defines it on the command line from the same `RAY_VERSION`.
+    // Defined in a header of its own rather than with `-D`, so bindgen sees
+    // the macros and computes `RAY_VERSION_NUMBER` from them.
+    let mut parts = version.split('.');
+    let defines: String = ["MAJOR", "MINOR", "PATCH"]
+        .iter()
+        .map(|name| {
+            format!(
+                "#define RAY_VERSION_{name} {}\n",
+                parts.next().unwrap_or("0")
+            )
+        })
+        .collect();
+
+    // The public header into the crate root and the private symbols into
+    // `unstable`, one run each, as bindgen writes one file per run.
+    let public = bindings_builder(&include, &core)
+        .header_contents("ray_version.h", &defines)
+        .allowlist_var("RAY_VERSION_.*")
+        // Everything the public header declares. This bound is load-bearing:
+        // the private headers declare the core's internal functions and
+        // constants, so a blanket `ray_.*` would drag in that whole
+        // surface. Anchored loosely because the staged path lives under
+        // OUT_DIR, which may itself contain regex metacharacters.
+        .allowlist_file(PUBLIC_HEADER);
+    write_bindings(public, "bindings.rs");
+
+    let mut private = bindings_builder(&include, &core)
+        // What the public header declares is at the crate root already, which
+        // `unstable` imports; generated twice it would be two distinct types.
+        .blocklist_file(PUBLIC_HEADER)
+        // The same for the structs the public header leaves incomplete and a
+        // private header completes: bindgen places each where it is defined.
+        // Completed here they would also publish the core's internals, the
+        // runtime's VM state, the poll's selector table and every type they
+        // reach, private layout that churns with each core bump. At the root
+        // each stays a handle, which is all the public API passes around.
+        .blocklist_type("ray_runtime_s|ray_poll|ray_file_map_s");
+    for header in CORE_PRIVATE_HEADERS {
+        private = private.header(core.join("src").join(header).display().to_string());
+    }
+    for func in INTERNAL_FNS {
+        private = private.allowlist_function(func);
+    }
+    // src/store/serde.h — the IPC frame header `ray_ser` prepends, so the safe crate can
+    // size a full frame from the real layout instead of a hand-copied constant.
+    private = private.allowlist_type("ray_ipc_header_t");
+    // src/ops/ops.h — the lazy DAG handle's type tag, so the safe crate can mirror the
+    // header's static-inline `ray_is_lazy` (which bindgen does not emit).
+    private = private.allowlist_var("RAY_LAZY");
+    // src/core/ipc.h — the SYNC message type `ray_ipc_request_kind` answers, so the
+    // safe crate tells a request that waits for its answer from the core's own value.
+    private = private.allowlist_var("RAY_IPC_MSG_SYNC");
+    // src/lang/eval.h — the attributes `ray_fn_unary` and `ray_fn_vary` take, as
+    // `u8` (see [`FnAttrs`]). Every `RAY_FN_*` constant the private headers
+    // define, so a flag the core adds arrives with the bump, but those that
+    // are no attribute: eval.h's `RAY_FN_COMPILED`, a lambda's own flag on
+    // `RAY_FN_ROWWISE`'s bit, and env.h's `RAY_FN_NAME_INLINE`, a name length.
+    private = private
+        .allowlist_var("RAY_FN_.*")
+        .blocklist_item("RAY_FN_COMPILED|RAY_FN_NAME_INLINE")
+        .parse_callbacks(Box::new(FnAttrs));
+    write_bindings(private, "unstable.rs");
+
+    println!("cargo:rerun-if-changed=build.rs");
+}
+
+/// The core's public header, as bindgen's file patterns match it.
+const PUBLIC_HEADER: &str = ".*/include/rayforce\\.h";
+
+/// What the bindgen runs share: the public header, the include paths and
+/// the layout options.
+fn bindings_builder(include: &Path, core: &Path) -> bindgen::Builder {
+    bindgen::Builder::default()
         .header(include.join("rayforce.h").display().to_string())
         .clang_arg(format!("-I{}", include.display()))
         .clang_arg(format!("-I{}", core.join("src").display()))
-        // Everything the public header declares. This bound is load-bearing:
-        // the private headers added below declare ~800 functions and ~120 RAY_*
-        // constants between them, so a blanket `ray_.*` would drag in the whole
-        // internal surface. Anchored loosely because the staged path lives under
-        // OUT_DIR, which may itself contain regex metacharacters.
-        .allowlist_file(".*/include/rayforce\\.h")
-        // The public header leaves ray_runtime_s incomplete (`rayforce.h:843`)
-        // and `core/runtime.h:172` completes it. Left alone, bindgen would
-        // publish the runtime internals — ray_vm_t and friends, ~67 KB of
-        // private layout that would then churn on every core bump. Opaque
-        // keeps it a handle, which is all the public API ever passes around.
-        .opaque_type("ray_runtime_s")
-        // The same for the poll: `rayforce.h:872` leaves `struct ray_poll`
-        // incomplete and `core/poll.h:171` completes it, and left alone it
-        // would publish the selector table and every type it reaches.
-        .opaque_type("ray_poll")
         // ray_t is a union with a flexible array member + nested anon structs;
         // let bindgen represent it faithfully.
         .layout_tests(true)
         .derive_debug(false)
         .generate_comments(false)
-        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()));
-    for header in CORE_PRIVATE_HEADERS {
-        builder = builder.header(core.join("src").join(header).display().to_string());
-    }
-    for func in INTERNAL_FNS {
-        builder = builder.allowlist_function(func);
-    }
-    // src/store/serde.h — the IPC frame header `ray_ser` prepends, so the safe crate can
-    // size a full frame from the real layout instead of a hand-copied constant.
-    builder = builder.allowlist_type("ray_ipc_header_t");
-    // src/ops/ops.h — the lazy DAG handle's type tag, so the safe crate can mirror the
-    // header's static-inline `ray_is_lazy` (which bindgen does not emit).
-    builder = builder.allowlist_var("RAY_LAZY");
-    // src/core/ipc.h — the SYNC message type `ray_ipc_request_kind` answers, so the
-    // safe crate tells a request that waits for its answer from the core's own value.
-    builder = builder.allowlist_var("RAY_IPC_MSG_SYNC");
-    // src/mem/heap.h — the attribute bit of an arena object, whose count `ray_retain`
-    // and `ray_release` leave alone, so the safe crate's guard on a retain skips the
-    // objects the core skips.
-    builder = builder.allowlist_var("RAY_ATTR_ARENA");
+        .parse_callbacks(Box::new(bindgen::CargoCallbacks::new()))
+}
 
+fn write_bindings(builder: bindgen::Builder, file: &str) {
     builder
         .generate()
-        .expect("failed to generate rayforce bindings")
-        .write_to_file(out_dir().join("bindings.rs"))
-        .expect("failed to write bindings.rs");
+        .unwrap_or_else(|e| panic!("failed to generate {file}: {e}"))
+        .write_to_file(out_dir().join(file))
+        .unwrap_or_else(|e| panic!("failed to write {file}: {e}"));
+}
 
-    println!("cargo:rerun-if-changed=build.rs");
+/// Types the `RAY_FN_*` constants `u8`, the `uint8_t fn_attrs` that
+/// `ray_fn_unary` and `ray_fn_vary` take; bindgen would make each `u32`. A
+/// value no `u8` holds is no attribute, and keeps bindgen's type: typed `u8`,
+/// it would fail the build, or wrap silently under a consumer's
+/// `--cap-lints allow`.
+#[derive(Debug)]
+struct FnAttrs;
+
+impl bindgen::callbacks::ParseCallbacks for FnAttrs {
+    fn int_macro(&self, name: &str, value: i64) -> Option<bindgen::callbacks::IntKind> {
+        (name.starts_with("RAY_FN_") && u8::try_from(value).is_ok())
+            .then_some(bindgen::callbacks::IntKind::U8)
+    }
 }
 
 /// Resolve the RayforceDB core source tree, in order of precedence:
@@ -594,13 +646,17 @@ fn core_flavour() -> Flavour {
     }
 }
 
-/// Run the core's `make lib`. `stamp_version` is set when the core is our
-/// pinned submodule staged under OUT_DIR, rather than a `RAYFORCE_SRC`
-/// checkout building in place with its own git history. It selects whether to
-/// pass `RAY_VERSION`/`GIT_HASH`, and nothing else — object invalidation is
-/// deliberately not gated on it, because either tree can flip [`Flavour`] or
-/// `RAY_MARCH`. See [`invalidate_on_stamp_change`].
-fn build_core_lib(core: &Path, stamp_version: bool) {
+/// Run the core's `make lib`, and answer the version it compiled the library
+/// with: `RAY_VERSION` as make resolves it, see [`ray_version`].
+///
+/// `stamp_version` is set when the core is our pinned submodule staged under
+/// OUT_DIR, rather than a `RAYFORCE_SRC` checkout building in place with its
+/// own git history. It selects whether to pass `RAY_VERSION`/`GIT_HASH`, or
+/// leave make to read `RAY_VERSION` from the environment, and nothing else —
+/// object invalidation is deliberately not gated on it, because
+/// either tree can flip [`Flavour`] or `RAY_MARCH`. See
+/// [`invalidate_on_stamp_change`].
+fn build_core_lib(core: &Path, stamp_version: bool) -> String {
     // Cargo budgets build-script parallelism via NUM_JOBS. Without it make runs
     // serially — minutes of wall clock for ~100 translation units at -O3, which
     // matters inside docs.rs's capped build.
@@ -635,17 +691,24 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
         // repository rather than falling back to "unknown".
         defs.push(format!("RAY_VERSION={CORE_VERSION}"));
         defs.push(format!("GIT_HASH={CORE_COMMIT}"));
+    } else {
+        // Undefined here, make takes it from the environment.
+        println!("cargo:rerun-if-env-changed=RAY_VERSION");
     }
     invalidate_on_stamp_change(core, &defs.join(" "));
 
-    // The definition above is make's only source of `RAY_MARCH`: `?=` would
-    // keep an empty value from the environment and compile a bare `-march=`.
-    let status = Command::new("make")
-        .env_remove("RAY_MARCH")
+    // The build and the version query are this one command, so the version
+    // is make's answer under the definitions it compiled with.
+    let make = || {
+        let mut make = Command::new("make");
+        // The definition above is make's only source of `RAY_MARCH`: `?=` would
+        // keep an empty value from the environment and compile a bare `-march=`.
+        make.env_remove("RAY_MARCH").args(&defs).current_dir(core);
+        make
+    };
+    let status = make()
         .arg("lib")
         .arg(format!("-j{jobs}"))
-        .args(&defs)
-        .current_dir(core)
         .status()
         .expect("failed to invoke `make` to build librayforce.a");
     assert!(
@@ -659,4 +722,34 @@ fn build_core_lib(core: &Path, stamp_version: bool) {
         "make lib succeeded but librayforce.a is missing in {}",
         core.display()
     );
+    ray_version(make())
+}
+
+/// `RAY_VERSION` as the core's Makefile resolves it, asked of `make`: the
+/// rule stays the Makefile's alone, so the bindings cannot drift from the
+/// version the library was compiled with when a core changes it.
+fn ray_version(mut make: Command) -> String {
+    let probe = out_dir().join("print-ray-version.mk");
+    fs::write(&probe, "print-ray-version:\n\t@echo '$(RAY_VERSION)'\n")
+        .unwrap_or_else(|e| panic!("failed to write {}: {e}", probe.display()));
+    // An outer make's `-w`, inherited through MAKEFLAGS, would print the
+    // directory make enters on stdout, around the version.
+    let out = make
+        .args(["-s", "--no-print-directory", "-f", "Makefile", "-f"])
+        .arg(&probe)
+        .arg("print-ray-version")
+        .output()
+        .expect("failed to invoke `make` for the core's RAY_VERSION");
+    assert!(
+        out.status.success(),
+        "`make print-ray-version` failed (exit {:?}): {}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let version = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(
+        !version.is_empty(),
+        "the core's Makefile resolves no RAY_VERSION"
+    );
+    version
 }

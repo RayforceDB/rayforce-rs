@@ -112,10 +112,15 @@ impl Access {
     }
 
     /// The fields of a `ServeOptions`' `{:?}`: whether a password is set,
-    /// as `<redacted>`, and the read-only flag.
+    /// as `<redacted>`, and the read-only flag. Every field is named, so a
+    /// new one does not compile until it is shown or redacted here.
     pub(crate) fn debug_fields(&self, f: &mut fmt::DebugStruct<'_, '_>) {
-        f.field("password", &self.password.as_ref().map(|_| Redacted))
-            .field("read_only", &self.read_only);
+        let Self {
+            password,
+            read_only,
+        } = self;
+        f.field("password", &password.as_ref().map(|_| Redacted))
+            .field("read_only", read_only);
     }
 
     /// The password as the core takes it, checked as the core would: a NUL
@@ -269,7 +274,7 @@ impl Poll {
         // poll or NULL.
         let ptr = unsafe { sys::ray_poll_create() };
         if ptr.is_null() {
-            return Err(Error::msg(ErrorCode::Other, "ray_poll_create failed"));
+            return Err(Error::fixed(ErrorCode::Other, &"ray_poll_create failed"));
         }
         // The public header types `ray_poll_create` as `ray_poll_t*` while
         // `ray_runtime_set_poll` still takes `void*`, hence the cast.
@@ -370,7 +375,7 @@ impl Poll {
         // teardown destroys.
         let rc = unsafe { sys::ray_poll_run_for(self.ptr, slice_ms) };
         if rc < 0 {
-            return Err(Error::msg(ErrorCode::Other, "ray_poll_run_for failed"));
+            return Err(Error::fixed(ErrorCode::Other, &"ray_poll_run_for failed"));
         }
         Ok(())
     }
@@ -387,12 +392,18 @@ impl Poll {
         access: &Access,
         listen: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
+        // Every field is named, so a new one does not compile until this
+        // check compares it with the poll's.
+        let Access {
+            password: _,
+            read_only,
+        } = *access;
         let password = access.c_password(api)?;
         let ptr = self.live_ptr(api)?;
         let served = SERVED.with(Cell::get);
         let password_differs =
             served.is_some() && !self.holds_password(ptr, password.as_ref().map(|p| p.as_c_str()));
-        let read_only_differs = served.is_some_and(|read_only| read_only != access.read_only);
+        let read_only_differs = served.is_some_and(|served| served != read_only);
         refuse_another(api, password_differs, read_only_differs)?;
         let listening = listen()?;
         if served.is_none() {
@@ -400,8 +411,8 @@ impl Poll {
             // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on
             // this thread, the one the header asks for); `password` is null
             // or NUL-terminated, and outlives the call, which copies it.
-            unsafe { sys::ray_poll_auth_set(ptr, password, access.read_only) };
-            SERVED.with(|s| s.set(Some(access.read_only)));
+            unsafe { sys::ray_poll_auth_set(ptr, password, read_only) };
+            SERVED.with(|s| s.set(Some(read_only)));
         }
         Ok(listening)
     }
@@ -573,7 +584,7 @@ impl Poll {
         }
         // SAFETY: the loop is open on this thread, so `self.ptr` is the
         // runtime's live poll; an `id` out of range answers NULL.
-        let sel = unsafe { sys::ray_poll_get(self.ptr, id) };
+        let sel = unsafe { sys::unstable::ray_poll_get(self.ptr, id) };
         if sel.is_null() {
             return None;
         }

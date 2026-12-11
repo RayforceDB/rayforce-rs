@@ -15,21 +15,6 @@ use crate::types::{Dict, Kind, List, Table, Vector};
 use crate::value::Value;
 use rayforce_sys as sys;
 
-/// Aggregation operations that collapse a column to a single value.
-fn is_aggregation(op: Operation) -> bool {
-    matches!(
-        op,
-        Operation::Sum
-            | Operation::Avg
-            | Operation::Count
-            | Operation::Min
-            | Operation::Max
-            | Operation::First
-            | Operation::Last
-            | Operation::Median
-    )
-}
-
 /// Rewrite `(sum (filter c m))` → `(sum (if m c 0))` for the select/DAG path,
 /// where `filter` isn't DAG-lowerable but `if` lowers to an element-wise mask.
 /// Recurses through the tree.
@@ -98,6 +83,32 @@ fn lower_query_expr(e: &Expr) -> Result<Value> {
     dag_rewrite(e).lower()
 }
 
+/// A query's `where` clause: every predicate a builder's `filter` was given,
+/// joined with `and` as each is added, so a builder run again lowers the
+/// chain only.
+#[derive(Debug, Default)]
+struct Where(Option<Expr>);
+
+impl Where {
+    /// Join `predicate` to the predicates held.
+    fn and(&mut self, predicate: Expr) {
+        self.0 = Some(match self.0.take() {
+            Some(held) => held.and(predicate),
+            None => predicate,
+        });
+    }
+
+    /// Add the clause, lowered, to a query dict's `keys` and `vals`; nothing
+    /// when no predicate was added.
+    fn lower_into(&self, keys: &mut Vec<String>, vals: &mut Vec<Value>) -> Result<()> {
+        if let Some(predicate) = &self.0 {
+            keys.push("where".to_string());
+            vals.push(lower_query_expr(predicate)?);
+        }
+        Ok(())
+    }
+}
+
 /// The direction of [`Select::order_by`].
 ///
 /// ```
@@ -120,6 +131,8 @@ pub enum Order {
     /// Largest first, the core's `xdesc`.
     Desc,
 }
+
+assert_send_sync!(Order);
 
 /// A `select` query over a table, from [`Value::<Table>::select`]: it runs
 /// nothing until [`execute`](Self::execute).
@@ -176,7 +189,7 @@ pub enum Order {
 pub struct Select {
     from: Value,
     proj: Vec<(String, Expr)>,
-    wheres: Vec<Expr>,
+    filter: Where,
     by: Vec<(String, Expr)>,
     order: Option<(Vec<String>, Order)>,
 }
@@ -186,7 +199,7 @@ impl Select {
         Self {
             from,
             proj: Vec::new(),
-            wheres: Vec::new(),
+            filter: Where::default(),
             by: Vec::new(),
             order: None,
         }
@@ -283,7 +296,7 @@ impl Select {
     /// # }).unwrap();
     /// ```
     pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
-        self.wheres.push(predicate.into());
+        self.filter.and(predicate.into());
         self
     }
 
@@ -393,26 +406,10 @@ impl Select {
         keys.push("from".to_string());
         vals.push(self.from.clone());
 
-        if !self.wheres.is_empty() {
-            let mut combined = self.wheres[0].clone();
-            for w in &self.wheres[1..] {
-                combined = combined.and(w.clone());
-            }
-            keys.push("where".to_string());
-            vals.push(lower_query_expr(&combined)?);
-        }
+        self.filter.lower_into(&mut keys, &mut vals)?;
 
         let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
         Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
-    }
-
-    fn is_aggregation_only(&self) -> bool {
-        if !self.by.is_empty() || self.proj.is_empty() {
-            return false;
-        }
-        self.proj
-            .iter()
-            .all(|(_, e)| matches!(e, Expr(Node::Op(op, _)) if is_aggregation(*op)))
     }
 
     /// Run the query and return the result, a new table; the source table is
@@ -468,12 +465,6 @@ impl Select {
             }
             None => eval_value(&select_ast)?,
         };
-
-        let result = if self.is_aggregation_only() {
-            take_rows(&result, 1)?
-        } else {
-            result
-        };
         result.try_into()
     }
 }
@@ -502,7 +493,7 @@ impl Select {
 pub struct Update {
     from: Value,
     sets: Vec<(String, Expr)>,
-    wheres: Vec<Expr>,
+    filter: Where,
 }
 
 impl Update {
@@ -510,7 +501,7 @@ impl Update {
         Self {
             from,
             sets: Vec::new(),
-            wheres: Vec::new(),
+            filter: Where::default(),
         }
     }
 
@@ -553,7 +544,7 @@ impl Update {
     /// # }).unwrap();
     /// ```
     pub fn filter(mut self, predicate: impl Into<Expr>) -> Self {
-        self.wheres.push(predicate.into());
+        self.filter.and(predicate.into());
         self
     }
 
@@ -567,14 +558,7 @@ impl Update {
         }
         keys.push("from".to_string());
         vals.push(self.from.clone());
-        if !self.wheres.is_empty() {
-            let mut combined = self.wheres[0].clone();
-            for w in &self.wheres[1..] {
-                combined = combined.and(w.clone());
-            }
-            keys.push("where".to_string());
-            vals.push(lower_query_expr(&combined)?);
-        }
+        self.filter.lower_into(&mut keys, &mut vals)?;
         let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
         Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
     }
@@ -611,7 +595,7 @@ impl Update {
         // SAFETY: on the runtime's thread (building `dict` asserted it). It is
         // `ray_update`, which borrows its `n` forms (the header); `dict` is
         // live until the call returns.
-        let r = unsafe { sys::ray_update_fn(args.as_mut_ptr(), 1) };
+        let r = unsafe { sys::ray_update(args.as_mut_ptr(), 1) };
         // SAFETY: `ray_update` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
         unsafe { owned_materialized(r) }?.try_into()
@@ -765,7 +749,7 @@ impl Value<Table> {
         // SAFETY: on the runtime's thread (building `data` asserted it). It is
         // `ray_insert`, which borrows its `n` forms (the header); both are
         // live until the call returns.
-        let r = unsafe { sys::ray_insert_fn(args.as_mut_ptr(), 2) };
+        let r = unsafe { sys::ray_insert(args.as_mut_ptr(), 2) };
         // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
         unsafe { owned_materialized(r) }?.try_into()
@@ -805,7 +789,7 @@ impl Value<Table> {
         // SAFETY: on the runtime's thread (building `keys` asserted it). It is
         // `ray_upsert`, which borrows its `n` forms (the header); all are
         // live until the call returns.
-        let r = unsafe { sys::ray_upsert_fn(args.as_mut_ptr(), 3) };
+        let r = unsafe { sys::ray_upsert(args.as_mut_ptr(), 3) };
         // SAFETY: `ray_upsert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
         unsafe { owned_materialized(r) }?.try_into()

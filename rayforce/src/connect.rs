@@ -76,14 +76,22 @@ impl ClientOptions {
 
     /// The fields of a `ConnectOptions`' `{:?}`: the user, `<redacted>` for
     /// the password, and the timeouts.
+    /// Every field is named, so a new one does not compile until it is
+    /// shown or redacted here.
     pub(crate) fn debug_fields(&self, f: &mut fmt::DebugStruct<'_, '_>) {
-        let user = self.credentials.as_ref().map(|(user, _)| user);
-        let password = self.credentials.as_ref().map(|_| Redacted);
+        let Self {
+            credentials,
+            connect_timeout,
+            request_timeout,
+            read_only,
+        } = self;
+        let user = credentials.as_ref().map(|(user, _)| user);
+        let password = credentials.as_ref().map(|_| Redacted);
         f.field("user", &user)
             .field("password", &password)
-            .field("connect_timeout", &self.connect_timeout)
-            .field("request_timeout", &self.request_timeout)
-            .field("read_only", &self.read_only);
+            .field("connect_timeout", connect_timeout)
+            .field("request_timeout", request_timeout)
+            .field("read_only", read_only);
     }
 }
 
@@ -95,7 +103,7 @@ pub(crate) fn c_password(password: &str) -> Result<Zeroizing<CString>> {
     // holds the whole password, and its buffer is wiped here.
     CString::new(password).map(Zeroizing::new).map_err(|e| {
         e.into_vec().zeroize();
-        Error::msg(ErrorCode::Domain, "password contains NUL")
+        Error::fixed(ErrorCode::Domain, &"password contains NUL")
     })
 }
 

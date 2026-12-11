@@ -105,8 +105,41 @@ pub enum Elem {
     Str,
 }
 
+// `ALL` lists the element types in declaration order, so each once.
+const _: () = {
+    let mut i = 0;
+    while i < Elem::ALL.len() {
+        assert!(Elem::ALL[i] as usize == i);
+        i += 1;
+    }
+};
+assert_send_sync!(Elem, Type);
+
 impl Elem {
-    const ALL: [Self; 14] = [
+    /// How many element types there are. The match is exhaustive, so a new
+    /// one does not compile until it is named here, beside the count to raise
+    /// with it; `ALL`'s length is this count. Named without the count raised,
+    /// a type appended last would still be left out of `ALL`.
+    const COUNT: usize = match Self::B8 {
+        Self::B8
+        | Self::U8
+        | Self::I16
+        | Self::I32
+        | Self::I64
+        | Self::F32
+        | Self::F64
+        | Self::Date
+        | Self::Time
+        | Self::Timestamp
+        | Self::Timespan
+        | Self::Guid
+        | Self::Sym
+        | Self::Str => 14,
+    };
+
+    /// Every element type, in declaration order: the check before this impl
+    /// holds each entry to its place, so none is listed twice or left out.
+    const ALL: [Self; Self::COUNT] = [
         Self::B8,
         Self::U8,
         Self::I16,
@@ -269,7 +302,7 @@ mod tests {
                 continue;
             }
             // SAFETY: takes any code, and answers a NUL-terminated name.
-            let name = unsafe { sys::ray_type_name(t) };
+            let name = unsafe { sys::unstable::ray_type_name(t) };
             // SAFETY: a code `Type` models is no parted column's, so the name
             // is static.
             let core = unsafe { CStr::from_ptr(name) }.to_str().unwrap();

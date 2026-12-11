@@ -172,10 +172,16 @@ pub struct ConnectOptions {
     client: ClientOptions,
 }
 
+// Options are built before a scope and moved in.
+assert_send_sync!(ConnectOptions);
+
 impl fmt::Debug for ConnectOptions {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Every field is named, so a new one does not compile until it is
+        // shown or redacted here.
+        let Self { client } = self;
         let mut s = f.debug_struct("ConnectOptions");
-        self.client.debug_fields(&mut s);
+        client.debug_fields(&mut s);
         s.finish()
     }
 }
@@ -300,10 +306,10 @@ impl ConnectOptions {
 /// field. A core connection id that is never reused, requested upstream as
 /// RayforceDB/rayforce#2380, will replace this check.
 fn opened_ns(handle: i64) -> Option<i64> {
-    let mut info = MaybeUninit::<sys::ray_ipc_tx_info_t>::uninit();
+    let mut info = MaybeUninit::<sys::unstable::ray_ipc_tx_info_t>::uninit();
     // SAFETY: `info` is a valid place for the core to write; an unknown
     // `handle` is answered `RAY_ERR_IO`, not dereferenced.
-    let rc = unsafe { sys::ray_ipc_tx_info(handle, info.as_mut_ptr()) };
+    let rc = unsafe { sys::unstable::ray_ipc_tx_info(handle, info.as_mut_ptr()) };
     // SAFETY: on `RAY_OK` the core has written every field. No header
     // promises it: the one `RAY_OK` path of `ray_ipc_tx_info`'s body
     // (src/core/ipc.c) does, at this core version. `info` is read only then.
@@ -319,9 +325,9 @@ const MAX_TIMEOUT_MS: i64 = i64::MAX / 2;
 /// as no deadline at all. Zero itself is refused for the same reason.
 fn timeout_ms(timeout: Duration) -> Result<i64> {
     if timeout.is_zero() {
-        return Err(Error::msg(
+        return Err(Error::fixed(
             ErrorCode::Range,
-            "ipc::Connection: a send timeout must be greater than zero",
+            &"ipc::Connection: a send timeout must be greater than zero",
         ));
     }
     let ms = timeout.as_nanos().div_ceil(1_000_000);
@@ -707,7 +713,7 @@ impl Connection {
         // connection in the open loop (`live_handle`). The answer is owned.
         let r = unsafe { sys::ray_ipc_send_timeout(handle, msg.as_ptr(), timeout_ms) };
         if r.is_null() {
-            return Err(Error::msg(ErrorCode::Other, "ipc send failed"));
+            return Err(Error::fixed(ErrorCode::Other, &"ipc send failed"));
         }
         // SAFETY: the send's answer, owned and not yet used: what `check` takes.
         let r = unsafe { check(r) };
@@ -750,9 +756,9 @@ impl Connection {
     fn live_handle(&self) -> Result<i64> {
         self.poll.check_current_for("ipc::Connection")?;
         if self.is_closed() {
-            return Err(Error::msg(
+            return Err(Error::fixed(
                 ErrorCode::Io,
-                "ipc::Connection: the connection is closed (a send timed out, or the \
+                &"ipc::Connection: the connection is closed (a send timed out, or the \
                  server went away)",
             ));
         }

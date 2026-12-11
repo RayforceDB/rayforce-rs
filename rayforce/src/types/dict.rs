@@ -53,7 +53,10 @@ impl Value<Dict> {
         let keys: Value = keys.try_into().map_err(Into::into)?;
         let values: Value = values.try_into().map_err(Into::into)?;
         if keys.has_duplicates()? {
-            return Err(Error::msg(ErrorCode::Domain, "dict: a key is used twice"));
+            return Err(Error::fixed(
+                ErrorCode::Domain,
+                &"dict: a key is used twice",
+            ));
         }
         Self::dict_of_distinct_keys(keys, values)
     }

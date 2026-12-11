@@ -216,6 +216,8 @@ use std::fmt;
 #[must_use = "an expression does nothing until a query runs it"]
 pub struct Expr(pub(crate) Node);
 
+assert_send_sync!(Expr);
+
 /// The node kinds of an [`Expr`], private so a new one breaks nobody.
 #[derive(Clone, PartialEq)]
 pub(crate) enum Node {
