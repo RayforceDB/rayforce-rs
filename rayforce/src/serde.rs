@@ -43,7 +43,8 @@ use ::serde::forward_to_deserialize_any;
 /// Text is what the time cells are offered as, so jiff's and chrono's types
 /// read them through those crates' own `serde` features, whether or not
 /// rayforce's `jiff` or `chrono` feature is on. A date past the years 0 to
-/// 9999 carries a sign and six digits, `+010000-01-01`.
+/// 9999 takes ISO 8601's expanded form, a sign and at least six digits,
+/// `+010000-01-01`, which chrono reads; jiff's dates end at 9999.
 ///
 /// A null reads as `None` into an `Option` field. A field that is no
 /// `Option` refuses it with [`ErrorCode::Domain`]. The null of a symbol or
@@ -73,7 +74,8 @@ use ::serde::forward_to_deserialize_any;
 ///
 /// The error names the row, counted from 0, and, for a cell, the column,
 /// as in `domain: row 1: column "qty": invalid type: Option value, expected
-/// i64`:
+/// i64`. An out-of-memory error names neither, as naming them would
+/// allocate.
 ///
 /// - [`ErrorCode::Domain`] for what `T` refuses, a null in a field that is
 ///   no `Option` and a missing field included, and for text that is not
@@ -81,11 +83,14 @@ use ::serde::forward_to_deserialize_any;
 /// - [`ErrorCode::Range`] for a time outside one day, which the core
 ///   holds and ISO 8601 has no form for;
 /// - [`ErrorCode::Type`] for a cell no type reads: a dict, a table or a
-///   lambda in a list column;
+///   lambda in a list column, or a cell of a column that is neither a
+///   vector nor a list, such as a parted table's;
 /// - [`ErrorCode::Oom`] when the core cannot make the text of a column name
 ///   or a symbol;
 /// - [`ErrorCode::Corrupt`] for a string with bytes and no pool in its
-///   vector to hold them.
+///   vector to hold them, and for a column shorter than its table;
+/// - [`ErrorCode::Other`] for a `Deserialize` impl that asks for a value
+///   before its key, which serde's `MapAccess` contract forbids.
 pub fn from_table<T: DeserializeOwned>(table: &Value<Table>) -> Result<Vec<T>> {
     let names = table.column_names()?;
     let columns = table.columns()?;
@@ -223,7 +228,7 @@ macro_rules! fixed_cells {
             /// Lends cell `idx` to `f`, and answers what `f` answers. A text
             /// cell is the engine's bytes, lent for the call alone.
             fn lend<R>(&self, idx: usize, f: impl FnOnce(Cell<'_>) -> Result<R>) -> Result<R> {
-                let short = || Error::fixed(ErrorCode::Length, &"a column is shorter than its table");
+                let short = || Error::fixed(ErrorCode::Corrupt, &"a column is shorter than its table");
                 match self {
                     $(Self::$e(s) => f(s.get(idx).ok_or_else(short)?.to_cell()?),)+
                     Self::Sym(v) => v.with_text(idx, |t| f(Cell::text(t)))?.ok_or_else(short)?,

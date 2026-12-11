@@ -74,10 +74,10 @@ struct, `struct Px(f64)`, reads the cell it wraps.
 
 The time cells are offered as text, so jiff's and chrono's types read them
 through those crates' own `serde` features, whether or not rayforce's `jiff`
-or `chrono` feature is on. A date past the years 0 to 9999 carries a sign and
-six digits, `+010000-01-01`, which both read. A time outside one day, which
-the core can hold, has no ISO 8601 form and is refused with
-`ErrorCode::Range`.
+or `chrono` feature is on. A date past the years 0 to 9999 takes ISO 8601's
+expanded form, a sign and at least six digits, `+010000-01-01`, which chrono
+reads; jiff's dates end at 9999. A time outside one day, which the core can
+hold, has no ISO 8601 form and is refused with `ErrorCode::Range`.
 
 ```rust
 use rayforce::types::Table;
@@ -106,7 +106,8 @@ field that is no `Option` reads
 `domain: row 1: column "qty": invalid type: Option value, expected i64`. What
 the target refuses is `ErrorCode::Domain`; `rayforce::Error` implements
 `serde::de::Error`, and its `custom` answers `Domain`. A dict, a table or a
-lambda in a list column is refused with `ErrorCode::Type`.
+lambda in a list column is refused with `ErrorCode::Type`, and so is a cell of
+a column that is neither a vector nor a list, such as a parted table's.
 
 ```rust
 use rayforce::types::Table;
