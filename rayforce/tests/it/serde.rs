@@ -32,6 +32,23 @@ fn each_row_reads_into_a_struct_by_column_name() {
 }
 
 #[test]
+fn the_rows_are_allocated_once_for_the_tables_length() {
+    #[derive(Deserialize)]
+    struct Qty {
+        qty: i64,
+    }
+    let rows = Runtime::scope(|rt| {
+        let t = table(rt, "(table [qty] (list (til 1025)))")?;
+        from_table::<Qty>(&t)
+    })
+    .unwrap();
+    assert!(rows.iter().map(|r| r.qty).eq(0..1025));
+    // `Vec::with_capacity(n)` asks for room for exactly n; a `Vec` grown by
+    // doubling holds 2048 rows' room for 1025.
+    assert!(rows.capacity() < 2048, "{}", rows.capacity());
+}
+
+#[test]
 fn bool_integer_and_float_cells_read_as_their_rust_types() {
     #[derive(Debug, PartialEq, Deserialize)]
     struct Widths {

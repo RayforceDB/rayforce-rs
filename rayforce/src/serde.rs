@@ -93,12 +93,13 @@ pub fn from_table<T: DeserializeOwned>(table: &Value<Table>) -> Result<Vec<T>> {
     let names = table.column_names()?;
     let columns = table.columns()?;
     let cells: Vec<Cells<'_>> = columns.iter().map(Cells::of).collect();
-    (0..table.nrows())
-        .map(|row| {
-            T::deserialize(Row::new(&names, &cells, row))
-                .map_err(|e| e.context(format_args!("row {row}")))
-        })
-        .collect()
+    let nrows = table.nrows();
+    let mut rows = Vec::with_capacity(nrows);
+    for row in 0..nrows {
+        let read = T::deserialize(Row::new(&names, &cells, row));
+        rows.push(read.map_err(|e| e.context(format_args!("row {row}")))?);
+    }
+    Ok(rows)
 }
 
 /// One row: a map from each column's name to its cell in the row.
