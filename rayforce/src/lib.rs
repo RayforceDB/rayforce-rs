@@ -273,8 +273,8 @@
 //! # Features
 //!
 //! No feature is on by default; std's `SystemTime` and `Duration` convert
-//! with none, as *Time* above shows. Each feature below is a time library
-//! you opt into:
+//! with none, as *Time* above shows. Each feature below is one you opt
+//! into: the first two are time libraries, the third serde.
 //!
 //! - `jiff`: the time types convert to and from jiff's `civil::Date`,
 //!   `civil::Time`, `Timestamp` and `SignedDuration`. jiff builds without
@@ -282,10 +282,13 @@
 //! - `chrono`: the same conversions for chrono's `NaiveDate`, `NaiveTime`,
 //!   `DateTime<Utc>` and `Duration`. Turn it on with
 //!   `features = ["chrono"]`.
+//! - `serde`: `rayforce::serde::from_table` reads a table's rows into your
+//!   own types that derive `Deserialize`. Turn it on with
+//!   `features = ["serde"]`.
 //!
-//! Each builds alone, and both build together. Without either, the time
-//! types still read and write the core's counts. On docs.rs, rustdoc marks
-//! each conversion a feature adds with that feature.
+//! Each builds alone, and all build together. Without `jiff` or `chrono`,
+//! the time types still read and write the core's counts. On docs.rs,
+//! rustdoc marks each item a feature adds with that feature.
 //!
 //! # Where to go next
 //!
@@ -297,6 +300,8 @@
 //!   [`Select`] and [`Update`] for the builders.
 //! - [`io`], for the formats a table is kept on disk in: CSV, splayed and
 //!   parted.
+//! - `rayforce::serde`, with the `serde` feature, to read a table's rows
+//!   into your own types.
 //! - [`env`](mod@env), to bind Rust functions the engine calls.
 //! - [`ipc`] and [`q`], for each protocol's lifecycle and event loop.
 //! - The guide at <https://rs.rayforcedb.com>, which walks through tables

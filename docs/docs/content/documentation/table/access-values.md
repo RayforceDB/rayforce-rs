@@ -137,4 +137,5 @@ Runtime::scope(|_rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-Next: [slice rows with `head` / `tail` / `take`](transform.md).
+Next: [read every row into a struct of your own](read-into-structs.md), with the
+`serde` feature, or [slice rows with `head` / `tail` / `take`](transform.md).

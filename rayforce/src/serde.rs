@@ -1,5 +1,6 @@
 //! A table's rows read into your own types through serde, with the opt-in
-//! `serde` feature: [`from_table`].
+//! `serde` feature: [`from_table`]. The crate drives a `Deserializer`; the
+//! derive is yours, from serde's own `derive` feature.
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::text::{Text, TextBuf};

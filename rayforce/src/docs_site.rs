@@ -6,7 +6,8 @@
 //! `tests/docs_site.rs` reads the `page!` lines below: it fails on a page
 //! with Rust that is missing here, and on a page whose Rust block count
 //! differs from the doctests rustdoc lists for it. The README is no `page!`,
-//! so that check does not cover it.
+//! so that check does not cover it. A page whose examples need a feature
+//! names it, and compiles in that feature's builds alone.
 //!
 //! The pages sit outside the crate directory, so the published crate does not
 //! carry them: `cargo test --doc` on a packaged copy fails on the missing
@@ -16,6 +17,10 @@ macro_rules! page {
     ($item:ident, $path:literal) => {
         #[doc = include_str!(concat!("../../docs/docs/", $path))]
         pub struct $item;
+    };
+    ($item:ident, $path:literal, feature = $feature:literal) => {
+        #[cfg(feature = $feature)]
+        page!($item, $path);
     };
 }
 
@@ -45,6 +50,11 @@ page!(TableCreate, "content/documentation/table/create.md");
 page!(
     TableAccessValues,
     "content/documentation/table/access-values.md"
+);
+page!(
+    TableReadIntoStructs,
+    "content/documentation/table/read-into-structs.md",
+    feature = "serde"
 );
 page!(TableTransform, "content/documentation/table/transform.md");
 page!(

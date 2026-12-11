@@ -24,8 +24,8 @@ targets = [
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
-# Every feature, as a user may turn on any of them: rayforce's `jiff` and `chrono` are
-# both opt-in.
+# Every feature, as a user may turn on any of them: rayforce's `jiff`, `chrono` and
+# `serde` are all opt-in.
 all-features = true
 no-default-features = false
 

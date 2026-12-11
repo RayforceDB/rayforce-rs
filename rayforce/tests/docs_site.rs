@@ -31,6 +31,7 @@ impl Page {
         match self.feature.as_deref() {
             None => true,
             Some("chrono") => cfg!(feature = "chrono"),
+            Some("serde") => cfg!(feature = "serde"),
             Some(other) => panic!("page {} names an unknown feature {other:?}", self.item),
         }
     }
@@ -137,6 +138,9 @@ fn listed_doctests() -> BTreeMap<String, usize> {
     }
     if cfg!(feature = "chrono") {
         cmd.args(["--features", "chrono"]);
+    }
+    if cfg!(feature = "serde") {
+        cmd.args(["--features", "serde"]);
     }
     let out = cmd.args(["--", "--list"]).output().unwrap();
     assert!(
