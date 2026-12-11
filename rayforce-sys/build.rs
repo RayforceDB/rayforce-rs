@@ -339,6 +339,10 @@ fn main() {
         .blocklist_file(PUBLIC_HEADER)
         // The same for the structs the public header leaves incomplete and a
         // private header completes: bindgen places each where it is defined.
+        // Completed here they would also publish the core's internals, the
+        // runtime's VM state, the poll's selector table and every type they
+        // reach, private layout that churns with each core bump. At the root
+        // each stays a handle, which is all the public API passes around.
         .blocklist_type("ray_runtime_s|ray_poll|ray_file_map_s");
     for header in CORE_PRIVATE_HEADERS {
         private = private.header(core.join("src").join(header).display().to_string());
@@ -357,9 +361,12 @@ fn main() {
     private = private.allowlist_var("RAY_IPC_MSG_SYNC");
     // src/lang/eval.h — the attributes `ray_fn_unary` and `ray_fn_vary` take, as
     // `u8` (see [`FnAttrs`]). Every `RAY_FN_*` constant the private headers
-    // define, so a flag the core adds arrives with the bump.
+    // define, so a flag the core adds arrives with the bump, but the two that
+    // are no attribute: eval.h's `RAY_FN_COMPILED`, a lambda's own flag on
+    // `RAY_FN_ROWWISE`'s bit, and env.h's `RAY_FN_NAME_INLINE`, a name length.
     private = private
         .allowlist_var("RAY_FN_.*")
+        .blocklist_item("RAY_FN_COMPILED|RAY_FN_NAME_INLINE")
         .parse_callbacks(Box::new(FnAttrs));
     write_bindings(private, "unstable.rs");
 
@@ -376,16 +383,6 @@ fn bindings_builder(include: &Path, core: &Path) -> bindgen::Builder {
         .header(include.join("rayforce.h").display().to_string())
         .clang_arg(format!("-I{}", include.display()))
         .clang_arg(format!("-I{}", core.join("src").display()))
-        // The public header leaves ray_runtime_s incomplete (`rayforce.h:843`)
-        // and `core/runtime.h:172` completes it. Left alone, bindgen would
-        // publish the runtime internals — ray_vm_t and friends, ~67 KB of
-        // private layout that would then churn on every core bump. Opaque
-        // keeps it a handle, which is all the public API ever passes around.
-        .opaque_type("ray_runtime_s")
-        // The same for the poll: `rayforce.h:872` leaves `struct ray_poll`
-        // incomplete and `core/poll.h:171` completes it, and left alone it
-        // would publish the selector table and every type it reaches.
-        .opaque_type("ray_poll")
         // ray_t is a union with a flexible array member + nested anon structs;
         // let bindgen represent it faithfully.
         .layout_tests(true)
@@ -403,13 +400,16 @@ fn write_bindings(builder: bindgen::Builder, file: &str) {
 }
 
 /// Types the `RAY_FN_*` constants `u8`, the `uint8_t fn_attrs` that
-/// `ray_fn_unary` and `ray_fn_vary` take; bindgen would make each `u32`.
+/// `ray_fn_unary` and `ray_fn_vary` take; bindgen would make each `u32`. A
+/// value no `u8` holds is no attribute, and keeps bindgen's type: typed `u8`,
+/// it would fail the build, or wrap silently under a consumer's
+/// `--cap-lints allow`.
 #[derive(Debug)]
 struct FnAttrs;
 
 impl bindgen::callbacks::ParseCallbacks for FnAttrs {
-    fn int_macro(&self, name: &str, _value: i64) -> Option<bindgen::callbacks::IntKind> {
-        name.starts_with("RAY_FN_")
+    fn int_macro(&self, name: &str, value: i64) -> Option<bindgen::callbacks::IntKind> {
+        (name.starts_with("RAY_FN_") && u8::try_from(value).is_ok())
             .then_some(bindgen::callbacks::IntKind::U8)
     }
 }
