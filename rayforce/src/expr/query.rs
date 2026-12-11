@@ -98,14 +98,34 @@ impl Where {
         });
     }
 
-    /// Add the clause, lowered, to a query dict's `keys` and `vals`; nothing
-    /// when no predicate was added.
-    fn lower_into(&self, keys: &mut Vec<String>, vals: &mut Vec<Value>) -> Result<()> {
+    /// Add the clause, lowered, to `dict`; nothing when no predicate was
+    /// added.
+    fn lower_into(&self, dict: &mut QueryDict<'_>) -> Result<()> {
         if let Some(predicate) = &self.0 {
-            keys.push("where".to_string());
-            vals.push(lower_query_expr(predicate)?);
+            dict.push("where", lower_query_expr(predicate)?);
         }
         Ok(())
+    }
+}
+
+/// A query dict as it is built: each column or clause name pushed with its
+/// value, so no key lands without the value at its index.
+#[derive(Default)]
+struct QueryDict<'a> {
+    keys: Vec<&'a str>,
+    vals: Vec<Value>,
+}
+
+impl<'a> QueryDict<'a> {
+    fn push(&mut self, key: &'a str, val: Value) {
+        self.keys.push(key);
+        self.vals.push(val);
+    }
+
+    /// The dict: the names as a symbol vector, the values as a list.
+    fn finish(self) -> Result<Value<Dict>> {
+        let keys = Value::<Vector<Sym>>::names(&self.keys)?.into_any();
+        Value::dict_of_distinct_keys(keys, Value::list(&self.vals)?.into_any())
     }
 }
 
@@ -387,33 +407,20 @@ impl Select {
     fn compile_dict(&self) -> Result<Value<Dict>> {
         refuse_column_names("select", self.proj.iter().map(|(n, _)| n))?;
         refuse_column_names("select", self.by.iter().map(|(n, _)| n))?;
-        let mut keys: Vec<String> = Vec::new();
-        let mut vals: Vec<Value> = Vec::new();
-
+        let mut dict = QueryDict::default();
         for (name, expr) in &self.proj {
-            keys.push(name.clone());
-            vals.push(lower_query_expr(expr)?);
+            dict.push(name, lower_query_expr(expr)?);
         }
-
         if !self.by.is_empty() {
-            let bk: Vec<String> = self.by.iter().map(|(n, _)| n.clone()).collect();
-            let bv: Vec<Value> = self
-                .by
-                .iter()
-                .map(|(_, e)| lower_query_expr(e))
-                .collect::<Result<_>>()?;
-            keys.push("by".to_string());
-            let by = Value::<Vector<Sym>>::names(&bk)?.into_any();
-            vals.push(Value::dict_of_distinct_keys(by, Value::list(&bv)?.into_any())?.into_any());
+            let mut by = QueryDict::default();
+            for (name, expr) in &self.by {
+                by.push(name, lower_query_expr(expr)?);
+            }
+            dict.push("by", by.finish()?.into_any());
         }
-
-        keys.push("from".to_string());
-        vals.push(self.from.clone());
-
-        self.filter.lower_into(&mut keys, &mut vals)?;
-
-        let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
-        Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
+        dict.push("from", self.from.clone());
+        self.filter.lower_into(&mut dict)?;
+        dict.finish()
     }
 
     /// Run the query and return the result, a new table; the source table is
@@ -557,17 +564,13 @@ impl Update {
 
     fn compile_dict(&self) -> Result<Value<Dict>> {
         refuse_column_names("update", self.sets.iter().map(|(n, _)| n))?;
-        let mut keys: Vec<String> = Vec::new();
-        let mut vals: Vec<Value> = Vec::new();
+        let mut dict = QueryDict::default();
         for (name, expr) in &self.sets {
-            keys.push(name.clone());
-            vals.push(lower_query_expr(expr)?);
+            dict.push(name, lower_query_expr(expr)?);
         }
-        keys.push("from".to_string());
-        vals.push(self.from.clone());
-        self.filter.lower_into(&mut keys, &mut vals)?;
-        let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
-        Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
+        dict.push("from", self.from.clone());
+        self.filter.lower_into(&mut dict)?;
+        dict.finish()
     }
 
     /// Run the update and return the new table; the source table is
