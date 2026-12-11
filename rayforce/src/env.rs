@@ -44,6 +44,16 @@
 //!   [`Runtime::eval`] returns it. [`ErrorCode::Other`] travels as the
 //!   core's code `error`, which reads back as [`ErrorCode::Domain`], as any
 //!   code the core does not know does.
+//! - A message a peer pushes has no caller waiting for the answer, so its
+//!   handler's `Err` reaches no one: the core frees it, and its only trace
+//!   is one line on stderr
+//!   ([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962),
+//!   [RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
+//!   [RayforceDB/rayforce-q#69](https://github.com/RayforceDB/rayforce-q/issues/69)).
+//!   A request an [`ipc::Server`](crate::ipc::Server) serves keeps it in the
+//!   request log, as [`RequestEnd::error`](crate::ipc::RequestEnd::error);
+//!   on the q wire and on a client connection nothing does, so a push
+//!   handler catches its own failure and records it itself.
 //! - A panic in it does not unwind into the core. The call fails with an
 //!   error naming the handler's type and the panic's message, raised with
 //!   the code `error`, which `try` catches as any other and
@@ -54,6 +64,79 @@
 //! The core's parallel map, `pmap`, calls a handler as `map` would, whatever
 //! name it is bound under: [Reached from `pmap`](VaryFn#reached-from-pmap)
 //! says how.
+//!
+//! # State, and a borrow across an engine call
+//!
+//! A handler keeps its state in a `thread_local!` (see below), most often in
+//! a `RefCell`. An engine call it makes, an eval, a global set or a send, can
+//! run handlers again before it returns, this one included: the eval may
+//! call it, and a send serves the requests and pushes that arrive while it
+//! waits. A borrow held across that call meets the nested call's borrow, and
+//! `RefCell` panics, which fails the nested call. So take what the state
+//! gives inside the borrow, let the borrow end, and only then call the
+//! engine:
+//!
+//! ```
+//! use std::cell::RefCell;
+//! use rayforce::{env::UnaryFn, Runtime, Value};
+//!
+//! thread_local! {
+//!     static SEEN: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
+//! }
+//!
+//! struct Record;
+//! impl UnaryFn for Record {
+//!     fn call(rt: &Runtime, n: Value) -> rayforce::Result<Value> {
+//!         let n = i64::try_from(&n)?;
+//!         // The borrow ends with the closure, before the engine runs again.
+//!         let total: i64 = SEEN.with_borrow_mut(|seen| {
+//!             seen.push(n);
+//!             seen.iter().sum()
+//!         });
+//!         rt.set_global("total", total)?;
+//!         Ok(Value::null())
+//!     }
+//! }
+//!
+//! Runtime::scope(|rt| {
+//!     rt.bind_unary::<Record>("record")?;
+//!     rt.eval("(do (record 1) (record 2))")?;
+//!     assert_eq!(i64::try_from(&rt.eval("total")?)?, 3);
+//!     Ok(())
+//! })?;
+//! # Ok::<(), rayforce::Error>(())
+//! ```
+//!
+//! The same handler that evaluates inside the borrow fails the call it
+//! nests, whose borrow finds the first still held:
+//!
+//! ```
+//! # use std::cell::RefCell;
+//! # use rayforce::{env::UnaryFn, Runtime, Value};
+//! # thread_local! {
+//! #     static SEEN: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
+//! # }
+//! struct Nested;
+//! impl UnaryFn for Nested {
+//!     fn call(rt: &Runtime, n: Value) -> rayforce::Result<Value> {
+//!         let n = i64::try_from(&n)?;
+//!         SEEN.with_borrow_mut(|seen| {
+//!             seen.push(n);
+//!             // Wrong: the engine runs `nested` again while `seen` is held.
+//!             if n == 1 { rt.eval("(nested 2)")?; }
+//!             Ok(Value::null())
+//!         })
+//!     }
+//! }
+//!
+//! Runtime::scope(|rt| {
+//!     rt.bind_unary::<Nested>("nested")?;
+//!     let err = rt.eval("(nested 1)").unwrap_err();
+//!     assert!(err.to_string().contains("already borrowed"), "{err}");
+//!     Ok(())
+//! })?;
+//! # Ok::<(), rayforce::Error>(())
+//! ```
 //!
 //! # Why a trait and not a closure
 //!

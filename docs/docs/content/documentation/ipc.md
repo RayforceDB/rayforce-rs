@@ -328,13 +328,33 @@ The core takes a bare C function pointer with no user-data argument, so
 there is nowhere to put a closure's captures. Binding a *type* sidesteps
 that — each handler gets its own monomorphized trampoline, so the function
 address carries the identity a data pointer normally would. State a handler
-needs lives in statics.
+needs lives in a `static` or a `thread_local!`.
+
+A handler must not hold a `RefCell` borrow of that state across an engine
+call: an eval, a global set or a send can run handlers again before it
+returns, this one included, and the nested borrow panics. Take what the state
+gives inside the borrow, let it end, then call the engine. The
+[`env` module documentation](https://docs.rs/rayforce/2/rayforce/env/index.html)
+shows the shape.
 
 The trampoline owns what is easy to get wrong: it lends the argument
 array as a `&[Value]` without taking ownership, hands the handler the
-runtime token, and catches a panic before it can unwind into C, replying
-null instead. So one malformed frame cannot wedge the
-stream, and implementors write ordinary safe Rust.
+runtime token, and catches a panic before it can unwind into C, failing
+the call with an error that names the handler. So one malformed frame cannot
+wedge the stream, and implementors write ordinary safe Rust.
+///
+
+/// note | A pushed message's handler error
+
+A frame the peer pushes has no caller waiting for the answer, so the error a
+handler returns for it, or the panic it fails with, reaches no one: the core
+frees it, and its only trace is one line on stderr
+([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962),
+[RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
+[RayforceDB/rayforce-q#69](https://github.com/RayforceDB/rayforce-q/issues/69)).
+A request an `ipc::Server` serves keeps it in the request log, where
+`end.error()` gives it. On the q wire and on a client connection nothing does:
+catch the failure inside the handler, and record it there.
 ///
 
 /// note | A handler never runs in parallel

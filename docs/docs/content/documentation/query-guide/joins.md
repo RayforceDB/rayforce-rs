@@ -2,7 +2,8 @@
 
 A `Value<Table>` provides three joins, each taking the right-hand table and a slice of
 key column names: `inner_join(&other, &[on])`, `left_join(&other, &[on])`, and
-`asof_join(&other, &[on])`. Each returns a new `Result<Value<Table>>`.
+`asof_join(&other, &[on])`. Each returns a new `Result<Value<Table>>`. The
+core's window joins run through Rayfall, [below](#window-join).
 
 /// note | Assume a live runtime and the trades table
 ```rust
@@ -173,9 +174,46 @@ For the `AAPL` trade at `time = 100`, the most recent `AAPL` quote at or before
 `100` is the one at `time = 50` (`bid = 9.0`); the trade at `200` picks up the
 quote at `150` (`bid = 11.0`).
 
-!!! note "Window joins are not yet available"
-    The Rust bindings do not implement window joins. Only `inner_join`,
-    `left_join`, and `asof_join` are available today.
+## Window join
+
+A window join aggregates, for each left row, the right rows whose time falls
+in a window around it. The core's `window-join` counts the prevailing right row
+too, the last one before the window, and `window-join1` leaves it out. Neither
+has a method on `Value<Table>`, so set the tables as globals and evaluate the
+call. The intervals are a list of two vectors, each window's low and high
+bound, one per left row:
+
+```rust
+# use rayforce::types::{Table, Vector, I64};
+# use rayforce::{Runtime, Value};
+Runtime::scope(|rt| {
+    let trades: Value<Table> = rt
+        .eval("(table [sym time price] (list ['a 'a] [100 300] [10.0 30.0]))")?
+        .try_into()?;
+    let quotes: Value<Table> = rt
+        .eval("(table [sym time size] (list ['a 'a 'a 'a] [90 110 290 500] [1 2 3 4]))")?
+        .try_into()?;
+    rt.set_global("trades", &trades)?;
+    rt.set_global("quotes", &quotes)?;
+
+    rt.eval("(set windows (list (- (at trades 'time) 20) (+ (at trades 'time) 20)))")?;
+    let totals = |join: &str| -> rayforce::Result<Vec<Option<i64>>> {
+        let joined: Value<Table> = rt
+            .eval(&format!("({join} [sym time] windows trades quotes {{total: (sum size)}})"))?
+            .try_into()?;
+        let total: Value<Vector<I64>> = joined.column("total")?.expect("a total").try_into()?;
+        Ok(total.iter().map(I64::get).collect())
+    };
+    // The trade at 300: the quote at 290, and with window-join the one at 110.
+    assert_eq!(totals("window-join")?, [Some(3), Some(5)]);
+    assert_eq!(totals("window-join1")?, [Some(3), Some(3)]);
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
+The core's [joins reference](https://rayforcedb.com/docs/queries/joins/) has the
+forms and their options.
 
 This completes the query guide. Return to the [Overview](overview.md) for the
 full map, or revisit [Expressions](expressions.md) for the DSL building blocks.
