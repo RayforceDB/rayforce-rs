@@ -14,13 +14,15 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "build/stale.rs"]
+mod stale;
 #[path = "build/version_probe.rs"]
 mod version_probe;
 
+use stale::remove_stale;
 use version_probe::{VersionProbe, GOAL};
 
 /// Version stamped into the vendored core at compile time. The core's Makefile
@@ -580,18 +582,6 @@ fn invalidate_on_stamp_change(core: &Path, stamp: &str) {
     remove_stale(&core.join("librayforce.a"));
     fs::write(&marker, stamp)
         .unwrap_or_else(|e| panic!("failed to write {}: {e}", marker.display()));
-}
-
-/// Remove `path`, a file a stale build left, which may be gone already. Any
-/// other failure panics: the file left behind would build into the library.
-fn remove_stale(path: &Path) {
-    if let Err(e) = fs::remove_file(path) {
-        assert!(
-            e.kind() == io::ErrorKind::NotFound,
-            "failed to remove {}: {e}",
-            path.display()
-        );
-    }
 }
 
 fn sanitize_libclang_path() {

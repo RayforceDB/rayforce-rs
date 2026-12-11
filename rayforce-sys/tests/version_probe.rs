@@ -6,6 +6,8 @@
 //! core's own Makefile. Each test sets `RAY_VERSION`, or the copy would read
 //! the newest tag of the repository around it.
 
+#[path = "../build/stale.rs"]
+mod stale;
 #[path = "../build/version_probe.rs"]
 mod version_probe;
 
