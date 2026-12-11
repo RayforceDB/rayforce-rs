@@ -588,18 +588,20 @@ impl Error {
     /// # Safety
     /// `err` must be a valid `RAY_ERROR` pointer (see [`raw::is_err`]).
     pub(crate) unsafe fn from_obj(err: Raw) -> Self {
-        // SAFETY: `err` is a live error (this function's contract); borrowed.
-        let code = ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) });
-        // The error's own message, not the thread's last one: another error
-        // may have been made since, and `RAY_OOM_OBJ` has none.
-        // SAFETY: `err` is a live error, borrowed; NULL or NUL-terminated.
-        let message = unsafe { sys::ray_err_msg(err) };
-        // SAFETY: owned by `err`, which is freed only after the copy.
-        let message = unsafe { cstr_to_string(message) };
+        // SAFETY: `err` is a live error (this function's contract), read and
+        // left to the free below.
+        let code = unsafe { code_of(err) };
+        // SAFETY: as for `code_of`.
+        let message = unsafe { message_of(err) };
         // ray_release is a no-op for error objects; free explicitly.
         // SAFETY: this function owns `err` (its contract) and reads it no more.
         unsafe { sys::ray_error_free(err) };
-        Self::msg(code, message)
+        Self::msg(
+            code,
+            message
+                .map(|m| m.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )
     }
 }
 
@@ -644,7 +646,9 @@ pub(crate) unsafe fn code_of(err: Raw) -> ErrorCode {
 }
 
 /// The message of a live error object, its bytes as the core wrote them:
-/// `None` when it has none, as `RAY_OOM_OBJ` has none.
+/// `None` when it has none, as `RAY_OOM_OBJ` has none. The error's own
+/// message, not the thread's last one: another error may have been made
+/// since.
 ///
 /// # Safety
 /// `err` is a live `RAY_ERROR` object, on the runtime's thread.
@@ -746,20 +750,6 @@ impl StdError for Error {
 /// assert_eq!(half(parse("8").unwrap()).unwrap(), 4);
 /// ```
 pub type Result<T, E = Error> = std::result::Result<T, E>;
-
-/// A lossy copy of a C string; empty for null.
-///
-/// # Safety
-/// `p` is null or points at a NUL-terminated string that stays valid and
-/// unchanged for the call.
-unsafe fn cstr_to_string(p: *const std::os::raw::c_char) -> String {
-    if p.is_null() {
-        String::new()
-    } else {
-        // SAFETY: not null, so NUL-terminated and valid (this function's contract).
-        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-    }
-}
 
 /// Inspect a freshly-returned, owned core pointer: convert `RAY_ERROR` into
 /// `Err` (freeing it), pass everything else through unchanged.
@@ -973,7 +963,7 @@ mod tests {
                 // SAFETY: takes any value of `e`, and answers a static string.
                 let s = unsafe { sys::ray_err_code_str(e) };
                 // SAFETY: `s` is static and NUL-terminated.
-                let core_str = unsafe { cstr_to_string(s) };
+                let core_str = unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned();
                 if core_str == "error" {
                     break;
                 }
@@ -997,7 +987,7 @@ mod tests {
             // SAFETY: takes any value of `e`, and answers a static string.
             let past = unsafe { sys::ray_err_code_str(e) };
             // SAFETY: `past` is static and NUL-terminated.
-            let past = unsafe { cstr_to_string(past) };
+            let past = unsafe { CStr::from_ptr(past) }.to_string_lossy();
             assert_eq!(ErrorCode::Other.as_str(), past);
             Ok(())
         })

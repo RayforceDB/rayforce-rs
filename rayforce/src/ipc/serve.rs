@@ -250,9 +250,12 @@ impl RequestEnd {
         let Ended::Failed(code) = self.ended else {
             return None;
         };
-        Some(self.message.as_ref().map_or_else(
-            || Error::from(code),
-            |message| Error::msg(code, message.to_string_lossy().into_owned()),
+        let message = self.message.as_ref();
+        Some(Error::msg(
+            code,
+            message
+                .map(|m| m.to_string_lossy().into_owned())
+                .unwrap_or_default(),
         ))
     }
 }
@@ -759,7 +762,7 @@ impl Server {
     /// ```
     #[must_use]
     pub fn drain(&self) -> Vec<RequestEnd> {
-        lock(&self.shared.log).ends.drain(..).collect()
+        lock(&self.shared.log).take()
     }
 
     /// How many ends the [request log](ServeOptions::request_log) has
@@ -829,6 +832,11 @@ impl Log {
         }
         self.ends.push_back(end);
     }
+
+    /// Hand back every end kept, oldest first, with the ring's memory.
+    fn take(&mut self) -> Vec<RequestEnd> {
+        Vec::from(std::mem::take(&mut self.ends))
+    }
 }
 
 struct Running {
@@ -887,7 +895,6 @@ impl Shared {
         let Some(run) = ({ lock(&self.running).take() }) else {
             return;
         };
-        // Nothing of the request is formatted or copied for a log that is off.
         if !lock(&self.log).is_on() {
             return;
         }
@@ -1070,6 +1077,23 @@ mod tests {
     use crate::test_support::with_client;
 
     const BUDGET: Duration = Duration::from_secs(10);
+
+    /// A drain hands the ends back with the ring's memory, so the log does
+    /// not keep the size of its largest burst for the server's life.
+    #[test]
+    fn taking_the_ends_releases_the_ring() {
+        let mut log = Log::new(4);
+        for _ in 0..3 {
+            log.push(RequestEnd {
+                text: TextBuf::from("q"),
+                duration: Duration::ZERO,
+                ended: Ended::Answered,
+                message: None,
+            });
+        }
+        assert_eq!(log.take().len(), 3);
+        assert_eq!(log.ends.capacity(), 0);
+    }
 
     /// A clock that stands still until the nested request waits, then reads
     /// one [`BUDGET`] on. The budget's cancel lands in the nested request
