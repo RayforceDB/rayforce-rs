@@ -274,7 +274,7 @@
 //!
 //! No feature is on by default; std's `SystemTime` and `Duration` convert
 //! with none, as *Time* above shows. Each feature below is one you opt
-//! into: the first two are time libraries, the third serde.
+//! into:
 //!
 //! - `jiff`: the time types convert to and from jiff's `civil::Date`,
 //!   `civil::Time`, `Timestamp` and `SignedDuration`. jiff builds without

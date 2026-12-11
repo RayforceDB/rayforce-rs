@@ -52,8 +52,8 @@ proptest = { version = "1", default-features = false, features = ["std"] }
 # tests/it/serde.rs derives `Deserialize` for the structs it reads rows into.
 serde = { version = "1", features = ["derive"] }
 
-# No feature by default: std's SystemTime and Duration convert with no
-# feature, and each time library, like serde, is one a user asks for.
+# No feature by default: std's SystemTime and Duration convert with none,
+# and each feature is one a user asks for.
 [features]
 default = []
 jiff = ["dep:jiff"]

@@ -78,10 +78,9 @@ tools: ## Install the cargo tools the Pins block names, at their pinned versions
 tool-spec: ## Print a pinned tool's install spec, name@version: TOOL=cargo-deny
 	@$(if $(PIN_$(TOOL)),echo '$(TOOL)@$(PIN_$(TOOL))',echo "TOOL is '$(TOOL)', expected one of: $(TOOLS)" >&2; exit 1)
 
-# clippy runs with the default features, which build no time library and no
-# serde, and with each feature alone: jiff, chrono and serde. The lint table
-# must hold in each build, and each feature gates code only its builds
-# compile.
+# clippy runs with the default features, which turn none on, and with each
+# opt-in feature alone: the lint table must hold in each build, and each
+# feature gates code only its builds compile.
 check: ## Formatting, clippy and rustdoc, with warnings denied
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -96,8 +95,8 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	  cargo test --workspace --locked $(ARGS)
 
 # CI's feature legs, one per opt-in feature: the default features have none,
-# so jiff's code, chrono's and serde's each compile only in their own leg.
-test-features: ## The suite with jiff, then with chrono, then with serde; ARGS go to cargo test
+# so each feature's code compiles only in its own leg.
+test-features: ## The suite once per opt-in feature, each alone; ARGS go to cargo test
 	$(MAKE) test ARGS="--features jiff $(ARGS)"
 	$(MAKE) test ARGS="--features chrono $(ARGS)"
 	$(MAKE) test ARGS="--features serde $(ARGS)"
