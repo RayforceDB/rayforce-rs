@@ -11,8 +11,8 @@ use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
-        &["sym", "price", "size"],
-        &[
+        ["sym", "price", "size"],
+        [
             Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
             Value::try_from([101.5f64, 202.0, 303.25])?,
             Value::try_from([10i64, 20, 30])?,
@@ -30,7 +30,7 @@ Runtime::scope(|_rt| {
 # use rayforce::types::{Sym, Table, Vector};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let top = t.head(2)?;
     assert_eq!(top.nrows(), 2);
     println!("{top}");
@@ -58,7 +58,7 @@ Runtime::scope(|_rt| {
 # use rayforce::types::{Sym, Table, Vector};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let bottom = t.tail(2)?;
     let sym: Value<Vector<Sym>> = bottom.column("sym")?.expect("a sym column").try_into()?;
     assert_eq!(sym.get(0)?.flatten().unwrap(), "MSFT");
@@ -76,7 +76,7 @@ returns an empty table.
 # use rayforce::types::{Sym, Table, Vector};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     assert_eq!(t.head(10)?.nrows(), 3);
     assert_eq!(t.tail(10)?.nrows(), 3);
     Ok(())
@@ -96,7 +96,7 @@ row count the rows repeat, so `take(5)` of a 3-row table is rows 1, 2, 3, 1, 2.
 # use rayforce::types::{Sym, Table, Vector};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let first_two = t.take(2)?;     // same rows as head(2)
     let last_two  = t.take(-2)?;    // same rows as tail(2)
 

@@ -13,7 +13,7 @@ use rayforce::{Runtime, Value};
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 Runtime::scope(|_rt| {
     let t = trades(); // sym / price / size — see the Overview
@@ -41,12 +41,12 @@ appends the right table's non-key columns. Here we enrich each trade with its
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let rsym   = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?;
 let sector = Value::<Vector<Sym>>::try_from([sym("Tech"), sym("Tech"), sym("Search")])?;
-let reference = Value::table(&["sym", "sector"], &[rsym.into_any(), sector.into_any()])?;
+let reference = Value::table(["sym", "sector"], [rsym.into_any(), sector.into_any()])?;
 
 let joined = t.inner_join(&reference, &["sym"])?;
 println!("{joined}");
@@ -90,12 +90,12 @@ so its `sector` is null:
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let rsym   = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
 let sector = Value::<Vector<Sym>>::try_from([sym("Tech"), sym("Tech")])?;
-let reference = Value::table(&["sym", "sector"], &[rsym.into_any(), sector.into_any()])?;
+let reference = Value::table(["sym", "sector"], [rsym.into_any(), sector.into_any()])?;
 
 let joined = t.left_join(&reference, &["sym"])?;
 println!("{joined}");
@@ -137,18 +137,18 @@ exactly. Each left trade picks up the latest quote for its symbol:
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let tsym   = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("AAPL"), sym("GOOG")])?;
 let ttime  = Value::<Vector<I64>>::try_from([100i64, 200, 150])?;
 let tprice = Value::<Vector<F64>>::try_from([10.0f64, 20.0, 30.0])?;
-let trades = Value::table(&["sym", "time", "price"], &[tsym.into_any(), ttime.into_any(), tprice.into_any()])?;
+let trades = Value::table(["sym", "time", "price"], [tsym.into_any(), ttime.into_any(), tprice.into_any()])?;
 
 let qsym  = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("AAPL"), sym("GOOG")])?;
 let qtime = Value::<Vector<I64>>::try_from([50i64, 150, 100])?;
 let qbid  = Value::<Vector<F64>>::try_from([9.0f64, 11.0, 29.0])?;
-let quotes = Value::table(&["sym", "time", "bid"], &[qsym.into_any(), qtime.into_any(), qbid.into_any()])?;
+let quotes = Value::table(["sym", "time", "bid"], [qsym.into_any(), qtime.into_any(), qbid.into_any()])?;
 
 let joined = trades.asof_join(&quotes, &["sym", "time"])?;
 println!("{joined}");

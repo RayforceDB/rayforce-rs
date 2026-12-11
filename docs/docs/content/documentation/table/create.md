@@ -3,28 +3,101 @@
 Build a [:octicons-table-24: Table](overview.md) from a list of column names and
 a matching list of typed column [:material-vector-line: Vectors](../data-types/vector.md).
 
-## `Value::table`
+## `table!`
 
-`Value::table(&[names], &[columns])` takes the column names and one vector per
-column, each widened to a plain `Value` with `into_any()`, and returns a
-`Value<Table>`. The columns are matched to names by position.
+`table! { name => column, .. }` writes each column name beside its column and
+returns a `Result<Value<Table>>`. The columns may differ in type: a typed
+vector, an array or a native `Vec<f64>` or `Vec<i64>` each go in as they are.
 
 ```rust
 use rayforce::text::sym;
-use rayforce::types::{Sym, Table, Vector, I64};
-use rayforce::{Runtime, Value};
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{table, Runtime, Value};
 
 Runtime::scope(|_rt| {
-    let t = Value::table(
-        &["sym", "price", "size"],
-        &[
-            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),  // symbol column
-            Value::try_from([101.5f64, 202.0, 303.25])?,     // f64 column
-            Value::try_from([10i64, 20, 30])?,               // i64 column
-        ],
-    )?;
+    let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?;
+    let t = table! {
+        "sym" => syms,                      // symbol column
+        "price" => [101.5, 202.0, 303.25],  // f64 column
+        "size" => vec![10_i64, 20, 30],     // i64 column
+    }?;
 
     assert_eq!(t.shape(), (3, 3));   // (rows, cols)
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
+/// note | `table!` hides a `?`
+Each column goes through `Value::try_from(column)?` before the table is
+built, and that `?` returns from the function `table!` is written in, so the
+function must return a `Result` whose error converts from `rayforce::Error`.
+A column the conversion refuses makes it return the error: a NaN or an
+`i64::MIN` in a native `Vec`, the core's nulls, is `ErrorCode::Range`. What
+the table itself refuses, such as columns of different lengths, comes back in
+the `Result` the macro gives.
+///
+
+## `Value::table`
+
+`Value::table([names], [columns])` takes an array of names and an array of
+columns of the same length, which the compiler checks, and returns a
+`Result<Value<Table>>`. The columns are matched to names by position. Columns
+of one type go in as they are:
+
+```rust
+# use rayforce::{Runtime, Value};
+Runtime::scope(|_rt| {
+    let bids = vec![101.5, 202.0];
+    let asks = vec![101.6, 202.1];
+    let t = Value::table(["bid", "ask"], [bids, asks])?;
+    assert_eq!(t.shape(), (2, 2));
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
+Columns of mixed types go in as `[Value; N]`, each widened to a plain `Value`
+with `into_any()`, or through `table!`. An array of `Value::try_from(..)?`
+alone does not infer which `Value` each one is, and neither does
+`[x.into(), y.into()]`.
+
+```rust
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Vector};
+# use rayforce::{Runtime, Value};
+Runtime::scope(|_rt| {
+    let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
+    let pxs = Value::try_from([101.5, 202.0])?;
+    let t = Value::table(["sym", "px"], [syms.into_any(), pxs])?;
+    assert_eq!(t.shape(), (2, 2));
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
+## `Value::table_from`
+
+`Value::table_from(&names, columns)` takes names and columns whose count is
+known only at run time: slices or `Vec`s. It checks that the counts match
+when it runs, and it is the way to a table of zero columns, whose literal
+`Value::table([], [])` cannot infer its types. A table's `column_names()` are
+`TextBuf`s, which give a `&str` through `as_str()?`:
+
+```rust
+# use rayforce::types::Table;
+# use rayforce::{Runtime, Value};
+Runtime::scope(|rt| {
+    let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
+    let names: Vec<String> = t
+        .column_names()?
+        .iter()
+        .map(|n| n.as_str().map(str::to_owned))
+        .collect::<Result<_, _>>()?;
+    let copy = Value::table_from(&names, t.columns()?)?;
+    assert_eq!(copy.shape(), (2, 2));
+    let none = Value::table_from::<&str>(&[], [])?;
+    assert_eq!(none.shape(), (0, 0));
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -41,8 +114,9 @@ Columns are ordinary vectors. The two you'll reach for most are:
 - `Value::<Vector<Sym>>::try_from([sym("a"), ..])?` for interned symbol
   columns (e.g. tickers, tags).
 
-The vectors differ in their Rust types, so they go into `Value::table`'s slice
-as plain values: `into_any()` widens each one.
+The vectors differ in their Rust types, so they go into one `Value::table`
+array as plain values, `into_any()` widening each one, or into `table!` as
+they are.
 
 ```rust
 # use rayforce::text::sym;
@@ -65,9 +139,11 @@ let syms   = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 
 ## Validation
 
-`Value::table` validates the inputs and returns a `Result`. It fails if:
+`Value::table` with a different count of names and columns does not compile.
+`Value::table_from` checks that count when it runs. Both check the rest when
+they run, and return an error if:
 
-- the number of names does not equal the number of columns,
+- a name is empty or used twice,
 - a column is not a vector or a list, or
 - the columns do not all have the same number of rows.
 
@@ -76,10 +152,7 @@ let syms   = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
     // mismatched row counts -> Err
-    let bad = Value::table(
-        &["a", "b"],
-        &[Value::try_from([1i64, 2, 3])?, Value::try_from([10i64, 20])?],
-    );
+    let bad = Value::table(["a", "b"], [vec![1_i64, 2, 3], vec![10, 20]]);
     assert!(bad.is_err());
     Ok(())
 })?;
@@ -105,7 +178,7 @@ The API reference for each conversion is on docs.rs:
 # use rayforce::types::Table;
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["x"], &[Value::try_from([1i64, 2, 3])?])?;
+    # let t = Value::table(["x"], [[1i64, 2, 3]])?;
     let v: Value = t.clone().into_any();
     assert!(v.downcast_ref::<Table>().is_some());
 

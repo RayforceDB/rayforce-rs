@@ -6,7 +6,7 @@
 
 use rayforce::text::sym;
 use rayforce::types::{Elem, Sym, Table, Type, VecElem, Vector, F64, I64};
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::{table, ErrorCode, Runtime, Value};
 use std::ffi::NulError;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -16,7 +16,7 @@ fn sample_table() -> Value<Table> {
     let sym: Value = Value::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")]).unwrap();
     let price = Value::try_from([101.5f64, 202.0, 303.25]).unwrap();
     let size = Value::try_from([10i64, 20, 30]).unwrap();
-    Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+    Value::table(["sym", "price", "size"], [sym, price, size]).unwrap()
 }
 
 /// Column `name` of `t`, as a vector of `E`s.
@@ -41,9 +41,76 @@ fn construct_and_shape() {
 }
 
 #[test]
+fn table_takes_an_array_of_columns_of_one_type() {
+    Runtime::scope(|_rt| {
+        let bids = vec![1.5, 2.5];
+        let asks = vec![1.6, 2.6];
+        let t = Value::table(["bid", "ask"], [bids, asks])?;
+        assert_eq!(t.shape(), (2, 2));
+        assert_eq!(t.column("ask")?.expect("ask").to_string(), "[1.6 2.6]");
+        let held: Value = Value::try_from([1_i64, 2])?;
+        let t = Value::table(["a", "b"], [&held, &held])?;
+        assert_eq!(t.column_names()?, vec!["a", "b"]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn table_refuses_a_column_the_conversion_refuses() {
+    Runtime::scope(|_rt| {
+        let err = Value::table(["px"], [vec![1.0, f64::NAN]]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        let err = Value::table(["n"], [vec![1_i64, i64::MIN]]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Mixed column types through `table!`, whose `?` returns a column's
+/// refusal from the function that wrote it.
+fn quotes(pxs: Vec<f64>) -> rayforce::Result<Value<Table>> {
+    let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
+    table! { "sym" => syms, "px" => pxs, "qty" => [10_i64, 20] }
+}
+
+#[test]
+fn table_macro_writes_each_name_beside_its_column() {
+    Runtime::scope(|_rt| {
+        let t = quotes(vec![1.5, 2.5])?;
+        assert_eq!(t.column_names()?, vec!["sym", "px", "qty"]);
+        assert_eq!(t.column("qty")?.expect("qty").to_string(), "[10 20]");
+        let err = quotes(vec![1.5, f64::NAN]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn table_from_takes_names_and_columns_known_at_run_time() {
+    Runtime::scope(|_rt| {
+        let t = sample_table();
+        let names: Vec<String> = t
+            .column_names()?
+            .iter()
+            .map(|n| n.as_str().map(str::to_owned))
+            .collect::<Result<_, _>>()?;
+        let again = Value::table_from(&names, t.columns()?)?;
+        assert_eq!(again.shape(), (3, 3));
+        assert_eq!(again.column_names()?, vec!["sym", "price", "size"]);
+        let empty = Value::table_from::<&str>(&[], [])?;
+        assert_eq!(empty.shape(), (0, 0));
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn rejects_non_vector_columns() {
     Runtime::scope(|_rt| {
-        let err = Value::table(&["bad"], &[Value::try_from(42)?]).unwrap_err();
+        let err = Value::table(["bad"], [42_i64]).unwrap_err();
         assert!(err.to_string().contains("column 0"));
         assert!(err.to_string().contains("not a vector or list"));
         Ok(())
@@ -57,9 +124,8 @@ fn rejects_non_vector_columns() {
 #[test]
 fn table_refuses_an_empty_or_repeated_column_name() {
     Runtime::scope(|_rt| {
-        let col = || Value::try_from([1i64]).unwrap();
         for names in [["a", "a"], ["", "b"]] {
-            let err = Value::table(&names, &[col(), col()]).unwrap_err();
+            let err = Value::table(names, [[1i64], [1]]).unwrap_err();
             assert_eq!(err.code(), ErrorCode::Domain, "{names:?}: {err}");
         }
         Ok(())
@@ -67,8 +133,8 @@ fn table_refuses_an_empty_or_repeated_column_name() {
     .unwrap();
 }
 
-/// A count mismatch is `domain`, the code the core's own `table` gives
-/// `(table [a b] (list [1 2] [3]))`.
+/// A count mismatch, which only `table_from` can be given, is `domain`, the
+/// code the core's own `table` gives `(table [a b] (list [1 2] [3]))`.
 #[test]
 fn mismatched_names_or_columns_are_domain() {
     Runtime::scope(|rt| {
@@ -76,10 +142,10 @@ fn mismatched_names_or_columns_are_domain() {
         assert_eq!(core.code(), ErrorCode::Domain, "{core}");
         let a = Value::try_from([1i64, 2])?;
         let short = Value::try_from([1i64])?;
-        let counts = Value::table(&["a", "b"], std::slice::from_ref(&a)).unwrap_err();
+        let counts = Value::table_from(&["a", "b"], std::slice::from_ref(&a)).unwrap_err();
         assert_eq!(counts.code(), ErrorCode::Domain, "{counts}");
         assert_eq!(counts.to_string(), "domain: table: 2 names but 1 columns");
-        let rows = Value::table(&["a", "b"], &[a, short]).unwrap_err();
+        let rows = Value::table(["a", "b"], [a, short]).unwrap_err();
         assert_eq!(rows.code(), ErrorCode::Domain, "{rows}");
         assert_eq!(
             rows.to_string(),
@@ -347,8 +413,8 @@ fn splayed_sym_values_roundtrip() {
     // so it never exercised symbol resolution.
     Runtime::scope(|rt| {
         let t = Value::table(
-            &["k", "v"],
-            &[
+            ["k", "v"],
+            [
                 Value::<Vector<Sym>>::try_from([sym("abcdef123456"), sym("xyz")])?.into_any(),
                 Value::try_from([1i64, 2])?,
             ],
@@ -437,7 +503,7 @@ fn save_splayed_refuses_a_dir_with_no_room_for_its_files() {
 
         // A 50-byte name: `/<name>.tmp`, 55 bytes, is.
         let name = "c".repeat(50);
-        let long = Value::table(&[name.as_str()], &[Value::try_from([1i64, 2]).unwrap()]).unwrap();
+        let long = Value::table([name.as_str()], [[1i64, 2]]).unwrap();
         long.save_splayed(path_of_len(&base, 968), None).unwrap();
         let dir = path_of_len(&base, 969);
         assert_refused_for_length(&long.save_splayed(&dir, None).unwrap_err(), 969, 968);

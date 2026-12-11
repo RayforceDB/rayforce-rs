@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use rayforce::text::{string, sym, Text, TextBuf};
 use rayforce::types::{Elem, Str, Sym, Table, Type, Vector};
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::{table, ErrorCode, Runtime, Value};
 
 // A string that is not UTF-8 arrives as the q and IPC decoders build one:
 // from a frame, here one whose element `ab` is patched to `a` and 0xff.
@@ -195,13 +195,7 @@ fn an_empty_element_of_a_text_vector_reads_none() {
 #[test]
 fn column_names_are_copied_text() {
     Runtime::scope(|_rt| {
-        let t = Value::table(
-            &["sym", "px"],
-            &[
-                Value::try_from([sym("a"), sym("b")])?,
-                Value::try_from([1i64, 2])?,
-            ],
-        )?;
+        let t = table! { "sym" => [sym("a"), sym("b")], "px" => [1i64, 2] }?;
         let names: Vec<TextBuf> = t.column_names()?;
         assert_eq!(names, ["sym", "px"]);
         assert_eq!(names[0], *"sym");
@@ -221,10 +215,7 @@ fn column_names_are_copied_text() {
 #[test]
 fn a_column_name_that_is_not_utf8_reads_raw() {
     Runtime::scope(|rt| {
-        let t = Value::table(
-            &["qz", "px"],
-            &[Value::try_from([1i64, 2])?, Value::try_from([3i64, 4])?],
-        )?;
+        let t = Value::table(["qz", "px"], [[1i64, 2], [3, 4]])?;
         let mut frame = t.serialize()?;
         let at = frame.windows(2).position(|w| w == b"qz");
         frame[at.expect("the frame holds `qz`") + 1] = 0xff;

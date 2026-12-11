@@ -1611,8 +1611,8 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// use rayforce::{q, ErrorCode, Runtime, Value};
 /// Runtime::scope(|rt| {
 ///     let wide = Value::table(
-///         &["seq", "sym", "px"],
-///         &[
+///         ["seq", "sym", "px"],
+///         [
 ///             Value::<Vector<I64>>::try_from([1i64, 2])?.into_any(),
 ///             Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?.into_any(),
 ///             Value::<Vector<F64>>::try_from([1.5, 2.5])?.into_any(),
@@ -1715,8 +1715,8 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
 /// use rayforce::types::{Sym, Table, Vector, I64};
 /// use rayforce::{q, Runtime, Value};
 /// Runtime::scope(|rt| {
-///     let keys = Value::table(&["k"], &[Value::<Vector<Sym>>::try_from([sym("x"), sym("y")])?.into_any()])?;
-///     let vals = Value::table(&["a"], &[Value::<Vector<I64>>::try_from([1i64, 2])?.into_any()])?;
+///     let keys = Value::table(["k"], [Value::<Vector<Sym>>::try_from([sym("x"), sym("y")])?.into_any()])?;
+///     let vals = Value::table(["a"], [Value::<Vector<I64>>::try_from([1i64, 2])?.into_any()])?;
 ///     let body = |t: &Value<Table>| q::encode(t, q::MsgType::Response).map(|m| m[8..].to_vec());
 ///     let mut msg = vec![1, 2, 0, 0, 0, 0, 0, 0, 0x63];
 ///     msg.extend(body(&keys)?);

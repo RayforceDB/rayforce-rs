@@ -21,8 +21,8 @@ use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
-        &["sym", "price", "size"],
-        &[
+        ["sym", "price", "size"],
+        [
             Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
             Value::try_from([101.5f64, 202.0, 303.25])?,
             Value::try_from([10i64, 20, 30])?,
@@ -43,13 +43,10 @@ Runtime::scope(|_rt| {
 
 ```rust
 # use rayforce::types::Table;
-# use rayforce::{Runtime, Value};
+# use rayforce::{table, Runtime, Value};
 Runtime::scope(|_rt| {
     // no symbol file named: one goes to /tmp/db/nums/.sym if needed
-    let nums = Value::table(
-        &["a", "b"],
-        &[Value::try_from([1i64, 2, 3])?, Value::try_from([1.0f64, 2.0, 3.0])?],
-    )?;
+    let nums = table! { "a" => [1i64, 2, 3], "b" => [1.0, 2.0, 3.0] }?;
     nums.save_splayed("/tmp/db/nums", None)?;
     Ok(())
 })?;
@@ -74,7 +71,7 @@ same `sym_path` you saved with, or `None` for a table saved with `None`.
 # use rayforce::types::{Sym, Table, Vector, I64};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     # t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
     let loaded = Value::load_splayed(rt, "/tmp/db/trades", Some("/tmp/db/sym"))?;
 

@@ -70,9 +70,15 @@ and `q` keep theirs.
 - `Value` → `Value<K>`: `Value` alone is `Value<Any>`, a value of unknown
   kind. Narrow it with `let t: Value<Table> = v.try_into()?`, try a kind
   with `v.downcast_ref::<Table>()`, and widen back with `into_any()`.
-- `Table` → `Value<Table>`: `Table::new(names, cols)` →
-  `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()` →
-  `v.try_into()`, `as_value()` → `as_any()`, `into_value()` → `into_any()`.
+- `Table` → `Value<Table>`: `Table::new(&["a", "b"], &[a, b])` →
+  `Value::table(["a", "b"], [a, b])`, arrays whose count the compiler
+  checks, or `table! { "a" => a, "b" => b }`; `Table::new(&names, &cols)`
+  with slices or `Vec`s → `Value::table_from(&names, &cols)`.
+  `Table::from_value(v)` and `v.as_table()` → `v.try_into()`, `as_value()`
+  → `as_any()`, `into_value()` → `into_any()`.
+- `[Value::try_from(a)?, Value::try_from(b)?]` as `Value::table`'s columns
+  does not infer which `Value` each is: pass `a` and `b` as they are when
+  they share a type, widen one with `into_any()`, or write `table!`.
 - `Value::i64(x)` and `Value::f64(x)` → `Value::try_from(x)?`, which refuses
   `i64::MIN` and NaN; `Value::bool(b)` → `Value::from(b)`.
 - `Value::i32(x)`, `i16`, `f32`, `date_days`, `time_millis`,
@@ -646,7 +652,8 @@ and `q` keep theirs.
   type, `Value::from(I32::try_from(x)?)` (see the newtypes entry below).
 
 - **Breaking: `Table` is `Value<Table>`.** `Table::new(names, cols)` is
-  `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()`
+  `Value::table(names, cols)` or `Value::table_from(&names, &cols)`, see
+  below; `Table::from_value(v)` and `v.as_table()`
   are `v.try_into()`, `as_value()` is `as_any()`, `into_value()` is
   `into_any()`, and `Table::read_csv` and the other file loaders are
   `Value::read_csv` and so on. The query builders, joins, `head`, `tail`
@@ -1353,6 +1360,20 @@ and `q` keep theirs.
   `ErrorCode::Length`, before the core sees them, where the core answered
   `ErrorCode::Domain`: the compiler cannot see a table's width, so the
   count is checked when the call runs.
+
+- **Breaking: `Value::table` takes arrays, and the compiler checks that
+  names and columns are as many.** `Value::table(["sym", "px"], [a, b])`
+  takes `[S; N]` names and `[C; N]` columns, each column by the argument
+  rule, so columns of one type go in as they are, a native `Vec<f64>` or
+  `Vec<i64>` included, and two names with three columns do not compile.
+  `table! { "sym" => syms, "px" => pxs }` writes each name beside its
+  column and takes columns of mixed types; like `row!`, it converts each
+  column with `Value::try_from(x)?`, whose `?` returns from the function it
+  is written in. `Value::table_from(&names, &cols)` takes slices or `Vec`s
+  and checks the count when it runs, with `ErrorCode::Domain`; it is the
+  way to zero columns, as `Value::table([], [])` cannot infer its types,
+  and a table's `column_names()` feed it through `as_str()?`. Nothing caps
+  a table's width.
 
 - **Breaking: a row and its columns are arrays of `Value`, built with
   `row!` and `columns!`; a dict's key takes any value.** `insert_row`,

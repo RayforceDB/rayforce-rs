@@ -22,7 +22,7 @@ fn trades() -> Value<Table> {
     .unwrap();
     let price = Value::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
     let size = Value::try_from([10i64, 20, 30, 40, 50]).unwrap();
-    Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+    Value::table(["sym", "price", "size"], [sym, price, size]).unwrap()
 }
 
 /// Column `name` of `t`, as a vector of `E`s.
@@ -525,7 +525,7 @@ fn join_tables() {
         let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?;
         let sector = Value::<Vector<Sym>>::try_from([sym("Tech"), sym("Tech"), sym("Search")])?;
         let ref_tbl =
-            Value::table(&["sym", "sector"], &[syms.into_any(), sector.into_any()]).unwrap();
+            Value::table(["sym", "sector"], [syms.into_any(), sector.into_any()]).unwrap();
 
         let joined = t.inner_join(&ref_tbl, &["sym"]).unwrap();
         assert!(joined.column_names()?.iter().any(|n| *n == "sector"));
@@ -620,11 +620,7 @@ fn accounts() -> Value<Table> {
     let account = Value::<Vector<Sym>>::try_from([sym("A"), sym("B")]).unwrap();
     let a = Value::<Vector<Sym>>::try_from([sym("B"), sym("A")]).unwrap();
     let x = Value::try_from([1i64, 2]).unwrap();
-    Value::table(
-        &["account", "A", "x"],
-        &[account.into_any(), a.into_any(), x],
-    )
-    .unwrap()
+    Value::table(["account", "A", "x"], [account.into_any(), a.into_any(), x]).unwrap()
 }
 
 #[test]
@@ -667,7 +663,7 @@ fn a_text_null_literal_matches_the_null_rows() {
     Runtime::scope(|_rt| {
         let account = Value::<Vector<Sym>>::try_from([sym("A"), Sym::NULL]).unwrap();
         let x = Value::try_from([1i64, 2]).unwrap();
-        let t = Value::table(&["account", "x"], &[account.into_any(), x])?;
+        let t = Value::table(["account", "x"], [account.into_any(), x])?;
         let r = t.select().filter(col("account").eq(Sym::NULL)).execute()?;
         assert_eq!(
             column::<I64>(&r, "x")

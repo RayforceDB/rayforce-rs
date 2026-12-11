@@ -9,18 +9,14 @@ practical overhead.
 ```rust
 use rayforce::expr::{col, sum};
 use rayforce::text::sym;
-use rayforce::types::{Sym, Table, Vector, I64};
-use rayforce::{Runtime, Value};
+use rayforce::{table, Runtime};
 
 Runtime::scope(|_rt| {
-    let t = Value::table(
-        &["sym", "price", "size"],
-        &[
-            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG")])?.into_any(),
-            Value::try_from([100.0f64, 200.0, 110.0, 300.0])?,
-            Value::try_from([10i64, 20, 30, 40])?,
-        ],
-    )?;
+    let t = table! {
+        "sym" => [sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG")],
+        "price" => [100.0, 200.0, 110.0, 300.0],
+        "size" => [10_i64, 20, 30, 40],
+    }?;
 
     // select total:sum size by sym from t where price > 150.0
     let totals = t
@@ -63,19 +59,15 @@ closure, so return plain Rust data from it.
 ```rust
 use rayforce::expr::col;
 use rayforce::text::sym;
-use rayforce::types::{Sym, Table, Vector};
-use rayforce::{Runtime, Value};
+use rayforce::{table, Runtime};
 
 Runtime::scope(|_rt| {
-    // Build a table from typed columns.
-    let trades = Value::table(
-        &["sym", "price", "size"],
-        &[
-            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL")])?.into_any(),
-            Value::try_from([100.0f64, 200.0, 110.0])?,
-            Value::try_from([10i64, 20, 30])?,
-        ],
-    )?;
+    // Build a table from typed columns, each name beside its column.
+    let trades = table! {
+        "sym" => [sym("AAPL"), sym("MSFT"), sym("AAPL")],
+        "price" => [100.0, 200.0, 110.0],
+        "size" => [10_i64, 20, 30],
+    }?;
 
     // Filter and project with the fluent query DSL.
     let big = trades

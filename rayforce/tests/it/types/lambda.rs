@@ -187,8 +187,8 @@ fn a_lambda_clones_and_prints_as_the_core_does() {
 /// A table `{a: [1 2 3], s: [A B A]}`.
 fn table() -> rayforce::Result<Value<Table>> {
     Value::table(
-        &["a", "s"],
-        &[
+        ["a", "s"],
+        [
             Value::try_from([1i64, 2, 3])?,
             Value::<Vector<Sym>>::try_from([sym("A"), sym("B"), sym("A")])?.into_any(),
         ],

@@ -109,8 +109,8 @@ lambda when the query runs. Columns and numbers mix in one call:
 # use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 let t = Value::table(
-    &["id", "value"],
-    &[Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?.into_any(), Value::try_from([2i64, 3, 4])?],
+    ["id", "value"],
+    [Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?.into_any(), Value::try_from([2i64, 3, 4])?],
 )?;
 
 let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
@@ -136,7 +136,7 @@ instance in an aggregate:
 # Runtime::scope(|rt| {
 use rayforce::expr::sum;
 
-let t = Value::table(&["value"], &[Value::try_from([2i64, 3, 4])?])?;
+let t = Value::table(["value"], [[2i64, 3, 4]])?;
 let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
 let out = t
     .select()

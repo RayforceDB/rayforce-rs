@@ -19,10 +19,20 @@ impl Value<Table> {
     // ---- construction ----
 
     /// Build a table from column names and their columns, each a vector or a
-    /// list, all of one length.
+    /// list, all of one length. Names are any text, interned as symbols.
     ///
-    /// Each column is retained by the table; the caller's `Value`s remain valid.
-    /// No column builds an empty table.
+    /// `names` and `columns` are arrays of one length, which the compiler
+    /// checks. Each column follows [the argument rule](Value#the-argument-rule),
+    /// so an array of columns of one type goes in as it is, a native
+    /// `Vec<f64>` or `Vec<i64>` included. Columns of mixed types go in as
+    /// `[Value; N]`, or through [`table!`](crate::table), which writes each
+    /// name beside its column; `[x.into(), y.into()]` does not infer. Names
+    /// and columns counted at run time go through
+    /// [`table_from`](Self::table_from), as zero columns do:
+    /// `Value::table([], [])` cannot infer its types.
+    ///
+    /// The table holds its own reference to each column; the caller's
+    /// `Value`s remain valid.
     ///
     /// ```
     /// use rayforce::text::sym;
@@ -30,15 +40,87 @@ impl Value<Table> {
     /// use rayforce::{Runtime, Value};
     ///
     /// Runtime::scope(|_rt| {
-    ///     let t = Value::table(
-    ///         &["sym", "price"],
-    ///         &[
-    ///             Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?.into_any(),
-    ///             Value::try_from([101.5, 202.0])?,
-    ///         ],
-    ///     )?;
+    ///     let t = Value::table(["bid", "ask"], [vec![101.5, 202.0], vec![101.6, 202.1]])?;
     ///     assert_eq!(t.shape(), (2, 2));
-    ///     assert!(Value::table(&["a"], &[Value::try_from(1)?]).is_err());
+    ///     let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
+    ///     let pxs = Value::try_from([101.5, 202.0])?;
+    ///     let t = Value::table(["sym", "px"], [syms.into_any(), pxs])?;
+    ///     assert_eq!(t.column_names()?, ["sym", "px"]);
+    ///     assert!(Value::table(["a"], [1_i64]).is_err());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// Two names and three columns do not compile:
+    ///
+    /// ```compile_fail
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let t = rayforce::Value::table(["a", "b"], [vec![1_i64], vec![2], vec![3]])?;
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    /// Control — `compile_fail` passes on *any* build failure:
+    /// ```
+    /// # rayforce::Runtime::scope(|_rt| {
+    /// let t = rayforce::Value::table(["a", "b", "c"], [vec![1_i64], vec![2], vec![3]])?;
+    /// # Ok(())
+    /// # }).unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// The error converting a column, such as [`ErrorCode::Range`] for a NaN
+    /// in a `Vec<f64>`; [`ErrorCode::Type`] for a column that is neither a
+    /// vector nor a list; [`ErrorCode::Domain`] for an empty name or one used
+    /// twice, or a column whose length differs from the first's, as the
+    /// core's own `table` answers; the core's error, such as
+    /// [`ErrorCode::Oom`], when it cannot build the table.
+    ///
+    /// # Panics
+    ///
+    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the names by value are written as a bare array, beside the columns"
+    )]
+    pub fn table<S, C, const N: usize>(names: [S; N], columns: [C; N]) -> Result<Self>
+    where
+        S: AsRef<str>,
+        C: TryInto<Value, Error: Into<Error>>,
+    {
+        assert_on_runtime_thread("Value::table");
+        let columns = columns
+            .into_iter()
+            .map(|c| c.try_into().map_err(Into::into))
+            .collect::<Result<Vec<Value>>>()?;
+        Self::from_columns(&names, &columns)
+    }
+
+    /// Build a table from names and columns whose count is known at run
+    /// time: slices or `Vec`s, with zero columns allowed. The count of names
+    /// and of columns is checked when this runs; [`table`](Self::table)
+    /// checks it at compile time.
+    ///
+    /// Names are any text, interned as symbols. A table's
+    /// [`column_names`](Self::column_names) are [`TextBuf`]s, which give a
+    /// `&str` through [`as_str`](crate::text::Text::as_str).
+    ///
+    /// ```
+    /// use rayforce::types::Table;
+    /// use rayforce::{Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
+    ///     let names: Vec<String> = t
+    ///         .column_names()?
+    ///         .iter()
+    ///         .map(|n| n.as_str().map(str::to_owned))
+    ///         .collect::<Result<_, _>>()?;
+    ///     let copy = Value::table_from(&names, t.columns()?)?;
+    ///     assert_eq!(copy.shape(), (2, 2));
+    ///     let none = Value::table_from::<&str>(&[], [])?;
+    ///     assert_eq!(none.shape(), (0, 0));
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -46,18 +128,19 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Type`] for a column that is neither a vector nor a list;
-    /// [`ErrorCode::Domain`] for an empty name or one used twice, when the
-    /// counts of names and columns differ, or
-    /// a column's length differs from the first's, as the core's own
-    /// `table` answers; the core's error, such as [`ErrorCode::Oom`], when
-    /// it cannot build the table.
+    /// [`ErrorCode::Domain`] when the counts of names and columns differ, and
+    /// as [`table`](Self::table) answers.
     ///
     /// # Panics
     ///
     /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn table<S: AsRef<str>>(names: &[S], columns: &[Value]) -> Result<Self> {
-        assert_on_runtime_thread("Value::table");
+    pub fn table_from<S: AsRef<str>>(names: &[S], columns: impl AsRef<[Value]>) -> Result<Self> {
+        assert_on_runtime_thread("Value::table_from");
+        Self::from_columns(names, columns.as_ref())
+    }
+
+    /// The table of `names` and `columns`, checked; on the runtime's thread.
+    fn from_columns<S: AsRef<str>>(names: &[S], columns: &[Value]) -> Result<Self> {
         if names.len() != columns.len() {
             return Err(Error::msg(
                 ErrorCode::Domain,

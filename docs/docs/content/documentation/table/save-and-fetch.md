@@ -15,8 +15,8 @@ use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
-        &["sym", "price", "size"],
-        &[
+        ["sym", "price", "size"],
+        [
             Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
             Value::try_from([101.5f64, 202.0, 303.25])?,
             Value::try_from([10i64, 20, 30])?,
@@ -41,7 +41,7 @@ CSV's column order. A path is anything path-like: a `&str`, a `Path` or a
 # use rayforce::types::{Elem, Sym, Table, Vector, F64};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     # t.write_csv("/tmp/trades.csv")?;
     let loaded = Value::read_csv(rt, &[Elem::Sym, Elem::F64, Elem::I64], "/tmp/trades.csv")?;
 

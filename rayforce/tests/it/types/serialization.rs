@@ -139,8 +139,8 @@ fn dict_roundtrip() {
 fn table_roundtrip() {
     Runtime::scope(|rt| {
         let t = Value::table(
-            &["sym", "px"],
-            &[
+            ["sym", "px"],
+            [
                 Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?.into_any(),
                 Value::try_from([100.0f64, 200.0])?,
             ],

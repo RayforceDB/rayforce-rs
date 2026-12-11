@@ -139,18 +139,14 @@ View on GitHub
 ```rust
 use rayforce::expr::{col, sum};
 use rayforce::text::sym;
-use rayforce::types::{Sym, Table, Vector};
-use rayforce::{Runtime, Value};
+use rayforce::{table, Runtime};
 
 Runtime::scope(|_rt| {
-    let t = Value::table(
-        &["sym", "price", "size"],
-        &[
-            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG")])?.into_any(),
-            Value::try_from([100.0f64, 200.0, 110.0, 300.0])?,
-            Value::try_from([10i64, 20, 30, 40])?,
-        ],
-    )?;
+    let t = table! {
+        "sym" => [sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG")],
+        "price" => [100.0, 200.0, 110.0, 300.0],
+        "size" => [10_i64, 20, 30, 40],
+    }?;
 
     let totals = t
         .select()

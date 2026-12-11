@@ -113,7 +113,7 @@ fn bench_query(c: &mut Criterion) {
     let sym = Value::<Vector<Sym>>::try_from(syms).unwrap().into_any();
     let price = Value::try_from((0u32..).take(N).map(f64::from).collect::<Vec<_>>()).unwrap();
     let size = Value::from(i64_data());
-    let t = Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap();
+    let t = Value::table(["sym", "price", "size"], [sym, price, size]).unwrap();
 
     let mut g = c.benchmark_group("query");
     g.throughput(Throughput::Elements(N as u64));

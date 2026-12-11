@@ -1,7 +1,7 @@
 //! The macros that build an array of [`Value`](crate::Value)s, each element
 //! converted by [the argument rule](crate::Value#the-argument-rule), so the
-//! types mix: a row of a table, and its columns. Exported at the crate root,
-//! as `#[macro_export]` places every macro.
+//! types mix: a row of a table, its columns, and a table with its names.
+//! Exported at the crate root, as `#[macro_export]` places every macro.
 
 /// A row for [`insert_row`](crate::Value::insert_row): an array of
 /// [`Value`](crate::Value), one per column, in column order. The arguments
@@ -99,5 +99,52 @@ macro_rules! columns {
             <$crate::Value as ::core::convert::TryFrom<_>>::try_from($x)
                 .map_err($crate::Error::from)?
         ),*]
+    };
+}
+
+/// A table, each column name written beside its column:
+/// `table! { "sym" => syms, "px" => pxs }`. It expands to
+/// [`Value::table`](crate::Value::table) with the names in one array and
+/// the columns, converted, in the other, so the columns mix types and the
+/// count of names matches the count of columns by construction. It
+/// evaluates to the `Result` of `Value::table`, which takes its own `?`.
+///
+/// Each column goes through `Value::try_from(x)`, then `Error::from` and
+/// `?`, before the table is built. That `?` returns from the function the
+/// macro is written in, so that function must return a `Result` whose
+/// error converts from [`Error`](crate::Error). A column the conversion
+/// refuses makes that function return the refusal: a NaN or an `i64::MIN`
+/// in a native `Vec`, the core's nulls, returns
+/// [`ErrorCode::Range`](crate::ErrorCode::Range). The names are one type,
+/// such as string literals. Zero columns do not infer: write
+/// [`Value::table_from`](crate::Value::table_from).
+///
+/// ```
+/// use rayforce::text::sym;
+/// use rayforce::types::{Sym, Table, Vector};
+/// use rayforce::{table, ErrorCode, Runtime, Value};
+///
+/// fn quotes(pxs: Vec<f64>) -> rayforce::Result<Value<Table>> {
+///     let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?;
+///     table! { "sym" => syms, "px" => pxs, "qty" => [100_i64, 200] }
+/// }
+///
+/// Runtime::scope(|_rt| {
+///     assert_eq!(quotes(vec![189.5, 402.0])?.shape(), (2, 3));
+///     assert_eq!(quotes(vec![189.5, f64::NAN]).unwrap_err().code(), ErrorCode::Range);
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+#[macro_export]
+macro_rules! table {
+    ($($name:expr => $column:expr),* $(,)?) => {
+        $crate::Value::table(
+            [$($name),*],
+            [$(
+                <$crate::Value as ::core::convert::TryFrom<_>>::try_from($column)
+                    .map_err($crate::Error::from)?
+            ),*],
+        )
     };
 }

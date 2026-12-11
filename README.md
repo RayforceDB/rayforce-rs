@@ -54,24 +54,19 @@ zero-copy where it counts: a numeric column is borrowed as a slice of its elemen
 ```rust
 use rayforce::expr::col;
 use rayforce::text::sym;
-use rayforce::types::{Sym, Vector};
-use rayforce::{Runtime, Value};
+use rayforce::{table, Runtime};
 
 fn main() -> rayforce::Result<()> {
     // One live runtime per process; the scope brackets its whole life.
     Runtime::scope(|_rt| {
-        let quotes = Value::table(
-            &["symbol", "bid", "ask"],
-            &[
-                Value::<Vector<Sym>>::try_from([
-                    sym("AAPL"), sym("AAPL"), sym("AAPL"),
-                    sym("GOOG"), sym("GOOG"), sym("GOOG"),
-                ])?
-                .into_any(),
-                Value::try_from([100.0f64, 101.0, 102.0, 200.0, 201.0, 202.0])?,
-                Value::try_from([110.0f64, 111.0, 112.0, 210.0, 211.0, 212.0])?,
+        let quotes = table! {
+            "symbol" => [
+                sym("AAPL"), sym("AAPL"), sym("AAPL"),
+                sym("GOOG"), sym("GOOG"), sym("GOOG"),
             ],
-        )?;
+            "bid" => [100.0, 101.0, 102.0, 200.0, 201.0, 202.0],
+            "ask" => [110.0, 111.0, 112.0, 210.0, 211.0, 212.0],
+        }?;
 
         let result = quotes
             .select()
