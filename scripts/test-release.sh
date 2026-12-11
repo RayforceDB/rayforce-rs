@@ -34,12 +34,20 @@ trap 'exit 1' HUP INT TERM
 
 # The snapshot: the worktree as it stands, through a scratch index, before git
 # stops reading the user's config, so the user's ignore rules still apply. Not
-# `git add -A`, which refuses a pathspec naming an ignored tmp/.
-(cd "$repo" && cp "$(git rev-parse --git-path index)" "$work/index") || exit 1
-git -C "$repo" ls-files -z --cached --others --exclude-standard -- . ':(exclude)tmp' |
-  GIT_INDEX_FILE="$work/index" git -C "$repo" update-index -z --add --remove --stdin || exit 1
-tree="$(GIT_INDEX_FILE="$work/index" git -C "$repo" write-tree)" || exit 1
-git -C "$repo" archive --format=tar "$tree" >"$work/snapshot.tar" || exit 1
+# `git add -A`, which refuses a pathspec naming an ignored tmp/. The objects it
+# writes go to a scratch store that borrows the repository's as an alternate,
+# so the repository gains none.
+(
+  cd "$repo" || exit 1
+  cp "$(git rev-parse --git-path index)" "$work/index" || exit 1
+  mkdir "$work/objects" || exit 1
+  GIT_ALTERNATE_OBJECT_DIRECTORIES="$(git rev-parse --path-format=absolute --git-common-dir)/objects" || exit 1
+  export GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_INDEX_FILE="$work/index" GIT_OBJECT_DIRECTORY="$work/objects"
+  git ls-files -z --cached --others --exclude-standard -- . ':(exclude)tmp' |
+    git update-index -z --add --remove --stdin || exit 1
+  tree="$(git write-tree)" || exit 1
+  git archive --format=tar "$tree" >"$work/snapshot.tar"
+) || exit 1
 
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
   GIT_AUTHOR_NAME=test-release GIT_AUTHOR_EMAIL=test-release@example.invalid \
