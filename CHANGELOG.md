@@ -78,7 +78,8 @@ and `q` keep theirs.
   → `as_any()`, `into_value()` → `into_any()`.
 - `[Value::try_from(a)?, Value::try_from(b)?]` as `Value::table`'s columns
   does not infer which `Value` each is: pass `a` and `b` as they are when
-  they share a type, widen one with `into_any()`, or write `table!`.
+  they share a type, name the array's type, `let cols: [Value; 2] = [..]`,
+  or write `table!`.
 - `Value::i64(x)` and `Value::f64(x)` → `Value::try_from(x)?`, which refuses
   `i64::MIN` and NaN; `Value::bool(b)` → `Value::from(b)`.
 - `Value::i32(x)`, `i16`, `f32`, `date_days`, `time_millis`,
@@ -131,8 +132,10 @@ and `q` keep theirs.
   nothing, → `set(i, value)`, which clears the null.
 - `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(&k)` →
   `keys()`, `values()`, `len()` and `get(k)` on `Value<Dict>`. `get` takes
-  anything that converts into a value, so `get(&k)` still compiles and
-  `get(sym("a"))` needs no `Value` built first.
+  anything that converts into a value, so `get(&k)` still compiles for a
+  named `k` and `get(sym("a"))` needs no `Value` built first. A key built
+  in the call, `get(&x.try_into()?)` or `get(&x.into())`, no longer
+  infers: pass `x` itself.
   `Value::dict(keys, values)` returns a `Result`: add `?`.
 - `insert_row(&[Value::sym("A"), Value::f64(1.5)])` →
   `insert_row(row![sym("A"), 1.5])`, and
@@ -641,7 +644,8 @@ and `q` keep theirs.
 - **A function that takes any value takes anything that converts into
   one.** `set_global`, `ipc::Connection::send`, `send_timeout` and
   `send_async`, `q::Connection::send`, `q::Subscription::send`, `push` on a
-  list and `Value::dict` take `impl TryInto<Value, Error: Into<Error>>`: a
+  list, `Value::dict` and a dict's `get` take
+  `impl TryInto<Value, Error: Into<Error>>`: a
   handle of any kind, by value or by reference, an `i64`, `f64` or `bool`,
   or a `Vec`, array, slice, `&Vec` or `&[T; N]` of them.
   `rt.set_global("x", 42)` stores an i64 atom, as the engine's own `42` is.
@@ -1452,10 +1456,11 @@ and `q` keep theirs.
   column and takes columns of mixed types; like `row!`, it converts each
   column with `Value::try_from(x)?`, whose `?` returns from the function it
   is written in. `Value::table_from(&names, &cols)` takes slices or `Vec`s
-  and checks the count when it runs, with `ErrorCode::Domain`; it is the
-  way to zero columns, as `Value::table([], [])` cannot infer its types,
-  and a table's `column_names()` feed it through `as_str()?`. Nothing caps
-  a table's width.
+  and checks the count when it runs, with `ErrorCode::Domain`. It is the
+  way to zero columns, which state the name type, as neither
+  `Value::table([], [])` nor `Value::table_from(&[], [])` can infer it:
+  `Value::table_from::<&str>(&[], [])`. A table's `column_names()` feed it
+  through `as_str()?`. Nothing caps a table's width.
 
 - **Breaking: a row and its columns are arrays of `Value`, built with
   `row!` and `columns!`; a dict's key takes any value.** `insert_row`,
@@ -1470,7 +1475,9 @@ and `q` keep theirs.
   `rayforce::Error`, and a NaN or an `i64::MIN`, the core's nulls, makes it
   return `ErrorCode::Range`. `Value<Dict>::get` takes its key by the
   argument rule, as `Value::dict` takes its keys, so `d.get(sym("a"))`
-  needs no `Value` built first and `d.get(&key)` still compiles. A lambda's
+  needs no `Value` built first and `d.get(&key)` still compiles for a
+  named `key`. A key built in the call, `&x.try_into()?` or `&x.into()`,
+  no longer infers: pass `x` itself. A lambda's
   `call` and `apply` take `&[T; N]` and `&Vec<T>` too.
 
 - **Breaking: `set_null(i)` takes no flag.** `set_null(i, false)` did

@@ -114,7 +114,7 @@ View on GitHub
 <div class="bento-card bento-card-brand-gold">
 <div class="bento-card-content">
 <h3><strong>Type-Safe &amp; Zero-Copy</strong></h3>
-<p>A full value model — atoms, vectors, lists, dicts, tables — with std <code>From</code>/<code>TryFrom</code> conversions and <code>jiff</code> temporals, <code>chrono</code> optional.</p>
+<p>A full value model — atoms, vectors, lists, dicts, tables — with std <code>From</code>/<code>TryFrom</code> conversions, std time, and <code>jiff</code> or <code>chrono</code> temporals on request.</p>
 </div>
 </div>
 </a>

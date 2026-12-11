@@ -80,8 +80,10 @@ Runtime::scope(|_rt| {
 
 `Value::table_from(&names, columns)` takes names and columns whose count is
 known only at run time: slices or `Vec`s. It checks that the counts match
-when it runs, and it is the way to a table of zero columns, whose literal
-`Value::table([], [])` cannot infer its types. A table's `column_names()` are
+when it runs, and it is the way to a table of zero columns. Neither
+`Value::table([], [])` nor `Value::table_from(&[], [])` can infer the type of
+the names, so zero columns state it: `Value::table_from::<&str>(&[], [])`, as
+the example below does. A table's `column_names()` are
 `TextBuf`s, which give a `&str` through `as_str()?`:
 
 ```rust

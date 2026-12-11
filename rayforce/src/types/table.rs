@@ -24,8 +24,9 @@ impl Value<Table> {
     /// `[Value; N]`, or through [`table!`](crate::table), which writes each
     /// name beside its column; `[x.into(), y.into()]` does not infer. Names
     /// and columns counted at run time go through
-    /// [`table_from`](Self::table_from), as zero columns do:
-    /// `Value::table([], [])` cannot infer its types.
+    /// [`table_from`](Self::table_from), as zero columns do. Empty arrays
+    /// leave the name type unknown, so zero columns state it:
+    /// `Value::table_from::<&str>(&[], [])`.
     ///
     /// The table holds its own reference to each column; the caller's
     /// `Value`s remain valid.

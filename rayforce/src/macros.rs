@@ -114,7 +114,8 @@ macro_rules! columns {
 /// in a native `Vec`, the core's nulls, returns
 /// [`ErrorCode::Range`](crate::ErrorCode::Range). The names are one type,
 /// such as string literals. Zero columns do not infer: write
-/// [`Value::table_from`](crate::Value::table_from).
+/// [`Value::table_from`](crate::Value::table_from) with the name type
+/// stated, `Value::table_from::<&str>(&[], [])`.
 ///
 /// ```
 /// use rayforce::text::sym;
