@@ -231,6 +231,11 @@ impl RequestEnd {
     /// ([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962)),
     /// and its own query log keeps at most the code.
     ///
+    /// It is the core's copy of the error, not the one a handler returned:
+    /// [`ErrorCode::Other`] reads back as [`ErrorCode::Domain`], as the
+    /// [`env`](crate::env) docs say, the message is the core's, at most
+    /// 255 bytes, and a cause the handler's error carried is gone.
+    ///
     /// ```
     /// # use rayforce::ipc::{Ended, RequestEnd};
     /// fn log(end: &RequestEnd) {

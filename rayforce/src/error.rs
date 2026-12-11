@@ -87,8 +87,9 @@ pub enum ErrorCode {
     Name,
     /// One of the core's limits reached: an input or output size, a nesting
     /// depth, the number of connections, or the one live runtime a process
-    /// may have, held by another thread's [`Runtime::scope`](crate::Runtime::scope).
-    /// Back off and retry.
+    /// may have, held by another thread's [`Runtime::scope`](crate::Runtime::scope),
+    /// which a retry once that scope ends gets. A size or a depth does not
+    /// change with a retry.
     Limit,
     /// A reserved name: binding, setting or deleting a name that starts with
     /// `.` (the system namespaces' prefix), or writing a stored column whose

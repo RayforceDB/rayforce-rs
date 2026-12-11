@@ -273,7 +273,7 @@
 //! # Features
 //!
 //! No feature is on by default; std's `SystemTime` and `Duration` convert
-//! with none, as *Time* above shows. Each of the two below is a time library
+//! with none, as *Time* above shows. Each feature below is a time library
 //! you opt into:
 //!
 //! - `jiff`: the time types convert to and from jiff's `civil::Date`,

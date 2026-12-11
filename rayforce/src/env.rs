@@ -51,7 +51,9 @@
 //!   [RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
 //!   [RayforceDB/rayforce-q#69](https://github.com/RayforceDB/rayforce-q/issues/69)).
 //!   A request an [`ipc::Server`](crate::ipc::Server) serves keeps it in the
-//!   request log, as [`RequestEnd::error`](crate::ipc::RequestEnd::error);
+//!   request log, once
+//!   [`ServeOptions::request_log`](crate::ipc::ServeOptions::request_log)
+//!   turns the log on, as [`RequestEnd::error`](crate::ipc::RequestEnd::error);
 //!   on the q wire and on a client connection nothing does, so a push
 //!   handler catches its own failure and records it itself.
 //! - A panic in it does not unwind into the core. The call fails with an

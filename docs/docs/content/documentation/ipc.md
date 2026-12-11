@@ -352,9 +352,10 @@ frees it, and its only trace is one line on stderr
 ([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962),
 [RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
 [RayforceDB/rayforce-q#69](https://github.com/RayforceDB/rayforce-q/issues/69)).
-A request an `ipc::Server` serves keeps it in the request log, where
-`end.error()` gives it. On the q wire and on a client connection nothing does:
-catch the failure inside the handler, and record it there.
+A request an `ipc::Server` serves keeps it in the request log, once
+`ServeOptions::request_log(n)` turns the log on, where `end.error()` gives it.
+On the q wire and on a client connection nothing does: catch the failure inside
+the handler, and record it there.
 ///
 
 /// note | A handler never runs in parallel

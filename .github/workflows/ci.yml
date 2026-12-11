@@ -147,7 +147,7 @@ jobs:
       - name: Test
         run: make test CORE=${{ matrix.core }}
 
-      # Two feature legs, one per opt-in time library. The steps above build
+      # A feature leg per opt-in time library. The steps above build
       # the default features, which have none, so jiff's code and chrono's
       # each compile only in their own leg. Once each is enough: a feature
       # gates conversions, not anything the core's flavour or the platform
