@@ -1,12 +1,13 @@
 //! The splayed format.
 
-use super::{check_path, path_atom};
+use super::{check_path, path_atom, SYM_FILE};
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::types::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::borrow::Cow;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 
 /// A table as a directory with a file per column. A load maps the column
@@ -16,8 +17,10 @@ use std::path::{Component, Path, PathBuf};
 /// needs to read the symbols back, so save and load name the same one. It
 /// is the file [`sym`](Self::sym) names, or else:
 ///
-/// - with [`Splayed::new`], `<dir>/.sym`, the core's own default, for
-///   `dir` given whole;
+/// - with [`Splayed::new`], the core's own default for `dir` given whole:
+///   `<dir>/.sym`, or `<grandparent>/.sym` when the parent's name is digits
+///   and dots, as a partition's is, so `db/2024.01.15/trades` keeps its
+///   symbols in `db/.sym`;
 /// - with [`Splayed::in_db`], `<root>/.sym`, shared by every table under
 ///   the root, each at `<root>/<name>`.
 ///
@@ -68,7 +71,8 @@ pub struct Splayed {
 
 impl Splayed {
     /// The format for a table at a directory given whole, its symbol file
-    /// at `<dir>/.sym` unless [`sym`](Self::sym) names another.
+    /// at the core's default, which the [type's docs](Self) give, unless
+    /// [`sym`](Self::sym) names another.
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -78,12 +82,19 @@ impl Splayed {
     /// `<root>/<name>`, and one symbol file, `<root>/.sym`, which they all
     /// share, unless [`sym`](Self::sym) names another. A name may hold
     /// several components, such as `2024.01.15/trades`, a partition that
-    /// [`Parted`](super::Parted) reads.
+    /// [`Parted`](super::Parted) reads. A name that is empty or absolute, or
+    /// has a `..` component, or one that starts with `.`, as the root's
+    /// `.sym` and the core's other files do, is refused with
+    /// [`ErrorCode::Domain`].
     ///
-    /// `<root>/.sym` is not the `<dir>/.sym` that [`Splayed::new`] uses for
-    /// the same directory, so a table saved with `Splayed::new()` at
-    /// `<root>/<name>` keeps its own symbol file, which a load through
-    /// `in_db` refuses rather than decode with the root's.
+    /// Under the root's `.sym`, a save or load refuses with
+    /// [`ErrorCode::Domain`] a table with a symbol file in a directory on the
+    /// way to it, from `<root>/<first component>` down to `<root>/<name>`:
+    /// [`Splayed::new`] with no `sym` leaves one at `<root>/<name>/.sym`, and
+    /// `in_db` on a lower root leaves one at that root. The table's symbols
+    /// may be in that file, and the root's would decode them into others with
+    /// no error. A table saved with a [`sym`](Self::sym) leaves no file on the
+    /// way, so nothing stops a load of it with the root's `.sym`.
     #[must_use]
     pub fn in_db(root: impl Into<PathBuf>) -> Self {
         Self {
@@ -110,12 +121,12 @@ impl Splayed {
     ///
     /// [`ErrorCode::Io`] when a file cannot be written;
     /// [`ErrorCode::Range`], before anything is written, for an empty path
-    /// or one past the [lengths](Self#path-lengths);
+    /// or root, or one past the [lengths](Self#path-lengths);
     /// [`ErrorCode::Domain`] for a path holding a NUL, and under `in_db`
-    /// for a name that is empty, absolute or climbs out of the root with
-    /// `..`; [`ErrorCode::Oom`] when the core cannot allocate the string
-    /// that carries a path or make the text of a column name; the core's
-    /// error for a path it refuses.
+    /// for a name it refuses or a symbol file on the way to the table, as
+    /// [`in_db`](Self::in_db) gives them; [`ErrorCode::Oom`] when the core
+    /// cannot allocate the string that carries a path or make the text of a
+    /// column name; the core's error for a path it refuses.
     pub fn save(&self, table: &Value<Table>, dir: impl AsRef<Path>) -> Result<()> {
         self.save_at(table, dir.as_ref())
     }
@@ -166,12 +177,11 @@ impl Splayed {
     ///
     /// [`ErrorCode::Io`] when `dir` or a column file cannot be read;
     /// [`ErrorCode::Range`], before anything is read, for an empty path or
-    /// one past the [lengths](Self#path-lengths); [`ErrorCode::Domain`] for
-    /// a path holding a NUL,
-    /// under `in_db` for a name that is empty, absolute or climbs out of the
-    /// root with `..`, and under `in_db` with no [`sym`](Self::sym) for a
-    /// table that has its own `<root>/<name>/.sym`, saved with
-    /// [`Splayed::new`]; the core's error for a path it refuses and for files
+    /// root, or one past the [lengths](Self#path-lengths);
+    /// [`ErrorCode::Domain`] for a path holding a NUL, and under `in_db` for
+    /// a name it refuses or a symbol file on the way to the table, as
+    /// [`in_db`](Self::in_db) gives them; the core's error for a path it
+    /// refuses and for files
     /// that are not a splayed table; [`ErrorCode::Oom`] when the core cannot
     /// allocate the string that carries a path.
     pub fn load(&self, _rt: &Runtime, dir: impl AsRef<Path>) -> Result<Value<Table>> {
@@ -181,17 +191,6 @@ impl Splayed {
     fn load_at(&self, dir: &Path) -> Result<Value<Table>> {
         assert_on_runtime_thread("Splayed::load");
         let (dir, sym) = self.paths("Splayed::load", dir)?;
-        if self.root.is_some() && self.sym.is_none() && dir.join(".sym").exists() {
-            return Err(Error::msg(
-                ErrorCode::Domain,
-                format!(
-                    "Splayed::load: {} has its own symbol file, so it was saved with \
-                     Splayed::new(), and the root's .sym would decode its symbols wrongly; \
-                     load it with Splayed::new(), or name its .sym with sym()",
-                    dir.display()
-                ),
-            ));
-        }
         check_path("Splayed::load", "dir", &dir, 0)?;
         if let Some(sym) = &sym {
             check_path("Splayed::load", "symbol file", sym, 0)?;
@@ -217,7 +216,8 @@ impl Splayed {
 
     /// The table's directory and its symbol file, `None` for the core's
     /// default: `dir` itself, or `<root>/<dir>` under `in_db`, whose name
-    /// must stay under the root.
+    /// must stay under the root. Refuses the names and the symbol files on
+    /// the way that [`in_db`](Self::in_db)'s docs give.
     fn paths<'a>(
         &'a self,
         call: &str,
@@ -227,23 +227,71 @@ impl Splayed {
         let Some(root) = &self.root else {
             return Ok((Cow::Borrowed(dir), named));
         };
-        let refused = if dir.is_absolute() {
-            "is absolute"
-        } else if dir.components().any(|c| c == Component::ParentDir) {
-            "climbs out with `..`"
-        } else if !dir.components().any(|c| matches!(c, Component::Normal(_))) {
-            "is empty"
-        } else {
-            let sym = named.unwrap_or_else(|| Cow::Owned(root.join(".sym")));
-            return Ok((Cow::Owned(root.join(dir)), Some(sym)));
-        };
-        Err(Error::msg(
-            ErrorCode::Domain,
-            format!(
-                "{call}: the table name {:?} {refused}; under Splayed::in_db a name \
-                 stays under the root",
-                dir.display().to_string()
-            ),
-        ))
+        check_path(call, "root", root, 0)?;
+        if let Some(refused) = refused_name(dir) {
+            return Err(Error::msg(
+                ErrorCode::Domain,
+                format!(
+                    "{call}: under Splayed::in_db the table name {:?} {refused}",
+                    dir.display().to_string()
+                ),
+            ));
+        }
+        let table = root.join(dir);
+        if named.is_some() {
+            return Ok((Cow::Owned(table), named));
+        }
+        if let Some(own) = own_sym_file(root, dir) {
+            return Err(Error::msg(
+                ErrorCode::Domain,
+                format!(
+                    "{call}: {own} is a symbol file on the way to {table}, which Splayed::new() \
+                     or Splayed::in_db at a lower root writes, so the table's symbols may not \
+                     be in the root's .sym; name the file they are in with sym(), on save and \
+                     on load alike, or remove it if no table uses it",
+                    own = own.display(),
+                    table = table.display()
+                ),
+            ));
+        }
+        Ok((Cow::Owned(table), Some(Cow::Owned(root.join(SYM_FILE)))))
     }
+}
+
+/// Why `in_db` refuses the table name `name`, or `None` when it takes it.
+fn refused_name(name: &Path) -> Option<&'static str> {
+    let normal = || {
+        name.components().filter_map(|c| match c {
+            Component::Normal(part) => Some(part),
+            _ => None,
+        })
+    };
+    if name.is_absolute() {
+        Some("is absolute; a name stays under the root")
+    } else if name.components().any(|c| c == Component::ParentDir) {
+        Some("has a `..` component; a name stays under the root")
+    } else if normal().any(|part| part.as_bytes().starts_with(b".")) {
+        Some("has a component that starts with `.`, as the core's own files under the root do")
+    } else if normal().next().is_none() {
+        Some("is empty")
+    } else {
+        None
+    }
+}
+
+/// The deepest symbol file in a directory from `<root>/<first component of
+/// name>` down to `<root>/<name>`, the root's own left out.
+fn own_sym_file(root: &Path, name: &Path) -> Option<PathBuf> {
+    let mut dir = root.to_path_buf();
+    let mut found = None;
+    for c in name.components() {
+        if let Component::Normal(part) = c {
+            dir.push(part);
+            let sym = dir.join(SYM_FILE);
+            if sym.exists() {
+                found = Some(sym);
+            }
+        }
+    }
+    found
 }

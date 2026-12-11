@@ -1,12 +1,13 @@
 //! The parted format.
 
-use super::{check_path, path_atom};
-use crate::error::{owned, Result};
+use super::{check_path, path_atom, SYM_FILE};
+use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::text::sym;
 use crate::types::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 
 /// A table kept in partitions: each subdirectory of a database root, such
@@ -52,19 +53,43 @@ impl Parted {
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) when the root cannot be read
     /// or holds no partition;
     /// [`ErrorCode::Range`](crate::ErrorCode::Range), before anything is
-    /// read, for an empty root or one past the longest path the core holds,
-    /// as [`Splayed`'s lengths](super::Splayed#path-lengths) count it,
-    /// and for an empty `name`, the symbol null;
+    /// read, for an empty root or one with no room for the `/.sym` the core
+    /// adds to it in the longest path it holds, as
+    /// [`Splayed`'s lengths](super::Splayed#path-lengths) count it, and for
+    /// an empty `name`, the symbol null;
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a root holding a
-    /// NUL; the core's error for a name that is not a plain name and for
-    /// partitions it cannot load; [`ErrorCode::Oom`](crate::ErrorCode::Oom)
-    /// when the core cannot allocate the string that carries the path.
+    /// NUL, and for a partition holding a symbol file of its own, at
+    /// `<partition>/.sym` or `<partition>/<name>/.sym`, as
+    /// [`Splayed::in_db`](super::Splayed::in_db) on the partition writes:
+    /// the core decodes every partition with the root's `.sym`, which would
+    /// read its symbols wrongly; the core's error for a name that is not a
+    /// plain name and for partitions it cannot load;
+    /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot
+    /// allocate the string that carries the path.
     pub fn load(&self, _rt: &Runtime, name: &str) -> Result<Value<Table>> {
         assert_on_runtime_thread("Parted::load");
-        check_path("Parted::load", "root", &self.root, 0)?;
+        // The core builds `<root>/.sym` in the longest path it holds.
+        check_path(
+            "Parted::load",
+            "root",
+            &self.root,
+            "/".len() + SYM_FILE.len(),
+        )?;
         let root = path_atom(&self.root)?;
-        let name = Value::try_from(sym(name))?;
-        let mut args = [root.as_ptr(), name.as_ptr()];
+        let name_sym = Value::try_from(sym(name))?;
+        if let Some(own) = self.partition_sym_file(name) {
+            return Err(Error::msg(
+                ErrorCode::Domain,
+                format!(
+                    "Parted::load: {} is a symbol file inside a partition, but the core \
+                     decodes every partition with {}, which would read its symbols wrongly; \
+                     a partition written with Splayed::in_db on the root keeps none of its own",
+                    own.display(),
+                    self.root.join(SYM_FILE).display()
+                ),
+            ));
+        }
+        let mut args = [root.as_ptr(), name_sym.as_ptr()];
         // SAFETY: on the runtime's thread (asserted above). The builtin only
         // reads its `n` arguments and keeps none (`ray_get_parted_fn`,
         // src/ops/system.c); both are live until the call returns.
@@ -72,5 +97,34 @@ impl Parted {
         // SAFETY: the builtin answers an owned table or error, not yet used, on
         // this thread: what `owned` takes.
         unsafe { owned(r) }?.try_into()
+    }
+
+    /// A symbol file at `<partition>/.sym` or `<partition>/<name>/.sym`, for
+    /// each entry of the root the core reads as a partition: a name of
+    /// digits and dots (`collect_part_dirs`, src/store/part.c). `None` when
+    /// the root cannot be read, or `name` is not one the core takes, which
+    /// the core then reports: it refuses a name with a `/`, a `\` or a `..`,
+    /// or that starts with `.` (`ray_read_parted`, src/store/part.c), and
+    /// `<partition>/../.sym` would be the root's own.
+    fn partition_sym_file(&self, name: &str) -> Option<PathBuf> {
+        if name.contains(['/', '\\']) || name.contains("..") || name.starts_with('.') {
+            return None;
+        }
+        for entry in std::fs::read_dir(&self.root).ok()?.flatten() {
+            let part = entry.file_name();
+            let bytes = part.as_bytes();
+            let partition = bytes.first().is_some_and(|&b| b != b'.')
+                && bytes.iter().all(|&b| b == b'.' || b.is_ascii_digit());
+            if !partition {
+                continue;
+            }
+            let dir = self.root.join(&part);
+            for sym in [dir.join(SYM_FILE), dir.join(name).join(SYM_FILE)] {
+                if sym.exists() {
+                    return Some(sym);
+                }
+            }
+        }
+        None
     }
 }

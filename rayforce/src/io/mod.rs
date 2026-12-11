@@ -58,6 +58,10 @@ use std::path::Path;
 
 assert_send_sync!(Csv, Splayed, Parted);
 
+/// The symbol file's name, in a splayed table's directory or a database
+/// root, as the core writes it (`splay_resolve_sym`, src/ops/system.c).
+const SYM_FILE: &str = ".sym";
+
 /// The longest path the core's splayed and parted builtins hold:
 /// `char dir[1024]` and `char path[1024]` with the NUL (src/ops/system.c,
 /// src/store/splay.c).
@@ -65,7 +69,7 @@ const CORE_PATH_MAX: usize = 1023;
 
 /// Refuse, with [`ErrorCode::Range`], a path the core would misreport or
 /// drop: empty, or past [`CORE_PATH_MAX`] bytes, or past it once the core
-/// writes `room` bytes after it. The core drops a trailing `/` before it
+/// adds `room` bytes after it. The core drops a trailing `/` before it
 /// appends, so those bytes are not counted against `room`. `call` and
 /// `what` name the call and the path in the refusal.
 fn check_path(call: &str, what: &str, path: &Path, room: usize) -> Result<()> {
@@ -88,7 +92,7 @@ fn check_path(call: &str, what: &str, path: &Path, room: usize) -> Result<()> {
         let after = if room == 0 {
             String::new()
         } else {
-            format!(" with the {room} bytes the save writes after it")
+            format!(" with the {room} bytes the core adds after it")
         };
         return Err(Error::msg(
             ErrorCode::Range,

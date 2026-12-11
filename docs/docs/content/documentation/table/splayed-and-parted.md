@@ -12,7 +12,9 @@ reading them into memory. The formats are `Splayed` and `Parted`, in
 `Splayed::new().save(&table, dir)` writes the table into directory `dir`, one
 file per column, and `Splayed::new().load(rt, dir)` reads it back. Symbol
 columns are written as positions in a **symbol file**, at `dir/.sym` unless
-`sym(path)` names another. One `Splayed` value holds that choice for both
+`sym(path)` names another. When the parent's name is digits and dots, as a
+partition's is, the core keeps it one level up: `db/2024.01.15/trades` has its
+symbols in `db/.sym`. One `Splayed` value holds that choice for both
 directions, so keep it in a `let` and save and load through it. Paths are
 path-like: a `&str`, a `Path` or a `PathBuf`.
 
@@ -44,18 +46,20 @@ Runtime::scope(|rt| {
 ```
 
 !!! warning "Load with the symbol file you saved with"
-    A table saved with `sym(path)` loads only with the **same** path. One
-    saved without loads without, which finds `dir/.sym` again. A table with no
-    symbol column needs no symbol file at all.
+    A table saved with `sym(path)` reads its symbols back only with the
+    **same** path. A load with another symbol file reads other symbols, with
+    no error, whenever that file holds at least as many as the table's. One
+    saved without loads without, which finds the core's default again. A
+    table with no symbol column needs no symbol file at all.
 
 ## A database folder — `Splayed::in_db`
 
 `Splayed::in_db(root)` keeps each table at `root/<name>` and one symbol file,
 `root/.sym`, which every table under the root shares; `save` and `load` take
 the table's name. A name may hold several components, such as
-`2024.01.15/trades`. A name that is empty, absolute, or climbs out of the root
-with `..` is refused with `ErrorCode::Domain`. `sym(path)` still wins over
-`root/.sym`.
+`2024.01.15/trades`. A name that is empty or absolute, or has a `..` component,
+or one that starts with `.`, as `root/.sym` does, is refused with
+`ErrorCode::Domain`. `sym(path)` still wins over `root/.sym`.
 
 ```rust
 # use rayforce::io::Splayed;
@@ -78,15 +82,21 @@ Runtime::scope(|rt| {
 
 !!! warning "`in_db` and `new` keep the symbols apart"
     A table saved with `Splayed::new()` at `root/trades` keeps its own
-    `root/trades/.sym`, which `root/.sym` would decode wrongly. A load of it
-    through `in_db` is refused with `ErrorCode::Domain`; load it with
-    `Splayed::new()`, or name its symbol file with `sym`.
+    `root/trades/.sym`, which `root/.sym` would decode wrongly, and one saved
+    with `Splayed::in_db(root.join("2024.01.15"))` has its symbols in
+    `root/2024.01.15/.sym`. Through `in_db(root)` with no `sym`, a load or a
+    save of a table with a symbol file in a directory on the way to it is
+    refused with `ErrorCode::Domain`: name the file its symbols are in with
+    `sym`, on both ends, or remove that file if no table uses it. A table
+    saved with `sym(path)` leaves no such file, so nothing stops a load of it
+    through `root/.sym`.
 
 The core holds a path in 1024 bytes with its NUL. A load takes a path of up to
 1023 bytes. A save takes less, because it writes files after the path: the
 table's directory leaves room for `/.write.lock`, or `/<column>.tmp` for a
-longer column name, and the symbol file for `.tmp`. An empty path, or one past
-that, is refused with `ErrorCode::Range` before anything is written or read.
+longer column name, and the symbol file for `.tmp`; a parted root leaves room
+for the `/.sym` the core adds to it. An empty path, or one past that, is
+refused with `ErrorCode::Range` before anything is written or read.
 The core writes the symbol file at its real path, so a relative path or a
 symlink can still make it too long, and the core then fails the save with
 `ErrorCode::Io`.
@@ -99,7 +109,9 @@ with the symbols in the root's `.sym`. `Parted::in_db(root).load(rt, name)`
 loads the named table across every partition as one table, with the
 partition's key as its first column. `Parted` has no save in this release:
 write each partition with `Splayed::in_db(root)`, naming it
-`<partition>/<name>`.
+`<partition>/<name>`. The core decodes every partition with `root/.sym`, so a
+load refuses, with `ErrorCode::Domain`, a partition that holds a symbol file of
+its own, as `Splayed::in_db` on the partition writes.
 
 ```rust
 # use rayforce::io::{Parted, Splayed};

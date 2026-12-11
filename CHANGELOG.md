@@ -689,16 +689,24 @@ and `q` keep theirs.
     `column_types` names the types, as `read_csv` required, and a save
     ignores them.
   - `Splayed::new()` keeps a table at the directory given, its symbols in
-    `<dir>/.sym`; `Splayed::in_db(root)` keeps each table at
-    `<root>/<name>` and their symbols in one `<root>/.sym`. `sym(path)`
-    names another symbol file in both. Under `in_db` a name that is empty,
-    absolute or climbs out of the root with `..` is refused with
-    `ErrorCode::Domain`, and so is a load of a table with its own
-    `<root>/<name>/.sym` and no `sym`, saved with `Splayed::new()`, which
-    the root's `.sym` decoded into other symbols without an error.
-  - `Parted::in_db(root).load(rt, name)` refuses an empty root, or one past
-    the 1023 bytes the core holds, with `ErrorCode::Range`, as `Splayed`
-    refuses its paths.
+    `<dir>/.sym`, or in `<grandparent>/.sym` when the parent's name is
+    digits and dots, as a partition's is; `Splayed::in_db(root)` keeps
+    each table at `<root>/<name>` and their symbols in one `<root>/.sym`.
+    `sym(path)` names another symbol file in both. Under `in_db` an empty
+    root is refused with `ErrorCode::Range`, and a name that is empty or
+    absolute, or has a `..` component or one that starts with `.`, with
+    `ErrorCode::Domain`. With no `sym`, a load or save through `in_db` of a
+    table with a symbol file in a directory on the way to it is refused
+    with `ErrorCode::Domain` too: `Splayed::new()` leaves one at
+    `<root>/<name>/.sym`, `in_db` on a partition at the partition, and the
+    root's `.sym` decoded the table into other symbols without an error. A
+    table saved with a `sym` of its own leaves no such file, so nothing
+    stops a load of it with the root's `.sym`.
+  - `Parted::in_db(root).load(rt, name)` refuses an empty root, or one with
+    no room for the `/.sym` the core adds to it in the 1023 bytes it holds,
+    with `ErrorCode::Range`, as `Splayed` refuses its paths. A partition
+    with a symbol file of its own is refused with `ErrorCode::Domain`: the
+    core decodes every partition with `<root>/.sym`.
 
 - **Breaking: counts are `usize`, paths are path-like, and CSV column
   types are element types.** Move each call:

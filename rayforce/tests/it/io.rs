@@ -623,6 +623,115 @@ fn splayed_in_db_refuses_a_table_saved_with_its_own_symbol_file() {
     .unwrap();
 }
 
+/// A save through `in_db` into a table that has its own `.sym` is refused
+/// too: it would encode against `<root>/.sym` and leave the own file, which
+/// a later load could take for the table's.
+#[test]
+fn splayed_in_db_refuses_a_save_over_a_table_with_its_own_symbol_file() {
+    Runtime::scope(|rt| {
+        let root = fresh_dir("in_db_resave");
+        Splayed::new().save(&sample_table(), root.join("trades"))?;
+        let other = table! { "sym" => [sym("x"), sym("y")] }?;
+        let err = Splayed::in_db(&root).save(&other, "trades").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        assert!(
+            !root.join(".sym").exists(),
+            "a refused save wrote the root's .sym"
+        );
+        let back = Splayed::new().load(rt, root.join("trades"))?;
+        assert_eq!(back.to_string(), sample_table().to_string());
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A partition saved under its own root keeps its own `.sym`. Below the
+/// database root it would be decoded with `<db>/.sym`: a load through
+/// `in_db(db)` of a name under it is refused, and so is a parted load.
+#[test]
+fn a_symbol_file_inside_a_partition_is_refused_under_the_database_root() {
+    Runtime::scope(|rt| {
+        let db = fresh_dir("partition_own_sym");
+        let other = table! { "sym" => [sym("x"), sym("y"), sym("z")], "v" => [1_i64, 2, 3] }?;
+        Splayed::in_db(&db).save(&other, "2024.01.16/trades")?;
+        let own = table! { "sym" => [sym("AAPL"), sym("MSFT")], "v" => [10_i64, 20] }?;
+        Splayed::in_db(db.join("2024.01.15")).save(&own, "trades")?;
+        assert!(db.join("2024.01.15/.sym").exists());
+        let err = Splayed::in_db(&db)
+            .load(rt, "2024.01.15/trades")
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "splayed: {err}");
+        let err = Parted::in_db(&db).load(rt, "trades").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "parted: {err}");
+        let back = Splayed::in_db(db.join("2024.01.15")).load(rt, "trades")?;
+        assert_eq!(back.to_string(), own.to_string());
+        let _ = std::fs::remove_dir_all(&db);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A parted name that is not a plain name goes to the core, which refuses
+/// it: `<partition>/../.sym` is the root's own `.sym`, not a partition's.
+#[test]
+fn a_parted_name_that_is_not_plain_is_the_cores_error() {
+    Runtime::scope(|rt| {
+        let db = fresh_dir("parted_plain_name");
+        Splayed::in_db(&db).save(&sample_table(), "2024.01.15/trades")?;
+        assert!(db.join(".sym").exists());
+        let err = Parted::in_db(&db).load(rt, "..").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert!(err.to_string().contains("plain name"), "{err}");
+        let _ = std::fs::remove_dir_all(&db);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A name with a component that starts with `.` is refused under `in_db`:
+/// the root's `.sym` and the core's other files have such names, and the
+/// core's parted loader refuses them too.
+#[test]
+fn splayed_in_db_refuses_a_name_with_a_dot_led_component() {
+    Runtime::scope(|rt| {
+        let root = fresh_dir("in_db_dot");
+        let db = Splayed::in_db(&root);
+        let other = table! { "sym" => [sym("x"), sym("y")] }?;
+        db.save(&other, "other")?;
+        let plain = table! { "v" => [1_i64, 2] }?;
+        for name in [".sym", ".sym.lk", "other/.sym", ".hidden/t"] {
+            let err = db.save(&plain, name).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "save {name:?}: {err}");
+            let err = db.load(rt, name).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Domain, "load {name:?}: {err}");
+        }
+        assert_eq!(db.load(rt, "other")?.to_string(), other.to_string());
+        let _ = std::fs::remove_dir_all(&root);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An empty `in_db` root is refused with `Range`, as an empty `Parted` root
+/// is; the save wrote the table and `.sym` into the working directory.
+#[test]
+fn an_empty_in_db_root_is_refused() {
+    Runtime::scope(|rt| {
+        let name = format!("rayforce_rs_empty_root_{}", std::process::id());
+        // The load first: on a build that takes the empty root, it fails
+        // here, before the save can write into the working directory.
+        let err = Splayed::in_db("").load(rt, &name).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "load: {err}");
+        let plain = table! { "v" => [1_i64, 2] }?;
+        let err = Splayed::in_db("").save(&plain, &name).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "save: {err}");
+        assert!(!Path::new(&name).exists(), "a refused save wrote {name}");
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A symbol file named with `sym` wins over `in_db`'s `<root>/.sym`, on
 /// save and on load.
 #[test]
@@ -672,14 +781,16 @@ fn parted_loads_every_partition_as_one_table() {
     .unwrap();
 }
 
-/// A parted root is checked as a splayed dir is: past the 1023 bytes the
-/// core holds, it is refused with `Range` before the core reads it.
+/// A parted root is checked as a splayed dir is, with room for the
+/// `/.sym` the core joins to it in the 1023 bytes it holds: past that, it
+/// is refused with `Range` before the core reads it, where the core
+/// answered `Io`.
 #[test]
 fn a_parted_root_the_core_cannot_hold_is_refused() {
     Runtime::scope(|rt| {
-        let long = path_of_len(&std::env::temp_dir(), 1024);
+        let long = path_of_len(&std::env::temp_dir(), 1019);
         let err = Parted::in_db(&long).load(rt, "trades").unwrap_err();
-        assert_refused_for_length(&err, 1024, 1023);
+        assert_refused_for_length(&err, 1019, 1018);
         Ok(())
     })
     .unwrap();
