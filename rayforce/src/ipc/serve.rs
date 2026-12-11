@@ -232,9 +232,10 @@ impl RequestEnd {
     /// and its own query log keeps at most the code.
     ///
     /// It is the core's copy of the error, not the one a handler returned:
-    /// [`ErrorCode::Other`] reads back as [`ErrorCode::Domain`], as the
-    /// [`env`](crate::env) docs say, the message is the core's, at most
-    /// 255 bytes, and a cause the handler's error carried is gone.
+    /// [`ErrorCode::Other`] and [`ErrorCode::Busy`], which have no code in
+    /// the core, read back as [`ErrorCode::Domain`], as the
+    /// [`env`](crate::env) docs say; the message is the core's, at most 255
+    /// bytes; and a cause the handler's error carried is gone.
     ///
     /// ```
     /// # use rayforce::ipc::{Ended, RequestEnd};
@@ -250,13 +251,7 @@ impl RequestEnd {
         let Ended::Failed(code) = self.ended else {
             return None;
         };
-        let message = self.message.as_ref();
-        Some(Error::msg(
-            code,
-            message
-                .map(|m| m.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-        ))
+        Some(Error::from_core(code, self.message.clone()))
     }
 }
 

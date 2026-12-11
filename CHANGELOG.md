@@ -144,9 +144,9 @@ and `q` keep theirs.
   `Vec` or a `&Vec` of `Value`. The macros convert each argument with
   `Value::try_from(x)?`, so the function they are written in must return a
   `Result` whose error converts from `rayforce::Error`.
-- Still compiles: `insert_columns` and `upsert_columns` given another count
-  of columns than the table has fail with `ErrorCode::Length`, where the
-  core answered `ErrorCode::Domain`.
+- Still compiles: `insert_row`, `insert_columns` and `upsert_columns` given
+  another count of values than the table has columns fail with
+  `ErrorCode::Length`, where the core answered `ErrorCode::Domain`.
 - `type_code()` and `abs_type()` → `ty()`, a `Type`; `is_atom()`,
   `is_vec()`, `is_list()`, `is_dict()` and `is_table()` → `ty()` or
   `downcast_ref`; `is_atom_null()` → `v.ty() == Type::Null`.
@@ -372,9 +372,10 @@ and `q` keep theirs.
 - `RayError` → `Error`. `err.code` → `err.code()`, `err.code_str` →
   `err.code().as_str()`, and `err.message` → `err.to_string()`, which reads
   `<code>: <message>`, where an error the bindings raised read
-  `rayforce error: ...`. The printed code is the core's word, which is not
-  always the variant's name: `ErrorCode::Reserved` prints `reserve`, and
-  `ErrorCode::Other` prints `error`.
+  `rayforce error: ...`. The printed code is `ErrorCode::as_str()`, which is
+  not always the variant's name: `ErrorCode::Reserved` prints the core's
+  `reserve`, `ErrorCode::Other` its `error`, and `ErrorCode::Busy`, which
+  the core has no code for, `busy`.
 - `err.clone()` and `err == other` → gone: compare `err.code()`s.
 - An error of your own → `Error::other(e)` or `Error::new(code, e)`, which
   leaves a `Runtime::scope` closure with `?`. `err.get_ref()`, `get_mut()`
@@ -1128,9 +1129,10 @@ and `q` keep theirs.
   `std::io::Error`.** Its fields are private: read the code with
   `err.code()`, the text with `Display`, and a wrapped error with
   `err.get_ref()` (`get_mut()`, `into_inner()`). `Display` is one line,
-  `<code>: <message>`, where the code is `ErrorCode::as_str()`, the core's
+  `<code>: <message>`, where the code is `ErrorCode::as_str()`: the core's
   own word (`type`, `io`, `reserve` for `ErrorCode::Reserved`, and `error`
-  for `ErrorCode::Other`). An error the bindings raised printed
+  for `ErrorCode::Other`), or `busy` for `ErrorCode::Busy`, which the core
+  has no code for. An error the bindings raised printed
   `rayforce error: ...` before. `code_str` is gone; use
   `err.code().as_str()`. `Error` is no longer `Clone` or `PartialEq`, as
   `std::io::Error` is neither: compare `err.code()`s. `ErrorCode` gains
@@ -1220,9 +1222,9 @@ and `q` keep theirs.
   its code and the core's message, where the end kept the code alone. For an
   ASYNC request it is the only record: the core frees the error
   (RayforceDB/rayforce#1962). It is the core's copy: `ErrorCode::Other`
-  reads back as `ErrorCode::Domain`, the message holds at most 255 bytes,
-  and a cause is gone. A request the loop runs nested in another has no end
-  of its own, so its error is not recorded.
+  and `ErrorCode::Busy` read back as `ErrorCode::Domain`, the message holds
+  at most 255 bytes, and a cause is gone. A request the loop runs nested in
+  another has no end of its own, so its error is not recorded.
 
 - **Breaking: a `Runtime::scope` called while another thread's runs fails
   with `ErrorCode::Busy`, a new code**, where it was `ErrorCode::Other`, the
@@ -1232,8 +1234,9 @@ and `q` keep theirs.
   scope waits on, as by `join`, never does, so a retry loop bounds its
   tries. Or send the work to one long-lived scope. A nested scope cannot
   succeed however often it is retried, and stays `Other`. `ErrorCode::Limit`
-  names only the core's own limits: a size, a depth or a count of
-  connections.
+  names the core's own limits: a size, a depth or a count of connections,
+  and for a connect also out of memory, which the core reports with the
+  same code as a poll that takes no more connections.
 
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
