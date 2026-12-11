@@ -11,9 +11,7 @@ use crate::types::{
 use crate::value::Value;
 use ::serde::de::value::{BytesDeserializer, SeqDeserializer};
 use ::serde::de::Visitor;
-use ::serde::de::{
-    DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess, SeqAccess,
-};
+use ::serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess};
 use ::serde::forward_to_deserialize_any;
 
 /// Every row of `table`, each read into a `T`, in row order.
@@ -330,6 +328,14 @@ impl<'de> Deserializer<'de> for Unread<'_> {
     }
 }
 
+impl IntoDeserializer<'_, Error> for Unread<'_> {
+    type Deserializer = Self;
+
+    fn into_deserializer(self) -> Self {
+        self
+    }
+}
+
 /// One cell, read.
 enum Cell<'t> {
     Null,
@@ -371,10 +377,12 @@ impl<'de> Deserializer<'de> for Cell<'_> {
             Self::Guid(g) => visitor.visit_bytes(&g),
             Self::Text(t) => visitor.visit_str(t.as_str()?),
             Self::TimeText(s) => visitor.visit_string(s),
-            Self::Seq(cells) => visitor.visit_seq(Seq {
-                cells: &cells,
-                idx: 0,
-            }),
+            // serde's own `SeqAccess` refuses the cells a fixed-length
+            // target leaves unread.
+            Self::Seq(cells) => {
+                SeqDeserializer::new((0..cells.len()).map(|idx| Unread { cells: &cells, idx }))
+                    .deserialize_any(visitor)
+            }
         }
     }
 
@@ -422,32 +430,5 @@ impl<'de> Deserializer<'de> for Cell<'_> {
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
         unit unit_struct tuple_struct map struct enum identifier ignored_any
-    }
-}
-
-/// A vector or a list cell's cells, front to back.
-struct Seq<'a> {
-    cells: &'a Cells<'a>,
-    /// The next cell's index.
-    idx: usize,
-}
-
-impl<'de> SeqAccess<'de> for Seq<'_> {
-    type Error = Error;
-
-    fn next_element_seed<T: DeserializeSeed<'de>>(&mut self, seed: T) -> Result<Option<T::Value>> {
-        if self.idx == self.cells.len() {
-            return Ok(None);
-        }
-        let cell = Unread {
-            cells: self.cells,
-            idx: self.idx,
-        };
-        self.idx += 1;
-        seed.deserialize(cell).map(Some)
-    }
-
-    fn size_hint(&self) -> Option<usize> {
-        Some(self.cells.len() - self.idx)
     }
 }

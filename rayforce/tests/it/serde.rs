@@ -7,6 +7,7 @@ use rayforce::types::{
     Date, Guid, Str, Sym, Table, Time, Timespan, Timestamp, Vector, B8, F32, I16, I32, U8,
 };
 use rayforce::{ErrorCode, Runtime, Value};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 /// The table `src` evaluates to.
@@ -451,6 +452,39 @@ fn a_vector_or_list_cell_reads_as_a_sequence() {
         },
     ];
     assert_eq!(rows, want);
+}
+
+#[test]
+fn a_sequence_longer_than_a_fixed_length_target_is_refused() {
+    #[derive(Debug, Deserialize)]
+    struct Row<T> {
+        #[expect(dead_code, reason = "the read fails at the third cell")]
+        xs: T,
+    }
+    #[derive(Debug, Deserialize)]
+    #[expect(dead_code, reason = "the read fails at the third cell")]
+    struct Ab {
+        a: i64,
+        b: i64,
+    }
+    /// The error text of reading `t` into rows whose `xs` is a `T`.
+    fn refusal<T: DeserializeOwned + std::fmt::Debug>(t: &Value<Table>) -> String {
+        let err = from_table::<Row<T>>(t).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        err.to_string()
+    }
+    let want = "domain: row 0: column \"xs\": invalid length 3, expected 2 elements in sequence";
+    Runtime::scope(|rt| {
+        let v = table(rt, "(table [xs] (list (list [1 2 3])))")?;
+        assert_eq!(refusal::<[i64; 2]>(&v), want);
+        assert_eq!(refusal::<Option<[i64; 2]>>(&v), want);
+        assert_eq!(refusal::<(i64, i64)>(&v), want);
+        assert_eq!(refusal::<Ab>(&v), want);
+        let l = table(rt, r#"(table [xs] (list (list (list 1 "x" 2.5))))"#)?;
+        assert_eq!(refusal::<(i64, String)>(&l), want);
+        Ok(())
+    })
+    .unwrap();
 }
 
 #[test]
