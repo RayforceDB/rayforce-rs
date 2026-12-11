@@ -541,8 +541,9 @@ and `q` keep theirs.
   asks for bytes, a GUID as its 16 bytes, a date, time or timestamp as ISO
   8601 text that jiff's and chrono's own `serde` features read, a timespan
   as `i64` nanoseconds, a vector or list cell as a sequence, and a null as
-  `none`. An error names its row and the column it met; a missing
-  field's names its row only. `Error` implements `serde::de::Error`, and
+  `none`. An error names the row, counted from 0, and the column whose
+  cell or name it met; a missing field's error names its row only, and an
+  out-of-memory error neither. `Error` implements `serde::de::Error`, and
   its `custom` answers `ErrorCode::Domain`. Room for every row is reserved
   once row 0 has read; when the allocator refuses it, the rows grow one by
   one, so a later row's error still answers rather than aborting.
