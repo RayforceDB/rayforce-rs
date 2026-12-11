@@ -448,6 +448,15 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   takes, sends it as a sync q frame and decodes the answer; `close` ends the
   connection before the drop would.
 
+- **`Text::new` views any bytes as text, and the text types convert as
+  `Path` and `PathBuf` do.** `Text::new("px")` borrows a `str` or a byte
+  slice as a `&Text`, uncopied, so a `HashSet<TextBuf>` of column names is
+  looked up with `names.contains(Text::new("px"))`. `TextBuf::from` takes a
+  `String`, a `&str` or a `Vec<u8>`, UTF-8 or not, and `Vec::<u8>::from(buf)`
+  hands the bytes back. `Text` and `TextBuf` are `AsRef<[u8]>`, so
+  `string(&buf)` writes back what a read gave, and `Text` is `AsRef<Text>`,
+  as `Path` is `AsRef<Path>`.
+
 ### Changed
 
 - **Breaking: the crate root keeps six items, and every other item is

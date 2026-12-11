@@ -354,8 +354,21 @@ crate::types::convert::bulk!(@forms TryFrom StrText<'a> => Str, Value::<Vector<S
 pub struct Text([u8]);
 
 impl Text {
-    /// `bytes` as text.
-    pub(crate) fn new(bytes: &[u8]) -> &Self {
+    /// `bytes` viewed as text, borrowed and not copied, as `Path::new`
+    /// views a string as a path: a key to look up a set or a map of
+    /// [`TextBuf`] by, or bytes to compare with what a read lent. The text
+    /// may be empty, which no read gives.
+    ///
+    /// ```
+    /// use std::collections::HashSet;
+    /// use rayforce::text::{Text, TextBuf};
+    ///
+    /// let names: HashSet<TextBuf> = [TextBuf::from("px"), TextBuf::from("qty")].into();
+    /// assert!(names.contains(Text::new("px")));
+    /// assert_eq!(Text::new(b"a\xff").to_string_lossy(), "a\u{fffd}");
+    /// ```
+    pub fn new<B: AsRef<[u8]> + ?Sized>(bytes: &B) -> &Self {
+        let bytes = bytes.as_ref();
         // SAFETY: `Text` is `#[repr(transparent)]` over `[u8]`, so the same
         // pointer and length are a valid `Text` for the same lifetime.
         unsafe { &*(std::ptr::from_ref(bytes) as *const Self) }
@@ -387,7 +400,7 @@ impl Text {
             .map_err(|e| Error::caused(ErrorCode::Domain, "text is not UTF-8", e))
     }
 
-    /// The bytes as the engine stores them, never empty.
+    /// The bytes, as they are.
     ///
     /// ```
     /// use rayforce::text::string;
@@ -473,6 +486,21 @@ impl Text {
     }
 }
 
+/// The bytes, as [`as_bytes`](Text::as_bytes) gives them.
+impl AsRef<[u8]> for Text {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// The text itself, as `Path` is `AsRef<Path>`, so a function taking
+/// `impl AsRef<Text>` takes a `&Text` and a [`TextBuf`] alike.
+impl AsRef<Self> for Text {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
 /// The bytes compared with `other`'s: `text == "AAPL"`.
 impl PartialEq<str> for Text {
     fn eq(&self, other: &str) -> bool {
@@ -500,6 +528,8 @@ impl fmt::Debug for Text {
 /// the engine: `Text` is to `TextBuf` what `Path` is to `PathBuf`. A copying
 /// read gives one, as [`Value::<Vector<Sym>>::get`](Value::get) does, and
 /// [`Text::to_owned`](ToOwned::to_owned) makes one from a lent `&Text`.
+/// `TextBuf::from` takes a `String`, a `&str` or a `Vec<u8>`, UTF-8 or not,
+/// and `Vec::<u8>::from` gives the bytes back.
 ///
 /// It derefs to [`Text`], so [`as_str`](Text::as_str),
 /// [`as_bytes`](Text::as_bytes) and [`to_string_lossy`](Text::to_string_lossy)
@@ -563,6 +593,41 @@ impl std::borrow::Borrow<Text> for TextBuf {
 impl AsRef<Text> for TextBuf {
     fn as_ref(&self) -> &Text {
         self
+    }
+}
+
+/// The bytes, as [`as_bytes`](Text::as_bytes) gives them.
+impl AsRef<[u8]> for TextBuf {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// The bytes of `s`, moved, not copied.
+impl From<String> for TextBuf {
+    fn from(s: String) -> Self {
+        Self(s.into_bytes())
+    }
+}
+
+/// A copy of the bytes of `s`.
+impl From<&str> for TextBuf {
+    fn from(s: &str) -> Self {
+        Self(s.as_bytes().to_vec())
+    }
+}
+
+/// `bytes`, moved, not copied, UTF-8 or not.
+impl From<Vec<u8>> for TextBuf {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+}
+
+/// The text's bytes, moved, not copied.
+impl From<TextBuf> for Vec<u8> {
+    fn from(text: TextBuf) -> Self {
+        text.0
     }
 }
 

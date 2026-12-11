@@ -251,3 +251,54 @@ fn a_lent_text_converts_to_its_owned_twin() {
     })
     .unwrap();
 }
+
+#[test]
+fn text_new_views_any_bytes_as_text_to_look_up_by() {
+    let names: HashSet<TextBuf> = [TextBuf::from("px"), TextBuf::from("qty")].into();
+    assert!(names.contains(Text::new("px")));
+    assert!(!names.contains(Text::new(b"bid")));
+    let raw = Text::new(b"a\xff");
+    assert_eq!(raw.as_bytes(), b"a\xff");
+    assert_eq!(
+        Text::new("").as_bytes(),
+        b"",
+        "a text you make may be empty"
+    );
+}
+
+#[test]
+fn a_textbuf_converts_from_and_into_owned_bytes_without_a_copy() {
+    let from_string = TextBuf::from(String::from("AAPL"));
+    assert_eq!(from_string, "AAPL");
+    assert_eq!(TextBuf::from("AAPL"), from_string);
+    let bytes = vec![b'a', 0xff];
+    let at = bytes.as_ptr();
+    let buf = TextBuf::from(bytes);
+    assert_eq!(buf.as_bytes(), b"a\xff");
+    let back = Vec::<u8>::from(buf);
+    assert_eq!(back.as_ptr(), at, "the bytes move, uncopied");
+}
+
+#[test]
+fn text_and_textbuf_lend_their_bytes_and_their_text() {
+    fn bytes<B: AsRef<[u8]> + ?Sized>(b: &B) -> &[u8] {
+        b.as_ref()
+    }
+    fn text<T: AsRef<Text> + ?Sized>(t: &T) -> &Text {
+        t.as_ref()
+    }
+    let buf = TextBuf::from("px");
+    let lent: &Text = &buf;
+    assert_eq!(bytes(&buf), b"px");
+    assert_eq!(bytes(lent), b"px");
+    assert_eq!(text(&buf), lent);
+    assert_eq!(text(lent), lent);
+    // What a read gave writes back as a string, bytes and all.
+    Runtime::scope(|_rt| {
+        let raw = TextBuf::from(vec![b'a', 0xff]);
+        let v = Value::try_from(string(&raw))?;
+        assert!(v.with_text(|t| t == Some(&*raw))?);
+        Ok(())
+    })
+    .unwrap();
+}
