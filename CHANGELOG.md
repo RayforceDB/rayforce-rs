@@ -531,9 +531,9 @@ and `q` keep theirs.
   `rayforce::io` holds the storage formats, `Csv`, `Splayed` and `Parted`.
   *Migrating from 1.x*, under *Imports*, maps each 1.x path.
 
-- **Breaking: the minimum supported Rust is 1.85, where it was 1.83.**
-  jiff 1, which the opt-in `jiff` feature builds, needs it.
-  `rust-version` in the manifests, the README and the installation page say
+- **Breaking: the minimum supported Rust is 1.85.** The 1.x manifests said
+  1.74, though 1.x built on 1.83 and later only. jiff 1, which the opt-in
+  `jiff` feature builds, needs 1.85. `rust-version` in the manifests says
   1.85, and CI compiles the workspace with it on every pull request.
 
 - **Breaking: `Type` and `Elem` name the engine's types, and the raw
@@ -1240,14 +1240,6 @@ and `q` keep theirs.
   targets failed to build before as well, in the C build. Now the crate
   refuses them itself, with an error that names the assumption. No build
   that worked breaks.
-
-- **The minimum supported Rust is 1.83, where the manifests said 1.74.** The
-  crates have not built on 1.74 for some releases: `rayforce-sys` generates its
-  bindings with bindgen 0.73, whose output for the core's header has a
-  `const fn` taking `&mut self`, which rustc accepts from 1.83. So this states
-  what was already true and breaks no build that worked. `rust-version` in the
-  manifests, the README and the installation page now say 1.83, and CI
-  compiles the workspace with it on every pull request.
 
 - **Breaking: a `serve_ipc` hook the embedding calls itself is no longer
   budgeted, and has no `RequestEnd` (#92).** The guard budgeted every call

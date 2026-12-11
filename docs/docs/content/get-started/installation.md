@@ -10,7 +10,8 @@ building, and nothing to install at runtime.
 - **Linux or macOS.** The crate does not compile for other targets: its
   soundness rests on an order of thread-local destruction that only these two
   are known to keep.
-- A recent **Rust** toolchain (edition 2021, `rustc` 1.85 or newer). Install via
+- A recent **Rust** toolchain: edition 2021, and at least the `rust-version` the
+  crate declares, which its crates.io page shows. Install via
   [rustup](https://rustup.rs).
 - A **C toolchain** — `make` and `clang` — to build the RayforceDB core.
 - **`libclang`**, required by [`bindgen`](https://github.com/rust-lang/rust-bindgen)
@@ -169,7 +170,7 @@ or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-rayforce = "1"
+rayforce = "2"
 ```
 
 ### Time and its features
@@ -191,7 +192,7 @@ To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "1", features = ["jiff"] }
+rayforce = { version = "2", features = ["jiff"] }
 ```
 
 ### The `chrono` feature
@@ -206,7 +207,7 @@ To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "1", features = ["chrono"] }
+rayforce = { version = "2", features = ["chrono"] }
 ```
 
 ## :material-arrow-right: Next steps

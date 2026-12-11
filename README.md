@@ -22,7 +22,7 @@
 [![Crates.io](https://img.shields.io/crates/v/rayforce.svg)](https://crates.io/crates/rayforce)
 [![Docs.rs](https://img.shields.io/docsrs/rayforce)](https://docs.rs/rayforce/2)
 [![License: MIT](https://img.shields.io/badge/License-MIT-e5601f.svg)](LICENSE)
-![Rust Version](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)
+[![MSRV](https://img.shields.io/crates/msrv/rayforce)](https://crates.io/crates/rayforce)
 
 Rust bindings for [RayforceDB](https://github.com/RayforceDB/rayforce), a high-performance columnar
 database designed for analytics and data operations. The core is written in pure C with
