@@ -11,9 +11,9 @@
 # two runs at once left without its Python.
 #
 # The Python is the major.minor docs/.python-version names, found as
-# python3.X or python3 on PATH. Without it, python3 makes the venv and a notice
-# says so: the frozen set may still install there, and when it does not, pip
-# names the package that failed.
+# python3.X or python3 on PATH. Without it, python3 makes the venv: the frozen
+# set may still install there. A notice says so and names the Python to install
+# if it does not.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,7 +34,7 @@ for candidate in "python$pinned" python3; do
 done
 if [ -z "$py" ]; then
   py=python3
-  echo "docs: no Python $pinned on PATH (docs/.python-version); using $("$py" --version 2>&1)" >&2
+  echo "docs: no Python $pinned on PATH (docs/.python-version); using $("$py" --version 2>&1); install Python $pinned if the docs packages fail to install" >&2
 fi
 
 stamp="$("$py" --version 2>&1)

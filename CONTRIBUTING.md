@@ -8,10 +8,11 @@ goes through [SECURITY.md](SECURITY.md), not a public issue.
 ## Setup
 
 You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`,
-[rustup](https://rustup.rs), and `python3` for the docs site. In this repository
-rustup picks the compiler that `rust-toolchain.toml` names, so you install no Rust by
-hand; the crates themselves build with Rust 1.85 or later. The C core and the
-rayforce-q client are git submodules under `rayforce-sys/vendor/`:
+[rustup](https://rustup.rs), and the Python that `docs/.python-version` names, with its
+`venv` module, for the docs site `make ci` builds. In this repository rustup picks the
+compiler that `rust-toolchain.toml` names, so you install no Rust by hand; the crates
+themselves build with Rust 1.85 or later. The C core and the rayforce-q client are git
+submodules under `rayforce-sys/vendor/`:
 
 ```sh
 git clone --recurse-submodules https://github.com/RayforceDB/rayforce-rs
@@ -72,9 +73,8 @@ Worth knowing about the tests:
 public API with the newest release (CI reports it on a pull request without blocking),
 `make docs` serves the documentation site locally, and `make docs-build` builds it with
 `--strict`, as CI does on every pull request. Both run mkdocs from `docs/.venv`, a
-virtualenv they make from `docs/requirements.txt` on the first run and again when that
-file or the Python changes. It uses the Python that `docs/.python-version` names, or
-`python3` with a notice when that one is not on PATH.
+virtualenv that `scripts/docs-venv.sh` makes from `docs/requirements.txt`; the script's
+header says when it makes it again.
 
 ### The docs site's examples
 

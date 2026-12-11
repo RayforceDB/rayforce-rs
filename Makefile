@@ -156,13 +156,13 @@ ci: vendored-pin docs-build deny check test msrv miri packaged-crate ## The gate
 	$(MAKE) test ARGS="--no-default-features --features chrono"
 	$(MAKE) test CORE=debug
 
-# mkdocs runs from docs/.venv, which scripts/docs-venv.sh makes from
-# docs/requirements.txt and keeps until that file or the Python changes.
+# mkdocs runs from docs/.venv, which scripts/docs-venv.sh makes and keeps.
+MKDOCS = bin="$$(./scripts/docs-venv.sh)" && "$$bin/mkdocs"
 docs: ## Serve the docs site locally
-	bin="$$(./scripts/docs-venv.sh)" && "$$bin/mkdocs" serve -f docs/mkdocs.yml
+	$(MKDOCS) serve -f docs/mkdocs.yml
 
 docs-build: ## Build the docs site, failing on any warning, as CI does
-	bin="$$(./scripts/docs-venv.sh)" && "$$bin/mkdocs" build --strict -f docs/mkdocs.yml
+	$(MKDOCS) build --strict -f docs/mkdocs.yml
 
 bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
