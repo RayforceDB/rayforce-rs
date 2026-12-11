@@ -512,6 +512,13 @@ impl Error {
         Err(Self::msg(ErrorCode::from_err_t(e), op()))
     }
 
+    /// Whether the error sits in its two words with nothing boxed: a code
+    /// with a fixed message, or a mismatch, which making allocates nothing.
+    #[cfg(test)]
+    pub(crate) fn is_inline(&self) -> bool {
+        !matches!(self.repr, Repr::Custom(_))
+    }
+
     /// The same error under `code`: a core error the bindings know more
     /// about than its code says.
     pub(crate) fn with_code(self, new: ErrorCode) -> Self {
@@ -835,8 +842,7 @@ pub(crate) unsafe fn owned_kind_or_panic<K: Kind>(v: Raw, what: &str) -> Value<K
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::sym;
-    use crate::types::{Elem, Sym, Vector};
+    use crate::types::Elem;
     use crate::Runtime;
 
     #[test]
@@ -923,19 +929,8 @@ mod tests {
         assert!(matches!(mismatch.repr, Repr::Mismatch { .. }));
         let made = Error::msg(ErrorCode::Domain, format!("bad {}", 1));
         assert!(matches!(made.repr, Repr::Custom(_)));
+        assert!(oom.is_inline() && mismatch.is_inline() && !made.is_inline());
         assert_eq!(made.with_code(ErrorCode::Range).to_string(), "range: bad 1");
-    }
-
-    #[test]
-    fn a_refusal_with_a_message_of_its_own_is_held_inline() {
-        Runtime::scope(|_rt| {
-            let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("a")])?;
-            let twice = Value::dict(keys, [1i64, 2]).unwrap_err();
-            assert_eq!(twice.to_string(), "domain: dict: a key is used twice");
-            assert!(matches!(twice.repr, Repr::Simple(..)));
-            Ok(())
-        })
-        .unwrap();
     }
 
     #[test]

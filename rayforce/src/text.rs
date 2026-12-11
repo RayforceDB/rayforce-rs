@@ -1042,10 +1042,9 @@ mod tests {
             let v = a_symbol_with_no_text()?;
             let oom = v.get(0).unwrap_err();
             assert_eq!(oom.code(), ErrorCode::Oom);
-            assert_eq!(
-                oom.to_string(),
-                "oom: the text of a symbol could not be made",
-                "an out-of-memory error's message is fixed, so making it allocates nothing"
+            assert!(
+                oom.is_inline(),
+                "an out-of-memory error is held inline, so making it allocates nothing: {oom}"
             );
             assert_eq!(v.with_text(0, |_| ()).unwrap_err().code(), ErrorCode::Oom);
             assert_eq!(v.get(1)?, None, "past the end is no error");

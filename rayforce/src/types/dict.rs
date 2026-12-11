@@ -338,3 +338,25 @@ impl IntoIterator for &Value<Dict> {
         self.iter()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::text::sym;
+    use crate::types::{Sym, Vector};
+    use crate::{Runtime, Value};
+
+    #[test]
+    fn a_key_used_twice_is_refused_with_an_error_held_inline() {
+        Runtime::scope(|_rt| {
+            let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("a")])?;
+            let twice = Value::dict(keys, [1i64, 2]).unwrap_err();
+            assert_eq!(twice.to_string(), "domain: dict: a key is used twice");
+            assert!(
+                twice.is_inline(),
+                "its message is fixed, so it allocates nothing"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+}
