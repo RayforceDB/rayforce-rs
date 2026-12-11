@@ -11,8 +11,8 @@ You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`,
 [rustup](https://rustup.rs), and the Python that `docs/.python-version` names, with its
 `venv` module, for the docs site `make ci` builds. In this repository rustup picks the
 compiler that `rust-toolchain.toml` names, so you install no Rust by hand; the crates
-themselves build with Rust 1.85 or later. The C core and the rayforce-q client are git
-submodules under `rayforce-sys/vendor/`:
+themselves build with the Rust that `rust-version` in `Cargo.toml` names, or later. The C
+core and the rayforce-q client are git submodules under `rayforce-sys/vendor/`:
 
 ```sh
 git clone --recurse-submodules https://github.com/RayforceDB/rayforce-rs

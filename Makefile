@@ -1,6 +1,6 @@
 # The one entry point for what a contributor runs and what CI runs: the jobs in
-# .github/workflows/ call these targets, so a local `make ci` is the same
-# check. `make` alone lists them.
+# .github/workflows/ call these targets, so a local `make ci` runs every target
+# they require of a pull request. `make` alone lists them.
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tool-spec check test test-features fuzz coverage msrv \
 	miri deny semver vendored-pin packaged-crate ci docs docs-build bump-core \
@@ -148,13 +148,14 @@ packaged-crate: ## Check the packaged rayforce-sys carries the vendored core; AL
 	./scripts/check-packaged-crate.sh $(if $(ALLOW_DIRTY),--allow-dirty)
 
 # The gate: every target ci.yml and docs.yml require of a pull request, in one
-# run. The quick ones come first, so a broken docs link or a dependency
-# deny.toml refuses fails before anything compiles. The debug core's leg runs
-# last, after every release build: build.rs rebuilds the archive whenever the
-# flavour changes.
+# run. The checks that build no Rust come first, so a broken docs link or a
+# dependency deny.toml refuses fails before the Rust build. The debug core's
+# leg runs last, after every release build: build.rs rebuilds the archive
+# whenever the flavour changes.
 ci: ALLOW_DIRTY = 1
 # On a pull request, ci.yml's deny job reports advisories without requiring
 # them, so a new advisory does not fail the gate; `make deny` still checks them.
+# `make ci DENY_CHECKS=...` on the command line overrides it.
 ci: DENY_CHECKS = bans licenses sources
 ci: vendored-pin docs-build deny check test msrv miri packaged-crate ## The gate: every target CI requires of a pull request
 	$(MAKE) test-features
