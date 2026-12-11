@@ -726,7 +726,8 @@ fn version_defines(mut make: Command) -> String {
     let probe = out_dir().join("ray-version-defs.mk");
     fs::write(
         &probe,
-        "ray-version-defs:\n\
+        ".PHONY: ray-version-defs\n\
+         ray-version-defs:\n\
          \t@printf '%s\\n' $(filter -DRAY_VERSION_%,$(DEFS)) > \"$$RAY_VERSION_DEFS\"\n",
     )
     .unwrap_or_else(|e| panic!("failed to write {}: {e}", probe.display()));
@@ -757,17 +758,19 @@ fn version_defines(mut make: Command) -> String {
             defs_file.display()
         )
     });
-    // One argument per line, as the compiler receives it. A core that defines
-    // none leaves an empty line, and compiles with the header's fallback, as
-    // the bindings then do.
+    // One argument per line, as the compiler receives it. A core that passes
+    // none in DEFS defines its version where the probe cannot see it, and the
+    // bindings would read 0.0.0 against a library that reports its version.
+    assert!(
+        !defs.trim().is_empty(),
+        "the core's Makefile passes no -DRAY_VERSION_* in DEFS"
+    );
     defs.lines()
-        .filter(|def| !def.is_empty())
         .map(|def| {
-            let def = def
+            let (name, value) = def
                 .strip_prefix("-D")
-                .expect("the probe writes -D arguments alone");
-            // `-DX` alone defines X as 1, as the compiler reads it.
-            let (name, value) = def.split_once('=').unwrap_or((def, "1"));
+                .and_then(|def| def.split_once('='))
+                .unwrap_or_else(|| panic!("`{def}` is no -DX=Y argument"));
             format!("#define {name} {value}\n")
         })
         .collect()
