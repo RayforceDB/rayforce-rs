@@ -226,22 +226,26 @@ fn a_guid_cell_reads_as_its_16_bytes() {
     #[derive(Debug, PartialEq, Deserialize)]
     struct Order {
         id: Option<[u8; 16]>,
+        key: [u8; 16],
         raw: Bytes,
     }
     let rows = Runtime::scope(|_rt| {
         let ids = [Guid::try_from([7; 16])?, Guid::NULL];
+        let keys = [Guid::try_from([3; 16])?, Guid::try_from([4; 16])?];
         let raws = [Guid::try_from([1; 16])?, Guid::try_from([2; 16])?];
-        let t = rayforce::table! { "id" => ids, "raw" => raws }?;
+        let t = rayforce::table! { "id" => ids, "key" => keys, "raw" => raws }?;
         from_table::<Order>(&t)
     })
     .unwrap();
     let want = [
         Order {
             id: Some([7; 16]),
+            key: [3; 16],
             raw: Bytes(vec![1; 16]),
         },
         Order {
             id: None,
+            key: [4; 16],
             raw: Bytes(vec![2; 16]),
         },
     ];
@@ -644,6 +648,30 @@ fn a_symbol_that_is_not_utf8_reads_as_bytes_and_is_refused_as_str() {
             shown.starts_with("domain: row 1: column \"s\": text is not UTF-8"),
             "{shown}"
         );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn an_ignored_field_reads_no_text_alone_or_in_an_option() {
+    use serde::de::IgnoredAny;
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct Skip {
+        s: IgnoredAny,
+    }
+    #[derive(Debug, Clone, PartialEq, Deserialize)]
+    struct SkipSome {
+        s: Option<IgnoredAny>,
+    }
+    Runtime::scope(|rt| {
+        // `\377` is no UTF-8: reading it as text would refuse it.
+        let t = table(rt, r#"(table [s] (list (as 'SYM (list "ok" "\377"))))"#)?;
+        assert_eq!(from_table::<Skip>(&t)?, vec![Skip { s: IgnoredAny }; 2]);
+        let some = SkipSome {
+            s: Some(IgnoredAny),
+        };
+        assert_eq!(from_table::<SkipSome>(&t)?, vec![some; 2]);
         Ok(())
     })
     .unwrap();

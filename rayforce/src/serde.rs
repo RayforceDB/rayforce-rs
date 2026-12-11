@@ -279,37 +279,36 @@ struct Unread<'a> {
     idx: usize,
 }
 
+/// Each named `deserialize_*` of [`Unread`]: it reads the cell and calls the
+/// same method on it, so [`Cell`] alone routes a call, for a field and for
+/// the cell an `Option` field wraps alike.
+macro_rules! lend_to_cell {
+    ($($method:ident $(($($arg:ident: $ty:ty),+))?)+) => {
+        $(fn $method<V: Visitor<'de>>(self, $($($arg: $ty,)+)? visitor: V) -> Result<V::Value> {
+            self.cells.lend(self.idx, |cell| cell.$method($($($arg,)+)? visitor))
+        })+
+    };
+}
+
 impl<'de> Deserializer<'de> for Unread<'_> {
     type Error = Error;
 
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.cells
-            .lend(self.idx, |cell| cell.deserialize_any(visitor))
+    lend_to_cell! {
+        deserialize_any deserialize_bool deserialize_i8 deserialize_i16 deserialize_i32
+        deserialize_i64 deserialize_i128 deserialize_u8 deserialize_u16 deserialize_u32
+        deserialize_u64 deserialize_u128 deserialize_f32 deserialize_f64 deserialize_char
+        deserialize_str deserialize_string deserialize_bytes deserialize_byte_buf
+        deserialize_option deserialize_unit deserialize_seq deserialize_map
+        deserialize_identifier
+        deserialize_unit_struct(name: &'static str)
+        deserialize_tuple(len: usize)
+        deserialize_tuple_struct(name: &'static str, len: usize)
+        deserialize_struct(name: &'static str, fields: &'static [&'static str])
+        deserialize_enum(name: &'static str, variants: &'static [&'static str])
     }
 
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.cells
-            .lend(self.idx, |cell| cell.deserialize_option(visitor))
-    }
-
-    fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.cells
-            .lend(self.idx, |cell| cell.deserialize_bytes(visitor))
-    }
-
-    fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.deserialize_bytes(visitor)
-    }
-
-    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
-        self.cells
-            .lend(self.idx, |cell| cell.deserialize_seq(visitor))
-    }
-
-    fn deserialize_tuple<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value> {
-        self.deserialize_seq(visitor)
-    }
-
+    /// The wrapped type reads the cell, so one that ignores it reads
+    /// nothing.
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
         _name: &'static str,
@@ -320,11 +319,6 @@ impl<'de> Deserializer<'de> for Unread<'_> {
 
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         visitor.visit_unit()
-    }
-
-    forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        unit unit_struct tuple_struct map struct enum identifier
     }
 }
 
@@ -427,8 +421,13 @@ impl<'de> Deserializer<'de> for Cell<'_> {
         visitor.visit_newtype_struct(self)
     }
 
+    /// Reads nothing, as [`Unread`]'s does.
+    fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        visitor.visit_unit()
+    }
+
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        unit unit_struct tuple_struct map struct enum identifier ignored_any
+        unit unit_struct tuple_struct map struct enum identifier
     }
 }
