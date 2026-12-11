@@ -5,9 +5,11 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
+// `col` here is the query builder's; the test helper reads a result column.
+use crate::common::col as column;
 use rayforce::expr::{col, sum, Expr, Operation, Order};
 use rayforce::text::sym;
-use rayforce::types::{Sym, Table, VecElem, Vector, F64, I64};
+use rayforce::types::{Sym, Table, Vector, F64, I64};
 use rayforce::{columns, row, ErrorCode, Runtime, Value};
 
 fn trades() -> Value<Table> {
@@ -23,14 +25,6 @@ fn trades() -> Value<Table> {
     let price = Value::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
     let size = Value::try_from([10i64, 20, 30, 40, 50]).unwrap();
     Value::table(["sym", "price", "size"], [sym, price, size]).unwrap()
-}
-
-/// Column `name` of `t`, as a vector of `E`s.
-fn column<E: VecElem>(t: &Value<Table>, name: &str) -> Value<Vector<E>>
-where
-    Value<Vector<E>>: TryFrom<Value, Error = rayforce::Error>,
-{
-    t.column(name).unwrap().unwrap().try_into().unwrap()
 }
 
 #[test]
