@@ -78,14 +78,16 @@ tools: ## Install the cargo tools the Pins block names, at their pinned versions
 tool-spec: ## Print a pinned tool's install spec, name@version: TOOL=cargo-deny
 	@$(if $(PIN_$(TOOL)),echo '$(TOOL)@$(PIN_$(TOOL))',echo "TOOL is '$(TOOL)', expected one of: $(TOOLS)" >&2; exit 1)
 
-# clippy runs with the default features, which build no time library, with
-# jiff alone, and with chrono alone: the lint table must hold in each build,
-# and each feature gates code only its builds compile.
+# clippy runs with the default features, which build no time library and no
+# serde, and with each feature alone: jiff, chrono and serde. The lint table
+# must hold in each build, and each feature gates code only its builds
+# compile.
 check: ## Formatting, clippy and rustdoc, with warnings denied
 	cargo fmt --all -- --check
 	cargo clippy --workspace --all-targets --locked -- -D warnings
 	cargo clippy --workspace --all-targets --features jiff --locked -- -D warnings
 	cargo clippy --workspace --all-targets --features chrono --locked -- -D warnings
+	cargo clippy --workspace --all-targets --features serde --locked -- -D warnings
 	RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 
 test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go to cargo test
@@ -93,11 +95,12 @@ test: ## Tests, against a real server. CORE=debug arms the core's DFD; ARGS go t
 	RAYFORCE_BINARY="$$core/rayforce" RAYFORCE_REQUIRE_SERVER=1 \
 	  cargo test --workspace --locked $(ARGS)
 
-# CI's feature legs, one per opt-in time library: the default features have
-# none, so jiff's code and chrono's each compile only in their own leg.
-test-features: ## The suite with jiff, then with chrono; ARGS go to cargo test
+# CI's feature legs, one per opt-in feature: the default features have none,
+# so jiff's code, chrono's and serde's each compile only in their own leg.
+test-features: ## The suite with jiff, then with chrono, then with serde; ARGS go to cargo test
 	$(MAKE) test ARGS="--features jiff $(ARGS)"
 	$(MAKE) test ARGS="--features chrono $(ARGS)"
+	$(MAKE) test ARGS="--features serde $(ARGS)"
 
 # A pull request's `make test` runs the property-based lifecycle test at a few
 # hundred cases; this is the weekly run's count. CORE=debug arms the detector,

@@ -14,5 +14,6 @@ mod io;
 mod ipc;
 mod q;
 mod runtime;
+mod serde;
 mod text;
 mod types;

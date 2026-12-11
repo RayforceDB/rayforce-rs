@@ -30,23 +30,35 @@ jiff = { version = "1", default-features = false, optional = true }
 # cancel, which std cannot, and the lifecycle tests read and set the stack
 # limit.
 libc = "0.2"
+# The opt-in `serde` feature: `rayforce::serde::from_table` reads a table's
+# rows into the caller's own `Deserialize` types. The derive macros are the
+# caller's to turn on; the crate only drives a `Deserializer`.
+serde = { version = "1", default-features = false, features = ["std"], optional = true }
 # Wipes the crate's copies of a connect password before they are freed:
 # `ConnectOptions`' own, its clones', and the C string `connect` passes on.
 # The `std` feature is the one that zeroizes a `CString`.
 zeroize = { version = "1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
+# tests/it/serde.rs reads the time cells into chrono's and jiff's types
+# through their own `serde` features, with neither of rayforce's time
+# features on, as a user without them would.
+chrono = { version = "0.4", default-features = false, features = ["serde"] }
 criterion = "0.8"
+jiff = { version = "1", default-features = false, features = ["serde"] }
 # tests/lifecycle_fuzz.rs. It runs each case in a child of its own, so it
 # needs none of proptest's fork machinery.
 proptest = { version = "1", default-features = false, features = ["std"] }
+# tests/it/serde.rs derives `Deserialize` for the structs it reads rows into.
+serde = { version = "1", features = ["derive"] }
 
-# No time library by default: std's SystemTime and Duration convert with no
-# feature, and each library is one a user asks for.
+# No feature by default: std's SystemTime and Duration convert with no
+# feature, and each time library, like serde, is one a user asks for.
 [features]
 default = []
 jiff = ["dep:jiff"]
 chrono = ["dep:chrono"]
+serde = ["dep:serde"]
 
 [[bench]]
 name = "benchmarks"

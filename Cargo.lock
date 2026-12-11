@@ -128,6 +128,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -396,6 +397,7 @@ dependencies = [
  "jiff-static",
  "portable-atomic",
  "portable-atomic-util",
+ "serde_core",
 ]
 
 [[package]]
@@ -623,6 +625,7 @@ dependencies = [
  "libc",
  "proptest",
  "rayforce-sys",
+ "serde",
  "zeroize",
 ]
 
