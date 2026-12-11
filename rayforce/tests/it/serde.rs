@@ -735,3 +735,22 @@ fn a_column_name_that_is_not_utf8_is_ignored_like_any_extra_column() {
     .unwrap();
     assert_eq!(rows, [Px { px: 1.5 }]);
 }
+
+#[test]
+fn a_column_name_a_map_key_refuses_names_its_column() {
+    Runtime::scope(|rt| {
+        let t = table(
+            rt,
+            r#"(table (as 'SYM (list "px" "\377")) (list [1.5] [2.0]))"#,
+        )?;
+        let err = from_table::<std::collections::HashMap<String, f64>>(&t).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain, "{err}");
+        let shown = err.to_string();
+        assert!(
+            shown.starts_with(r#"domain: row 0: column "\xFF": "#),
+            "{shown}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}

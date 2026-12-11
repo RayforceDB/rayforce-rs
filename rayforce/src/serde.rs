@@ -70,10 +70,10 @@ use ::serde::forward_to_deserialize_any;
 ///
 /// # Errors
 ///
-/// The error names the row, counted from 0, and, for a cell, the column,
-/// as in `domain: row 1: column "qty": invalid type: Option value, expected
-/// i64`. An out-of-memory error names neither, as naming them would
-/// allocate.
+/// The error names the row, counted from 0, and, for a cell or a column's
+/// name, the column, as in `domain: row 1: column "qty": invalid type:
+/// Option value, expected i64`. An out-of-memory error names neither, as
+/// naming them would allocate.
 ///
 /// - [`ErrorCode::Domain`] for what `T` refuses, a null in a field that is
 ///   no `Option` and a missing field included, and for text that is not
@@ -145,12 +145,12 @@ impl<'de> MapAccess<'de> for Row<'_> {
         self.pending = Some((name, cells));
         // A name that is not UTF-8 names no Rust field, so it goes as bytes,
         // which an identifier ignores as it ignores any column it lacks.
-        match std::str::from_utf8(name.as_bytes()) {
-            Ok(s) => seed.deserialize(s.into_deserializer()).map(Some),
-            Err(_) => seed
-                .deserialize(BytesDeserializer::new(name.as_bytes()))
-                .map(Some),
-        }
+        let key: Result<K::Value> = match std::str::from_utf8(name.as_bytes()) {
+            Ok(s) => seed.deserialize(s.into_deserializer()),
+            Err(_) => seed.deserialize(BytesDeserializer::new(name.as_bytes())),
+        };
+        key.map(Some)
+            .map_err(|e| e.context(format_args!("column {name:?}")))
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value> {
