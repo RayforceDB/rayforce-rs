@@ -41,8 +41,9 @@
 //! An engine call that holds no handle takes the `&Runtime` the closure
 //! receives, as a method on [`Runtime`] or as an `rt` argument: evaluating,
 //! reading and setting globals, binding a handler ([`env`](mod@env)), the
-//! event loop, connecting ([`ipc`], [`q`]), loading a table from files and
-//! running an [`Expr`]. A `&Runtime` cannot reach another thread, so such a
+//! event loop, connecting ([`ipc`], [`q`]), decoding bytes
+//! ([`Value::deserialize`]), loading a table from files and running an
+//! [`Expr`]. A `&Runtime` cannot reach another thread, so such a
 //! call from a thread you spawn inside the scope does not compile.
 //!
 //! A value constructor, such as `Value::try_from(42)`, takes no token. Called

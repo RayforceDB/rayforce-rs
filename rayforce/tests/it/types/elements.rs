@@ -143,14 +143,14 @@ fn bool_and_u8_vectors_always_read_some_and_their_atoms_keep_the_null_bit() {
 // the slice stays sound, and reads it as the core does: true.
 #[test]
 fn a_bool_byte_of_two_reads_true() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let v = Value::<Vector<B8>>::from([true, false, false]);
         let mut frame = v.serialize()?;
         // The payload is the frame's last three bytes, one per element.
         let n = frame.len();
         assert_eq!(&frame[n - 3..], &[1, 0, 0]);
         frame[n - 3] = 2;
-        let back: Value<Vector<B8>> = Value::deserialize(&frame)?.try_into()?;
+        let back: Value<Vector<B8>> = Value::deserialize(rt, &frame)?.try_into()?;
         back.with_slice(|cells| assert_eq!(cells[0].get(), Some(true)));
         assert_eq!(back.get(0).and_then(B8::get), Some(true));
         assert_eq!(

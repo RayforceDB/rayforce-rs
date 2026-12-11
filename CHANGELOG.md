@@ -298,7 +298,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   connection has no keepalive setting.
 - `q::encode(&msg)` → `q::encode(&msg, MsgType::Sync)`.
 - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` →
-  `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg, cols)`.
+  `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg, cols)`,
+  and `Value::deserialize(bytes)` → `Value::deserialize(rt, bytes)`.
 - `Subscription<'_>`, `QListener<'_>` and `IpcServer<'_>` → the same types
   with no lifetime.
 - `poll.run_for(200)` → `poll.run_for(Duration::from_millis(200))?`. A
@@ -998,8 +999,9 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   - `Poll::install()` to `rt.poll()`;
   - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` to
     `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg,
-    cols)`, so decoding on the thread that read the socket fails to
-    compile;
+    cols)`, and `Value::deserialize(bytes)` to
+    `Value::deserialize(rt, bytes)`, so decoding on the thread that read the
+    socket fails to compile;
   - `Value::read_csv`, `Value::load_splayed` and `Value::load_parted`, the
     table loaders, take `rt` first.
 

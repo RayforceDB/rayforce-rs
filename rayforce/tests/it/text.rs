@@ -12,11 +12,11 @@ use rayforce::{ErrorCode, Runtime, Value};
 // from a frame, here one whose element `ab` is patched to `a` and 0xff.
 #[test]
 fn a_string_that_is_not_utf8_reads_raw_strict_and_lossy() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let mut frame = Value::<Vector<Str>>::try_from([string("ab")])?.serialize()?;
         let at = frame.windows(2).position(|w| w == b"ab");
         frame[at.expect("the frame holds `ab`") + 1] = 0xff;
-        let v: Value<Vector<Str>> = Value::deserialize(&frame)?.try_into()?;
+        let v: Value<Vector<Str>> = Value::deserialize(rt, &frame)?.try_into()?;
         v.with_text(0, |text| {
             let text = text.expect("a string that is not empty");
             assert_eq!(text.as_bytes(), b"a\xff");
@@ -220,7 +220,7 @@ fn column_names_are_copied_text() {
 // bytes as they are.
 #[test]
 fn a_column_name_that_is_not_utf8_reads_raw() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = Value::table(
             &["qz", "px"],
             &[Value::try_from([1i64, 2])?, Value::try_from([3i64, 4])?],
@@ -228,7 +228,7 @@ fn a_column_name_that_is_not_utf8_reads_raw() {
         let mut frame = t.serialize()?;
         let at = frame.windows(2).position(|w| w == b"qz");
         frame[at.expect("the frame holds `qz`") + 1] = 0xff;
-        let back: Value<Table> = Value::deserialize(&frame)?.try_into()?;
+        let back: Value<Table> = Value::deserialize(rt, &frame)?.try_into()?;
         let names = back.column_names()?;
         assert_eq!(names[0].as_bytes(), b"q\xff");
         assert!(names[0].as_str().is_err());

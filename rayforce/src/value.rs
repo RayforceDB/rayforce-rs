@@ -656,10 +656,10 @@ impl<K: Kind> Value<K> {
     /// use rayforce::types::{Vector, I64};
     /// use rayforce::{Runtime, Value};
     ///
-    /// Runtime::scope(|_rt| {
+    /// Runtime::scope(|rt| {
     ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     ///     let bytes = v.serialize()?;
-    ///     assert_eq!(Value::deserialize(&bytes)?.to_string(), "[1 2 3]");
+    ///     assert_eq!(Value::deserialize(rt, &bytes)?.to_string(), "[1 2 3]");
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -786,15 +786,44 @@ impl Value {
     /// (or another Rayforce wire-format encoder): one frame, IPC header
     /// included.
     ///
+    /// It takes the runtime token, as
+    /// [`q::decode_response`](crate::q::decode_response) does: the bytes are
+    /// plain data that can come from anywhere, and the token is what proves
+    /// the call runs on the runtime's thread.
+    ///
     /// ```
     /// use rayforce::{ErrorCode, Runtime, Value};
     ///
-    /// Runtime::scope(|_rt| {
+    /// Runtime::scope(|rt| {
     ///     let bytes = Value::try_from(42)?.serialize()?;
-    ///     assert_eq!(i64::try_from(&Value::deserialize(&bytes)?)?, 42);
-    ///     let short = Value::deserialize(b"abc").unwrap_err();
+    ///     assert_eq!(i64::try_from(&Value::deserialize(rt, &bytes)?)?, 42);
+    ///     let short = Value::deserialize(rt, b"abc").unwrap_err();
     ///     assert_eq!(short.code(), ErrorCode::Domain);
     ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// So a call from a thread spawned inside the scope does not compile:
+    ///
+    /// ```compile_fail
+    /// # use rayforce::{Runtime, Value};
+    /// Runtime::scope(|rt| {
+    ///     let bytes = Value::try_from(42)?.serialize()?;
+    ///     std::thread::scope(|s| {
+    ///         s.spawn(|| Value::deserialize(rt, &bytes).map(drop));
+    ///     });
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    /// Control — `compile_fail` passes on *any* build failure:
+    /// ```
+    /// # use rayforce::{Runtime, Value};
+    /// Runtime::scope(|rt| {
+    ///     let bytes = Value::try_from(42)?.serialize()?;
+    ///     let read = std::thread::scope(|s| s.spawn(move || bytes).join().unwrap());
+    ///     Value::deserialize(rt, &read).map(drop)
     /// })
     /// # .unwrap();
     /// ```
@@ -805,11 +834,7 @@ impl Value {
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for fewer bytes than a
     /// header; [`ErrorCode::Oom`](crate::ErrorCode::Oom) when it cannot
     /// allocate the value.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn deserialize(bytes: &[u8]) -> Result<Self> {
+    pub fn deserialize(_rt: &crate::Runtime, bytes: &[u8]) -> Result<Self> {
         assert_on_runtime_thread("Value::deserialize");
         // Wrap the bytes in a U8 vector for ray_de.
         // SAFETY: `U8` is `#[repr(transparent)]` over a byte, so the same

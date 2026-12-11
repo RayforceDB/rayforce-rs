@@ -56,7 +56,7 @@ exchange `Value`s over RayforceDB's native protocol.
 ### :material-swap-horizontal: [Serialization](serialization.md)
 
 Turn any `Value` into bytes with `Value::serialize()` and back with
-`Value::deserialize()` — the same wire format the IPC layer uses.
+`Value::deserialize(rt, bytes)` — the same wire format the IPC layer uses.
 
 ### :material-alert-circle-outline: Errors
 
