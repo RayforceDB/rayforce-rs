@@ -548,16 +548,14 @@ fn walk(root: &Path, visit: &mut dyn FnMut(&Path)) {
     }
 }
 
-/// Drop the compiled objects when the flags stamped into them change. The
+/// Drop the compiled objects when the definitions passed to make change. The
 /// Makefile tracks header dependencies (`Makefile:69`) but not flag changes,
-/// so editing [`CORE_VERSION`] on its own would otherwise leave the previous
-/// string baked into objects that `make` still considers up to date.
-///
-/// The same blindness is what makes a [`Flavour`] switch or a `RAY_MARCH`
-/// change unsafe: release and debug objects, and objects built for different
-/// CPUs, share every filename, so make would archive a mixed library. Every
-/// definition passed to make rides in the one stamp, the flavour, `RAY_MARCH`
-/// and the version among them, so one comparison covers each.
+/// so a [`Flavour`] switch or a `RAY_MARCH` change is unsafe: release and
+/// debug objects, and objects built for different CPUs, share every filename,
+/// so make would archive a mixed library. Every definition passed to make
+/// rides in the one stamp, so one comparison covers each. The version rides
+/// in it too, though the core's own `build/.build-info` stamp already
+/// rebuilds the objects that embed it.
 ///
 /// # This runs for a `RAYFORCE_SRC` checkout too
 ///
