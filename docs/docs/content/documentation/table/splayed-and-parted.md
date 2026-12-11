@@ -3,109 +3,136 @@
 For larger datasets, a [:octicons-table-24: Table](overview.md) can be stored on
 disk **column by column** (a *splayed* table) or split across a directory tree
 of partitions (a *parted* table). Each column lives in its own file, so reads
-can touch only the columns they need.
+can touch only the columns they need, and a load maps the files rather than
+reading them into memory. The formats are `Splayed` and `Parted`, in
+`rayforce::io`.
 
-## Save splayed — `save_splayed`
+## Splayed — `Splayed::new`
 
-`save_splayed(dir, sym_path)` writes the table into directory `dir`, one file
-per column. Symbol columns are written as positions in a **symbol file**. The
-second argument is its path; with `None` it is `dir/.sym`, or the parted
-root's `.sym` when `dir` is a partition. Both paths are path-like (a
-`&str`, a `Path` or a `PathBuf`) and of the same type, so a bare `None`
-needs no annotation.
+`Splayed::new().save(&table, dir)` writes the table into directory `dir`, one
+file per column, and `Splayed::new().load(rt, dir)` reads it back. Symbol
+columns are written as positions in a **symbol file**, at `dir/.sym` unless
+`sym(path)` names another. When the parent's name is digits and dots, as a
+partition's is, the core keeps it one level up: `db/2024.01.15/trades` has its
+symbols in `db/.sym`. One `Splayed` value holds that choice for both
+directions, so keep it in a `let` and save and load through it. Paths are
+path-like: a `&str`, a `Path` or a `PathBuf`.
 
 ```rust
+use rayforce::io::Splayed;
 use rayforce::text::sym;
-use rayforce::types::{Sym, Table, Vector};
-use rayforce::{Runtime, Value};
+use rayforce::types::{Vector, I64};
+use rayforce::{table, Runtime, Value};
 
-Runtime::scope(|_rt| {
-    let t = Value::table(
-        &["sym", "price", "size"],
-        &[
-            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
-            Value::try_from([101.5f64, 202.0, 303.25])?,
-            Value::try_from([10i64, 20, 30])?,
-        ],
-    )?;
+Runtime::scope(|rt| {
+    let base = std::env::temp_dir().join(format!("splayed-{}", std::process::id()));
+    let t = table! {
+        "sym" => [sym("AAPL"), sym("MSFT"), sym("GOOG")],
+        "price" => [101.5, 202.0, 303.25],
+        "size" => [10_i64, 20, 30],
+    }?;
 
-    // a symbol file shared by every table under /tmp/db
-    t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
+    let splayed = Splayed::new().sym(base.join("sym"));
+    splayed.save(&t, base.join("trades"))?;
+    let loaded = splayed.load(rt, base.join("trades"))?;
+
+    assert_eq!(loaded.shape(), (3, 3));
+    let size: Value<Vector<I64>> = loaded.column("size")?.expect("a size column").try_into()?;
+    assert_eq!(size.iter().map(I64::get).collect::<Vec<_>>(), [Some(10), Some(20), Some(30)]);
+    # std::fs::remove_dir_all(&base).ok();
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
 
 !!! warning "Load with the symbol file you saved with"
-    A table saved with `Some(path)` loads only with the **same** path. One
-    saved with `None` loads with `None`, which finds `dir/.sym` again. A table
-    with no symbol column needs no symbol file at all.
+    A table saved with `sym(path)` reads its symbols back only with the
+    **same** path. A load with another symbol file reads other symbols, with
+    no error, whenever that file holds at least as many as the table's. One
+    saved without loads without, which finds the core's default again. A
+    table with no symbol column needs no symbol file at all.
+
+## A database folder — `Splayed::in_db`
+
+`Splayed::in_db(root)` keeps each table at `root/<name>` and one symbol file,
+`root/.sym`, which every table under the root shares; `save` and `load` take
+the table's name. A name may hold several components, such as
+`2024.01.15/trades`. A name that is empty or absolute, or has a `..` component,
+or one that starts with `.`, as `root/.sym` does, is refused with
+`ErrorCode::Domain`. `sym(path)` still wins over `root/.sym`.
 
 ```rust
-# use rayforce::types::Table;
-# use rayforce::{Runtime, Value};
-Runtime::scope(|_rt| {
-    // no symbol file named: one goes to /tmp/db/nums/.sym if needed
-    let nums = Value::table(
-        &["a", "b"],
-        &[Value::try_from([1i64, 2, 3])?, Value::try_from([1.0f64, 2.0, 3.0])?],
-    )?;
-    nums.save_splayed("/tmp/db/nums", None)?;
+# use rayforce::io::Splayed;
+# use rayforce::text::sym;
+# use rayforce::{table, Runtime};
+Runtime::scope(|rt| {
+    let db = std::env::temp_dir().join(format!("db-{}", std::process::id()));
+    let trades = table! { "sym" => [sym("AAPL"), sym("MSFT")], "size" => [10_i64, 20] }?;
+    let quotes = table! { "sym" => [sym("MSFT"), sym("IBM")], "bid" => [201.5, 140.25] }?;
+
+    let tables = Splayed::in_db(&db);
+    tables.save(&trades, "trades")?;
+    tables.save(&quotes, "quotes")?;
+    assert_eq!(tables.load(rt, "quotes")?.nrows(), 2);
+    # std::fs::remove_dir_all(&db).ok();
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
+
+!!! warning "`in_db` and `new` keep the symbols apart"
+    A table saved with `Splayed::new()` at `root/trades` keeps its own
+    `root/trades/.sym`, which `root/.sym` would decode wrongly, and one saved
+    with `Splayed::in_db(root.join("2024.01.15"))` has its symbols in
+    `root/2024.01.15/.sym`. Through `in_db(root)` with no `sym`, a load or a
+    save of a table with a symbol file in a directory on the way to it is
+    refused with `ErrorCode::Domain`: name the file its symbols are in with
+    `sym`, on both ends, or remove that file if no table uses it. A table
+    saved with `sym(path)` leaves no such file, so nothing stops a load of it
+    through `root/.sym`.
 
 The core holds a path in 1024 bytes with its NUL. A load takes a path of up to
-1023 bytes. A save takes less, because it writes files after the path: `dir`
-leaves room for `/.write.lock`, or `/<column>.tmp` for a longer column name,
-and `sym_path` for `.tmp`. An empty path, or one past that, is refused with
-`ErrorCode::Range` before anything is written or read. The core writes the
-symbol file at its real path, so a relative path or a symlink can still make
-it too long, and the core then fails the save with `ErrorCode::Io`.
+1023 bytes. A save takes less, because it writes files after the path: the
+table's directory leaves room for `/.write.lock`, or `/<column>.tmp` for a
+longer column name, and the symbol file for `.tmp`; a parted root leaves room
+for the `/.sym` the core adds to it. An empty path, or one past that, is
+refused with `ErrorCode::Range` before anything is written or read.
+The core writes the symbol file at its real path, so a relative path or a
+symlink can still make it too long, and the core then fails the save with
+`ErrorCode::Io`.
 
-## Load splayed — `Value::load_splayed`
+## Parted — `Parted::in_db`
 
-`Value::load_splayed(rt, dir, sym_path)` reads a splayed table back. Pass the
-same `sym_path` you saved with, or `None` for a table saved with `None`.
+A *parted* (partitioned) table is a database root whose subdirectories, the
+partitions (for example one per date), each hold a splayed copy of the table,
+with the symbols in the root's `.sym`. `Parted::in_db(root).load(rt, name)`
+loads the named table across every partition as one table, with the
+partition's key as its first column. `Parted` has no save in this release:
+write each partition with `Splayed::in_db(root)`, naming it
+`<partition>/<name>`. The core decodes every partition with `root/.sym`, so a
+load refuses, with `ErrorCode::Domain`, a partition that holds a symbol file of
+its own, as `Splayed::in_db` on the partition writes.
 
 ```rust
+# use rayforce::io::{Parted, Splayed};
 # use rayforce::text::sym;
-# use rayforce::types::{Sym, Table, Vector, I64};
-# use rayforce::{Runtime, Value};
+# use rayforce::{table, Runtime};
 Runtime::scope(|rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
-    # t.save_splayed("/tmp/db/trades", Some("/tmp/db/sym"))?;
-    let loaded = Value::load_splayed(rt, "/tmp/db/trades", Some("/tmp/db/sym"))?;
+    let db = std::env::temp_dir().join(format!("pdb-{}", std::process::id()));
+    let day = table! { "sym" => [sym("AAPL"), sym("MSFT")], "size" => [10_i64, 20] }?;
+    Splayed::in_db(&db).save(&day, "2024.01.15/trades")?;
+    Splayed::in_db(&db).save(&day, "2024.01.16/trades")?;
 
-    assert_eq!(loaded.shape(), (3, 3));
-    let size: Value<Vector<I64>> = loaded.column("size")?.expect("a size column").try_into()?;
-    assert_eq!(size.iter().map(I64::get).collect::<Vec<_>>(), [Some(10), Some(20), Some(30)]);
-    Ok(())
-})?;
-# Ok::<(), rayforce::Error>(())
-```
-
-## Load parted — `Value::load_parted`
-
-A *parted* (partitioned) table is a directory whose top level is split into
-partitions (for example, one subdirectory per date), each holding a splayed copy
-of the table. `Value::load_parted(rt, root, name)` loads the named table across
-all partitions under `root` into a single table.
-
-```rust
-# use rayforce::types::Table;
-# use rayforce::{Runtime, Value};
-Runtime::scope(|rt| {
-    # let _ = || -> rayforce::Result<()> {
-    let trades = Value::load_parted(rt, "/tmp/pdb", "trades")?;
-    println!("{} rows across all partitions", trades.nrows());
-    # Ok(()) };
+    let trades = Parted::in_db(&db).load(rt, "trades")?;
+    assert_eq!(trades.nrows(), 4);
+    assert_eq!(trades.column_names()?, ["date", "sym", "size"]);
+    # std::fs::remove_dir_all(&db).ok();
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
 ```
 
 !!! note "Round-trip safely"
-    Save and load with matching paths and symfiles. For a single-file,
-    human-readable format instead, see [Save and Fetch (CSV)](save-and-fetch.md).
+    Save and load through the same format value, so the paths and the symbol
+    file match. For a single-file, human-readable format instead, see
+    [Save and Fetch (CSV)](save-and-fetch.md).

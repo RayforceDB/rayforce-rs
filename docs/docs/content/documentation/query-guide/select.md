@@ -14,7 +14,7 @@ use rayforce::{Runtime, Value};
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 Runtime::scope(|_rt| {
     let t = trades(); // sym / price / size — see the Overview
@@ -55,7 +55,7 @@ Project existing columns with `.col` (one) or `.cols` (several):
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t.select().cols(["sym", "price"]).execute()?;
@@ -96,7 +96,7 @@ A `select()` with no `.col`/`.cols`/`.agg` projects **every** column — the SQL
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t.select().filter(col("sym").eq(sym("MSFT"))).execute()?;
@@ -123,7 +123,7 @@ with the same number of rows:
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t
@@ -153,7 +153,7 @@ single summary row:
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t.select().agg("total", sum(col("size"))).execute()?;
@@ -188,7 +188,7 @@ Add [`.by`](group-by.md) to compute one row per group, and stack several
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let stats = t
@@ -236,13 +236,13 @@ side alongside the unconditional total:
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("AAPL"), sym("MSFT"), sym("MSFT")])?;
 let side = Value::<Vector<Sym>>::try_from([sym("B"), sym("S"), sym("B"), sym("S")])?;
 let qty  = Value::<Vector<I64>>::try_from([10i64, 5, 20, 8])?;
-let orders = Value::table(&["sym", "side", "qty"], &[syms.into_any(), side.into_any(), qty.into_any()])?;
+let orders = Value::table(["sym", "side", "qty"], [syms.into_any(), side.into_any(), qty.into_any()])?;
 
 let r = orders
     .select()
@@ -284,7 +284,7 @@ println!("{r}");
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t

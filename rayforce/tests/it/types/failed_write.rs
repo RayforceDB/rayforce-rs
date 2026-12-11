@@ -10,22 +10,14 @@
 //! (`push` on an atom, which the core refused with `type`, no longer compiles;
 //! the install path a failed write takes is unit-tested in `vector.rs`.) A
 //! capacity the core cannot allocate panics, as `Vec::with_capacity` does.
-#![allow(
-    clippy::unwrap_used,
-    reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
-)]
 
+use crate::common::bytes_allocated;
 use crate::support;
 
 use rayforce::text::string;
 use rayforce::types::{List, Str, Vector, WithCapacity, I64};
 use rayforce::{ErrorCode, Runtime, Value};
 use support::panic_message;
-
-/// The bytes the core's heap holds, as `.sys.mem` reports them.
-fn bytes_allocated(rt: &Runtime) -> i64 {
-    i64::try_from(&rt.eval("(at (.sys.mem) 'bytes-allocated)").unwrap()).unwrap()
-}
 
 #[test]
 fn a_string_vector_past_4_gib_is_refused_and_releases_what_it_built() {

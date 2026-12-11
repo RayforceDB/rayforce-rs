@@ -8,7 +8,7 @@
 use rayforce::expr::{col, sum, Expr, Operation, Order};
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, VecElem, Vector, F64, I64};
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::{columns, row, ErrorCode, Runtime, Value};
 
 fn trades() -> Value<Table> {
     // 5 rows
@@ -22,7 +22,7 @@ fn trades() -> Value<Table> {
     .unwrap();
     let price = Value::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
     let size = Value::try_from([10i64, 20, 30, 40, 50]).unwrap();
-    Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+    Value::table(["sym", "price", "size"], [sym, price, size]).unwrap()
 }
 
 /// Column `name` of `t`, as a vector of `E`s.
@@ -168,6 +168,56 @@ fn each_single_operand_aggregate_gives_one_row() {
                 .execute()?;
             assert_eq!(two.nrows(), 1, "{op:?} in two projections");
         }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The core answers an aggregate-only select with one row even when the
+/// filter keeps none, as 1.x's forced `take 1` did, so code that reads row 0
+/// of it still finds one: the sum and the count of nothing are 0, and every
+/// other aggregate the column's null.
+#[test]
+fn an_aggregate_only_select_over_no_rows_gives_one_row() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        for (op, shown) in [
+            (Operation::Sum, "[0]"),
+            (Operation::Count, "[0]"),
+            (Operation::Avg, "[0Nf]"),
+            (Operation::Min, "[0Nl]"),
+            (Operation::Max, "[0Nl]"),
+            (Operation::First, "[0Nl]"),
+            (Operation::Last, "[0Nl]"),
+            (Operation::Median, "[0Nf]"),
+        ] {
+            let none = t
+                .select()
+                .agg("x", Expr::op(op, [col("size")]))
+                .filter(col("size").gt(1000_i64))
+                .execute()?;
+            assert_eq!(none.nrows(), 1, "{op:?}");
+            assert_eq!(none.column("x")?.expect("x").to_string(), shown, "{op:?}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_cloned_builder_goes_on_apart_from_the_original() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        let all = t.select().agg("sym", col("sym"));
+        let aapl = all.clone().filter(col("sym").eq(sym("AAPL")));
+        assert_eq!(all.execute()?.len(), t.len());
+        assert_eq!(aapl.execute()?.len(), 2);
+
+        let bump = t.update().set("price", col("price") * 2);
+        let only_aapl = bump.clone().filter(col("sym").eq(sym("AAPL")));
+        let doubled = column::<F64>(&bump.execute()?, "price");
+        let some = column::<F64>(&only_aapl.execute()?, "price");
+        assert_ne!(doubled.to_string(), some.to_string());
         Ok(())
     })
     .unwrap();
@@ -321,7 +371,7 @@ fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
     .unwrap();
 }
 
-/// Columns of different lengths are refused before the core sees them: its
+/// Columns of different lengths are refused, the table as it was: the core's
 /// `insert` appends each as it is, leaving a table whose columns disagree on
 /// the row count (RayforceDB/rayforce#2606).
 #[test]
@@ -335,6 +385,62 @@ fn insert_columns_refuses_columns_of_different_lengths() {
         assert_eq!(t.shape(), (1, 2));
         let t = t.insert_columns(&[rt.eval("[10 11]")?, rt.eval("[20 21]")?])?;
         assert_eq!(t.shape(), (3, 2));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `insert_row` reaches the same `insert`: vectors of different lengths
+/// are refused there too, and the table is as it was.
+#[test]
+fn insert_row_refuses_values_of_different_row_counts() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        let err = t.insert_row(columns![[10_i64, 11], [20_i64]]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Length, "{err}");
+        assert_eq!(t.shape(), (1, 2));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The core boxes a list column's whole value as one cell, so the rows a
+/// column gains are not always its value's length.
+#[test]
+fn insert_columns_counts_the_rows_each_column_gains() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt
+            .eval("(table [n xs] (list [0] (list [9 9])))")?
+            .try_into()?;
+        let xs = rt.eval("(list [1 2] [3 4 5])")?;
+        let err = t
+            .insert_columns(columns![[1_i64, 2], xs.clone()])
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Length, "{err}");
+        assert_eq!(t.shape(), (1, 2));
+        assert_eq!(t.insert_columns(columns![[1_i64], xs])?.shape(), (2, 2));
+        // An empty list column takes its type from the first insert.
+        let empty: Value<Table> = rt.eval("(table [a b] (list (list) (list)))")?.try_into()?;
+        let err = empty
+            .insert_columns(columns![[1_i64, 2], [3_i64, 4, 5]])
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Length, "{err}");
+        let full = empty.insert_columns(columns![[1_i64, 2], [3_i64, 4]])?;
+        assert_eq!(full.shape(), (2, 2));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A string is an atom: a row of strings adds one row.
+#[test]
+fn insert_row_of_strings_adds_one_row() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt
+            .eval("(table [s n] (list (list \"x\") [1]))")?
+            .try_into()?;
+        let t = t.insert_row(row![rayforce::text::string("abc"), 2_i64])?;
+        assert_eq!(t.shape(), (2, 2));
         Ok(())
     })
     .unwrap();
@@ -358,6 +464,142 @@ fn insert_row() {
     .unwrap();
 }
 
+/// A row of mixed types through `row!`, whose `?` returns the conversion's
+/// refusal from the function that wrote it.
+fn add_trade(
+    t: &Value<Table>,
+    name: &str,
+    price: f64,
+    size: i64,
+) -> rayforce::Result<Value<Table>> {
+    t.insert_row(row![sym(name), price, size])
+}
+
+#[test]
+fn row_builds_a_row_of_mixed_types_and_returns_a_refusal() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        let r = add_trade(&t, "TSLA", 250.0, 60)?;
+        assert_eq!(r.nrows(), 6);
+        assert_eq!(column::<Sym>(&r, "sym").get(5)?.flatten().unwrap(), "TSLA");
+        for err in [
+            add_trade(&t, "TSLA", f64::NAN, 60).unwrap_err(),
+            add_trade(&t, "TSLA", 250.0, i64::MIN).unwrap_err(),
+        ] {
+            assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The caller's own error type, which `row!`'s `?` converts into.
+#[derive(Debug)]
+struct AppError(rayforce::Error);
+
+impl From<rayforce::Error> for AppError {
+    fn from(e: rayforce::Error) -> Self {
+        Self(e)
+    }
+}
+
+fn add_in_app(t: &Value<Table>, price: f64) -> Result<Value<Table>, AppError> {
+    Ok(t.insert_row(row![sym("APP"), price, 1_i64])?)
+}
+
+#[test]
+fn row_returns_into_an_error_type_of_the_callers() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        assert_eq!(add_in_app(&t, 1.0).unwrap().nrows(), 6);
+        let AppError(err) = add_in_app(&t, f64::NAN).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A caller with no prelude: the macros name every path they expand to in
+/// full.
+mod no_prelude {
+    #![no_implicit_prelude]
+
+    use ::rayforce::text::sym;
+    use ::rayforce::types::Table;
+    use ::rayforce::Value;
+
+    pub(super) fn build(px: f64) -> ::rayforce::Result<Value<Table>> {
+        let t = ::rayforce::table! { "sym" => [sym("A")], "px" => [px] }?;
+        let t = t.insert_row(::rayforce::row![sym("B"), px])?;
+        t.insert_columns(::rayforce::columns![[sym("C")], [px]])
+    }
+}
+
+#[test]
+fn the_macros_expand_in_a_module_with_no_prelude() {
+    Runtime::scope(|_rt| {
+        assert_eq!(no_prelude::build(1.5)?.nrows(), 3);
+        let err = no_prelude::build(f64::NAN).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_row_or_columns_is_an_array_a_slice_or_a_vec_of_values() -> rayforce::Result<()> {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        let array = [Value::try_from(3)?, Value::try_from(4)?];
+        let vec = array.to_vec();
+        assert_eq!(t.insert_row(&array)?.nrows(), 2);
+        assert_eq!(t.insert_row(array.clone())?.nrows(), 2);
+        assert_eq!(t.insert_row(&array[..])?.nrows(), 2);
+        assert_eq!(t.insert_row(&vec)?.nrows(), 2);
+        assert_eq!(t.insert_row(vec)?.nrows(), 2);
+        let cols = columns![[5_i64, 6], vec![7_i64, 8]];
+        assert_eq!(t.insert_columns(&cols)?.nrows(), 3);
+        let owned = cols.to_vec();
+        assert_eq!(t.insert_columns(owned)?.nrows(), 3);
+        assert_eq!(t.upsert_columns(1, &cols)?.nrows(), 3);
+        // An empty row infers, and the core refuses its count.
+        assert_eq!(t.insert_row(&[]).unwrap_err().code(), ErrorCode::Domain);
+        Ok(())
+    })
+}
+
+#[test]
+fn columns_takes_native_vecs_and_refuses_the_reserved_value() {
+    fn add(t: &Value<Table>, xs: Vec<f64>) -> rayforce::Result<Value<Table>> {
+        t.insert_columns(columns![xs])
+    }
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [px] (list [1.0]))")?.try_into()?;
+        assert_eq!(add(&t, vec![2.0, 3.0])?.nrows(), 3);
+        let err = add(&t, vec![2.0, f64::NAN]).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn columns_of_another_count_than_the_tables_are_length() {
+    Runtime::scope(|rt| {
+        let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
+        let one = columns![[10_i64]];
+        let three = columns![[10_i64], [20_i64], [30_i64]];
+        for cols in [&one[..], &three[..]] {
+            let err = t.insert_columns(cols).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Length, "insert: {err}");
+            let err = t.upsert_columns(1, cols).unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Length, "upsert: {err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn join_tables() {
     Runtime::scope(|_rt| {
@@ -366,7 +608,7 @@ fn join_tables() {
         let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?;
         let sector = Value::<Vector<Sym>>::try_from([sym("Tech"), sym("Tech"), sym("Search")])?;
         let ref_tbl =
-            Value::table(&["sym", "sector"], &[syms.into_any(), sector.into_any()]).unwrap();
+            Value::table(["sym", "sector"], [syms.into_any(), sector.into_any()]).unwrap();
 
         let joined = t.inner_join(&ref_tbl, &["sym"]).unwrap();
         assert!(joined.column_names()?.iter().any(|n| *n == "sector"));
@@ -461,11 +703,7 @@ fn accounts() -> Value<Table> {
     let account = Value::<Vector<Sym>>::try_from([sym("A"), sym("B")]).unwrap();
     let a = Value::<Vector<Sym>>::try_from([sym("B"), sym("A")]).unwrap();
     let x = Value::try_from([1i64, 2]).unwrap();
-    Value::table(
-        &["account", "A", "x"],
-        &[account.into_any(), a.into_any(), x],
-    )
-    .unwrap()
+    Value::table(["account", "A", "x"], [account.into_any(), a.into_any(), x]).unwrap()
 }
 
 #[test]
@@ -508,7 +746,7 @@ fn a_text_null_literal_matches_the_null_rows() {
     Runtime::scope(|_rt| {
         let account = Value::<Vector<Sym>>::try_from([sym("A"), Sym::NULL]).unwrap();
         let x = Value::try_from([1i64, 2]).unwrap();
-        let t = Value::table(&["account", "x"], &[account.into_any(), x])?;
+        let t = Value::table(["account", "x"], [account.into_any(), x])?;
         let r = t.select().filter(col("account").eq(Sym::NULL)).execute()?;
         assert_eq!(
             column::<I64>(&r, "x")

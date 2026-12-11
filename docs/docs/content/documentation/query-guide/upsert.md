@@ -1,6 +1,6 @@
 # :material-table-merge-cells: Upsert
 
-`upsert_columns(key_columns: usize, &[Value])` is a key-aware
+`upsert_columns(key_columns: usize, columns)` is a key-aware
 [insert](insert.md): rows whose key already exists are **updated**, and rows
 with a new key are **appended**.
 
@@ -44,12 +44,12 @@ Start from a small keyed table:
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let k = Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?;
 let v = Value::<Vector<I64>>::try_from([1i64, 2])?;
-let kt = Value::table(&["k", "v"], &[k.into_any(), v.into_any()])?;
+let kt = Value::table(["k", "v"], [k.into_any(), v.into_any()])?;
 # Ok(())
 # }).unwrap();
 ```
@@ -63,20 +63,18 @@ updated to `9`); key `c` is new (so it is appended). Key `b` is untouched:
 # };
 # use rayforce::text::sym;
 # use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
-# use rayforce::{Runtime, Value};
+# use rayforce::{columns, Runtime, Value};
 # Runtime::scope(|rt| {
 # fn trades() -> Value<Table> {
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
-# let kt = Value::table(&["k", "v"], &[Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?.into_any(), Value::try_from([1i64, 2])?])?;
-let r = kt.upsert_columns(1, &[
-    Value::<Vector<Sym>>::try_from([sym("a"), sym("c")])?.into_any(),
-    Value::try_from([9i64, 3])?,
-])?;
+# let kt = Value::table(["k", "v"], [Value::<Vector<Sym>>::try_from([sym("a"), sym("b")])?.into_any(), Value::try_from([1i64, 2])?])?;
+let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("c")])?;
+let r = kt.upsert_columns(1, columns![keys, [9_i64, 3]])?;
 println!("{r}");
 # Ok(())
 # }).unwrap();
@@ -96,8 +94,9 @@ println!("{r}");
 ```
 
 !!! warning "Column layout must match"
-    Each `Value` in the slice is a vector for one column, in declaration order,
+    Each `Value` in `columns` is a vector for one column, in declaration order,
     and the key columns come first. As with [insert](insert.md), all vectors
-    must share the same length and match their column types.
+    must share the same length and match their column types, and a count of
+    columns other than the table's is an `ErrorCode::Length` error.
 
 Continue with [Joins](joins.md) to combine tables.

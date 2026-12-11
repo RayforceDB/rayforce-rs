@@ -10,7 +10,8 @@ building, and nothing to install at runtime.
 - **Linux or macOS.** The crate does not compile for other targets: its
   soundness rests on an order of thread-local destruction that only these two
   are known to keep.
-- A recent **Rust** toolchain (edition 2021, `rustc` 1.85 or newer). Install via
+- A recent **Rust** toolchain: edition 2021, and at least the `rust-version` the
+  crate declares, which its crates.io page shows. Install via
   [rustup](https://rustup.rs).
 - A **C toolchain** — `make` and `clang` — to build the RayforceDB core.
 - **`libclang`**, required by [`bindgen`](https://github.com/rust-lang/rust-bindgen)
@@ -74,7 +75,7 @@ does the same for the `rayforce-q` IPC client.
 /// warning | Switching core flavour or `RAY_MARCH` rebuilds your checkout from scratch
 
 The one exception to "incremental state is preserved". Release and debug
-objects share every filename, as do objects built for two CPUs, and `make`
+objects share every filename, as do objects built for different CPUs, and `make`
 tracks headers but not flags, so flipping `RAYFORCE_CORE_DEBUG` or setting
 or changing [`RAY_MARCH`](#prerequisites) would otherwise archive a mixed
 library. The build script therefore drops every object under `src/` and
@@ -169,22 +170,29 @@ or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-rayforce = "1"
+rayforce = "2"
 ```
+
+### Time and its features
+
+No feature is on by default. With none, a `Timestamp` converts to and from
+std's `SystemTime`, and a `Timespan` to and from `std::time::Duration`. Each
+feature below adds the conversions of one time library, and you turn on the
+one your code uses.
 
 ### The `jiff` feature
 
-The `jiff` feature is on by default. It adds conversions between the
+The `jiff` feature is off by default. It adds conversions between the
 RayforceDB temporal types and [`jiff`](https://docs.rs/jiff) types:
 `civil::Date` and `Date`, `civil::Time` and `Time`, `jiff::Timestamp` and
 `Timestamp`, `SignedDuration` and `Timespan` (the RayforceDB epoch is
 `2000-01-01`). It builds jiff without its time zone database.
 
-To build without it:
+To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "1", default-features = false }
+rayforce = { version = "2", features = ["jiff"] }
 ```
 
 ### The `chrono` feature
@@ -199,7 +207,7 @@ To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "1", features = ["chrono"] }
+rayforce = { version = "2", features = ["chrono"] }
 ```
 
 ## :material-arrow-right: Next steps

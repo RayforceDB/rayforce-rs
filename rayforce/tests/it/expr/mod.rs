@@ -21,7 +21,7 @@ fn an_expression_built_without_a_runtime_runs_in_a_scope() {
     Runtime::scope(move |_rt| {
         let account = Value::<Vector<Sym>>::try_from([sym("A"), sym("B"), sym("A"), sym("C")])?;
         let qty = Value::try_from([1i64, 2, 3, 4])?;
-        let t = Value::table(&["account", "qty"], &[account.into_any(), qty])?;
+        let t = Value::table(["account", "qty"], [account.into_any(), qty])?;
         let r = t.select().agg("total", total).filter(filter).execute()?;
         let got: Value<Vector<I64>> = r.column("total")?.unwrap().try_into()?;
         assert_eq!(got.iter().map(I64::get).collect::<Vec<_>>(), [Some(3)]);

@@ -57,6 +57,14 @@ fn display_is_the_code_then_the_message() {
 }
 
 #[test]
+fn an_error_code_converts_into_an_error_of_that_code_alone() {
+    let e = rayforce::Error::from(ErrorCode::Limit);
+    assert_eq!(e.code(), ErrorCode::Limit);
+    assert_eq!(e.to_string(), "limit");
+    assert!(e.get_ref().is_none());
+}
+
+#[test]
 fn a_type_mismatch_names_what_was_expected_and_what_was_found() {
     Runtime::scope(|_rt| {
         let err = String::try_from(&Value::try_from(7)?).unwrap_err();

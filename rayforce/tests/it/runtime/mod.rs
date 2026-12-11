@@ -55,6 +55,8 @@ fn only_one_live_runtime() {
         err.to_string().contains("cannot be nested"),
         "expected a nesting error, got: {err}"
     );
+    // A nested scope is a bug, never worth a retry.
+    assert_eq!(err.code(), ErrorCode::Other, "{err}");
 }
 
 #[test]

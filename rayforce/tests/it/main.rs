@@ -8,7 +8,9 @@
 #[path = "../support/mod.rs"]
 mod support;
 
+mod common;
 mod expr;
+mod io;
 mod ipc;
 mod q;
 mod runtime;

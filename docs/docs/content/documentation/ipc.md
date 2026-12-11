@@ -328,13 +328,34 @@ The core takes a bare C function pointer with no user-data argument, so
 there is nowhere to put a closure's captures. Binding a *type* sidesteps
 that — each handler gets its own monomorphized trampoline, so the function
 address carries the identity a data pointer normally would. State a handler
-needs lives in statics.
+needs lives in a `static` or a `thread_local!`.
+
+A handler must not hold a `RefCell` borrow of that state across an engine
+call: an eval, a global set or a send can run handlers again before it
+returns, this one included, and the nested borrow panics. Take what the state
+gives inside the borrow, let it end, then call the engine. The
+[`env` module documentation](https://docs.rs/rayforce/2/rayforce/env/index.html)
+shows the shape.
 
 The trampoline owns what is easy to get wrong: it lends the argument
 array as a `&[Value]` without taking ownership, hands the handler the
-runtime token, and catches a panic before it can unwind into C, replying
-null instead. So one malformed frame cannot wedge the
-stream, and implementors write ordinary safe Rust.
+runtime token, and catches a panic before it can unwind into C, failing
+the call with an error that names the handler. So one malformed frame cannot
+wedge the stream, and implementors write ordinary safe Rust.
+///
+
+/// note | A pushed message's handler error
+
+A frame the peer pushes has no caller waiting for the answer, so the error a
+handler returns for it, or the panic it fails with, reaches no one: the core
+frees it, and its only trace is one line on stderr
+([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962),
+[RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
+[RayforceDB/rayforce-q#69](https://github.com/RayforceDB/rayforce-q/issues/69)).
+A request an `ipc::Server` serves keeps it in the request log, once
+`ServeOptions::request_log(n)` turns the log on, where `end.error()` gives it.
+On the q wire and on a client connection nothing does: catch the failure inside
+the handler, and record it there.
 ///
 
 /// note | A handler never runs in parallel
@@ -515,7 +536,9 @@ use rayforce::{ipc, Runtime};
 
 Runtime::scope(|rt| {
     let poll = rt.poll()?;
-    let opts = ipc::ServeOptions::default().budget(Duration::from_secs(10));
+    let opts = ipc::ServeOptions::default()
+        .budget(Duration::from_secs(10))
+        .request_log(1024);
     let ipc = poll.ipc().serve("127.0.0.1:5011", &opts)?;
     loop {
         poll.run_for(Duration::from_millis(100))?;   // requests are served in here
@@ -527,10 +550,15 @@ Runtime::scope(|rt| {
 # Ok::<(), rayforce::Error>(())
 ```
 
-`drain` hands back each request that ended since the last call: its whole text,
-where the core's own query log keeps the first 256 characters; how long it was
-evaluated; and whether it was `Answered`, `Failed` with the core's error code, or
-`Cancelled` by the budget, a hangup or its client.
+`request_log(cap)` keeps the ends of the last `cap` requests; without it, or
+with 0, the server keeps none, and formats no request's text. `drain` hands back
+each request that ended since the last call and the log still holds: its text,
+in full for a string request, where the core's own query log keeps the first
+256 characters; how long it was evaluated; and whether it was `Answered`,
+`Failed` with the core's error, which `end.error()` gives with its message, or
+`Cancelled` by the budget, a hangup or its client. Once the log is full, each
+new end pushes out the oldest, and `dropped()` counts them; drain at least as
+often as `cap` requests end to see each one. The Q wire has no request log.
 
 - Nothing on the Q wire goes through the guard, so a writer there is never
   cancelled. It still waits: for the request being evaluated, and for any other

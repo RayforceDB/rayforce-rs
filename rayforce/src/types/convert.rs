@@ -379,6 +379,114 @@ macro_rules! native_reads {
 }
 native_reads!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F32, f64 => F64);
 
+// ---- time ----
+
+/// 2000-01-01 00:00 UTC, the core's epoch, in Unix seconds.
+const EPOCH_UNIX_SECS: i64 = 946_684_800;
+
+/// The refusal of a time value outside the range of the type it goes into.
+fn out_of_range(what: &str) -> Error {
+    Error::msg(ErrorCode::Range, format!("{what} out of range"))
+}
+
+/// Conversions between the time types std has and the core's, with no
+/// feature: `SystemTime` and [`Timestamp`], `Duration` and [`Timespan`]. Into
+/// a time type with `TryFrom`, refusing a value outside the type's range or
+/// its reserved value; out through `get()`, so a null comes out as `None`,
+/// failing only for a value std cannot hold.
+mod std_impls {
+    use super::{out_of_range, Error, ErrorCode, Result, EPOCH_UNIX_SECS};
+    use crate::types::{Timespan, Timestamp};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    fn epoch() -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(EPOCH_UNIX_SECS.unsigned_abs())
+    }
+
+    /// A duration's nanoseconds, as a signed count: `Duration` holds at most
+    /// `u64::MAX` seconds, far inside `i128`.
+    fn nanos(d: Duration) -> Result<i128> {
+        i128::try_from(d.as_nanos()).map_err(|_| out_of_range("duration"))
+    }
+
+    /// A timestamp, in nanoseconds since 2000-01-01 00:00 UTC.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] past the core's `i64` nanoseconds either side of
+    /// 2000-01-01, about 292 years, and for the one instant the core
+    /// reserves for its null.
+    impl TryFrom<SystemTime> for Timestamp {
+        type Error = Error;
+        fn try_from(t: SystemTime) -> Result<Self> {
+            let ns = match t.duration_since(epoch()) {
+                Ok(after) => nanos(after)?,
+                Err(before) => -nanos(before.duration())?,
+            };
+            let ns = i64::try_from(ns).map_err(|_| out_of_range("timestamp"))?;
+            Self::try_from(ns)
+        }
+    }
+    /// The timestamp, `None` for the core's null.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a timestamp the platform's `SystemTime`
+    /// cannot hold.
+    impl TryFrom<Timestamp> for Option<SystemTime> {
+        type Error = Error;
+        fn try_from(ts: Timestamp) -> Result<Self> {
+            ts.get()
+                .map(|ns| {
+                    let span = Duration::from_nanos(ns.unsigned_abs());
+                    if ns < 0 {
+                        epoch().checked_sub(span)
+                    } else {
+                        epoch().checked_add(span)
+                    }
+                    .ok_or_else(|| out_of_range("timestamp"))
+                })
+                .transpose()
+        }
+    }
+
+    /// A duration, in nanoseconds. A `Duration` is never negative, so it
+    /// never lands on the core's null.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] past the core's `i64` nanoseconds, about 292
+    /// years.
+    impl TryFrom<Duration> for Timespan {
+        type Error = Error;
+        fn try_from(span: Duration) -> Result<Self> {
+            let ns = i64::try_from(span.as_nanos()).map_err(|_| out_of_range("timespan"))?;
+            Self::try_from(ns)
+        }
+    }
+    /// The duration, `None` for the core's null.
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Range`] for a negative span, which a `Duration` cannot
+    /// hold.
+    impl TryFrom<Timespan> for Option<Duration> {
+        type Error = Error;
+        fn try_from(span: Timespan) -> Result<Self> {
+            span.get()
+                .map(|ns| {
+                    u64::try_from(ns).map(Duration::from_nanos).map_err(|_| {
+                        Error::msg(
+                            ErrorCode::Range,
+                            format!("timespan {ns}ns is negative, which a Duration cannot hold"),
+                        )
+                    })
+                })
+                .transpose()
+        }
+    }
+}
+
 // ---- chrono integration ----
 
 /// Conversions between the time types and chrono's: into a time type with
@@ -387,7 +495,7 @@ native_reads!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F
 /// for a value outside chrono's range.
 #[cfg(feature = "chrono")]
 mod chrono_impls {
-    use super::{Error, ErrorCode, Result};
+    use super::{out_of_range, Error, ErrorCode, Result};
     use crate::types::{Date, Time, Timespan, Timestamp};
     use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 
@@ -397,10 +505,6 @@ mod chrono_impls {
         None => unreachable!(),
     };
     const EPOCH: DateTime<Utc> = DATE_EPOCH.and_time(NaiveTime::MIN).and_utc();
-
-    fn out_of_range(what: &str) -> Error {
-        Error::msg(ErrorCode::Range, format!("{what} out of range"))
-    }
 
     /// A date.
     ///
@@ -551,13 +655,13 @@ mod chrono_impls {
 
 // ---- jiff integration ----
 
-/// Conversions between the time types and jiff's, the default feature: into
-/// a time type with `TryFrom`, refusing a value outside the type's range or
+/// Conversions between the time types and jiff's, with the opt-in `jiff`
+/// feature: into a time type with `TryFrom`, refusing a value outside the type's range or
 /// its reserved value; out through `get()`, so a null comes out as `None`,
 /// failing only for a value outside jiff's range.
 #[cfg(feature = "jiff")]
 mod jiff_impls {
-    use super::{Error, ErrorCode, Result};
+    use super::{out_of_range, Error, Result, EPOCH_UNIX_SECS};
     use crate::types::{Date, Time, Timespan, Timestamp};
     use jiff::civil;
     use jiff::SignedDuration;
@@ -565,11 +669,7 @@ mod jiff_impls {
     /// Day 0 of the engine's dates, and midnight of it in UTC, its
     /// timestamps'.
     const DATE_EPOCH: civil::Date = civil::Date::constant(2000, 1, 1);
-    const EPOCH: jiff::Timestamp = jiff::Timestamp::constant(946_684_800, 0);
-
-    fn out_of_range(what: &str) -> Error {
-        Error::msg(ErrorCode::Range, format!("{what} out of range"))
-    }
+    const EPOCH: jiff::Timestamp = jiff::Timestamp::constant(EPOCH_UNIX_SECS, 0);
 
     /// A date, in days since 2000-01-01. Never fails: every jiff date,
     /// years -9999 to 9999, fits the core's `i32` days.
@@ -586,8 +686,8 @@ mod jiff_impls {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Range`] for a date past jiff's years -9999 to 9999,
-    /// which the core's `i32` days reach.
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) for a date past jiff's
+    /// years -9999 to 9999, which the core's `i32` days reach.
     #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
     impl TryFrom<Date> for Option<civil::Date> {
         type Error = Error;
@@ -619,8 +719,8 @@ mod jiff_impls {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Range`] for a time outside one day, which the core
-    /// holds and jiff does not.
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) for a time outside one
+    /// day, which the core holds and jiff does not.
     #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
     impl TryFrom<Time> for Option<civil::Time> {
         type Error = Error;
@@ -639,9 +739,9 @@ mod jiff_impls {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Range`] past the core's `i64` nanoseconds either side of
-    /// 2000-01-01, about 292 years, and for the one instant the core
-    /// reserves for its null.
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) past the core's `i64`
+    /// nanoseconds either side of 2000-01-01, about 292 years, and for the
+    /// one instant the core reserves for its null.
     #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
     impl TryFrom<jiff::Timestamp> for Timestamp {
         type Error = Error;
@@ -671,9 +771,9 @@ mod jiff_impls {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Range`] past the core's `i64` nanoseconds, about 292
-    /// years either way, and for the one span the core reserves for its
-    /// null.
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) past the core's `i64`
+    /// nanoseconds, about 292 years either way, and for the one span the
+    /// core reserves for its null.
     #[cfg_attr(docsrs, doc(cfg(feature = "jiff")))]
     impl TryFrom<SignedDuration> for Timespan {
         type Error = Error;

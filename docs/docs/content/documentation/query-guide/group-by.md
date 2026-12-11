@@ -14,7 +14,7 @@ use rayforce::{Runtime, Value};
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 Runtime::scope(|_rt| {
     let t = trades(); // sym / price / size — see the Overview
@@ -41,7 +41,7 @@ first column of the result:
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t
@@ -83,7 +83,7 @@ Stack `.agg` calls to compute several statistics in a single pass:
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t
@@ -128,7 +128,7 @@ naming the new key column. Here we bucket trades by whether they are expensive
 #     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
 #     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
 #     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
-#     Value::table(&["sym", "price", "size"], &[sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 # }
 # let t = trades();
 let r = t

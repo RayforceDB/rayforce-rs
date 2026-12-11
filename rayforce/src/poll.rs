@@ -335,26 +335,28 @@ impl Poll {
     /// [`crate::q::Subscription::is_alive`] turning false, and something has to
     /// come back from the loop to check it.
     ///
-    /// `slice` follows the rule a connect timeout does
-    /// ([`ipc::ConnectOptions::connect_timeout`](crate::ipc::ConnectOptions::connect_timeout)): zero is
-    /// refused with [`Range`](ErrorCode::Range), since the core reads 0 as
-    /// "no wait"; it rounds up to whole milliseconds; and one past `i32::MAX`
-    /// milliseconds is refused with `Range`.
+    /// `slice` rounds up to whole milliseconds, and one past `i32::MAX`
+    /// milliseconds is refused with [`Range`](ErrorCode::Range).
+    /// [`Duration::ZERO`] is one pass that waits for nothing: it handles the
+    /// events ready, up to the core's batch, and the timers due, then
+    /// returns. A loop of zero slices spins, a core busy while nothing
+    /// happens; give the slice the time you can wait.
     ///
     /// The slice is the most it waits for something to happen. It does not
     /// bound a request the loop evaluates, which runs to its end, or to a
     /// [`budget`](crate::ipc::ServeOptions::budget), before the call returns.
     /// Handlers and hooks the loop dispatches run inside this call, on this
-    /// thread.
+    /// thread. Called inside a handler, it serves requests nested in the
+    /// running one, which share that request's budget and have no
+    /// [`RequestEnd`](crate::ipc::RequestEnd) of their own.
     ///
     /// ```
     /// use std::time::Duration;
-    /// use rayforce::{ErrorCode, Runtime};
+    /// use rayforce::Runtime;
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
     ///     poll.run_for(Duration::from_millis(10))?;
-    ///     let err = poll.run_for(Duration::ZERO).unwrap_err();
-    ///     assert_eq!(err.code(), ErrorCode::Range);
+    ///     poll.run_for(Duration::ZERO)?; // one pass, no wait
     ///     Ok(())
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
@@ -362,13 +364,18 @@ impl Poll {
     ///
     /// # Errors
     ///
-    /// - [`ErrorCode::Range`]: `slice` is zero or past `i32::MAX`
-    ///   milliseconds.
+    /// - [`ErrorCode::Range`]: `slice` is past `i32::MAX` milliseconds.
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, naming this function;
     ///   or the core's loop failed.
     pub fn run_for(&self, slice: Duration) -> Result<()> {
-        let slice_ms = millis("Poll::run_for slice", slice)?;
+        // The core reads 0 as no wait, the one pass a zero slice asks for;
+        // `millis` refuses zero for the timeouts that read it otherwise.
+        let slice_ms = if slice.is_zero() {
+            0
+        } else {
+            millis("Poll::run_for slice", slice)?
+        };
         self.check_current_for("Poll::run_for")?;
         // SAFETY: `check_current_for` held: the loop is open on this thread,
         // so `self.ptr` is the runtime's live poll, which only this thread's

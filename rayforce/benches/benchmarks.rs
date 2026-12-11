@@ -113,7 +113,7 @@ fn bench_query(c: &mut Criterion) {
     let sym = Value::<Vector<Sym>>::try_from(syms).unwrap().into_any();
     let price = Value::try_from((0u32..).take(N).map(f64::from).collect::<Vec<_>>()).unwrap();
     let size = Value::from(i64_data());
-    let t = Value::table(&["sym", "price", "size"], &[sym, price, size]).unwrap();
+    let t = Value::table(["sym", "price", "size"], [sym, price, size]).unwrap();
 
     let mut g = c.benchmark_group("query");
     g.throughput(Throughput::Elements(N as u64));
@@ -146,7 +146,7 @@ fn bench_query(c: &mut Criterion) {
     g.finish();
 }
 
-fn bench_serde(c: &mut Criterion) {
+fn bench_serde(c: &mut Criterion, rt: &Runtime) {
     let v = Value::<Vector<I64>>::from(i64_data());
     let bytes = v.serialize().unwrap();
 
@@ -157,7 +157,7 @@ fn bench_serde(c: &mut Criterion) {
     });
     g.bench_function("deserialize", |b| {
         b.iter(|| {
-            let d = Value::deserialize(black_box(&bytes)).unwrap();
+            let d = Value::deserialize(rt, black_box(&bytes)).unwrap();
             black_box(d.downcast_ref::<Vector<I64>>().unwrap().len())
         });
     });
@@ -173,7 +173,7 @@ fn main() {
         bench_extend(&mut c);
         bench_aggregation(&mut c, rt);
         bench_query(&mut c);
-        bench_serde(&mut c);
+        bench_serde(&mut c, rt);
         c.final_summary();
         Ok(())
     })

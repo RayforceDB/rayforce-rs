@@ -137,8 +137,8 @@ fn refcount_overflow() -> ! {
 /// [`q::Connection`](crate::q::Connection) and
 /// [`q::Subscription`](crate::q::Subscription), the arguments of
 /// [`Value<Lambda>::call`](Value::call), `push` on a
-/// [`Value<List>`](crate::types::List)
-/// and [`Value::dict`], takes `impl TryInto<Value, Error: Into<Error>>`: a
+/// [`Value<List>`](crate::types::List), [`Value::dict`] and a dict's
+/// [`get`](Value::get), takes `impl TryInto<Value, Error: Into<Error>>`: a
 /// handle of any kind, by value or by reference, an element newtype, an
 /// `i64`, `f64` or `bool`, or a `Vec`, array, slice, `&Vec` or `&[T; N]` of
 /// them. An unsuffixed
@@ -656,10 +656,10 @@ impl<K: Kind> Value<K> {
     /// use rayforce::types::{Vector, I64};
     /// use rayforce::{Runtime, Value};
     ///
-    /// Runtime::scope(|_rt| {
+    /// Runtime::scope(|rt| {
     ///     let v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
     ///     let bytes = v.serialize()?;
-    ///     assert_eq!(Value::deserialize(&bytes)?.to_string(), "[1 2 3]");
+    ///     assert_eq!(Value::deserialize(rt, &bytes)?.to_string(), "[1 2 3]");
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -786,15 +786,44 @@ impl Value {
     /// (or another Rayforce wire-format encoder): one frame, IPC header
     /// included.
     ///
+    /// It takes the runtime token, as
+    /// [`q::decode_response`](crate::q::decode_response) does: the bytes are
+    /// plain data that can come from anywhere, and the token is what proves
+    /// the call runs on the runtime's thread.
+    ///
     /// ```
     /// use rayforce::{ErrorCode, Runtime, Value};
     ///
-    /// Runtime::scope(|_rt| {
+    /// Runtime::scope(|rt| {
     ///     let bytes = Value::try_from(42)?.serialize()?;
-    ///     assert_eq!(i64::try_from(&Value::deserialize(&bytes)?)?, 42);
-    ///     let short = Value::deserialize(b"abc").unwrap_err();
+    ///     assert_eq!(i64::try_from(&Value::deserialize(rt, &bytes)?)?, 42);
+    ///     let short = Value::deserialize(rt, b"abc").unwrap_err();
     ///     assert_eq!(short.code(), ErrorCode::Domain);
     ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// So a call from a thread spawned inside the scope does not compile:
+    ///
+    /// ```compile_fail
+    /// # use rayforce::{Runtime, Value};
+    /// Runtime::scope(|rt| {
+    ///     let bytes = Value::try_from(42)?.serialize()?;
+    ///     std::thread::scope(|s| {
+    ///         s.spawn(|| Value::deserialize(rt, &bytes).map(drop));
+    ///     });
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    /// Control — `compile_fail` passes on *any* build failure:
+    /// ```
+    /// # use rayforce::{Runtime, Value};
+    /// Runtime::scope(|rt| {
+    ///     let bytes = Value::try_from(42)?.serialize()?;
+    ///     let read = std::thread::scope(|s| s.spawn(move || bytes).join().unwrap());
+    ///     Value::deserialize(rt, &read).map(drop)
     /// })
     /// # .unwrap();
     /// ```
@@ -805,11 +834,7 @@ impl Value {
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for fewer bytes than a
     /// header; [`ErrorCode::Oom`](crate::ErrorCode::Oom) when it cannot
     /// allocate the value.
-    ///
-    /// # Panics
-    ///
-    /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule).
-    pub fn deserialize(bytes: &[u8]) -> Result<Self> {
+    pub fn deserialize(_rt: &crate::Runtime, bytes: &[u8]) -> Result<Self> {
         assert_on_runtime_thread("Value::deserialize");
         // Wrap the bytes in a U8 vector for ray_de.
         // SAFETY: `U8` is `#[repr(transparent)]` over a byte, so the same
@@ -851,7 +876,24 @@ impl Value {
 /// })
 /// # .unwrap();
 /// ```
-pub trait WithCapacity: Sized {
+///
+/// Sealed: the crate implements it for these kinds only.
+///
+/// ```compile_fail
+/// struct Mine;
+/// impl rayforce::types::WithCapacity for Mine {
+///     fn with_capacity(_: usize) -> Self {
+///         Mine
+///     }
+/// }
+/// ```
+/// Control — `compile_fail` passes on *any* build failure:
+/// ```
+/// fn empty<T: rayforce::types::WithCapacity>() -> T {
+///     T::with_capacity(0)
+/// }
+/// ```
+pub trait WithCapacity: sealed::Sealed + Sized {
     /// An empty value with room for `capacity` items. A capacity of 0
     /// allocates the empty value alone.
     ///
@@ -862,6 +904,21 @@ pub trait WithCapacity: Sized {
     /// panics.
     #[must_use]
     fn with_capacity(capacity: usize) -> Self;
+}
+
+mod sealed {
+    /// The supertrait that keeps [`WithCapacity`](super::WithCapacity) to
+    /// the crate's own kinds.
+    pub trait Sealed {}
+    impl<K: crate::types::Kind> Sealed for super::Value<K> {}
+}
+
+/// The untyped null, as [`Value::null`] makes it, with no runtime: what a
+/// field of a `#[derive(Default)]` struct holds until it is set.
+impl Default for Value {
+    fn default() -> Self {
+        Self::null()
+    }
 }
 
 /// A new handle to the same object: one reference-count increment, no copy.

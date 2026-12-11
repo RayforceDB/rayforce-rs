@@ -42,6 +42,7 @@
 //! other connections made later too, and [`ServeOptions::read_only`] lists
 //! them and what a read-only client can still reach.
 
+use std::collections::VecDeque;
 use std::ffi::CString;
 use std::net::{SocketAddr, SocketAddrV4, TcpListener, ToSocketAddrs};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
@@ -53,7 +54,7 @@ use std::time::{Duration, Instant};
 use rayforce_sys as sys;
 
 use crate::env::{bind_unary, unbind, UnaryFn};
-use crate::error::{code_of, Error, ErrorCode, Result};
+use crate::error::{code_of, message_of, Error, ErrorCode, Result};
 use crate::poll::{Access, Poll};
 use crate::raw;
 use crate::runtime::{debug_assert_on_runtime_thread, eval, on_runtime_thread, Runtime};
@@ -190,19 +191,24 @@ pub enum By {
     Client,
 }
 
-/// One request the server evaluated, from when it started to when it ended.
+/// One request the server evaluated, from when it started to when it ended,
+/// which [`Server::drain`] hands back when the server keeps a
+/// [request log](ServeOptions::request_log).
 ///
 /// A request its client cancelled while it was still queued never starts, so
-/// it has no end here. The core's query log records it.
+/// it has no end here. The core's query log records it. Nor has a request
+/// the loop runs nested in another, pushed back during a sync send or
+/// served by a [`Poll::run_for`] called inside a handler: it is part of the
+/// request that runs, so its error is not recorded.
 ///
 /// The fields are public to read. A later release may add one, so only the
 /// server builds a `RequestEnd`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RequestEnd {
-    /// The request as the client sent it, whole: its exact bytes when it
-    /// was a string, UTF-8 or not, and formatted back to source otherwise.
-    /// `end.text.to_string_lossy()` gives it for a log.
+    /// The request as the client sent it: its exact bytes when it was a
+    /// string, UTF-8 or not, and otherwise its display form, cut as `{}`
+    /// cuts a long value. `end.text.to_string_lossy()` gives it for a log.
     pub text: TextBuf,
     /// How long it was evaluated for, on the monotonic clock. The time it
     /// waited behind other requests is not in it.
@@ -210,6 +216,48 @@ pub struct RequestEnd {
     /// How it ended: answered, failed with an error code, or cancelled, and
     /// by whom.
     pub ended: Ended,
+    /// The message of the error a failed request ended with.
+    message: Option<TextBuf>,
+}
+
+impl RequestEnd {
+    /// The error a [`Failed`](Ended::Failed) request ended with: its code,
+    /// and the message the core gave it, bytes that are not UTF-8 replaced
+    /// with U+FFFD. `None` for any other end; a cancelled one keeps its
+    /// [`By`].
+    ///
+    /// For an ASYNC request this is the only record: its client gets no
+    /// answer, the core frees the error
+    /// ([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962)),
+    /// and its own query log keeps at most the code.
+    ///
+    /// It is the core's copy of the error, not the one a handler returned:
+    /// [`ErrorCode::Other`] reads back as [`ErrorCode::Domain`], as the
+    /// [`env`](crate::env) docs say, the message is the core's, at most
+    /// 255 bytes, and a cause the handler's error carried is gone.
+    ///
+    /// ```
+    /// # use rayforce::ipc::{Ended, RequestEnd};
+    /// fn log(end: &RequestEnd) {
+    ///     match end.error() {
+    ///         Some(err) => eprintln!("{} failed: {err}", end.text.to_string_lossy()),
+    ///         None => eprintln!("{} ended {:?}", end.text.to_string_lossy(), end.ended),
+    ///     }
+    /// }
+    /// ```
+    #[must_use]
+    pub fn error(&self) -> Option<Error> {
+        let Ended::Failed(code) = self.ended else {
+            return None;
+        };
+        let message = self.message.as_ref();
+        Some(Error::msg(
+            code,
+            message
+                .map(|m| m.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        ))
+    }
 }
 
 // Options are built before a scope and moved in; ends leave it.
@@ -231,8 +279,8 @@ pub struct Wire<'a> {
 }
 
 /// What [`Wire::serve`] takes beyond the address. The default is no
-/// password, clients that may write, and no budget; set what you need by
-/// chaining:
+/// password, clients that may write, no budget and no request log; set what
+/// you need by chaining:
 ///
 /// ```
 /// use std::time::Duration;
@@ -241,7 +289,8 @@ pub struct Wire<'a> {
 ///     let opts = ipc::ServeOptions::default()
 ///         .password("secret")
 ///         .read_only(true)
-///         .budget(Duration::from_secs(10));
+///         .budget(Duration::from_secs(10))
+///         .request_log(1024);
 ///     let server = rt.poll()?.ipc().serve("127.0.0.1:0", &opts)?;
 ///     Ok(())
 /// })?;
@@ -249,7 +298,8 @@ pub struct Wire<'a> {
 /// ```
 ///
 /// [`q::ServeOptions`](crate::q::ServeOptions) is its twin for the q wire,
-/// with the same methods where the wires share a setting; it has no budget.
+/// with the same methods where the wires share a setting; it has no budget
+/// and no request log.
 ///
 /// `{:?}` shows `<redacted>` for a password. The fields are private, so a
 /// later option is not a breaking change, and a builder method's result is
@@ -258,16 +308,23 @@ pub struct Wire<'a> {
 pub struct ServeOptions {
     access: Access,
     budget: Option<Duration>,
+    request_log: usize,
 }
 
 impl std::fmt::Debug for ServeOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Every field is named, so a new one does not compile until it is
         // shown or redacted here.
-        let Self { access, budget } = self;
+        let Self {
+            access,
+            budget,
+            request_log,
+        } = self;
         let mut s = f.debug_struct("ServeOptions");
         access.debug_fields(&mut s);
-        s.field("budget", budget).finish()
+        s.field("budget", budget)
+            .field("request_log", request_log)
+            .finish()
     }
 }
 
@@ -394,6 +451,36 @@ impl ServeOptions {
         self.budget = Some(budget);
         self
     }
+
+    /// Keep the ends of the last `cap` requests, a [`RequestEnd`] each,
+    /// for [`Server::drain`]. Off by default, and 0 turns it off: the server
+    /// then keeps no end, formats no request's text and copies no error's
+    /// message, and [`Server::drain`] answers nothing.
+    ///
+    /// The log is a ring: once it holds `cap` ends, a new one pushes out the
+    /// oldest, and [`Server::dropped`] counts each one pushed out. Drain it
+    /// at least as often as `cap` requests end to see them all. An end holds
+    /// its request's text, a string request's in full, so `cap` bounds the
+    /// memory the log takes by the requests' sizes, not by a byte count.
+    ///
+    /// The q wire has no request log.
+    ///
+    /// ```
+    /// use rayforce::{ipc, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let opts = ipc::ServeOptions::default().request_log(1024);
+    ///     let server = rt.poll()?.ipc().serve("127.0.0.1:0", &opts)?;
+    ///     assert!(server.drain().is_empty());
+    ///     assert_eq!(server.dropped(), 0);
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
+    pub fn request_log(mut self, cap: usize) -> Self {
+        self.request_log = cap;
+        self
+    }
 }
 
 /// The public function a refusal of [`Wire::serve`] names.
@@ -421,7 +508,9 @@ impl Wire<'_> {
     /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let opts = ipc::ServeOptions::default().budget(Duration::from_secs(10));
+    ///     let opts = ipc::ServeOptions::default()
+    ///         .budget(Duration::from_secs(10))
+    ///         .request_log(1024);
     ///     let server = poll.ipc().serve("127.0.0.1:0", &opts)?;
     ///     println!("serving on {}", server.local_addr());
     ///     // A server runs the loop for as long as it serves; three slices here.
@@ -522,7 +611,7 @@ impl Wire<'_> {
             budget: opts.budget,
             clock,
             running: Mutex::new(None),
-            ends: Mutex::new(Vec::new()),
+            log: Mutex::new(Log::new(opts.request_log)),
             stop: AtomicBool::new(false),
         });
         let for_watcher = Arc::clone(&shared);
@@ -650,12 +739,12 @@ impl Server {
         self.local_addr
     }
 
-    /// The requests that ended since the last call, oldest first, each
-    /// handed back once.
+    /// The requests that ended since the last call and the
+    /// [request log](ServeOptions::request_log) still holds, oldest first,
+    /// each handed back once. Nothing unless the server was served with
+    /// `ServeOptions::request_log(cap)`.
     ///
-    /// The list grows until drained, one [`RequestEnd`] per request the
-    /// server evaluated, so a server that never drains holds every request's
-    /// text. A request its client cancelled while queued, and a hook the
+    /// A request its client cancelled while queued, and a hook the
     /// embedding called itself, have no end here.
     ///
     /// ```
@@ -663,7 +752,8 @@ impl Server {
     /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let server = poll.ipc().serve("127.0.0.1:0", &ipc::ServeOptions::default())?;
+    ///     let opts = ipc::ServeOptions::default().request_log(1024);
+    ///     let server = poll.ipc().serve("127.0.0.1:0", &opts)?;
     ///     poll.run_for(Duration::from_millis(10))?;
     ///     assert!(server.drain().is_empty(), "no client has sent anything");
     ///     Ok(())
@@ -672,7 +762,15 @@ impl Server {
     /// ```
     #[must_use]
     pub fn drain(&self) -> Vec<RequestEnd> {
-        std::mem::take(&mut *lock(&self.shared.ends))
+        lock(&self.shared.log).take()
+    }
+
+    /// How many ends the [request log](ServeOptions::request_log) has
+    /// pushed out unread since the server started, the oldest first, to
+    /// make room for newer ones. 0 while the log is off.
+    #[must_use]
+    pub fn dropped(&self) -> u64 {
+        lock(&self.shared.log).dropped
     }
 }
 
@@ -696,8 +794,49 @@ struct Shared {
     /// `finish`, goes unseen: the hook's lambda returns the answer with no
     /// check of its own, and the end is `Answered`, as the client sees it.
     running: Mutex<Option<Running>>,
-    ends: Mutex<Vec<RequestEnd>>,
+    log: Mutex<Log>,
     stop: AtomicBool,
+}
+
+/// The request log: the last `cap` ends, and how many it pushed out. A
+/// `cap` of 0 is the log off, which keeps nothing.
+struct Log {
+    cap: usize,
+    ends: VecDeque<RequestEnd>,
+    dropped: u64,
+}
+
+impl Log {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            ends: VecDeque::new(),
+            dropped: 0,
+        }
+    }
+
+    /// Whether the log keeps ends at all.
+    fn is_on(&self) -> bool {
+        self.cap > 0
+    }
+
+    /// Keep `end`, pushing out the oldest one when the log is full; nothing
+    /// while the log is off.
+    fn push(&mut self, end: RequestEnd) {
+        if !self.is_on() {
+            return;
+        }
+        if self.ends.len() == self.cap {
+            self.ends.pop_front();
+            self.dropped += 1;
+        }
+        self.ends.push_back(end);
+    }
+
+    /// Hand back every end kept, oldest first, with the ring's memory.
+    fn take(&mut self) -> Vec<RequestEnd> {
+        Vec::from(std::mem::take(&mut self.ends))
+    }
 }
 
 struct Running {
@@ -750,11 +889,15 @@ impl Shared {
         true
     }
 
-    /// Unregister the request and keep how it ended.
-    fn finish(&self, text: TextBuf, answer: &Value) {
+    /// Unregister the request, and keep how it ended when the log is on;
+    /// with it off, nothing of the request is formatted or copied.
+    fn finish(&self, payload: &Value, answer: &Value) {
         let Some(run) = ({ lock(&self.running).take() }) else {
             return;
         };
+        if !lock(&self.log).is_on() {
+            return;
+        }
         let duration = self.clock.now().saturating_duration_since(run.time_started);
         let raw = answer.as_ptr();
         // SAFETY: `answer` is live on the runtime's thread (a `Value`'s
@@ -769,11 +912,18 @@ impl Shared {
             (Some(code), _) => Ended::Failed(code),
             (None, _) => Ended::Answered,
         };
-        lock(&self.ends).push(RequestEnd {
-            text,
+        let message = match ended {
+            // SAFETY: as for `code_of`: a live error, read and left to `answer`.
+            Ended::Failed(_) => unsafe { message_of(raw) },
+            _ => None,
+        };
+        let end = RequestEnd {
+            text: text_of(payload),
             duration,
             ended,
-        });
+            message,
+        };
+        lock(&self.log).push(end);
     }
 
     fn watch(&self) {
@@ -838,7 +988,7 @@ impl UnaryFn for Guard {
         let registered = kind >= 0 && shared.begin(sync.then(client_socket).flatten());
         let answer = evaluate(&payload);
         if registered {
-            shared.finish(text_of(&payload), &answer);
+            shared.finish(&payload, &answer);
         }
         // An error is the core's own object, answered as a value, so the
         // client gets it as the core made it.
@@ -928,6 +1078,23 @@ mod tests {
 
     const BUDGET: Duration = Duration::from_secs(10);
 
+    /// A drain hands the ends back with the ring's memory, so the log does
+    /// not keep the size of its largest burst for the server's life.
+    #[test]
+    fn taking_the_ends_releases_the_ring() {
+        let mut log = Log::new(4);
+        for _ in 0..3 {
+            log.push(RequestEnd {
+                text: TextBuf::from("q"),
+                duration: Duration::ZERO,
+                ended: Ended::Answered,
+                message: None,
+            });
+        }
+        assert_eq!(log.take().len(), 3);
+        assert_eq!(log.ends.capacity(), 0);
+    }
+
     /// A clock that stands still until the nested request waits, then reads
     /// one [`BUDGET`] on. The budget's cancel lands in the nested request
     /// however late the host runs either of them.
@@ -956,7 +1123,7 @@ mod tests {
         Runtime::scope(|rt| {
             let request = request_nesting(rt)?;
             let poll = rt.poll()?;
-            let opts = ServeOptions::default().budget(BUDGET);
+            let opts = ServeOptions::default().budget(BUDGET).request_log(1);
             let server =
                 poll.ipc()
                     .serve_on("127.0.0.1:0", &opts, Arc::new(UntilNested(Instant::now())))?;

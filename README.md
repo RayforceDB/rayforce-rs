@@ -22,7 +22,7 @@
 [![Crates.io](https://img.shields.io/crates/v/rayforce.svg)](https://crates.io/crates/rayforce)
 [![Docs.rs](https://img.shields.io/docsrs/rayforce)](https://docs.rs/rayforce/2)
 [![License: MIT](https://img.shields.io/badge/License-MIT-e5601f.svg)](LICENSE)
-![Rust Version](https://img.shields.io/badge/rustc-1.85%2B-orange.svg)
+[![MSRV](https://img.shields.io/crates/msrv/rayforce)](https://crates.io/crates/rayforce)
 
 Rust bindings for [RayforceDB](https://github.com/RayforceDB/rayforce), a high-performance columnar
 database designed for analytics and data operations. The core is written in pure C with
@@ -44,7 +44,7 @@ zero-copy where it counts: a numeric column is borrowed as a slice of its elemen
 - **Zero-Copy & High Performance** — build a column in a single `memcpy`, read it back as a
   borrow; minimal overhead between Rust and the RayforceDB runtime via the C API.
 - **Type-Safe** — a full value model (atoms, vectors, lists, dicts, tables) with
-  std `From`/`TryFrom` conversions and `jiff` temporals, `chrono` optional.
+  std `From`/`TryFrom` conversions, std time, and `jiff` or `chrono` temporals on request.
 - **Lightweight** — the core is less than a 1 MB footprint.
 - **Batteries included** — CSV & splayed I/O, binary serialization, and clients and servers
   for RayforceDB's own IPC and for the q wire.
@@ -54,24 +54,19 @@ zero-copy where it counts: a numeric column is borrowed as a slice of its elemen
 ```rust
 use rayforce::expr::col;
 use rayforce::text::sym;
-use rayforce::types::{Sym, Vector};
-use rayforce::{Runtime, Value};
+use rayforce::{table, Runtime};
 
 fn main() -> rayforce::Result<()> {
     // One live runtime per process; the scope brackets its whole life.
     Runtime::scope(|_rt| {
-        let quotes = Value::table(
-            &["symbol", "bid", "ask"],
-            &[
-                Value::<Vector<Sym>>::try_from([
-                    sym("AAPL"), sym("AAPL"), sym("AAPL"),
-                    sym("GOOG"), sym("GOOG"), sym("GOOG"),
-                ])?
-                .into_any(),
-                Value::try_from([100.0f64, 101.0, 102.0, 200.0, 201.0, 202.0])?,
-                Value::try_from([110.0f64, 111.0, 112.0, 210.0, 211.0, 212.0])?,
+        let quotes = table! {
+            "symbol" => [
+                sym("AAPL"), sym("AAPL"), sym("AAPL"),
+                sym("GOOG"), sym("GOOG"), sym("GOOG"),
             ],
-        )?;
+            "bid" => [100.0, 101.0, 102.0, 200.0, 201.0, 202.0],
+            "ask" => [110.0, 111.0, 112.0, 210.0, 211.0, 212.0],
+        }?;
 
         let result = quotes
             .select()
@@ -165,7 +160,7 @@ export RAYFORCE_Q_SRC=/path/to/rayforce-q
 
 Such a checkout is built in place, so incremental state is preserved — except across a
 core-flavour or `RAY_MARCH` change. Release and debug objects share every filename, as do
-objects built for two CPUs, so the first build after `RAYFORCE_CORE_DEBUG` or
+objects built for different CPUs, so the first build after `RAYFORCE_CORE_DEBUG` or
 [`RAY_MARCH`](https://rs.rayforcedb.com/content/get-started/installation.html#prerequisites)
 changes drops every object under `src/` and the `librayforce.a` beside them, and records
 the flags in an untracked `.stamp`. Nothing tracked by git is touched.
@@ -175,8 +170,9 @@ Command Line Tools installed (`xcode-select --install`), nothing needs setting. 
 and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `libclang`, see
 [Installation](https://rs.rayforcedb.com/content/get-started/installation.html).
 
-The `jiff` feature, on by default, adds date/time/timestamp conversions to and from jiff's
-types; the `chrono` feature, off by default, adds the same for chrono's.
+With no feature, a timestamp converts to and from std's `SystemTime` and a timespan to
+and from its `Duration`. The opt-in `jiff` feature adds date/time/timestamp conversions to
+and from jiff's types, and the opt-in `chrono` feature the same for chrono's.
 
 ---
 

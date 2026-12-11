@@ -1041,9 +1041,10 @@ impl Value {
         // `ray_sym_domain_runtime_lut` in src/table/domain.c). The core
         // answers `oom` for it (`dict_sym_keys_to_runtime`, src/table/dict.c).
         if lut.is_null() {
-            Error::check_code(sys::ray_err_t_RAY_ERR_OOM, || {
-                "the symbol domain's id table could not be built".to_owned()
-            })?;
+            return Err(Error::fixed(
+                ErrorCode::Oom,
+                &"the symbol domain's id table could not be built",
+            ));
         }
         // The LUT holds one id per position in the domain. The
         // loader refuses a column with a position outside it;
@@ -1084,7 +1085,7 @@ impl<K: Kind> Value<K> {
         // still the caller's (core #1862), so `self` keeps its value and its
         // reference. Only an error object is ours to free, and `check` frees it.
         if result.is_null() {
-            Error::check_code(sys::ray_err_t_RAY_ERR_OOM, String::new)?;
+            return Err(ErrorCode::Oom.into());
         }
         // SAFETY: `result` is the owned answer of a growing write or `ray_cow`
         // (this function's contract), NULL excluded above.
@@ -1095,7 +1096,8 @@ impl<K: Kind> Value<K> {
         Ok(())
     }
 
-    /// [`Value::try_install`], naming `op` in the error's message.
+    /// [`Value::try_install`], naming `op` in the error's message, as
+    /// [`Error::context`](crate::error::Error::context) does.
     ///
     /// # Safety
     /// As for [`Value::try_install`].

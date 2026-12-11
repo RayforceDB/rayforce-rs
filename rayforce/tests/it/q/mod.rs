@@ -176,9 +176,11 @@ fn execute_fails_with_io_when_the_q_server_goes_away() {
             &q::ConnectOptions::default(),
         )
         .unwrap();
+        assert!(conn.is_alive());
 
         let err = conn.execute("1+1").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert!(!conn.is_alive(), "the failed exchange shut it");
 
         // The connection is shut, so the next call fails with `Io` too.
         let err = conn.execute("1+1").unwrap_err();
@@ -842,6 +844,73 @@ fn connect_times_out_on_the_timeout_not_the_keepalive() {
             "gave up early, after {waited:?}: {err}"
         );
         assert!(waited < Duration::from_secs(3), "took {waited:?}: {err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Nothing listens on the port, so the kernel refuses the connect: the error
+/// carries the OS error. With a connect timeout, rayforce-q reads the
+/// refusal with `SO_ERROR` and leaves `errno` at its non-blocking connect's
+/// `EINPROGRESS`, so the cause says only that the connect failed; this fails
+/// once rayforce-q stores the real error, and the guard in `connect_error`
+/// can go.
+#[test]
+fn a_refused_connect_carries_the_os_error() {
+    Runtime::scope(|rt| {
+        let port = support::free_port(support::Q_PORTS);
+        let addr = format!("127.0.0.1:{port}");
+        for (opts, kind) in [
+            (
+                q::ConnectOptions::default(),
+                std::io::ErrorKind::ConnectionRefused,
+            ),
+            (
+                q::ConnectOptions::default().connect_timeout(Duration::from_secs(2)),
+                std::io::ErrorKind::Other,
+            ),
+        ] {
+            let e = q::Connection::connect(rt, &addr, &opts).expect_err("refused");
+            assert_eq!(e.code(), ErrorCode::Io, "{e}");
+            assert!(
+                e.to_string()
+                    .starts_with(&format!("io: Q: connect to {addr}: ")),
+                "{e}"
+            );
+            assert_eq!(support::io_kind(&e), Some(kind), "{e}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The thread's errno set to `code`, as an earlier, unrelated call that
+/// failed would leave it.
+fn set_errno(code: libc::c_int) {
+    #[cfg(target_os = "linux")]
+    // SAFETY: no precondition; answers the calling thread's errno slot.
+    let slot = unsafe { libc::__errno_location() };
+    #[cfg(target_os = "macos")]
+    // SAFETY: no precondition; answers the calling thread's errno slot.
+    let slot = unsafe { libc::__error() };
+    // SAFETY: `slot` is this thread's own errno, live while the thread is.
+    unsafe { *slot = code };
+}
+
+/// rayforce-q answers a host that does not resolve with its socket code and
+/// sets no errno, which glibc's getaddrinfo leaves as it found it: the cause
+/// was whatever an earlier call had left there, a stale `EBADF` here, or
+/// `Undefined error: 0 (os error 0)`.
+#[test]
+fn a_host_that_does_not_resolve_names_no_os_error() {
+    Runtime::scope(|rt| {
+        let addr = "no-such-host.invalid:5010";
+        let opts = q::ConnectOptions::default();
+        set_errno(libc::EBADF);
+        let e = q::Connection::connect(rt, addr, &opts).expect_err("unresolved");
+        assert_eq!(e.code(), ErrorCode::Io, "{e}");
+        assert!(!e.to_string().contains("os error"), "{e}");
+        assert_eq!(support::io_kind(&e), Some(std::io::ErrorKind::Other), "{e}");
         Ok(())
     })
     .unwrap();

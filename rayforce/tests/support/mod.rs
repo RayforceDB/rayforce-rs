@@ -36,6 +36,7 @@ pub(crate) const IPC_PORTS: u16 = 22000;
 pub(crate) const IPC_SERVE_PORTS: u16 = 23000;
 pub(crate) const Q_SUBSCRIBE_PORTS: u16 = 24000;
 pub(crate) const LIFECYCLE_PORTS: u16 = 25000;
+pub(crate) const Q_PORTS: u16 = 27000;
 /// The library's own unit tests, `serve::tests`, which include this module.
 pub(crate) const SERVE_UNIT_PORTS: u16 = 26000;
 
@@ -257,6 +258,14 @@ pub(crate) fn other_local_address() -> Option<std::net::IpAddr> {
     let probe = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
     probe.connect("192.0.2.1:9").ok()?;
     Some(probe.local_addr().ok()?.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
+}
+
+/// The `std::io::ErrorKind` of the OS or socket error `e` carries as its
+/// cause, if it carries one.
+pub(crate) fn io_kind(e: &rayforce::Error) -> Option<std::io::ErrorKind> {
+    e.get_ref()?
+        .downcast_ref::<std::io::Error>()
+        .map(std::io::Error::kind)
 }
 
 /// A port for a listener, counted up from `base`, one of the ranges above.

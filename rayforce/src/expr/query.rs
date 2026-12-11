@@ -11,7 +11,7 @@ use crate::expr::Operation;
 use crate::expr::{col, Expr, Node};
 use crate::runtime::eval_value;
 use crate::types::Sym;
-use crate::types::{Dict, Kind, List, Table, Vector};
+use crate::types::{Dict, Kind, Table, Vector};
 use crate::value::Value;
 use rayforce_sys as sys;
 
@@ -86,7 +86,7 @@ fn lower_query_expr(e: &Expr) -> Result<Value> {
 /// A query's `where` clause: every predicate a builder's `filter` was given,
 /// joined with `and` as each is added, so a builder run again lowers the
 /// chain only.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Where(Option<Expr>);
 
 impl Where {
@@ -98,14 +98,34 @@ impl Where {
         });
     }
 
-    /// Add the clause, lowered, to a query dict's `keys` and `vals`; nothing
-    /// when no predicate was added.
-    fn lower_into(&self, keys: &mut Vec<String>, vals: &mut Vec<Value>) -> Result<()> {
+    /// Add the clause, lowered, to `dict`; nothing when no predicate was
+    /// added.
+    fn lower_into(&self, dict: &mut QueryDict<'_>) -> Result<()> {
         if let Some(predicate) = &self.0 {
-            keys.push("where".to_string());
-            vals.push(lower_query_expr(predicate)?);
+            dict.push("where", lower_query_expr(predicate)?);
         }
         Ok(())
+    }
+}
+
+/// A query dict as it is built: each column or clause name pushed with its
+/// value, so no key lands without the value at its index.
+#[derive(Default)]
+struct QueryDict<'a> {
+    keys: Vec<&'a str>,
+    vals: Vec<Value>,
+}
+
+impl<'a> QueryDict<'a> {
+    fn push(&mut self, key: &'a str, val: Value) {
+        self.keys.push(key);
+        self.vals.push(val);
+    }
+
+    /// The dict: the names as a symbol vector, the values as a list.
+    fn finish(self) -> Result<Value<Dict>> {
+        let keys = Value::<Vector<Sym>>::names(&self.keys)?.into_any();
+        Value::dict_of_distinct_keys(keys, Value::list(&self.vals)?.into_any())
     }
 }
 
@@ -184,7 +204,11 @@ assert_send_sync!(Order);
 /// # Ok(())
 /// # }).unwrap();
 /// ```
-#[derive(Debug)]
+///
+/// A clone is a second builder over the same table, one reference-count
+/// increment, which goes on apart from this one: a base query kept and
+/// narrowed per call.
+#[derive(Clone, Debug)]
 #[must_use = "a query does nothing until `execute` runs it"]
 pub struct Select {
     from: Value,
@@ -383,33 +407,20 @@ impl Select {
     fn compile_dict(&self) -> Result<Value<Dict>> {
         refuse_column_names("select", self.proj.iter().map(|(n, _)| n))?;
         refuse_column_names("select", self.by.iter().map(|(n, _)| n))?;
-        let mut keys: Vec<String> = Vec::new();
-        let mut vals: Vec<Value> = Vec::new();
-
+        let mut dict = QueryDict::default();
         for (name, expr) in &self.proj {
-            keys.push(name.clone());
-            vals.push(lower_query_expr(expr)?);
+            dict.push(name, lower_query_expr(expr)?);
         }
-
         if !self.by.is_empty() {
-            let bk: Vec<String> = self.by.iter().map(|(n, _)| n.clone()).collect();
-            let bv: Vec<Value> = self
-                .by
-                .iter()
-                .map(|(_, e)| lower_query_expr(e))
-                .collect::<Result<_>>()?;
-            keys.push("by".to_string());
-            let by = Value::<Vector<Sym>>::names(&bk)?.into_any();
-            vals.push(Value::dict_of_distinct_keys(by, Value::list(&bv)?.into_any())?.into_any());
+            let mut by = QueryDict::default();
+            for (name, expr) in &self.by {
+                by.push(name, lower_query_expr(expr)?);
+            }
+            dict.push("by", by.finish()?.into_any());
         }
-
-        keys.push("from".to_string());
-        vals.push(self.from.clone());
-
-        self.filter.lower_into(&mut keys, &mut vals)?;
-
-        let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
-        Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
+        dict.push("from", self.from.clone());
+        self.filter.lower_into(&mut dict)?;
+        dict.finish()
     }
 
     /// Run the query and return the result, a new table; the source table is
@@ -488,7 +499,10 @@ impl Select {
 /// })
 /// # .unwrap();
 /// ```
-#[derive(Debug)]
+///
+/// A clone is a second builder over the same table, which goes on apart
+/// from this one, as a [`Select`]'s does.
+#[derive(Clone, Debug)]
 #[must_use = "a query does nothing until `execute` runs it"]
 pub struct Update {
     from: Value,
@@ -550,17 +564,13 @@ impl Update {
 
     fn compile_dict(&self) -> Result<Value<Dict>> {
         refuse_column_names("update", self.sets.iter().map(|(n, _)| n))?;
-        let mut keys: Vec<String> = Vec::new();
-        let mut vals: Vec<Value> = Vec::new();
+        let mut dict = QueryDict::default();
         for (name, expr) in &self.sets {
-            keys.push(name.clone());
-            vals.push(lower_query_expr(expr)?);
+            dict.push(name, lower_query_expr(expr)?);
         }
-        keys.push("from".to_string());
-        vals.push(self.from.clone());
-        self.filter.lower_into(&mut keys, &mut vals)?;
-        let keys = Value::<Vector<Sym>>::names(&keys)?.into_any();
-        Value::dict_of_distinct_keys(keys, Value::list(&vals)?.into_any())
+        dict.push("from", self.from.clone());
+        self.filter.lower_into(&mut dict)?;
+        dict.finish()
     }
 
     /// Run the update and return the new table; the source table is
@@ -649,8 +659,7 @@ impl Value<Table> {
     /// #![deny(unused_must_use)]
     /// # rayforce::Runtime::scope(|rt| {
     /// # let t: rayforce::Value<rayforce::types::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
-    /// let row = [rayforce::Value::try_from(4)?];
-    /// t.insert_row(&row);
+    /// t.insert_row(rayforce::row![4_i64]);
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -659,92 +668,116 @@ impl Value<Table> {
     /// #![deny(unused_must_use)]
     /// # rayforce::Runtime::scope(|rt| {
     /// # let t: rayforce::Value<rayforce::types::Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
-    /// let row = [rayforce::Value::try_from(4)?];
-    /// let t = t.insert_row(&row)?;
+    /// let t = t.insert_row(rayforce::row![4_i64])?;
     /// assert_eq!(t.nrows(), 4);
     /// # Ok(())
     /// # }).unwrap();
     /// ```
     ///
-    /// Rust does not fire the warning through `?`: `t.insert_row(&row)?;`
+    /// Rust does not fire the warning through `?`: `t.insert_row(row)?;`
     /// compiles silently.
     ///
-    /// `values` holds one atom per column, in column order.
+    /// `values` holds one atom per column, in column order: an array, a
+    /// slice or a `Vec` of [`Value`], owned or borrowed. [`row!`](crate::row)
+    /// builds one from values of mixed types.
+    ///
+    /// ```
+    /// use rayforce::text::sym;
+    /// use rayforce::types::Table;
+    /// use rayforce::{row, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [sym px] (list ['MSFT] [1.5]))")?.try_into()?;
+    ///     let t = t.insert_row(row![sym("AAPL"), 189.5])?;
+    ///     assert_eq!(t.column("px")?.expect("px").to_string(), "[1.5 189.5]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
     ///
     /// # Errors
     ///
     /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) when `values` holds
     /// another count than the table has columns, and
     /// [`ErrorCode::Type`](crate::ErrorCode::Type) when a value's type is
-    /// not its column's; [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the
-    /// core cannot allocate the query it builds.
+    /// not its column's; [`ErrorCode::Length`](crate::ErrorCode::Length)
+    /// when the values would give the columns different row counts, as a
+    /// vector of two beside atoms does; [`ErrorCode::Oom`](crate::ErrorCode::Oom)
+    /// when the core cannot allocate the query it builds.
     ///
     /// ```
     /// # use rayforce::types::Table;
     /// # use rayforce::{ErrorCode, Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [a b] (list [1] [2]))")?.try_into()?;
-    /// let err = t.insert_row(&[Value::try_from(3)?]).unwrap_err();
+    /// let err = t.insert_row(rayforce::row![3_i64]).unwrap_err();
     /// assert_eq!(err.code(), ErrorCode::Domain);
     /// # Ok(())
     /// # }).unwrap();
     /// ```
     #[must_use = "returns a new table; the original is unchanged"]
-    pub fn insert_row(&self, values: &[Value]) -> Result<Self> {
-        let data = Value::list(values)?;
-        self.insert_data(&data)
+    pub fn insert_row(&self, values: impl AsRef<[Value]>) -> Result<Self> {
+        self.insert_data("insert_row", values.as_ref())
     }
 
     /// Append rows given column-wise, returning the new table; `self` is
     /// unchanged.
     ///
     /// `columns` holds one vector per column, in column order, all of the
-    /// same length: the rows to append.
+    /// same length: the rows to append. It is an array, a slice or a `Vec`
+    /// of [`Value`], owned or borrowed; [`columns!`](crate::columns) builds
+    /// one from columns of mixed types. The compiler cannot see a table's
+    /// width, so the count is checked when this runs.
     ///
     /// ```
-    /// # use rayforce::types::Table;
-    /// # use rayforce::{Runtime, Value};
-    /// # Runtime::scope(|rt| {
-    /// let t: Value<Table> = rt.eval("(table [k x] (list ['a] [1]))")?.try_into()?;
-    /// let t = t.insert_columns(&[rt.eval("['b 'c]")?, rt.eval("[2 3]")?])?;
-    /// assert_eq!(t.column("x")?.expect("x").to_string(), "[1 2 3]");
-    /// # Ok(())
-    /// # }).unwrap();
+    /// use rayforce::text::sym;
+    /// use rayforce::types::{Sym, Table, Vector};
+    /// use rayforce::{columns, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [k x] (list ['a] [1]))")?.try_into()?;
+    ///     let ks = Value::<Vector<Sym>>::try_from([sym("b"), sym("c")])?;
+    ///     let t = t.insert_columns(columns![ks, [2_i64, 3]])?;
+    ///     assert_eq!(t.column("x")?.expect("x").to_string(), "[1 2 3]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
     /// ```
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Length`] when the columns differ in length, before the
-    /// core sees them; [`ErrorCode::Domain`] when `columns` holds another
-    /// count than the table has columns, and [`ErrorCode::Type`] when a
-    /// column's type is not the table's.
+    /// [`ErrorCode::Length`] when `columns` holds another count than the
+    /// table has columns, before the core sees them, or when the columns
+    /// would gain different row counts; a non-empty list column gains one
+    /// row, the core boxing its value as one cell. [`ErrorCode::Type`] when
+    /// a column's type is not the table's.
     ///
     /// [`ErrorCode::Oom`] when the core cannot allocate the query it builds.
     #[must_use = "returns a new table; the original is unchanged"]
-    pub fn insert_columns(&self, columns: &[Value]) -> Result<Self> {
-        // The core's `insert` appends each column as it is, so columns of
-        // different lengths leave a table whose columns disagree on its row
-        // count (RayforceDB/rayforce#2606). Drop this check at the core
-        // bump that refuses them (#89).
-        let mut lens = columns
-            .iter()
-            .filter(|c| c.is_vec_or_list())
-            .map(Value::count);
-        if let Some(first) = lens.next() {
-            if let Some(other) = lens.find(|&n| n != first) {
-                return Err(Error::msg(
-                    ErrorCode::Length,
-                    format!(
-                        "insert_columns: a column has {other} rows where the first has {first}"
-                    ),
-                ));
-            }
-        }
-        let data = Value::list(columns)?;
-        self.insert_data(&data)
+    pub fn insert_columns(&self, columns: impl AsRef<[Value]>) -> Result<Self> {
+        let columns = columns.as_ref();
+        self.check_width("insert_columns", columns)?;
+        self.insert_data("insert_columns", columns)
     }
 
-    fn insert_data(&self, data: &Value<List>) -> Result<Self> {
+    /// Refuse with `Length` columns of another count than this table's.
+    fn check_width(&self, op: &str, columns: &[Value]) -> Result<()> {
+        let width = self.ncols();
+        if columns.len() == width {
+            return Ok(());
+        }
+        Err(Error::msg(
+            ErrorCode::Length,
+            format!(
+                "{op}: {} columns where the table has {width}",
+                columns.len()
+            ),
+        ))
+    }
+
+    /// Append `values`, one per column, through the core's `insert`.
+    fn insert_data(&self, op: &str, values: &[Value]) -> Result<Self> {
+        let data = Value::list(values)?;
         let mut args = [self.as_ptr(), data.as_ptr()];
         // SAFETY: on the runtime's thread (building `data` asserted it). It is
         // `ray_insert`, which borrows its `n` forms (the header); both are
@@ -752,7 +785,32 @@ impl Value<Table> {
         let r = unsafe { sys::ray_insert(args.as_mut_ptr(), 2) };
         // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
-        unsafe { owned_materialized(r) }?.try_into()
+        let t: Self = unsafe { owned_materialized(r) }?.try_into()?;
+        // The core's `insert` appends what each value holds, so values that
+        // add different row counts leave a table whose columns disagree on
+        // its row count (RayforceDB/rayforce#2606). How many rows a value
+        // adds is the core's rule (a list column boxes a whole value as one
+        // cell), so the check reads the table it built. Drop it at the core
+        // bump that refuses them (#89).
+        t.check_rows_added(op, self.nrows())?;
+        Ok(t)
+    }
+
+    /// Refuse with `Length` this table, which an insert built from one of
+    /// `before` rows, when its columns gained different row counts.
+    fn check_rows_added(&self, op: &str, before: usize) -> Result<()> {
+        let columns = self.columns()?;
+        let mut added = columns.iter().map(|c| c.count().saturating_sub(before));
+        let Some(first) = added.next() else {
+            return Ok(());
+        };
+        match added.find(|&n| n != first) {
+            None => Ok(()),
+            Some(other) => Err(Error::msg(
+                ErrorCode::Length,
+                format!("{op}: a column gains {other} rows where the first gains {first}"),
+            )),
+        }
     }
 
     /// Insert or update rows given column-wise, returning the new table;
@@ -760,29 +818,44 @@ impl Value<Table> {
     ///
     /// The first `key_columns` columns are the match key: a row whose key
     /// the table holds replaces that row, and any other row is appended.
-    /// `columns` is laid out as for [`insert_columns`](Self::insert_columns).
+    /// `columns` is laid out as for [`insert_columns`](Self::insert_columns),
+    /// and [`columns!`](crate::columns) builds it.
     ///
     /// ```
-    /// # use rayforce::types::Table;
-    /// # use rayforce::{Runtime, Value};
-    /// # Runtime::scope(|rt| {
-    /// let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b] [1 2]))")?.try_into()?;
-    /// let t = t.upsert_columns(1, &[rt.eval("['a 'z]")?, rt.eval("[10 26]")?])?;
-    /// assert_eq!(t.column("k")?.expect("k").to_string(), "[a b z]");
-    /// assert_eq!(t.column("x")?.expect("x").to_string(), "[10 2 26]");
-    /// # Ok(())
-    /// # }).unwrap();
+    /// use rayforce::text::sym;
+    /// use rayforce::types::{Sym, Table, Vector};
+    /// use rayforce::{columns, Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b] [1 2]))")?.try_into()?;
+    ///     let ks = Value::<Vector<Sym>>::try_from([sym("a"), sym("z")])?;
+    ///     let t = t.upsert_columns(1, columns![ks, [10_i64, 26]])?;
+    ///     assert_eq!(t.column("k")?.expect("k").to_string(), "[a b z]");
+    ///     assert_eq!(t.column("x")?.expect("x").to_string(), "[10 2 26]");
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
     /// ```
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Domain`] when `key_columns` is 0 or more than the table's
-    /// column count, [`ErrorCode::Range`] when it exceeds `i64::MAX`, the
-    /// core's count, and the core's error when it refuses the rows.
+    /// [`ErrorCode::Length`] when `columns` holds another count than the
+    /// table has columns, before the core sees them; [`ErrorCode::Domain`]
+    /// when `key_columns` is 0 or more than the table's column count,
+    /// [`ErrorCode::Range`] when it exceeds `i64::MAX`, the core's count,
+    /// and the core's error when it refuses the rows.
     ///
     /// [`ErrorCode::Oom`] when the core cannot allocate the query it builds.
     #[must_use = "returns a new table; the original is unchanged"]
-    pub fn upsert_columns(&self, key_columns: usize, columns: &[Value]) -> Result<Self> {
+    pub fn upsert_columns(&self, key_columns: usize, columns: impl AsRef<[Value]>) -> Result<Self> {
+        let columns = columns.as_ref();
+        self.check_width("upsert_columns", columns)?;
+        self.upsert_data(key_columns, columns)
+    }
+
+    /// Insert or update `columns`, matched on the first `key_columns`,
+    /// through the core's `upsert`.
+    fn upsert_data(&self, key_columns: usize, columns: &[Value]) -> Result<Self> {
         let keys = Value::i64(count_i64(key_columns, "upsert_columns")?)?;
         let data = Value::list(columns)?;
         let mut args = [self.as_ptr(), keys.as_ptr(), data.as_ptr()];

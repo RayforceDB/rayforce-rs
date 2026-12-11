@@ -347,6 +347,54 @@ impl ConnectOptions {
     }
 }
 
+/// Set the calling thread's errno to 0, so a failure that sets none reads
+/// as 0 rather than as an earlier call's: the guard in [`connect_error`].
+fn clear_errno() {
+    #[cfg(target_os = "linux")]
+    // SAFETY: no precondition; answers the calling thread's errno slot.
+    let slot = unsafe { libc::__errno_location() };
+    #[cfg(target_os = "macos")]
+    // SAFETY: no precondition; answers the calling thread's errno slot.
+    let slot = unsafe { libc::__error() };
+    // SAFETY: `slot` is this thread's own errno, live while the thread is.
+    unsafe { *slot = 0 };
+}
+
+/// The error for a failed `q_connect_opts`, which answered `code`; `os` is
+/// `errno` as the call left it. A failure of the link carries a
+/// `std::io::Error` of its kind as the cause, as an ipc connect's does.
+fn connect_error(code: c_int, os: std::io::Error, context: String) -> Error {
+    match code {
+        // Guard for two rayforce-q bugs that leave errno naming no failure,
+        // so the cause says only that it failed: a host that does not
+        // resolve fails in getaddrinfo, which answers its own code and
+        // leaves errno as it found it, 0 by `clear_errno`, and a connect with
+        // a timeout reads the failure with SO_ERROR and leaves errno at the
+        // EINPROGRESS of its non-blocking connect. Remove at the rayforce-q
+        // pin bump that fixes them, with `clear_errno`;
+        // `a_host_that_does_not_resolve_names_no_os_error` and
+        // `a_refused_connect_carries_the_os_error` fail then.
+        sys::Q_ERR_SOCKET if matches!(os.raw_os_error(), Some(0 | libc::EINPROGRESS)) => {
+            Error::caused(
+                ErrorCode::Io,
+                context,
+                std::io::Error::other("connection failed"),
+            )
+        }
+        sys::Q_ERR_SOCKET => Error::caused(ErrorCode::Io, context, os),
+        sys::Q_ERR_TIMEOUT => Error::caused(
+            ErrorCode::Io,
+            context,
+            std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out"),
+        ),
+        sys::Q_ERR_HANDSHAKE => Error::msg(
+            ErrorCode::Access,
+            format!("{context}: handshake/auth failed"),
+        ),
+        _ => Error::msg(ErrorCode::Other, format!("{context}: error {code}")),
+    }
+}
+
 /// An open connection to a Q server, made by [`Connection::connect`]. Closed
 /// on drop.
 ///
@@ -400,7 +448,7 @@ impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
             .field("addr", &self.addr)
-            .field("open", &!self.shut.get())
+            .field("open", &self.is_alive())
             .finish_non_exhaustive()
     }
 }
@@ -434,7 +482,13 @@ impl Connection {
     ///
     /// The options are checked before anything connects.
     ///
-    /// - [`ErrorCode::Io`]: the socket failed or the connect timed out.
+    /// - [`ErrorCode::Io`]: the socket failed or the connect timed out. It
+    ///   carries a `std::io::Error` as its cause, which
+    ///   [`Error::get_ref`](crate::Error::get_ref) returns: the OS error,
+    ///   such as `std::io::ErrorKind::ConnectionRefused`, or `TimedOut`.
+    ///   rayforce-q keeps no OS error for a host that does not resolve, nor,
+    ///   with a connect timeout set, for a refused connect, and there the
+    ///   cause's kind is `Other`.
     /// - [`ErrorCode::Access`]: the handshake failed. rayforce-q has one code
     ///   for a rejected login and a peer that hung up during the handshake.
     /// - [`ErrorCode::Range`]: a zero timeout or keepalive budget, a timeout
@@ -457,6 +511,7 @@ impl Connection {
             .map_or((std::ptr::null(), std::ptr::null()), |(user, password)| {
                 (user.as_ptr(), password.as_ptr())
             });
+        clear_errno();
         // SAFETY: `host` is NUL-terminated and `user` and `password` null or
         // NUL-terminated, all outliving the call, which only reads them; the
         // fd it answers is ours to close.
@@ -471,13 +526,9 @@ impl Connection {
             )
         };
         if fd < 0 {
-            let (code, reason) = match fd {
-                sys::Q_ERR_SOCKET => (ErrorCode::Io, "connection failed"),
-                sys::Q_ERR_TIMEOUT => (ErrorCode::Io, "timed out"),
-                sys::Q_ERR_HANDSHAKE => (ErrorCode::Access, "handshake/auth failed"),
-                _ => (ErrorCode::Other, "connection failed"),
-            };
-            return Err(Error::msg(code, format!("Q: connect to {addr} {reason}")));
+            // Read first: the formatting below allocates, which may set it.
+            let os = std::io::Error::last_os_error();
+            return Err(connect_error(fd, os, format!("Q: connect to {addr}")));
         }
         let conn = Self {
             fd,
@@ -586,6 +637,29 @@ impl Connection {
     pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
         let msg: Value = msg.try_into().map_err(Into::into)?;
         self.exchange(&encode(&msg, MsgType::Sync)?)
+    }
+
+    /// Whether the connection is still usable: no exchange on it has failed,
+    /// which shuts it. A peer gone since the last exchange shows at the next
+    /// one, which fails and shuts it. Asks nothing of the network.
+    ///
+    /// ```no_run
+    /// // Needs a q process listening on port 5010.
+    /// use rayforce::{q, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let opts = q::ConnectOptions::default();
+    ///     let mut conn = q::Connection::connect(rt, "localhost:5010", &opts)?;
+    ///     if conn.execute("1+1").is_err() && !conn.is_alive() {
+    ///         conn = q::Connection::connect(rt, "localhost:5010", &opts)?;
+    ///     }
+    ///     conn.execute("1+1")?;
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        !self.shut.get()
     }
 
     /// Close the connection now rather than on drop. A failed `close(2)` is
@@ -834,7 +908,8 @@ pub struct Wire<'a> {
 ///
 /// [`ipc::ServeOptions`](crate::ipc::ServeOptions) is its twin for
 /// Rayforce's own wire, with the same methods where the wires share a
-/// setting; it has a budget this one lacks, as nothing guards a q request.
+/// setting; it has a budget and a request log this one lacks, as nothing
+/// guards a q request.
 ///
 /// `{:?}` shows `<redacted>` for a password. The fields are private, so a
 /// later option is not a breaking change, and a builder method's result is
@@ -1560,8 +1635,8 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// use rayforce::{q, ErrorCode, Runtime, Value};
 /// Runtime::scope(|rt| {
 ///     let wide = Value::table(
-///         &["seq", "sym", "px"],
-///         &[
+///         ["seq", "sym", "px"],
+///         [
 ///             Value::<Vector<I64>>::try_from([1i64, 2])?.into_any(),
 ///             Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?.into_any(),
 ///             Value::<Vector<F64>>::try_from([1.5, 2.5])?.into_any(),
@@ -1664,8 +1739,8 @@ pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]
 /// use rayforce::types::{Sym, Table, Vector, I64};
 /// use rayforce::{q, Runtime, Value};
 /// Runtime::scope(|rt| {
-///     let keys = Value::table(&["k"], &[Value::<Vector<Sym>>::try_from([sym("x"), sym("y")])?.into_any()])?;
-///     let vals = Value::table(&["a"], &[Value::<Vector<I64>>::try_from([1i64, 2])?.into_any()])?;
+///     let keys = Value::table(["k"], [Value::<Vector<Sym>>::try_from([sym("x"), sym("y")])?.into_any()])?;
+///     let vals = Value::table(["a"], [Value::<Vector<I64>>::try_from([1i64, 2])?.into_any()])?;
 ///     let body = |t: &Value<Table>| q::encode(t, q::MsgType::Response).map(|m| m[8..].to_vec());
 ///     let mut msg = vec![1, 2, 0, 0, 0, 0, 0, 0, 0x63];
 ///     msg.extend(body(&keys)?);

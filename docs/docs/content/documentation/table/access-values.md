@@ -10,8 +10,8 @@ use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
     let t = Value::table(
-        &["sym", "price", "size"],
-        &[
+        ["sym", "price", "size"],
+        [
             Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
             Value::try_from([101.5f64, 202.0, 303.25])?,
             Value::try_from([10i64, 20, 30])?,
@@ -41,7 +41,7 @@ The API reference for each method is on docs.rs, under
 # use rayforce::types::{Sym, Table, Vector};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     assert_eq!(t.ncols(), 3);
     assert_eq!(t.nrows(), 3);
     assert_eq!(t.shape(), (3, 3));
@@ -66,7 +66,7 @@ nothing); a position past the last column is an `Err`.
 # use rayforce::types::{Sym, Table, Vector};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let price = t.column("price")?;        // by name: Option<Value>
     let size  = t.column_at(2)?;           // by index
     let all   = t.columns()?;              // Vec<Value>, in column order
@@ -93,7 +93,7 @@ only. Each element's `get()` reads it, `None` for a null.
 # use rayforce::types::{Sym, Table, Vector, F64, I64};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let price_col: Value<Vector<F64>> = t.column("price")?.expect("a price column").try_into()?;
     let price = price_col.with_slice(|price: &[F64]| price.iter().map(|x| x.get()).collect::<Vec<_>>());
     assert_eq!(price, [Some(101.5), Some(202.0), Some(303.25)]);
@@ -124,7 +124,7 @@ make the text.
 # use rayforce::types::{Sym, Table, Vector, F64};
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["sym","price","size"], &[Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let sym: Value<Vector<Sym>> = t.column("sym")?.expect("a sym column").try_into()?;
     let sym0 = sym.get(0)?.flatten().unwrap();
     assert_eq!(sym0, "AAPL");

@@ -48,6 +48,15 @@ fn call_takes_an_array_a_vec_and_a_slice() {
         assert_eq!(i64::try_from(&add.call(vec![3i64, 4])?)?, 7);
         let args = [5i64, 6];
         assert_eq!(i64::try_from(&add.call(&args[..])?)?, 11);
+        // Borrowed, the array and the Vec themselves.
+        #[expect(
+            clippy::needless_borrows_for_generic_args,
+            reason = "the borrowed array is the form under test"
+        )]
+        let sum = add.call(&args)?;
+        assert_eq!(i64::try_from(&sum)?, 11);
+        let held = vec![7i64, 8];
+        assert_eq!(i64::try_from(&add.call(&held)?)?, 15);
         Ok(())
     })
     .unwrap();
@@ -178,8 +187,8 @@ fn a_lambda_clones_and_prints_as_the_core_does() {
 /// A table `{a: [1 2 3], s: [A B A]}`.
 fn table() -> rayforce::Result<Value<Table>> {
     Value::table(
-        &["a", "s"],
-        &[
+        ["a", "s"],
+        [
             Value::try_from([1i64, 2, 3])?,
             Value::<Vector<Sym>>::try_from([sym("A"), sym("B"), sym("A")])?.into_any(),
         ],

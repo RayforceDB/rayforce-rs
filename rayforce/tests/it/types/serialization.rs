@@ -12,32 +12,32 @@ use rayforce::types::{Dict, Kind, List, Str, Sym, Table, Type, Vector, WithCapac
 use rayforce::{ErrorCode, Runtime, Value};
 use rayforce_sys as sys;
 
-fn roundtrip<K: Kind>(v: &Value<K>) -> Value {
+fn roundtrip<K: Kind>(rt: &Runtime, v: &Value<K>) -> Value {
     let bytes = v.serialize().unwrap();
     assert_ne!(bytes, [] as [u8; 0]);
-    Value::deserialize(&bytes).unwrap()
+    Value::deserialize(rt, &bytes).unwrap()
 }
 
 #[test]
 fn scalar_roundtrips() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         assert_eq!(
-            i64::try_from(&roundtrip(&Value::try_from(123_456_789)?)).unwrap(),
+            i64::try_from(&roundtrip(rt, &Value::try_from(123_456_789)?)).unwrap(),
             123_456_789
         );
         assert_eq!(
-            f64::try_from(&roundtrip(&Value::try_from(123.456)?)).unwrap(),
+            f64::try_from(&roundtrip(rt, &Value::try_from(123.456)?)).unwrap(),
             123.456
         );
         assert_eq!(
-            String::try_from(&roundtrip(&Value::try_from(sym("hello"))?))?,
+            String::try_from(&roundtrip(rt, &Value::try_from(sym("hello"))?))?,
             "hello"
         );
         assert_eq!(
-            String::try_from(&roundtrip(&Value::try_from(string("a string value"))?))?,
+            String::try_from(&roundtrip(rt, &Value::try_from(string("a string value"))?))?,
             "a string value"
         );
-        assert!(bool::try_from(&roundtrip(&Value::from(true))).unwrap());
+        assert!(bool::try_from(&roundtrip(rt, &Value::from(true))).unwrap());
         Ok(())
     })
     .unwrap();
@@ -45,23 +45,23 @@ fn scalar_roundtrips() {
 
 #[test]
 fn vector_roundtrips() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
-        let back: Value<Vector<I64>> = roundtrip(&v).try_into().unwrap();
+        let back: Value<Vector<I64>> = roundtrip(rt, &v).try_into().unwrap();
         assert_eq!(
             back.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3), Some(4), Some(5)]
         );
 
         let f = Value::<Vector<F64>>::try_from([1.5f64, 2.5, 3.5])?;
-        let back: Value<Vector<F64>> = roundtrip(&f).try_into().unwrap();
+        let back: Value<Vector<F64>> = roundtrip(rt, &f).try_into().unwrap();
         assert_eq!(
             back.iter().map(F64::get).collect::<Vec<_>>(),
             [Some(1.5), Some(2.5), Some(3.5)]
         );
 
         let syms = Value::<Vector<Sym>>::try_from([sym("a"), sym("bb"), sym("ccc")])?;
-        let back: Value<Vector<Sym>> = roundtrip(&syms).try_into().unwrap();
+        let back: Value<Vector<Sym>> = roundtrip(rt, &syms).try_into().unwrap();
         assert_eq!(back.len(), 3);
         assert_eq!(back.get(1)?.flatten().unwrap(), "bb");
         Ok(())
@@ -89,9 +89,9 @@ fn break_utf8_in_ab(mut bytes: Vec<u8>) -> Vec<u8> {
 // read is the stored bytes now.
 #[test]
 fn a_string_element_keeps_bytes_that_are_not_utf8() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let frame = break_utf8_in_ab(Value::<Vector<Str>>::try_from([string("ab")])?.serialize()?);
-        let back: Value<Vector<Str>> = Value::deserialize(&frame)?.try_into()?;
+        let back: Value<Vector<Str>> = Value::deserialize(rt, &frame)?.try_into()?;
         let element = back.with_text(0, |t| t.map(|t| t.as_bytes().to_vec()))?;
         assert_eq!(element, Some(Some(b"a\xff".to_vec())));
         Ok(())
@@ -101,13 +101,13 @@ fn a_string_element_keeps_bytes_that_are_not_utf8() {
 
 #[test]
 fn list_roundtrip() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let l = Value::<List>::try_from([
             Value::try_from(1)?,
             Value::try_from(sym("two"))?,
             Value::try_from(3.0)?,
         ])?;
-        let back: Value<List> = roundtrip(&l).try_into().unwrap();
+        let back: Value<List> = roundtrip(rt, &l).try_into().unwrap();
         assert_eq!(back.len(), 3);
         assert_eq!(i64::try_from(&back.get(0).unwrap()).unwrap(), 1);
         assert_eq!(String::try_from(&back.get(1).unwrap())?, "two");
@@ -118,13 +118,13 @@ fn list_roundtrip() {
 
 #[test]
 fn dict_roundtrip() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let d = Value::dict(
             Value::<Vector<Sym>>::try_from([sym("x"), sym("y")])?,
             Value::<Vector<I64>>::try_from([10i64, 20])?,
         )
         .unwrap();
-        let back: Value<Dict> = roundtrip(&d).try_into().unwrap();
+        let back: Value<Dict> = roundtrip(rt, &d).try_into().unwrap();
         assert_eq!(back.len(), 2);
         assert_eq!(
             i64::try_from(&back.get(&Value::try_from(sym("y"))?).unwrap().unwrap()).unwrap(),
@@ -137,16 +137,16 @@ fn dict_roundtrip() {
 
 #[test]
 fn table_roundtrip() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let t = Value::table(
-            &["sym", "px"],
-            &[
+            ["sym", "px"],
+            [
                 Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT")])?.into_any(),
                 Value::try_from([100.0f64, 200.0])?,
             ],
         )
         .unwrap();
-        let bt: Value<Table> = roundtrip(&t).try_into().unwrap();
+        let bt: Value<Table> = roundtrip(rt, &t).try_into().unwrap();
         assert_eq!(bt.shape(), (2, 2));
         let px: Value<Vector<F64>> = bt.column("px").unwrap().unwrap().try_into().unwrap();
         assert_eq!(
@@ -160,9 +160,9 @@ fn table_roundtrip() {
 
 #[test]
 fn roundtrip_preserves_formatting() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let v = Value::<Vector<I64>>::try_from([7i64, 8, 9])?;
-        assert_eq!(v.to_string(), roundtrip(&v).to_string());
+        assert_eq!(v.to_string(), roundtrip(rt, &v).to_string());
         Ok(())
     })
     .unwrap();
@@ -170,10 +170,10 @@ fn roundtrip_preserves_formatting() {
 
 #[test]
 fn deserialize_garbage_errors() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         // Random bytes are not a valid wire payload.
         let bad = [0u8, 1, 2, 3, 4, 5, 6, 7];
-        assert!(Value::deserialize(&bad).is_err());
+        assert!(Value::deserialize(rt, &bad).is_err());
         Ok(())
     })
     .unwrap();

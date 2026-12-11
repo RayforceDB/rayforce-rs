@@ -10,17 +10,15 @@ table's methods is on docs.rs, under
 ```rust
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, Vector};
-use rayforce::{Runtime, Value};
+use rayforce::{table, Runtime, Value};
 
 Runtime::scope(|_rt| {
-    let t = Value::table(
-        &["sym", "price", "size"],
-        &[
-            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
-            Value::try_from([101.5f64, 202.0, 303.25])?,
-            Value::try_from([10i64, 20, 30])?,
-        ],
-    )?;
+    let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?;
+    let t = table! {
+        "sym" => syms,
+        "price" => [101.5, 202.0, 303.25],
+        "size" => [10_i64, 20, 30],
+    }?;
     Ok(())
 })?;
 # Ok::<(), rayforce::Error>(())
@@ -67,7 +65,7 @@ before handing a table off to a transform or query.
 # use rayforce::types::Table;
 # use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Value::table(&["x"], &[Value::try_from([1i64, 2, 3])?])?;
+    # let t = Value::table(["x"], [[1i64, 2, 3]])?;
     let snapshot = t.clone();
     let trimmed = t.head(2)?;        // original is untouched
     assert_eq!(snapshot.nrows(), 3);

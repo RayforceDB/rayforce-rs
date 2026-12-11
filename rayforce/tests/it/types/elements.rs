@@ -143,14 +143,14 @@ fn bool_and_u8_vectors_always_read_some_and_their_atoms_keep_the_null_bit() {
 // the slice stays sound, and reads it as the core does: true.
 #[test]
 fn a_bool_byte_of_two_reads_true() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let v = Value::<Vector<B8>>::from([true, false, false]);
         let mut frame = v.serialize()?;
         // The payload is the frame's last three bytes, one per element.
         let n = frame.len();
         assert_eq!(&frame[n - 3..], &[1, 0, 0]);
         frame[n - 3] = 2;
-        let back: Value<Vector<B8>> = Value::deserialize(&frame)?.try_into()?;
+        let back: Value<Vector<B8>> = Value::deserialize(rt, &frame)?.try_into()?;
         back.with_slice(|cells| assert_eq!(cells[0].get(), Some(true)));
         assert_eq!(back.get(0).and_then(B8::get), Some(true));
         assert_eq!(
@@ -351,6 +351,74 @@ fn a_guid_prints_and_parses_the_8_4_4_4_12_form() {
         .parse::<Guid>()
         .unwrap_err();
     assert_eq!(err.code(), ErrorCode::Range);
+}
+
+/// A `SystemTime` as a timestamp and a `Duration` as a timespan, through the
+/// engine and back with no feature, the epoch shift checked against the
+/// engine's own literal.
+#[test]
+fn std_time_conversions_round_trip() {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    Runtime::scope(|rt| {
+        // 2021-06-15T13:30:45.25Z in Unix time.
+        let at = UNIX_EPOCH + Duration::new(1_623_763_845, 250_000_000);
+        let atom = Value::from(Timestamp::try_from(at)?);
+        assert_eq!(
+            atom.to_string(),
+            rt.eval("2021.06.15D13:30:45.250000000")?.to_string()
+        );
+        assert_eq!(
+            Option::<SystemTime>::try_from(Timestamp::try_from(&atom)?)?,
+            Some(at)
+        );
+        // Before the core's epoch, and before Unix's.
+        let early = UNIX_EPOCH - Duration::from_secs(86_400);
+        assert_eq!(
+            Option::<SystemTime>::try_from(Timestamp::try_from(early)?)?,
+            Some(early)
+        );
+
+        let span = Duration::from_millis(250);
+        let atom = Value::from(Timespan::try_from(span)?);
+        assert_eq!(Timespan::try_from(&atom)?.get(), Some(250_000_000));
+        assert_eq!(
+            Option::<Duration>::try_from(Timespan::try_from(&atom)?)?,
+            Some(span)
+        );
+
+        // The null comes out as None.
+        assert_eq!(Option::<SystemTime>::try_from(Timestamp::NULL)?, None);
+        assert_eq!(Option::<Duration>::try_from(Timespan::NULL)?, None);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Into a time type, std values past the core's range or on its reserved
+/// value are refused; out of one, a negative span, which a `Duration`
+/// cannot hold, is.
+#[test]
+fn std_time_conversions_refuse_what_the_type_cannot_hold() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let range = |e: rayforce::Error| e.code() == ErrorCode::Range;
+
+    let back = Timespan::try_from(-1).unwrap();
+    assert!(range(Option::<Duration>::try_from(back).unwrap_err()));
+
+    // A value that lands on the core's null is refused, not stored as one.
+    let epoch = UNIX_EPOCH + Duration::from_secs(946_684_800);
+    let at_null = epoch - Duration::from_nanos(i64::MIN.unsigned_abs());
+    let err = Timestamp::try_from(at_null).unwrap_err();
+    assert_eq!(err.code(), ErrorCode::Range);
+    assert!(err.to_string().contains("Timestamp::NULL"), "{err}");
+
+    // Past what i64 nanoseconds hold, about 292 years either side, a value
+    // is refused, never saturated or turned into the null.
+    let years_300 = Duration::from_secs(300 * 365 * 86_400);
+    assert!(range(Timespan::try_from(years_300).unwrap_err()));
+    for ts in [epoch + years_300, epoch - years_300] {
+        assert!(range(Timestamp::try_from(ts).unwrap_err()), "{ts:?}");
+    }
 }
 
 #[cfg(feature = "chrono")]

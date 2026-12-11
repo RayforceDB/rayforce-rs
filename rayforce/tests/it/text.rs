@@ -6,17 +6,17 @@ use std::collections::{BTreeSet, HashSet};
 
 use rayforce::text::{string, sym, Text, TextBuf};
 use rayforce::types::{Elem, Str, Sym, Table, Type, Vector};
-use rayforce::{ErrorCode, Runtime, Value};
+use rayforce::{table, ErrorCode, Runtime, Value};
 
 // A string that is not UTF-8 arrives as the q and IPC decoders build one:
 // from a frame, here one whose element `ab` is patched to `a` and 0xff.
 #[test]
 fn a_string_that_is_not_utf8_reads_raw_strict_and_lossy() {
-    Runtime::scope(|_rt| {
+    Runtime::scope(|rt| {
         let mut frame = Value::<Vector<Str>>::try_from([string("ab")])?.serialize()?;
         let at = frame.windows(2).position(|w| w == b"ab");
         frame[at.expect("the frame holds `ab`") + 1] = 0xff;
-        let v: Value<Vector<Str>> = Value::deserialize(&frame)?.try_into()?;
+        let v: Value<Vector<Str>> = Value::deserialize(rt, &frame)?.try_into()?;
         v.with_text(0, |text| {
             let text = text.expect("a string that is not empty");
             assert_eq!(text.as_bytes(), b"a\xff");
@@ -195,13 +195,7 @@ fn an_empty_element_of_a_text_vector_reads_none() {
 #[test]
 fn column_names_are_copied_text() {
     Runtime::scope(|_rt| {
-        let t = Value::table(
-            &["sym", "px"],
-            &[
-                Value::try_from([sym("a"), sym("b")])?,
-                Value::try_from([1i64, 2])?,
-            ],
-        )?;
+        let t = table! { "sym" => [sym("a"), sym("b")], "px" => [1i64, 2] }?;
         let names: Vec<TextBuf> = t.column_names()?;
         assert_eq!(names, ["sym", "px"]);
         assert_eq!(names[0], *"sym");
@@ -220,15 +214,12 @@ fn column_names_are_copied_text() {
 // bytes as they are.
 #[test]
 fn a_column_name_that_is_not_utf8_reads_raw() {
-    Runtime::scope(|_rt| {
-        let t = Value::table(
-            &["qz", "px"],
-            &[Value::try_from([1i64, 2])?, Value::try_from([3i64, 4])?],
-        )?;
+    Runtime::scope(|rt| {
+        let t = Value::table(["qz", "px"], [[1i64, 2], [3, 4]])?;
         let mut frame = t.serialize()?;
         let at = frame.windows(2).position(|w| w == b"qz");
         frame[at.expect("the frame holds `qz`") + 1] = 0xff;
-        let back: Value<Table> = Value::deserialize(&frame)?.try_into()?;
+        let back: Value<Table> = Value::deserialize(rt, &frame)?.try_into()?;
         let names = back.column_names()?;
         assert_eq!(names[0].as_bytes(), b"q\xff");
         assert!(names[0].as_str().is_err());
@@ -247,6 +238,72 @@ fn a_lent_text_converts_to_its_owned_twin() {
         let from: Option<TextBuf> = v.with_text(|t| t.map(TextBuf::from))?;
         assert_eq!(owned, from);
         assert_eq!(owned.expect("not the null").as_bytes(), b"a\xff");
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn text_new_views_any_bytes_as_text_to_look_up_by() {
+    let names: HashSet<TextBuf> = [TextBuf::from("px"), TextBuf::from("qty")].into();
+    assert!(names.contains(Text::new("px")));
+    assert!(!names.contains(Text::new(b"bid")));
+    let raw = Text::new(b"a\xff");
+    assert_eq!(raw.as_bytes(), b"a\xff");
+    assert_eq!(
+        Text::new("").as_bytes(),
+        b"",
+        "a text you make may be empty"
+    );
+}
+
+#[test]
+fn a_textbuf_converts_from_and_into_owned_bytes_without_a_copy() {
+    let from_string = TextBuf::from(String::from("AAPL"));
+    assert_eq!(from_string, "AAPL");
+    assert_eq!(TextBuf::from("AAPL"), from_string);
+    let bytes = vec![b'a', 0xff];
+    let at = bytes.as_ptr();
+    let buf = TextBuf::from(bytes);
+    assert_eq!(buf.as_bytes(), b"a\xff");
+    let back = Vec::<u8>::from(buf);
+    assert_eq!(back.as_ptr(), at, "the bytes move, uncopied");
+}
+
+#[test]
+fn text_and_textbuf_lend_their_bytes_and_their_text() {
+    fn bytes<B: AsRef<[u8]> + ?Sized>(b: &B) -> &[u8] {
+        b.as_ref()
+    }
+    fn text<T: AsRef<Text> + ?Sized>(t: &T) -> &Text {
+        t.as_ref()
+    }
+    let buf = TextBuf::from("px");
+    let lent: &Text = &buf;
+    assert_eq!(bytes(&buf), b"px");
+    assert_eq!(bytes(lent), b"px");
+    assert_eq!(text(&buf), lent);
+    assert_eq!(text(lent), lent);
+    // What a read gave writes back as a string, bytes and all.
+    Runtime::scope(|_rt| {
+        let raw = TextBuf::from(vec![b'a', 0xff]);
+        let v = Value::try_from(string(&raw))?;
+        assert!(v.with_text(|t| t == Some(&*raw))?);
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_cloned_text_iterator_goes_on_from_where_it_was() {
+    Runtime::scope(|_rt| {
+        let v = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
+        let mut it = v.iter();
+        assert_eq!(it.next(), Some(Some(TextBuf::from("a"))));
+        let rest: Vec<_> = it.clone().flatten().collect();
+        assert_eq!(rest, ["b", "c"]);
+        assert_eq!(it.next_back(), Some(Some(TextBuf::from("c"))));
+        assert_eq!(it.len(), 1);
         Ok(())
     })
     .unwrap();

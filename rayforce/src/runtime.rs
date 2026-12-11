@@ -170,8 +170,9 @@ impl Phase {
 /// binding a handler ([`crate::env`]), fetching the event loop, opening a
 /// connection ([`crate::ipc::Connection::connect`],
 /// [`crate::q::Connection::connect`]), decoding a q response
-/// ([`crate::q::decode_response`]), loading a table from files
-/// ([`Value::read_csv`]) and running an expression ([`crate::expr::Expr::execute`]).
+/// ([`crate::q::decode_response`]), loading a table from files (`load` on
+/// each format of [`crate::io`]) and running an expression
+/// ([`crate::expr::Expr::execute`]).
 /// A `&Runtime` cannot reach another thread, so
 /// such a call from a thread spawned inside the scope does not compile.
 ///
@@ -262,14 +263,20 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// What `f` returns, and [`ErrorCode::Other`] when no runtime could start:
+    /// What `f` returns, and when no runtime could start:
     ///
-    /// - a scope is already running on this thread (a nested call);
-    /// - a scope is running on another thread;
-    /// - the core could not create the runtime;
-    /// - the thread could not start, wrapping the OS error, which
-    ///   [`Error::get_ref`] returns. The stack-size item below
-    ///   names the usual cause.
+    /// - [`ErrorCode::Limit`]: a scope is running on another thread, and `f`
+    ///   did not run. A retry once that scope ends gets the runtime, but a
+    ///   thread that scope waits on, as by `join`, never gets it. `f` can
+    ///   return `Limit` too, as for a size or a depth the core refuses, so a
+    ///   retry loop tells the two apart by a flag `f` sets as it starts, and
+    ///   bounds its tries. Or send the work to one long-lived scope instead
+    ///   of opening one per caller.
+    /// - [`ErrorCode::Other`]: a scope is already running on this thread (a
+    ///   nested call, a bug a retry cannot fix); the core could not create
+    ///   the runtime; or the thread could not start, wrapping the OS error,
+    ///   which [`Error::get_ref`] returns. The stack-size item below names
+    ///   the usual cause.
     ///
     /// ```
     /// use rayforce::{ErrorCode, Runtime};
@@ -279,6 +286,12 @@ impl Runtime {
     ///     Ok(inner.unwrap_err().code())
     /// })?;
     /// assert_eq!(nested, ErrorCode::Other);
+    ///
+    /// let busy = Runtime::scope(|_rt| {
+    ///     let other = std::thread::spawn(|| Runtime::scope(|_rt| Ok(()))).join();
+    ///     Ok(other.expect("the thread ran").unwrap_err().code())
+    /// })?;
+    /// assert_eq!(busy, ErrorCode::Limit);
     /// # Ok::<(), rayforce::Error>(())
     /// ```
     ///
@@ -575,7 +588,7 @@ impl Runtime {
             .is_err()
         {
             return Err(Error::fixed(
-                ErrorCode::Other,
+                ErrorCode::Limit,
                 &"a rayforce runtime is already live on another thread — \
                  the core permits one per process",
             ));

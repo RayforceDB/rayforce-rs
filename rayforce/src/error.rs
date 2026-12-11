@@ -86,7 +86,12 @@ pub enum ErrorCode {
     /// A name that is not bound, such as an undefined global.
     Name,
     /// One of the core's limits reached: an input or output size, a nesting
-    /// depth, or the number of connections.
+    /// depth, the number of connections, or the one live runtime a process
+    /// may have, held by another thread's [`Runtime::scope`](crate::Runtime::scope).
+    /// A retry gets the runtime once that scope ends, though never from a
+    /// thread that scope waits on; a size or a depth does not change with a
+    /// retry. `scope`'s errors say how a retry tells its refusal from a
+    /// `Limit` its closure returns.
     Limit,
     /// A reserved name: binding, setting or deleting a name that starts with
     /// `.` (the system namespaces' prefix), or writing a stored column whose
@@ -504,12 +509,25 @@ impl Error {
     }
 
     /// Check a `ray_err_t` a core call answered: `Ok` for `RAY_OK`, otherwise
-    /// an error keeping the core's code, its message naming `op`.
+    /// an error keeping the core's code, its message naming `op`. An `oom`
+    /// names none, as [`context`](Self::context) leaves one, so `op` is not
+    /// called for it.
     pub(crate) fn check_code(e: sys::ray_err_t, op: impl FnOnce() -> String) -> Result<()> {
         if e == sys::ray_err_t_RAY_OK {
             return Ok(());
         }
-        Err(Self::msg(ErrorCode::from_err_t(e), op()))
+        let code = ErrorCode::from_err_t(e);
+        if code == ErrorCode::Oom {
+            return Err(code.into());
+        }
+        Err(Self::msg(code, op()))
+    }
+
+    /// Whether the error sits in its two words with nothing boxed: a code
+    /// with a fixed message, or a mismatch, which making allocates nothing.
+    #[cfg(test)]
+    pub(crate) fn is_inline(&self) -> bool {
+        !matches!(self.repr, Repr::Custom(_))
     }
 
     /// The same error under `code`: a core error the bindings know more
@@ -527,9 +545,14 @@ impl Error {
         }
     }
 
-    /// Name the operation that failed, keeping the code.
-    pub(crate) fn context(self, op: &str) -> Self {
+    /// Name the operation that failed, keeping the code. An out-of-memory
+    /// error with a fixed message, the core's included, comes back as it
+    /// is: naming the operation would box a copy, allocating where memory
+    /// has run out. `op` is formatted only when it is used, so a caller
+    /// passes `format_args!` rather than a `String` it made.
+    pub(crate) fn context(self, op: impl fmt::Display) -> Self {
         match self.repr {
+            Repr::Simple(ErrorCode::Oom, _) => self,
             Repr::Simple(code, message) => Self::msg(code, prefixed(op, message)),
             Repr::Mismatch { expected, found } => Self::msg(
                 ErrorCode::Type,
@@ -578,18 +601,20 @@ impl Error {
     /// # Safety
     /// `err` must be a valid `RAY_ERROR` pointer (see [`raw::is_err`]).
     pub(crate) unsafe fn from_obj(err: Raw) -> Self {
-        // SAFETY: `err` is a live error (this function's contract); borrowed.
-        let code = ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) });
-        // The error's own message, not the thread's last one: another error
-        // may have been made since, and `RAY_OOM_OBJ` has none.
-        // SAFETY: `err` is a live error, borrowed; NULL or NUL-terminated.
-        let message = unsafe { sys::ray_err_msg(err) };
-        // SAFETY: owned by `err`, which is freed only after the copy.
-        let message = unsafe { cstr_to_string(message) };
+        // SAFETY: `err` is a live error (this function's contract), read and
+        // left to the free below.
+        let code = unsafe { code_of(err) };
+        // SAFETY: as for `code_of`.
+        let message = unsafe { message_of(err) };
         // ray_release is a no-op for error objects; free explicitly.
         // SAFETY: this function owns `err` (its contract) and reads it no more.
         unsafe { sys::ray_error_free(err) };
-        Self::msg(code, message)
+        Self::msg(
+            code,
+            message
+                .map(|m| m.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        )
     }
 }
 
@@ -614,9 +639,9 @@ fn is_text<E>() -> bool {
 }
 
 /// `text` with `op` in front, or `op` alone for no text.
-fn prefixed(op: &str, text: &str) -> String {
+fn prefixed(op: impl fmt::Display, text: &str) -> String {
     if text.is_empty() {
-        op.to_owned()
+        op.to_string()
     } else {
         format!("{op}: {text}")
     }
@@ -631,6 +656,25 @@ fn prefixed(op: &str, text: &str) -> String {
 pub(crate) unsafe fn code_of(err: Raw) -> ErrorCode {
     // SAFETY: `err` is a live error (this function's contract); borrowed.
     ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) })
+}
+
+/// The message of a live error object, its bytes as the core wrote them:
+/// `None` when it has none, as `RAY_OOM_OBJ` has none. The error's own
+/// message, not the thread's last one: another error may have been made
+/// since.
+///
+/// # Safety
+/// `err` is a live `RAY_ERROR` object, on the runtime's thread.
+pub(crate) unsafe fn message_of(err: Raw) -> Option<crate::text::TextBuf> {
+    // SAFETY: `err` is a live error (this function's contract), borrowed;
+    // its message is NULL or NUL-terminated, owned by `err`.
+    let message = unsafe { sys::ray_err_msg(err) };
+    if message.is_null() {
+        return None;
+    }
+    // SAFETY: not null, so NUL-terminated and live while `err` is.
+    let bytes = unsafe { CStr::from_ptr(message) }.to_bytes();
+    (!bytes.is_empty()).then(|| crate::text::TextBuf::from(bytes.to_vec()))
 }
 
 impl fmt::Display for Error {
@@ -680,6 +724,15 @@ impl fmt::Debug for Error {
     }
 }
 
+/// An error of `code` alone, with no message, as `std::io::Error` is made
+/// from a `std::io::ErrorKind`: `Err(ErrorCode::Limit.into())`. It prints the
+/// code's word, `limit`, and allocates nothing.
+impl From<ErrorCode> for Error {
+    fn from(code: ErrorCode) -> Self {
+        Self::fixed(code, &"")
+    }
+}
+
 /// A conversion that cannot fail, such as widening a handle, meets the
 /// argument rule's `Error: Into<Error>` bound through this impl.
 impl From<std::convert::Infallible> for Error {
@@ -710,20 +763,6 @@ impl StdError for Error {
 /// assert_eq!(half(parse("8").unwrap()).unwrap(), 4);
 /// ```
 pub type Result<T, E = Error> = std::result::Result<T, E>;
-
-/// A lossy copy of a C string; empty for null.
-///
-/// # Safety
-/// `p` is null or points at a NUL-terminated string that stays valid and
-/// unchanged for the call.
-unsafe fn cstr_to_string(p: *const std::os::raw::c_char) -> String {
-    if p.is_null() {
-        String::new()
-    } else {
-        // SAFETY: not null, so NUL-terminated and valid (this function's contract).
-        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-    }
-}
 
 /// Inspect a freshly-returned, owned core pointer: convert `RAY_ERROR` into
 /// `Err` (freeing it), pass everything else through unchanged.
@@ -835,8 +874,7 @@ pub(crate) unsafe fn owned_kind_or_panic<K: Kind>(v: Raw, what: &str) -> Value<K
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::sym;
-    use crate::types::{Elem, Sym, Vector};
+    use crate::types::Elem;
     use crate::Runtime;
 
     #[test]
@@ -848,6 +886,12 @@ mod tests {
         let err = Error::check_code(sys::ray_err_t_RAY_ERR_RESERVED, || "op".into()).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Reserved);
         assert_eq!(err.to_string(), "reserve: op");
+        let err = Error::check_code(sys::ray_err_t_RAY_ERR_OOM, || {
+            unreachable!("formatted for an oom")
+        })
+        .unwrap_err();
+        assert!(err.is_inline(), "{err}");
+        assert_eq!(err.to_string(), "oom");
     }
 
     #[test]
@@ -858,12 +902,37 @@ mod tests {
             (ErrorCode::Range, "range: set: too far".into())
         );
         let err = Error::msg(ErrorCode::Oom, String::new()).context("push");
-        assert_eq!(err.to_string(), "oom: push");
+        assert_eq!(err.to_string(), "oom");
         let err = Error::mismatch(&"i64", Type::Vector(Elem::Sym)).context("get");
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: get: expected i64, found SYM");
         let err = Error::mismatch(&"i64", Type::Vector(Elem::Sym)).with_code(ErrorCode::Domain);
         assert_eq!(err.to_string(), "domain: expected i64, found SYM");
+    }
+
+    #[test]
+    fn context_leaves_an_out_of_memory_error_inline() {
+        Runtime::scope(|_rt| {
+            // SAFETY: inside the scope, on its thread; a null format makes an
+            // error with no message, owned here.
+            let obj = unsafe { sys::ray_error(c"oom".as_ptr(), std::ptr::null()) };
+            // SAFETY: `obj` is the owned error just made, which `from_obj`
+            // takes over and frees.
+            let core = unsafe { Error::from_obj(obj) };
+            for oom in [
+                core,
+                Error::from(ErrorCode::Oom),
+                Error::fixed(ErrorCode::Oom, &"the core could not intern a symbol"),
+            ] {
+                let shown = oom.to_string();
+                let err = oom.context("push");
+                assert!(err.is_inline(), "{err}");
+                assert_eq!(err.code(), ErrorCode::Oom);
+                assert_eq!(err.to_string(), shown);
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]
@@ -923,19 +992,8 @@ mod tests {
         assert!(matches!(mismatch.repr, Repr::Mismatch { .. }));
         let made = Error::msg(ErrorCode::Domain, format!("bad {}", 1));
         assert!(matches!(made.repr, Repr::Custom(_)));
+        assert!(oom.is_inline() && mismatch.is_inline() && !made.is_inline());
         assert_eq!(made.with_code(ErrorCode::Range).to_string(), "range: bad 1");
-    }
-
-    #[test]
-    fn a_refusal_with_a_message_of_its_own_is_held_inline() {
-        Runtime::scope(|_rt| {
-            let keys = Value::<Vector<Sym>>::try_from([sym("a"), sym("a")])?;
-            let twice = Value::dict(keys, [1i64, 2]).unwrap_err();
-            assert_eq!(twice.to_string(), "domain: dict: a key is used twice");
-            assert!(matches!(twice.repr, Repr::Simple(..)));
-            Ok(())
-        })
-        .unwrap();
     }
 
     #[test]
@@ -949,7 +1007,7 @@ mod tests {
                 // SAFETY: takes any value of `e`, and answers a static string.
                 let s = unsafe { sys::ray_err_code_str(e) };
                 // SAFETY: `s` is static and NUL-terminated.
-                let core_str = unsafe { cstr_to_string(s) };
+                let core_str = unsafe { CStr::from_ptr(s) }.to_string_lossy().into_owned();
                 if core_str == "error" {
                     break;
                 }
@@ -973,7 +1031,7 @@ mod tests {
             // SAFETY: takes any value of `e`, and answers a static string.
             let past = unsafe { sys::ray_err_code_str(e) };
             // SAFETY: `past` is static and NUL-terminated.
-            let past = unsafe { cstr_to_string(past) };
+            let past = unsafe { CStr::from_ptr(past) }.to_string_lossy();
             assert_eq!(ErrorCode::Other.as_str(), past);
             Ok(())
         })

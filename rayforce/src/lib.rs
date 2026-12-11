@@ -41,7 +41,8 @@
 //! An engine call that holds no handle takes the `&Runtime` the closure
 //! receives, as a method on [`Runtime`] or as an `rt` argument: evaluating,
 //! reading and setting globals, binding a handler ([`env`](mod@env)), the
-//! event loop, connecting ([`ipc`], [`q`]), loading a table from files and
+//! event loop, connecting ([`ipc`], [`q`]), decoding bytes
+//! ([`Value::deserialize`]), loading a table from files ([`io`]) and
 //! running an [`Expr`]. A `&Runtime` cannot reach another thread, so such a
 //! call from a thread you spawn inside the scope does not compile.
 //!
@@ -156,21 +157,22 @@
 //! [`Date`], [`Time`], [`Timestamp`] and [`Timespan`] are element types like
 //! the numbers, null included. Each holds the core's count: days since
 //! 2000-01-01, milliseconds since midnight, nanoseconds since 2000-01-01
-//! 00:00 UTC, and nanoseconds. With the `jiff` feature, on by default, each
-//! converts to and from jiff's `civil::Date`, `civil::Time`, `Timestamp` and
-//! `SignedDuration`, refusing a value the other side cannot hold; with
-//! `chrono`, to and from chrono's. A time keeps whole milliseconds.
+//! 00:00 UTC, and nanoseconds. With no feature, a [`Timestamp`] converts to
+//! and from std's `SystemTime`, and a [`Timespan`] to and from its
+//! `Duration`, refusing a value the other side cannot hold, such as a
+//! negative span. With the opt-in `jiff` feature, each converts to and from
+//! jiff's `civil::Date`, `civil::Time`, `Timestamp` and `SignedDuration`;
+//! with `chrono`, to and from chrono's. A time keeps whole milliseconds.
 //!
 //! ```
-//! # #[cfg(feature = "jiff")]
-//! # {
-//! use jiff::civil::date;
-//! use rayforce::types::Date;
+//! use rayforce::types::Timestamp;
+//! use std::time::{Duration, SystemTime, UNIX_EPOCH};
 //!
-//! let d = Date::try_from(date(2000, 1, 2))?;
-//! assert_eq!(d.get(), Some(1));
-//! assert_eq!(Option::<jiff::civil::Date>::try_from(d)?, Some(date(2000, 1, 2)));
-//! # }
+//! // 2000-01-01 00:00:01 UTC, a second past the core's epoch.
+//! let at = UNIX_EPOCH + Duration::from_secs(946_684_801);
+//! let ts = Timestamp::try_from(at)?;
+//! assert_eq!(ts.get(), Some(1_000_000_000));
+//! assert_eq!(Option::<SystemTime>::try_from(ts)?, Some(at));
 //! # Ok::<(), rayforce::Error>(())
 //! ```
 //!
@@ -270,11 +272,16 @@
 //!
 //! # Features
 //!
-//! - `jiff`, on by default: the time types convert to and from jiff's. jiff
-//!   builds without its time zone database.
-//! - `chrono`, off by default: the same conversions for chrono's
-//!   `NaiveDate`, `NaiveTime`, `DateTime<Utc>` and `Duration`. Turn it on
-//!   with `features = ["chrono"]`.
+//! No feature is on by default; std's `SystemTime` and `Duration` convert
+//! with none, as *Time* above shows. Each feature below is a time library
+//! you opt into:
+//!
+//! - `jiff`: the time types convert to and from jiff's `civil::Date`,
+//!   `civil::Time`, `Timestamp` and `SignedDuration`. jiff builds without
+//!   its time zone database. Turn it on with `features = ["jiff"]`.
+//! - `chrono`: the same conversions for chrono's `NaiveDate`, `NaiveTime`,
+//!   `DateTime<Utc>` and `Duration`. Turn it on with
+//!   `features = ["chrono"]`.
 //!
 //! Each builds alone, and both build together. Without either, the time
 //! types still read and write the core's counts. On docs.rs, rustdoc marks
@@ -288,6 +295,8 @@
 //!   [`text`], for writing and reading text.
 //! - [`expr`], for names, literals and the aggregates of a query, and
 //!   [`Select`] and [`Update`] for the builders.
+//! - [`io`], for the formats a table is kept on disk in: CSV, splayed and
+//!   parted.
 //! - [`env`](mod@env), to bind Rust functions the engine calls.
 //! - [`ipc`] and [`q`], for each protocol's lifecycle and event loop.
 //! - The guide at <https://rs.rayforcedb.com>, which walks through tables
@@ -348,7 +357,9 @@ mod docs_site;
 pub mod env;
 mod error;
 pub mod expr;
+pub mod io;
 pub mod ipc;
+mod macros;
 mod poll;
 pub mod q;
 mod raw;

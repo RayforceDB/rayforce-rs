@@ -147,9 +147,11 @@ jobs:
       - name: Test
         run: make test CORE=${{ matrix.core }}
 
-      # The feature legs, which `make test-features` names. The steps above
-      # test the default, `jiff` alone. Once is enough: a feature gates
-      # conversions, not anything the core's flavour or the platform changes.
+      # A feature leg per opt-in time library. The steps above build
+      # the default features, which have none, so jiff's code and chrono's
+      # each compile only in their own leg. Once each is enough: a feature
+      # gates conversions, not anything the core's flavour or the platform
+      # changes.
       - name: Test the feature legs
         if: matrix.core == 'release' && matrix.os == 'ubuntu-latest'
         run: make test-features

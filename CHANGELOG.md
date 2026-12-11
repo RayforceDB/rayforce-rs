@@ -15,8 +15,9 @@ else, which the compiler will not point out.
 #### Imports
 
 The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
-`Result`. Every other item has one path, in its module; `env`, `ipc` and
-`q` keep theirs.
+`Result`, and the macros `row!`, `columns!` and `table!`, which
+`#[macro_export]` places there. Every other item has one path, in its module; `env`, `ipc`
+and `q` keep theirs.
 
 - `rayforce::Guid` and `rayforce::VecElem` → `rayforce::types::Guid` and
   `rayforce::types::VecElem`. `rayforce::Table`, a value type in 1.x, is
@@ -69,9 +70,16 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - `Value` → `Value<K>`: `Value` alone is `Value<Any>`, a value of unknown
   kind. Narrow it with `let t: Value<Table> = v.try_into()?`, try a kind
   with `v.downcast_ref::<Table>()`, and widen back with `into_any()`.
-- `Table` → `Value<Table>`: `Table::new(names, cols)` →
-  `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()` →
-  `v.try_into()`, `as_value()` → `as_any()`, `into_value()` → `into_any()`.
+- `Table` → `Value<Table>`: `Table::new(&["a", "b"], &[a, b])` →
+  `Value::table(["a", "b"], [a, b])`, arrays whose count the compiler
+  checks, or `table! { "a" => a, "b" => b }`; `Table::new(&names, &cols)`
+  with slices or `Vec`s → `Value::table_from(&names, &cols)`.
+  `Table::from_value(v)` and `v.as_table()` → `v.try_into()`, `as_value()`
+  → `as_any()`, `into_value()` → `into_any()`.
+- `[Value::try_from(a)?, Value::try_from(b)?]` as `Value::table`'s columns
+  does not infer which `Value` each is: pass `a` and `b` as they are when
+  they share a type, name the array's type, `let cols: [Value; 2] = [..]`,
+  or write `table!`.
 - `Value::i64(x)` and `Value::f64(x)` → `Value::try_from(x)?`, which refuses
   `i64::MIN` and NaN; `Value::bool(b)` → `Value::from(b)`.
 - `Value::i32(x)`, `i16`, `f32`, `date_days`, `time_millis`,
@@ -122,9 +130,23 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   end is an `ErrorCode::Range` error.
 - `set_null(i, true)` → `set_null(i)`; `set_null(i, false)`, which did
   nothing, → `set(i, value)`, which clears the null.
-- `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(k)` →
-  `keys()`, `values()`, `len()` and `get(k)` on `Value<Dict>`.
+- `dict_keys()`, `dict_values()`, `dict_len()` and `dict_get(&k)` →
+  `keys()`, `values()`, `len()` and `get(k)` on `Value<Dict>`. `get` takes
+  anything that converts into a value, so `get(&k)` still compiles for a
+  named `k` and `get(sym("a"))` needs no `Value` built first. A key built
+  in the call, `get(&x.try_into()?)` or `get(&x.into())`, no longer
+  infers: pass `x` itself.
   `Value::dict(keys, values)` returns a `Result`: add `?`.
+- `insert_row(&[Value::sym("A"), Value::f64(1.5)])` →
+  `insert_row(row![sym("A"), 1.5])`, and
+  `insert_columns(&[..])` and `upsert_columns(n, &[..])` the same with
+  `columns![..]`. The `&[Value]` forms still compile, as does an array, a
+  `Vec` or a `&Vec` of `Value`. The macros convert each argument with
+  `Value::try_from(x)?`, so the function they are written in must return a
+  `Result` whose error converts from `rayforce::Error`.
+- Still compiles: `insert_columns` and `upsert_columns` given another count
+  of columns than the table has fail with `ErrorCode::Length`, where the
+  core answered `ErrorCode::Domain`.
 - `type_code()` and `abs_type()` → `ty()`, a `Type`; `is_atom()`,
   `is_vec()`, `is_list()`, `is_dict()` and `is_table()` → `ty()` or
   `downcast_ref`; `is_atom_null()` → `v.ty() == Type::Null`.
@@ -141,10 +163,21 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `None` for a missing key too.
 - `head(n)`, `tail(n)` and `upsert_columns(n, ..)` take a `usize`;
   `take(n)` keeps its `i64`.
-- `Table::read_csv(&["SYMBOL", "F64"], path)` →
-  `Value::read_csv(rt, &[Elem::Sym, Elem::F64], path)`, and
-  `load_splayed` and `load_parted` take `rt` first. Every path is
-  `impl AsRef<Path>`.
+- The file methods → a struct per format in `rayforce::io`, whose `load`
+  takes `rt` first:
+  - `Table::read_csv(&["SYMBOL", "F64"], path)` →
+    `Csv::new().column_types(&[Elem::Sym, Elem::F64]).load(rt, path)`, or
+    `Csv::new().load(rt, path)` to let the core detect the types;
+  - `t.write_csv(path)` → `Csv::new().save(&t, path)`;
+  - `t.save_splayed(dir, Some(sym))` and `Table::load_splayed(dir,
+    Some(sym))` → `let s = Splayed::new().sym(sym)`, then
+    `s.save(&t, dir)` and `s.load(rt, dir)`; with `None`,
+    `Splayed::new()`;
+  - `Table::load_parted(root, name)` → `Parted::in_db(root).load(rt,
+    name)`.
+
+  A path given to `load` or `save` is `impl AsRef<Path>`, and a root or a
+  symbol file given to `in_db` or `sym` is `impl Into<PathBuf>`.
 - `len_raw()`, `Value::name_ref`, `VecIter` and `VecElem::RAY_TYPE` →
   gone from the public API.
 - Still compiles: `is_null()` is true for an empty string or symbol and for
@@ -186,9 +219,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 #### Time
 
-- The `chrono` feature is off by default and `jiff` is on: add
+- No time feature is on by default, where `chrono` was: add
   `features = ["chrono"]` to the `rayforce` dependency to keep the chrono
-  conversions.
+  conversions, or `features = ["jiff"]` for jiff's. A `Timestamp` converts
+  to and from std's `SystemTime`, and a `Timespan` to and from its
+  `Duration`, with neither.
 - `Value::from(naive_date)` → `Value::from(Date::try_from(naive_date)?)`,
   and `NaiveDate::try_from(&v)` →
   `Option::<NaiveDate>::try_from(Date::try_from(&v)?)?`; likewise
@@ -296,11 +331,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   connection has no keepalive setting.
 - `q::encode(&msg)` → `q::encode(&msg, MsgType::Sync)`.
 - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` →
-  `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg, cols)`.
+  `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg, cols)`,
+  and `Value::deserialize(bytes)` → `Value::deserialize(rt, bytes)`.
 - `Subscription<'_>`, `QListener<'_>` and `IpcServer<'_>` → the same types
   with no lifetime.
-- `poll.run_for(200)` → `poll.run_for(Duration::from_millis(200))?`. A
-  negative slice and `Poll::exit` → gone.
+- `poll.run_for(200)` → `poll.run_for(Duration::from_millis(200))?`, and
+  `run_for(0)` → `run_for(Duration::ZERO)`, the same one pass with no
+  wait. A negative slice and `Poll::exit` → gone.
 - `Clock`, `Monotonic`, `ServeIpc::clock` and `QListener::selector_id` →
   gone.
 - A `match` on `Ended`, `By`, `RequestEnd` or `Keepalive` needs a `_` arm.
@@ -315,9 +352,20 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   a `u8` of 2.
 - Still compiles: a connection with no credentials offers none, so a native
   IPC server that requires them answers `ErrorCode::Access`.
+- Still compiles: a q connect failure prints
+  `Q: connect to host:5010: timed out`, with a colon after the address,
+  where 1.x printed `Q: connect to host:5010 timed out`, and a refused or
+  failed socket ends with the OS error's text, such as
+  `Q: connect to host:5010: Connection refused (os error 61)`, where 1.x
+  printed `Q: connect to host:5010 connection failed`; for a host that does
+  not resolve, or a refusal with a connect timeout set, it still ends with
+  `connection failed`.
 - Still compiles: an IPC server's hook that the embedding calls itself,
   from its own eval or a timer, is no longer budgeted and has no
   `RequestEnd`.
+- Still compiles: `server.drain()` answers nothing unless
+  `ServeOptions::request_log(n)` is set; set it, with room for the ends
+  that come between two drains, to keep the 1.x log.
 
 #### Errors
 
@@ -351,8 +399,14 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
     setting than the runtime's first;
   - `ErrorCode::Reserved` for a name under `.` given to `bind_vary` or
     `bind_unary`;
-  - `ErrorCode::Length` for `insert_columns` given columns of different
-    lengths.
+  - `ErrorCode::Length` for `insert_row` and `insert_columns` given values
+    that would give the table's columns different row counts;
+  - `ErrorCode::Limit` for a `Runtime::scope` called while another
+    thread's scope runs; the closure does not run. A retry gets the runtime
+    once that scope ends, though never from a thread that scope waits on.
+    The closure can return `Limit` too, and `Runtime::scope`'s docs say how
+    a retry loop tells the two apart. A nested scope, a bug, keeps
+    `ErrorCode::Other`.
 - Still compiles: an arm on `ErrorCode::Domain` misses a `q::Subscription`
   send that timed out, which gives `ErrorCode::Io` now.
 - Still compiles: a handler's sync send on a `q::Subscription` whose own
@@ -361,10 +415,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 #### Build and minimum Rust
 
-- The minimum supported Rust is 1.85, which jiff 1 needs. The 1.x
-  manifests said 1.74, though 1.x built on 1.83 and later only.
-- The default features are `jiff`; `default-features = false` builds with
-  no time library.
+- The minimum supported Rust is 1.85, which jiff 1, behind the `jiff`
+  feature, needs. The 1.x manifests said 1.74, though 1.x built on 1.83 and
+  later only.
+- The default features are none, where they were `chrono`: a
+  `default-features = false` written for 1.x changes nothing, and can go.
 - `rayforce::sys` → gone: depend on `rayforce-sys` and name
   `rayforce_sys`.
 - `rayforce_sys::ray_eval`, and every other binding the core's private
@@ -420,8 +475,16 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `Option::<i64>::try_from(&v)` reads the untyped null or a null i64 atom as
   `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
-- **The time types convert to and from jiff's.** With the `jiff` feature,
-  on by default, `Date::try_from(civil::Date)`,
+- **`Timestamp` and `Timespan` convert to and from std's `SystemTime` and
+  `Duration`, with no feature.** `Timestamp::try_from(SystemTime)` and
+  `Timespan::try_from(Duration)` refuse a value past the core's `i64`
+  nanoseconds, about 292 years, or on its reserved value with an
+  `ErrorCode::Range` error, and `Option::<SystemTime>::try_from(ts)` and
+  `Option::<Duration>::try_from(span)` read the null as `None`, refusing a
+  negative span, which a `Duration` cannot hold.
+
+- **The time types convert to and from jiff's.** With the opt-in `jiff`
+  feature, `Date::try_from(civil::Date)`,
   `Time::try_from(civil::Time)`, `Timestamp::try_from(jiff::Timestamp)` and
   `Timespan::try_from(SignedDuration)` refuse a value outside the type's
   range or on its reserved value with an `ErrorCode::Range` error, and
@@ -437,22 +500,52 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   takes, sends it as a sync q frame and decodes the answer; `close` ends the
   connection before the drop would.
 
+- **`Text::new` views any bytes as text, and the text types convert as
+  `Path` and `PathBuf` do.** `Text::new("px")` borrows a `str` or a byte
+  slice as a `&Text`, uncopied, so a `HashSet<TextBuf>` of column names is
+  looked up with `names.contains(Text::new("px"))`. `TextBuf::from` takes a
+  `String`, a `&str` or a `Vec<u8>`, UTF-8 or not, and `Vec::<u8>::from(buf)`
+  hands the bytes back. `Text` and `TextBuf` are `AsRef<[u8]>`, so
+  `string(&buf)` writes back what a read gave, and `Text` is `AsRef<Text>`,
+  as `Path` is `AsRef<Path>`.
+
+- **`Value::default()` is the untyped null**, as `Value::null()` makes it,
+  so a struct holding a `Value` derives `Default`.
+
+- **`Error::from(code)` makes an error of that code alone**, as
+  `std::io::Error` is made from a `std::io::ErrorKind`:
+  `Err(ErrorCode::Limit.into())` prints `limit` and allocates nothing.
+
+- **`Select`, `Update` and a text vector's iterator are `Clone`.** A cloned
+  builder is a second query over the same table, one reference-count
+  increment, that goes on apart from the first: a base query kept and
+  narrowed per call. A cloned `TextIter` goes on from where the first is.
+
+- **`ipc::Connection::is_alive` and `q::Connection::is_alive`** say whether
+  a connection is still usable, as `q::Subscription::is_alive` does, so a
+  pool or a reconnect loop checks it without parsing `{:?}`. Neither asks
+  the network: an ipc connection is dead once a send timed out, the server
+  went away mid-exchange or the loop read its hang-up, and a q one once an
+  exchange failed.
+
 ### Changed
 
-- **Breaking: the crate root keeps six items, and every other item is
-  imported from its module.** The 1.x root held some fifty items side by
-  side: values, element types, query builders, expression functions, the
-  runtime's free functions and the q and IPC types. The root now holds
-  `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and `Result`;
+- **Breaking: the crate root keeps the runtime, value and error types, and
+  every other item is imported from its module.** The 1.x root held values,
+  element types, query builders, expression functions, the runtime's free
+  functions and the q and IPC types side by side. The root now holds
+  `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and `Result`, beside the
+  macros `row!`, `columns!` and `table!`;
   `rayforce::types` holds the kinds, the element types with `Sym` and
   `Str`, `Type`, `Elem` and the iterators; `rayforce::text` holds `sym`,
-  `string` and the text types; and `rayforce::expr` holds `col`, `lit`,
-  `Expr`, the aggregates, `Select`, `Update`, `Order` and `Operation`.
+  `string` and the text types; `rayforce::expr` holds `col`, `lit`,
+  `Expr`, the aggregates, `Select`, `Update`, `Order` and `Operation`; and
+  `rayforce::io` holds the storage formats, `Csv`, `Splayed` and `Parted`.
   *Migrating from 1.x*, under *Imports*, maps each 1.x path.
 
-- **Breaking: the minimum supported Rust is 1.85, where it was 1.83.**
-  jiff 1, the time library the crate converts to by default, needs it.
-  `rust-version` in the manifests, the README and the installation page say
+- **Breaking: the minimum supported Rust is 1.85.** The 1.x manifests said
+  1.74, though 1.x built on 1.83 and later only. jiff 1, which the opt-in
+  `jiff` feature builds, needs 1.85. `rust-version` in the manifests says
   1.85, and CI compiles the workspace with it on every pull request.
 
 - **Breaking: `Type` and `Elem` name the engine's types, and the raw
@@ -538,7 +631,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
     whose `usize` capacity cannot be negative, and `Value::empty_list(n)`
     to `Value::<List>::with_capacity(n)`, both the method of the
     `WithCapacity` trait, so `let v: Value<Vector<I64>> =
-    Value::with_capacity(n)` infers the kind;
+    Value::with_capacity(n)` infers the kind. The trait is sealed: the
+    crate implements it for those kinds alone;
   - `list_push` to `push`, which takes a handle of any kind;
   - `dict_keys`, `dict_values`, `dict_len` and `dict_get` to `keys()`,
     `values()`, `len()` and `get()`. `keys()` and `values()` return a new
@@ -551,7 +645,8 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 - **A function that takes any value takes anything that converts into
   one.** `set_global`, `ipc::Connection::send`, `send_timeout` and
   `send_async`, `q::Connection::send`, `q::Subscription::send`, `push` on a
-  list and `Value::dict` take `impl TryInto<Value, Error: Into<Error>>`: a
+  list, `Value::dict` and a dict's `get` take
+  `impl TryInto<Value, Error: Into<Error>>`: a
   handle of any kind, by value or by reference, an `i64`, `f64` or `bool`,
   or a `Vec`, array, slice, `&Vec` or `&[T; N]` of them.
   `rt.set_global("x", 42)` stores an i64 atom, as the engine's own `42` is.
@@ -584,14 +679,52 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   type, `Value::from(I32::try_from(x)?)` (see the newtypes entry below).
 
 - **Breaking: `Table` is `Value<Table>`.** `Table::new(names, cols)` is
-  `Value::table(names, cols)`, `Table::from_value(v)` and `v.as_table()`
+  `Value::table(names, cols)` or `Value::table_from(&names, &cols)`, see
+  below; `Table::from_value(v)` and `v.as_table()`
   are `v.try_into()`, `as_value()` is `as_any()`, `into_value()` is
-  `into_any()`, and `Table::read_csv` and the other file loaders are
-  `Value::read_csv` and so on. The query builders, joins, `head`, `tail`
-  and `take` are on `Value<Table>` and return one.
+  `into_any()`, and `Table::read_csv` and the other file methods are the
+  formats of `rayforce::io`, see below. The query builders, joins, `head`,
+  `tail` and `take` are on `Value<Table>` and return one.
 
-- **Breaking: counts are `usize`, paths are path-like, and `read_csv` takes
-  element types.** Move each call:
+- **Breaking: a table's files are read and written through a struct per
+  format, in `rayforce::io`.** `Csv`, `Splayed` and `Parted` each hold how
+  a table is laid out, and their `load` and `save` take which table: the
+  1.x `read_csv`, `write_csv`, `save_splayed`, `load_splayed` and
+  `load_parted` are gone. A setter takes the value and returns it, so one
+  value, kept in a `let`, serves both directions and save and load agree on
+  the layout. `Parted` has no `save` in this release; each partition is
+  written with `Splayed::in_db(root)`.
+  - `Csv::new().load(rt, path)` leaves each column's type to the core,
+    which detects it by how the text looks, so a save and a load keep a
+    column's type only when `column_types(&[Elem])` names it: text reads
+    back as symbols, a symbol that looks like a number, a date or a boolean
+    as that type, and a whole-number `F64` or an `I32` as an `I64`.
+    `column_types` names the types, as `read_csv` required, and a save
+    ignores them.
+  - `Splayed::new()` keeps a table at the directory given, its symbols in
+    `<dir>/.sym`, or in `<grandparent>/.sym` when the parent's name is
+    digits and dots, as a partition's is; `Splayed::in_db(root)` keeps
+    each table at `<root>/<name>` and their symbols in one `<root>/.sym`.
+    `sym(path)` names another symbol file in both. Under `in_db` an empty
+    root is refused with `ErrorCode::Range`, and a name that is empty or
+    absolute, or has a `..` component or one that starts with `.`, with
+    `ErrorCode::Domain`. With no `sym`, a load or save through `in_db` of a
+    table with a symbol file in a directory on the way to it is refused
+    with `ErrorCode::Domain` too: `Splayed::new()` leaves one at
+    `<root>/<name>/.sym`, `in_db` on a partition at the partition, and the
+    root's `.sym` decoded the table into other symbols without an error. A
+    table saved with a `sym` of its own leaves no such file, so nothing
+    stops a load of it with the root's `.sym`.
+  - `Parted::in_db(root).load(rt, name)` refuses an empty root, or one with
+    no room for the `/.sym` the core adds to it in the 1023 bytes it holds,
+    with `ErrorCode::Range`, as `Splayed` refuses its paths. A partition
+    with a symbol file of its own is refused with `ErrorCode::Domain`: the
+    core decodes every partition with `<root>/.sym`.
+    A `name` holding a NUL is refused with `ErrorCode::Domain`, wrapping the
+    `NulError`, where the core cut it at the NUL and loaded another table.
+
+- **Breaking: counts are `usize`, paths are path-like, and CSV column
+  types are element types.** Move each call:
 
   - `head(n)` and `tail(n)` take a `usize`, so `head(-2)` does not
     compile where it silently meant `head(2)`. `take(n)` stays an `i64`:
@@ -600,14 +733,14 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   - `slice(offset, len)` is `slice(range)` over any `usize` range:
     `v.slice(1, 3)` is `v.slice(1..4)`. A range that ends past the vector or
     starts after its end is an `ErrorCode::Range` error, never clamped.
-  - `read_csv`, `write_csv`, `save_splayed`, `load_splayed` and
-    `load_parted` take `impl AsRef<Path>`, so a `PathBuf` passes as is. The
-    symbol-file path of `save_splayed` and `load_splayed` has the same type
-    as the directory, so a bare `None` still compiles. A path with an
-    interior NUL is an `ErrorCode::Domain` error, as `std::fs` refuses it,
-    where the core cut it at the NUL and opened another file.
-  - `read_csv(rt, &["SYMBOL", "F64"], path)` is
-    `read_csv(rt, &[Elem::Sym, Elem::F64], path)`; a misspelled type is a
+  - A path given to `load` or `save` in `rayforce::io` is
+    `impl AsRef<Path>`, and a root or a symbol file given to `in_db` or
+    `sym` is `impl Into<PathBuf>`, so a `PathBuf` passes as is to each. A
+    path with an interior NUL is an `ErrorCode::Domain`
+    error, as `std::fs` refuses it, where the core cut it at the NUL and
+    opened another file.
+  - CSV column types `&["SYMBOL", "F64"]` are
+    `Csv::column_types(&[Elem::Sym, Elem::F64])`; a misspelled type is a
     compile error, and the string aliases (`BOOL`, `STRING`, lower case)
     are gone.
 
@@ -846,12 +979,13 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   call that would reach the loop is refused, naming itself.
 
   `Poll::run_for` takes a `Duration` and returns `Result<()>`:
-  `run_for(200)` is `run_for(Duration::from_millis(200))`. The slice follows
-  the connect timeout's rule: zero and one past `i32::MAX` ms are refused
-  with `ErrorCode::Range`, and one under 1 ms rounds up. A negative slice
-  blocked until `Poll::exit`; both are gone, with the exit code `run_for`
-  returned. `q::Listener::selector_id` is gone too: no public call takes the
-  id.
+  `run_for(200)` is `run_for(Duration::from_millis(200))`. A slice under
+  1 ms rounds up, and one past `i32::MAX` ms is refused with
+  `ErrorCode::Range`. `Duration::ZERO` is one pass that waits for nothing,
+  handling the events ready and the timers due, as `run_for(0)` was. A
+  negative slice blocked until `Poll::exit`; both are gone, with the exit
+  code `run_for` returned. `q::Listener::selector_id` is gone too: no
+  public call takes the id.
 
   `Clock`, `Monotonic` and `ServeIpc::clock` are gone from the public
   API: a server measures its budget and each `RequestEnd::duration` on the
@@ -911,11 +1045,12 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   table: applying a fresh lambda object per request grows that table by one
   entry per object.
 
-- **Breaking: `jiff` is the default time feature, and `chrono` is off by
-  default.** A new project gets jiff's conversions with no configuration.
-  Code that uses the chrono conversions turns that feature on:
-  `rayforce = { version = "1", features = ["chrono"] }`. Either feature
-  builds alone, and both build together.
+- **Breaking: no time feature is on by default, where `chrono` was.** std's
+  `SystemTime` and `Duration` convert with no feature, and a time library is
+  one a project asks for: code that uses the chrono conversions adds
+  `features = ["chrono"]` to its `rayforce` dependency, and jiff's
+  `features = ["jiff"]`. Either feature builds alone, and both build
+  together.
 
 - **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
   where it was an error, and interns nothing to find out.
@@ -951,10 +1086,11 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   - `Poll::install()` to `rt.poll()`;
   - `q::decode_response(msg)` and `q::decode_response_cols(msg, cols)` to
     `q::decode_response(rt, msg)` and `q::decode_response_cols(rt, msg,
-    cols)`, so decoding on the thread that read the socket fails to
-    compile;
-  - `Value::read_csv`, `Value::load_splayed` and `Value::load_parted`, the
-    table loaders, take `rt` first.
+    cols)`, and `Value::deserialize(bytes)` to
+    `Value::deserialize(rt, bytes)`, so decoding on the thread that read the
+    socket fails to compile;
+  - `load` on `Csv`, `Splayed` and `Parted`, the table loaders, takes `rt`
+    first.
 
   The free functions are gone, and so is `on_runtime_thread()`, with
   nothing in its place. A Native handler receives the token and its
@@ -1035,6 +1171,47 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `ErrorCode::Access` for a rejected password. `q::Connection::execute`'s
   move to `ErrorCode::Io` is under #89, below.
 
+  Each `ErrorCode::Io` failure of the link carries a `std::io::Error` as its
+  cause, which `Error::get_ref` returns, so a retry tells a refusal from a
+  timeout by its `std::io::ErrorKind`, not by the text: `ConnectionRefused`,
+  `TimedOut`, `ConnectionAborted` for a handshake cut short, `Unsupported`
+  for a transport policy refusal, `Other` for a failed upgrade, and the OS
+  error's own kind for a socket error. A q connect gets `Other` for a host
+  that does not resolve, and, with a connect timeout set, for a refusal, as
+  rayforce-q keeps no OS error then. The ipc messages read as before; a q
+  one gains a colon after the address, `Q: connect to host:5010: timed
+  out`, and a refused or failed socket ends with the OS error's text, where
+  1.x printed `connection failed`.
+
+- **Breaking: an IPC server's request log is opt-in and capped.**
+  `ipc::ServeOptions::request_log(cap)` keeps the ends of the last `cap`
+  requests for `Server::drain`, and `Server::dropped()` counts the ends
+  pushed out unread since the server started. It is off by default, and 0
+  turns it off: the server then keeps no end, formats no request's text and
+  copies no error's message. The 1.x log grew until drained, so a server
+  that never drained held every request's text. A request sent as other
+  than a string keeps its display form as its text, cut as `{}` cuts a long
+  value. The q wire has no request log.
+
+- **`RequestEnd::error()` gives the error a failed request ended with**,
+  its code and the core's message, where the end kept the code alone. For an
+  ASYNC request it is the only record: the core frees the error
+  (RayforceDB/rayforce#1962). It is the core's copy: `ErrorCode::Other`
+  reads back as `ErrorCode::Domain`, the message holds at most 255 bytes,
+  and a cause is gone. A request the loop runs nested in another has no end
+  of its own, so its error is not recorded.
+
+- **Breaking: a `Runtime::scope` called while another thread's runs fails
+  with `ErrorCode::Limit`**, where it was `ErrorCode::Other`, the code a
+  nested scope keeps. The core permits one live runtime per process, so the
+  second caller meets a busy runtime, not a bug, and its closure does not
+  run. A retry once the other scope ends gets the runtime; a thread that
+  scope waits on, as by `join`, never does. The closure can return `Limit`
+  too, so a retry loop tells the two apart by a flag the closure sets as it
+  starts, and bounds its tries. Or send the work to one long-lived scope. A
+  nested scope cannot succeed however often it is retried, and stays
+  `Other`.
+
 - **Breaking: `Runtime::scope` runs its closure on a thread of its own, and
   returns once that thread and its runtime are gone (#78).** The signature is
   the same, but code that leaned on the calling thread breaks two ways. The
@@ -1095,14 +1272,6 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   refuses them itself, with an error that names the assumption. No build
   that worked breaks.
 
-- **The minimum supported Rust is 1.83, where the manifests said 1.74.** The
-  crates have not built on 1.74 for some releases: `rayforce-sys` generates its
-  bindings with bindgen 0.73, whose output for the core's header has a
-  `const fn` taking `&mut self`, which rustc accepts from 1.83. So this states
-  what was already true and breaks no build that worked. `rust-version` in the
-  manifests, the README and the installation page now say 1.83, and CI
-  compiles the workspace with it on every pull request.
-
 - **Breaking: a `serve_ipc` hook the embedding calls itself is no longer
   budgeted, and has no `RequestEnd` (#92).** The guard budgeted every call
   of `.ipc.on.sync` or `.ipc.on.async`, a call from the embedding's own
@@ -1159,7 +1328,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   ignores that, so the first probe silently waited the system's own, two
   hours by default (RayforceDB/rayforce#2587).
 
-- **Breaking: `save_splayed` and `load_splayed` refuse a path the core
+- **Breaking: `Splayed`'s `save` and `load` refuse a path the core
   cannot hold with `ErrorCode::Range`, naming its length and the limit.** An
   empty path or one of 1024 bytes or more failed as
   `type: expects a string dir path`, a save's dir with no room for
@@ -1217,7 +1386,7 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
 
 - **Breaking: a zero `send_timeout`, `execute_timeout` or server budget is
   refused with `ErrorCode::Range`**, as a zero connect or request timeout
-  and a zero `run_for` slice are, where it was `ErrorCode::Other`.
+  is, where it was `ErrorCode::Other`.
 
 - **Breaking: a q message that does not decode is `ErrorCode::Domain`,
   whatever the cause.** `q::decode_response`, `q::decode_response_cols` and
@@ -1238,10 +1407,12 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   listener or the hooks failed, `.serve.guard`, the native function the
   hooks call, stayed bound; it is removed with the hooks now.
 
-- **Breaking: `Value::table` refuses names and columns of different counts,
-  or columns of different lengths, with `ErrorCode::Domain`**, the code the
-  core's own `table` gives, where it gave `ErrorCode::Other`. Match on
-  `ErrorCode::Domain` where you matched `ErrorCode::Other`.
+- **Breaking: `Value::table` and `Value::table_from` refuse columns of
+  different lengths, and `table_from` names and columns of different
+  counts, with `ErrorCode::Domain`**, the code the core's own `table`
+  gives, where it gave `ErrorCode::Other`. Match on `ErrorCode::Domain`
+  where you matched `ErrorCode::Other`. `Value::table` takes arrays, so a
+  count that differs there does not compile.
 
 - **Breaking: binding a handler takes the names `set_global` takes.**
   `bind_vary` and `bind_unary` refuse a name under `.`, the system
@@ -1260,14 +1431,57 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   answer `ErrorCode::Oom`. `column_names()` answers
   `Result<Vec<TextBuf>>` for the same reason. What still panics on it is
   what has no `Result` to answer, as `Vec` does: `From` and `FromIterator`,
-  `Extend`, `with_capacity` and the iterators.
+  `Extend`, `with_capacity` and the iterators. An out-of-memory error
+  without a message from the core names no operation, so making it
+  allocates nothing: a failed `push` that printed `oom: push` prints `oom`.
 
-- **Breaking: `insert_columns` refuses columns of different lengths with
-  `ErrorCode::Length`.** The core appended each column as it was, so the
+- **Breaking: `insert_row` and `insert_columns` refuse values that would
+  give the table's columns different row counts with `ErrorCode::Length`,
+  the table unchanged.** The core appended each value as it was, so the
   table's columns disagreed on its row count, and a later `select` with a
-  filter failed with `ErrorCode::Length`; its docs said the core padded the
-  short ones. The check goes once the core refuses them
-  (RayforceDB/rayforce#2606).
+  filter failed with `ErrorCode::Length` or a sum read past a column's end;
+  the docs said the core padded the short ones. `insert_row` given a vector
+  of two beside one of one did it, and so did `insert_columns` given a list
+  for a list column, which the core boxes as one cell whatever its length.
+  The check reads the table the core built, and goes once the core refuses
+  them (RayforceDB/rayforce#2606). `insert_columns` and `upsert_columns` also
+  refuse another count of columns than the table has with
+  `ErrorCode::Length`, before the core sees them, where the core answered
+  `ErrorCode::Domain`: the compiler cannot see a table's width, so the
+  count is checked when the call runs.
+
+- **Breaking: `Value::table` takes arrays, and the compiler checks that
+  names and columns are as many.** `Value::table(["sym", "px"], [a, b])`
+  takes `[S; N]` names and `[C; N]` columns, each column by the argument
+  rule, so columns of one type go in as they are, a native `Vec<f64>` or
+  `Vec<i64>` included, and two names with three columns do not compile.
+  `table! { "sym" => syms, "px" => pxs }` writes each name beside its
+  column and takes columns of mixed types; like `row!`, it converts each
+  column with `Value::try_from(x)?`, whose `?` returns from the function it
+  is written in. `Value::table_from(&names, &cols)` takes slices or `Vec`s
+  and checks the count when it runs, with `ErrorCode::Domain`. It is the
+  way to zero columns, which state the name type, as neither
+  `Value::table([], [])` nor `Value::table_from(&[], [])` can infer it:
+  `Value::table_from::<&str>(&[], [])`. A table's `column_names()` feed it
+  through `as_str()?`. Nothing caps a table's width.
+
+- **Breaking: a row and its columns are arrays of `Value`, built with
+  `row!` and `columns!`; a dict's key takes any value.** `insert_row`,
+  `insert_columns` and `upsert_columns` take `impl AsRef<[Value]>`: an
+  array, a slice or a `Vec` of `Value`, owned or borrowed, with no width
+  cap, so a table of 90 columns takes a row as one of 2.
+  `row![sym("AAPL"), 189.5, 100_i64]` builds the row from values of mixed
+  types, and `columns![syms, pxs]` the columns, a native `Vec<f64>` or
+  `Vec<i64>` included. Each macro converts every argument with
+  `Value::try_from(x)?`: the `?` returns from the function the macro is
+  written in, which must return a `Result` whose error converts from
+  `rayforce::Error`, and a NaN or an `i64::MIN`, the core's nulls, makes it
+  return `ErrorCode::Range`. `Value<Dict>::get` takes its key by the
+  argument rule, as `Value::dict` takes its keys, so `d.get(sym("a"))`
+  needs no `Value` built first and `d.get(&key)` still compiles for a
+  named `key`. A key built in the call, `&x.try_into()?` or `&x.into()`,
+  no longer infers: pass `x` itself. A lambda's
+  `call` and `apply` take `&[T; N]` and `&Vec<T>` too.
 
 - **Breaking: `set_null(i)` takes no flag.** `set_null(i, false)` did
   nothing, the core's documented no-op, as the core cannot know the value
@@ -1379,12 +1593,12 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   file's number as the process's own and boxed whatever symbol had that
   number.
 
-- **`save_splayed` no longer keeps a reference to the table it saves.** The
+- **A splayed save no longer keeps a reference to the table it saves.** The
   core answers a successful save with the table, retained, and the method
   dropped that answer without releasing it, so the table and its columns
   stayed on the heap until the runtime ended.
 
-- **`write_csv` no longer leaks a value on every call.** The core
+- **A CSV save no longer leaks a value on every call.** The core
   answers a successful write with a fresh `0` atom, which the method dropped
   without releasing, so each write kept one block on the heap until the
   runtime ended.
