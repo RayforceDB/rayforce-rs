@@ -7,7 +7,7 @@ by hand.
 
 ```toml
 [dependencies]
-rayforce = { version = "2", features = ["serde"] }
+rayforce = { version = "2.0.0-beta.1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 ```
 
