@@ -1,6 +1,6 @@
 //! The parted format.
 
-use super::{check_path, path_atom, SYM_FILE};
+use super::{check_path, own_sym_file, path_atom, SYM_FILE};
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::text::sym;
@@ -9,7 +9,7 @@ use crate::value::Value;
 use rayforce_sys as sys;
 use std::ffi::CString;
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A table kept in partitions: each subdirectory of a database root, such
 /// as `2024.01.15`, holds a splayed copy of the table, and the root's
@@ -124,11 +124,8 @@ impl Parted {
             if !partition {
                 continue;
             }
-            let dir = self.root.join(&part);
-            for sym in [dir.join(SYM_FILE), dir.join(name).join(SYM_FILE)] {
-                if sym.exists() {
-                    return Some(sym);
-                }
+            if let Some(sym) = own_sym_file(&self.root, &Path::new(&part).join(name)) {
+                return Some(sym);
             }
         }
         None
