@@ -43,7 +43,7 @@ requires in one go, so it is the gate to pass before you push; `make check` and
 `make test` are the shorter loops while you work:
 
 ```sh
-make ci       # the gate: everything CI requires of a pull request
+make ci       # the gate: every target CI requires of a pull request
 make check    # rustfmt, clippy and rustdoc, warnings denied
 make test     # the whole suite, against a real server
 ```
