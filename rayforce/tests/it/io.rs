@@ -622,6 +622,30 @@ fn a_symbol_file_inside_a_partition_is_refused_under_the_database_root() {
     .unwrap();
 }
 
+/// With both `<partition>/.sym` and `<partition>/<name>/.sym` there, the
+/// parted refusal names the deeper, the file the splayed refusal names for
+/// the same table.
+#[test]
+fn a_partition_refusal_names_the_deeper_of_two_symbol_files() {
+    Runtime::scope(|rt| {
+        let db = fresh_dir("partition_both_sym");
+        let own = table! { "sym" => [sym("AAPL"), sym("MSFT")], "v" => [10_i64, 20] }?;
+        Splayed::in_db(db.join("2024.01.15")).save(&own, "trades")?;
+        assert!(db.join("2024.01.15/.sym").exists());
+        std::fs::write(db.join("2024.01.15/trades/.sym"), b"").unwrap();
+        let deeper = db.join("2024.01.15/trades/.sym").display().to_string();
+        let err = Parted::in_db(&db).load(rt, "trades").unwrap_err();
+        assert!(err.to_string().contains(&deeper), "parted: {err}");
+        let err = Splayed::in_db(&db)
+            .load(rt, "2024.01.15/trades")
+            .unwrap_err();
+        assert!(err.to_string().contains(&deeper), "splayed: {err}");
+        let _ = std::fs::remove_dir_all(&db);
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// A parted name that is not a plain name goes to the core, which refuses
 /// it: `<partition>/../.sym` is the root's own `.sym`, not a partition's.
 #[test]
