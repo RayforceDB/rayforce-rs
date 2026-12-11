@@ -642,6 +642,23 @@ pub(crate) unsafe fn code_of(err: Raw) -> ErrorCode {
     ErrorCode::from_err_t(unsafe { sys::ray_err_from_obj(err) })
 }
 
+/// The message of a live error object, its bytes as the core wrote them:
+/// `None` when it has none, as `RAY_OOM_OBJ` has none.
+///
+/// # Safety
+/// `err` is a live `RAY_ERROR` object, on the runtime's thread.
+pub(crate) unsafe fn message_of(err: Raw) -> Option<crate::text::TextBuf> {
+    // SAFETY: `err` is a live error (this function's contract), borrowed;
+    // its message is NULL or NUL-terminated, owned by `err`.
+    let message = unsafe { sys::ray_err_msg(err) };
+    if message.is_null() {
+        return None;
+    }
+    // SAFETY: not null, so NUL-terminated and live while `err` is.
+    let bytes = unsafe { CStr::from_ptr(message) }.to_bytes();
+    (!bytes.is_empty()).then(|| crate::text::TextBuf::from(bytes.to_vec()))
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.code().as_str())?;

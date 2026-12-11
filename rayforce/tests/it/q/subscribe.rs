@@ -907,7 +907,8 @@ fn a_restricted_q_request_cannot_shadow_the_ipc_guard_in_an_open_frame() {
             "127.0.0.1:0",
             &rayforce::ipc::ServeOptions::default()
                 .read_only(true)
-                .budget(Duration::from_secs(10)),
+                .budget(Duration::from_secs(10))
+                .request_log(16),
         )?;
         IPC_PORT.store(server.local_addr().port(), Ordering::SeqCst);
         rt.bind_vary::<OnLanded>("landed")?;

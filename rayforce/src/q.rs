@@ -885,7 +885,8 @@ pub struct Wire<'a> {
 ///
 /// [`ipc::ServeOptions`](crate::ipc::ServeOptions) is its twin for
 /// Rayforce's own wire, with the same methods where the wires share a
-/// setting; it has a budget this one lacks, as nothing guards a q request.
+/// setting; it has a budget and a request log this one lacks, as nothing
+/// guards a q request.
 ///
 /// `{:?}` shows `<redacted>` for a password. The fields are private, so a
 /// later option is not a breaking change, and a builder method's result is

@@ -62,8 +62,9 @@
 //! from a runtime, every request guarded by a time budget and a stop when its
 //! client hangs up. The [`ServeOptions`] set the budget, `serve` listens and
 //! returns the [`Server`], and the loop serves requests while
-//! [`Poll::run_for`] runs. [`Server::drain`] reports how each request ended,
-//! as a [`RequestEnd`].
+//! [`Poll::run_for`] runs. With a [request
+//! log](ServeOptions::request_log) set, [`Server::drain`] reports how each
+//! request ended, as a [`RequestEnd`].
 //!
 //! - The server evaluates one request at a time, so a request holds every
 //!   other client, and every writer on the q wire, until it ends. The budget

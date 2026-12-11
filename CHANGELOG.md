@@ -354,6 +354,9 @@ and `q` keep theirs.
 - Still compiles: an IPC server's hook that the embedding calls itself,
   from its own eval or a timer, is no longer budgeted and has no
   `RequestEnd`.
+- Still compiles: `server.drain()` answers nothing unless
+  `ServeOptions::request_log(n)` is set; set it, with room for the ends
+  that come between two drains, to keep the 1.x log.
 
 #### Errors
 
@@ -1149,6 +1152,22 @@ and `q` keep theirs.
   set gets `Other` for a refusal, as rayforce-q keeps no OS error then. The
   ipc messages read as before; a q one gains a colon after the address,
   `Q: connect to host:5010: timed out`.
+
+- **Breaking: an IPC server's request log is opt-in and capped.**
+  `ipc::ServeOptions::request_log(cap)` keeps the ends of the last `cap`
+  requests for `Server::drain`, and `Server::dropped()` counts the ends
+  pushed out unread since the server started. It is off by default, and 0
+  turns it off: the server then keeps no end, formats no request's text and
+  copies no error's message. The 1.x log grew until drained, so a server
+  that never drained held every request's text. A request sent as other
+  than a string keeps its display form as its text, cut as `{}` cuts a long
+  value. The q wire has no request log.
+
+- **`RequestEnd::error()` gives the error a failed request ended with**,
+  its code and the core's message, where the end kept the code alone. For an
+  ASYNC request it is the only record: the core frees the error
+  (RayforceDB/rayforce#1962). A request the loop runs nested in another has
+  no end of its own, so its error is not recorded.
 
 - **Breaking: a `Runtime::scope` called while another thread's runs fails
   with `ErrorCode::Limit`**, where it was `ErrorCode::Other`, the code a
