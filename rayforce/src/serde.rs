@@ -95,12 +95,16 @@ use ::serde::forward_to_deserialize_any;
 ///   before its key, which serde's `MapAccess` contract forbids.
 pub fn from_table<T: DeserializeOwned>(table: &Value<Table>) -> Result<Vec<T>> {
     let names = table.column_names()?;
-    let columns = table.columns()?;
-    let cells: Vec<Cells<'_>> = columns.iter().map(Cells::of).collect();
+    let values = table.columns()?;
+    let columns: Vec<Column<'_>> = names
+        .iter()
+        .zip(&values)
+        .map(|(name, column)| Column::new(name, column))
+        .collect();
     let nrows = table.nrows();
     let mut rows = Vec::new();
     for row in 0..nrows {
-        let read = T::deserialize(Row::new(&names, &cells, row));
+        let read = T::deserialize(Row::new(&columns, row));
         let read = read.map_err(|e| e.context(format_args!("row {row}")))?;
         if row == 0 {
             // Only after a row has read: a parted table counts every
@@ -114,19 +118,40 @@ pub fn from_table<T: DeserializeOwned>(table: &Value<Table>) -> Result<Vec<T>> {
     Ok(rows)
 }
 
+/// A column as every row reads it, its name checked as UTF-8 once.
+struct Column<'a> {
+    /// The name an error gives.
+    name: &'a TextBuf,
+    /// The name as a map key: its text, or its bytes when not UTF-8, which
+    /// name no Rust field, so an identifier ignores them as it ignores any
+    /// column it lacks.
+    key: std::result::Result<&'a str, &'a [u8]>,
+    cells: Cells<'a>,
+}
+
+impl<'a> Column<'a> {
+    fn new(name: &'a TextBuf, column: &'a Value) -> Self {
+        Self {
+            name,
+            key: std::str::from_utf8(name.as_bytes()).map_err(|_| name.as_bytes()),
+            cells: Cells::of(column),
+        }
+    }
+}
+
 /// One row: a map from each column's name to its cell in the row.
 struct Row<'a> {
-    columns: std::iter::Zip<std::slice::Iter<'a, TextBuf>, std::slice::Iter<'a, Cells<'a>>>,
+    columns: std::slice::Iter<'a, Column<'a>>,
     /// The column whose name the map gave last, for the value next.
-    pending: Option<(&'a TextBuf, &'a Cells<'a>)>,
+    pending: Option<&'a Column<'a>>,
     /// The row's index, the cell each column gives.
     idx: usize,
 }
 
 impl<'a> Row<'a> {
-    fn new(names: &'a [TextBuf], cells: &'a [Cells<'a>], idx: usize) -> Self {
+    fn new(columns: &'a [Column<'a>], idx: usize) -> Self {
         Self {
-            columns: names.iter().zip(cells),
+            columns: columns.iter(),
             pending: None,
             idx,
         }
@@ -151,30 +176,28 @@ impl<'de> MapAccess<'de> for Row<'_> {
     type Error = Error;
 
     fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>> {
-        let Some((name, cells)) = self.columns.next() else {
+        let Some(column) = self.columns.next() else {
             return Ok(None);
         };
-        self.pending = Some((name, cells));
-        // A name that is not UTF-8 names no Rust field, so it goes as bytes,
-        // which an identifier ignores as it ignores any column it lacks.
-        let key: Result<K::Value> = match std::str::from_utf8(name.as_bytes()) {
+        self.pending = Some(column);
+        let key: Result<K::Value> = match column.key {
             Ok(s) => seed.deserialize(s.into_deserializer()),
-            Err(_) => seed.deserialize(BytesDeserializer::new(name.as_bytes())),
+            Err(b) => seed.deserialize(BytesDeserializer::new(b)),
         };
         key.map(Some)
-            .map_err(|e| e.context(format_args!("column {name:?}")))
+            .map_err(|e| e.context(format_args!("column {:?}", column.name)))
     }
 
     fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value> {
-        let (name, cells) = self.pending.take().ok_or(Error::fixed(
+        let column = self.pending.take().ok_or(Error::fixed(
             ErrorCode::Other,
             &"a value asked for before its key",
         ))?;
         seed.deserialize(Unread {
-            cells,
+            cells: &column.cells,
             idx: self.idx,
         })
-        .map_err(|e| e.context(format_args!("column {name:?}")))
+        .map_err(|e| e.context(format_args!("column {:?}", column.name)))
     }
 
     fn size_hint(&self) -> Option<usize> {
