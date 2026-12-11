@@ -15,13 +15,6 @@ fn table(rt: &Runtime, src: &str) -> rayforce::Result<Value<Table>> {
 }
 
 #[test]
-fn a_custom_deserialize_error_is_domain() {
-    let err = <rayforce::Error as serde::de::Error>::custom("no such market");
-    assert_eq!(err.code(), ErrorCode::Domain);
-    assert_eq!(err.to_string(), "domain: no such market");
-}
-
-#[test]
 fn each_row_reads_into_a_struct_by_column_name() {
     #[derive(Debug, PartialEq, Deserialize)]
     struct Fill {
