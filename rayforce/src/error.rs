@@ -507,12 +507,18 @@ impl Error {
     }
 
     /// Check a `ray_err_t` a core call answered: `Ok` for `RAY_OK`, otherwise
-    /// an error keeping the core's code, its message naming `op`.
+    /// an error keeping the core's code, its message naming `op`. An `oom`
+    /// names none, as [`context`](Self::context) leaves one, so `op` is not
+    /// called for it.
     pub(crate) fn check_code(e: sys::ray_err_t, op: impl FnOnce() -> String) -> Result<()> {
         if e == sys::ray_err_t_RAY_OK {
             return Ok(());
         }
-        Err(Self::msg(ErrorCode::from_err_t(e), op()))
+        let code = ErrorCode::from_err_t(e);
+        if code == ErrorCode::Oom {
+            return Err(code.into());
+        }
+        Err(Self::msg(code, op()))
     }
 
     /// Whether the error sits in its two words with nothing boxed: a code
@@ -537,9 +543,14 @@ impl Error {
         }
     }
 
-    /// Name the operation that failed, keeping the code.
-    pub(crate) fn context(self, op: &str) -> Self {
+    /// Name the operation that failed, keeping the code. An out-of-memory
+    /// error with a fixed message, the core's included, comes back as it
+    /// is: naming the operation would box a copy, allocating where memory
+    /// has run out. `op` is formatted only when it is used, so a caller
+    /// passes `format_args!` rather than a `String` it made.
+    pub(crate) fn context(self, op: impl fmt::Display) -> Self {
         match self.repr {
+            Repr::Simple(ErrorCode::Oom, _) => self,
             Repr::Simple(code, message) => Self::msg(code, prefixed(op, message)),
             Repr::Mismatch { expected, found } => Self::msg(
                 ErrorCode::Type,
@@ -626,9 +637,9 @@ fn is_text<E>() -> bool {
 }
 
 /// `text` with `op` in front, or `op` alone for no text.
-fn prefixed(op: &str, text: &str) -> String {
+fn prefixed(op: impl fmt::Display, text: &str) -> String {
     if text.is_empty() {
-        op.to_owned()
+        op.to_string()
     } else {
         format!("{op}: {text}")
     }
@@ -873,6 +884,12 @@ mod tests {
         let err = Error::check_code(sys::ray_err_t_RAY_ERR_RESERVED, || "op".into()).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Reserved);
         assert_eq!(err.to_string(), "reserve: op");
+        let err = Error::check_code(sys::ray_err_t_RAY_ERR_OOM, || {
+            unreachable!("formatted for an oom")
+        })
+        .unwrap_err();
+        assert!(err.is_inline(), "{err}");
+        assert_eq!(err.to_string(), "oom");
     }
 
     #[test]
@@ -883,12 +900,37 @@ mod tests {
             (ErrorCode::Range, "range: set: too far".into())
         );
         let err = Error::msg(ErrorCode::Oom, String::new()).context("push");
-        assert_eq!(err.to_string(), "oom: push");
+        assert_eq!(err.to_string(), "oom");
         let err = Error::mismatch(&"i64", Type::Vector(Elem::Sym)).context("get");
         assert_eq!(err.code(), ErrorCode::Type);
         assert_eq!(err.to_string(), "type: get: expected i64, found SYM");
         let err = Error::mismatch(&"i64", Type::Vector(Elem::Sym)).with_code(ErrorCode::Domain);
         assert_eq!(err.to_string(), "domain: expected i64, found SYM");
+    }
+
+    #[test]
+    fn context_leaves_an_out_of_memory_error_inline() {
+        Runtime::scope(|_rt| {
+            // SAFETY: inside the scope, on its thread; a null format makes an
+            // error with no message, owned here.
+            let obj = unsafe { sys::ray_error(c"oom".as_ptr(), std::ptr::null()) };
+            // SAFETY: `obj` is the owned error just made, which `from_obj`
+            // takes over and frees.
+            let core = unsafe { Error::from_obj(obj) };
+            for oom in [
+                core,
+                Error::from(ErrorCode::Oom),
+                Error::fixed(ErrorCode::Oom, &"the core could not intern a symbol"),
+            ] {
+                let shown = oom.to_string();
+                let err = oom.context("push");
+                assert!(err.is_inline(), "{err}");
+                assert_eq!(err.code(), ErrorCode::Oom);
+                assert_eq!(err.to_string(), shown);
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

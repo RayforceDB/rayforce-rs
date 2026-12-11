@@ -1417,7 +1417,9 @@ and `q` keep theirs.
   answer `ErrorCode::Oom`. `column_names()` answers
   `Result<Vec<TextBuf>>` for the same reason. What still panics on it is
   what has no `Result` to answer, as `Vec` does: `From` and `FromIterator`,
-  `Extend`, `with_capacity` and the iterators.
+  `Extend`, `with_capacity` and the iterators. An out-of-memory error
+  without a message from the core names no operation, so making it
+  allocates nothing: a failed `push` that printed `oom: push` prints `oom`.
 
 - **Breaking: `insert_row` and `insert_columns` refuse values that would
   give the table's columns different row counts with `ErrorCode::Length`,

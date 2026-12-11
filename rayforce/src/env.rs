@@ -423,15 +423,19 @@ fn off_the_runtime(name: &str) -> *mut sys::ray_t {
 /// a pushed frame. rayforce-q's own `embed/rayforce_q.c` calls both for the
 /// same reason.
 fn bind_obj(name: &str, f: *mut sys::ray_t) -> Result<()> {
-    let built = || format!("could not build a function object for `{name}`");
-    if f.is_null() {
-        return Err(Error::msg(ErrorCode::Other, built()));
-    }
-    // `ray_fn_*` reports allocation failure as an error *object*, not NULL.
-    // SAFETY: `f` is not null, and the owned answer of `ray_fn_*`, so live.
-    if unsafe { raw::is_err(f) } {
-        // SAFETY: an owned error, which `from_obj` takes over and frees.
-        return Err(unsafe { Error::from_obj(f) }.context(&built()));
+    // `ray_fn_*` answers NULL, or an error *object* for an allocation failure.
+    // SAFETY: `f` is null or the owned answer of `ray_fn_*`, so live, and
+    // `is_err` reads it only past its null test.
+    if f.is_null() || unsafe { raw::is_err(f) } {
+        let e = if f.is_null() {
+            Error::from(ErrorCode::Other)
+        } else {
+            // SAFETY: an owned error, which `from_obj` takes over and frees.
+            unsafe { Error::from_obj(f) }
+        };
+        return Err(e.context(format_args!(
+            "could not build a function object for `{name}`"
+        )));
     }
     let id = match crate::text::intern(name) {
         Ok(id) => id,

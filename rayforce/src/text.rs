@@ -112,9 +112,7 @@ fn refuse_empty<E: Sealed>(what: &str, at: Option<usize>) -> Error {
 }
 
 /// The id of symbol `s` in the runtime's table, interning it; `Err` with
-/// [`ErrorCode::Oom`] when the core cannot intern it. Callers return that
-/// error as it is: its message is fixed, so it is held inline, and a
-/// context would box a copy, allocating where memory has run out.
+/// [`ErrorCode::Oom`] when the core cannot intern it.
 pub(crate) fn intern(s: &str) -> Result<i64> {
     // SAFETY: on the runtime's thread (each caller asserts it); the core
     // reads the `s.len()` bytes at `s` during the call and copies them.
