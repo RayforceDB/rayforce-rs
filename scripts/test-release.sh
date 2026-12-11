@@ -266,8 +266,30 @@ check "make release 2.0.0, guide names toolchains and triples: proceeds" proceed
 step_case triples 2.0.0 names_line
 check "release-pr.yml 2.0.0, guide names toolchains and triples: OK" src triples 0
 
-# check-guide.sh alone, run in the seeded repositories above.
-guide() { # name, dir, args...
+# make check-guide, run in the seeded repositories above.
+guide() { # name, dir, version, ref
+  (cd "$work/$2" && make -s check-guide VERSION="$3" REF="$4") >"$work/mcg-$1.out" 2>"$work/mcg-$1.err"
+  echo $? >"$work/mcg-$1.rc"
+}
+gok() { [ "$(cat "$work/mcg-$1.rc")" = 0 ]; }
+gfails() { ! gok "$1"; }
+
+guide badref step-stable-clean 2.0.0 nosuchref
+check "make check-guide, unknown ref: fails" gfails badref
+check "  says it names no commit" has "$work/mcg-badref.err" "nosuchref names no commit"
+
+# check-guide.sh owns the deploy rule: a version with a `-` skips.
+guide rc-beta step-stable-beta 2.1.0-rc.1 HEAD
+check "make check-guide 2.1.0-rc.1 HEAD, beta guide: passes" gok rc-beta
+check "  prints no guide line" lacks "$work/mcg-rc-beta.err" "$inject"
+guide stable-beta step-stable-beta 2.0.0 HEAD
+check "make check-guide 2.0.0 HEAD, beta guide: fails" gfails stable-beta
+check "  prints the guide's line" has "$work/mcg-stable-beta.err" "$inject"
+guide stable-clean step-stable-clean 2.0.0 HEAD
+check "make check-guide 2.0.0 HEAD, clean guide: passes" gok stable-clean
+
+# check-guide.sh called directly.
+script() { # name, dir, args...
   local name="$1" dir="$2"
   shift 2
   (cd "$work/$dir" && ./scripts/check-guide.sh "$@") >"$work/cg-$name.out" 2>"$work/cg-$name.err"
@@ -275,34 +297,24 @@ guide() { # name, dir, args...
 }
 grc() { [ "$(cat "$work/cg-$1.rc")" = "$2" ]; }
 
-guide badref step-stable-clean 2.0.0 nosuchref
-check "check-guide.sh, unknown ref: refused" grc badref 1
-check "  says it names no commit" has "$work/cg-badref.err" "nosuchref names no commit"
+script no-make step-stable-clean 2.0.0 HEAD
+check "check-guide.sh 2.0.0 HEAD outside make: exits 1" grc no-make 1
+check "  says to run it through make" has "$work/cg-no-make.err" "run it through make"
 
-guide outside step-stable-clean 2.0.0-beta HEAD
+script outside step-stable-clean 2.0.0-beta HEAD
 check "check-guide.sh 2.0.0-beta HEAD, outside the grammar: exits 2" grc outside 2
 check "  says it is not a release version" has "$work/cg-outside.err" "'2.0.0-beta' is not a release version"
-guide two-lines step-stable-clean $'2.0.0\nx' HEAD
+script two-lines step-stable-clean $'2.0.0\nx' HEAD
 check "check-guide.sh, a version of two lines: exits 2" grc two-lines 2
 
-# check-guide.sh owns the deploy rule: a version with a `-` skips.
-guide rc-beta step-stable-beta 2.1.0-rc.1 HEAD
-check "check-guide.sh 2.1.0-rc.1 HEAD, beta guide: exits 0" grc rc-beta 0
-check "  prints no guide line" lacks "$work/cg-rc-beta.err" "$inject"
-guide stable-beta step-stable-beta 2.0.0 HEAD
-check "check-guide.sh 2.0.0 HEAD, beta guide: exits 1" grc stable-beta 1
-check "  prints the guide's line" has "$work/cg-stable-beta.err" "$inject"
-guide stable-clean step-stable-clean 2.0.0 HEAD
-check "check-guide.sh 2.0.0 HEAD, clean guide: exits 0" grc stable-clean 0
-
 # Usage: --grammar, or exactly <version> <ref>.
-guide grammar step-stable-clean --grammar
+script grammar step-stable-clean --grammar
 check "check-guide.sh --grammar: exits 0" grc grammar 0
 check "  prints the ERE" has "$work/cg-grammar.out" "(alpha|beta|rc)"
 usage_case() { # name, args...
   local name="$1"
   shift
-  guide "usage-$name" step-stable-clean "$@"
+  script "usage-$name" step-stable-clean "$@"
   check "check-guide.sh usage, $name: exits 2" grc "usage-$name" 2
   check "  prints the usage line" has "$work/cg-usage-$name.err" "usage:"
 }
@@ -315,7 +327,7 @@ usage_case "ref starts with -" 2.0.0 --output=x
 usage_case "--grammar with more" --grammar HEAD
 
 # docs.yml and check-guide.sh agree on which versions deploy: run docs.yml's
-# step on Cargo.toml at each version, and check-guide.sh on a beta guide; it
+# step on Cargo.toml at each version, and make check-guide on a beta guide; it
 # refuses exactly the versions docs.yml deploys.
 ruby -ryaml -e '
   steps = YAML.load_file(ARGV[0])["jobs"]["build"]["steps"]
@@ -325,11 +337,10 @@ for v in 2.0.0 3.1.4 2.0.0-beta.1 2.1.0-rc.1 2.0.0-alpha.3; do
   d="$work/agree-$v"
   seed "$d" eval "beta_guide && at_version $v"
   (cd "$d" && GITHUB_OUTPUT="$d.gh-output" bash -e "$work/docs-step.sh") >/dev/null 2>&1
-  (cd "$d" && ./scripts/check-guide.sh "$v" HEAD) >/dev/null 2>&1
-  cg=$?
-  if grep -qx 'prerelease=false' "$d.gh-output"; then want=1; else want=0; fi
-  check "$v: check-guide.sh exits $want, as docs.yml $([ "$want" = 1 ] && echo deploys || echo skips) it" \
-    eval "[ $cg = $want ]"
+  if (cd "$d" && make -s check-guide VERSION="$v" REF=HEAD) >/dev/null 2>&1; then got=passes; else got=fails; fi
+  if grep -qx 'prerelease=false' "$d.gh-output"; then want=fails; else want=passes; fi
+  check "$v: make check-guide $want, as docs.yml $([ "$want" = fails ] && echo deploys || echo skips) it" \
+    test "$got" = "$want"
 done
 
 # One owner of the skip: docs.yml set to deploy -rc.N, mirrored by one edit of
@@ -419,6 +430,26 @@ check "site missing: ::error:: points above, blames no cause" blames_nothing no-
 check "no exec bit: ::error:: points above, blames no cause" blames_nothing noexec
 check "no exec bit, pre-release: ::error:: points above, blames no cause" blames_nothing noexec-pre
 check "  names the version" has "$work/step-noexec-pre.out" "2.0.0-beta.8"
+
+# The Makefile's MKDOCS_YML is the one place the site's config is named: moved
+# there, it moves for mkdocs, make check-guide and make release alike.
+site_moved() {
+  beta_guide
+  mv docs site
+  perl -pi -e 's{^MKDOCS_YML := docs/mkdocs\.yml$}{MKDOCS_YML := site/mkdocs.yml}' Makefile
+  grep -qx 'MKDOCS_YML := site/mkdocs.yml' Makefile
+}
+step_case site-moved 2.0.0 site_moved
+check "site moved: release-pr.yml 2.0.0 fails" src site-moved 1
+check "  prints the line from site/" has "$work/step-site-moved.err" "site/docs/content/get-started/installation.md"
+guide site-moved step-site-moved 2.0.0 HEAD
+check "site moved: make check-guide 2.0.0 HEAD fails" gfails site-moved
+check "  prints the line from site/" has "$work/mcg-site-moved.err" "site/docs/content/get-started/installation.md"
+check "  docs-build passes site/mkdocs.yml to mkdocs" \
+  eval "(cd '$work/step-site-moved' && make -n docs-build) | grep -qF -- '-f site/mkdocs.yml'"
+release_case site-moved 2.0.0 site_moved
+check "site moved: make release 2.0.0 stops" stops site-moved
+check "  prints the line from site/" has "$work/release-site-moved/err" "site/docs/content/get-started/installation.md"
 
 echo "passed $pass, failed $failed"
 [ "$failed" -eq 0 ]

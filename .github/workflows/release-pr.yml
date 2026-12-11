@@ -42,9 +42,10 @@ jobs:
             fail "$version is already released; run 'make release VERSION=...' and merge its pull request into dev first"
           fi
           ./scripts/changelog-section.sh "$version" > /dev/null
-          # scripts/check-guide.sh refuses a version outside the release
-          # grammar, and skips one that does not deploy the docs site. Its
-          # header says why both make release and this check run it.
-          ./scripts/check-guide.sh "$version" HEAD ||
-            fail "scripts/check-guide.sh failed for $version at HEAD; the lines above say why"
+          # make check-guide runs scripts/check-guide.sh, which refuses a
+          # version outside the release grammar and skips one that does not
+          # deploy the docs site. Its header says why both make release and
+          # this check run it.
+          make check-guide VERSION="$version" REF=HEAD ||
+            fail "make check-guide failed for $version at HEAD; the lines above say why"
           echo "OK: releases $version"

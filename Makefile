@@ -4,7 +4,7 @@
 .DEFAULT_GOAL := help
 .PHONY: help setup tools tool-spec check test test-features fuzz coverage msrv \
 	miri deny semver vendored-pin packaged-crate ci docs docs-build bump-core \
-	release ship test-scripts
+	check-guide release ship test-scripts
 
 # Pins. A tool's version is written once: in the tool's own file if it reads
 # one, otherwise here. Everything else, CI included, reads it from there.
@@ -175,19 +175,28 @@ ci: vendored-pin test-scripts docs-build deny check test msrv miri packaged-crat
 	$(MAKE) test-features
 	$(MAKE) test CORE=debug
 
+# The docs site's config. docs and docs-build pass it to mkdocs; check-guide
+# and release pass it to scripts/check-guide.sh, which reads the folder that
+# holds it.
+MKDOCS_YML := docs/mkdocs.yml
 # mkdocs runs from docs/.venv, which scripts/docs-venv.sh makes and keeps.
 MKDOCS = bin="$$(./scripts/docs-venv.sh)" && "$$bin/mkdocs"
 docs: ## Serve the docs site locally
-	$(MKDOCS) serve -f docs/mkdocs.yml
+	$(MKDOCS) serve -f $(MKDOCS_YML)
 
 docs-build: ## Build the docs site, failing on any warning, as CI does
-	$(MKDOCS) build --strict -f docs/mkdocs.yml
+	$(MKDOCS) build --strict -f $(MKDOCS_YML)
 
 bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
 
+# The dev -> master pull request's check runs it, as make release does before
+# it opens the pull request into dev.
+check-guide: ## Refuse VERSION unless it is a release whose docs site at REF names no pre-release
+	MKDOCS_YML=$(MKDOCS_YML) ./scripts/check-guide.sh "$(VERSION)" "$(REF)"
+
 release: ## Step 1 of a release: open the pull request into dev that sets VERSION=X.Y.Z
-	./scripts/release-pr.sh "$(VERSION)"
+	MKDOCS_YML=$(MKDOCS_YML) ./scripts/release-pr.sh "$(VERSION)"
 
 ship: ## Step 2, once dev carries the version: open the dev -> master pull request; its merge publishes
 	git fetch --quiet origin dev
