@@ -147,11 +147,10 @@ jobs:
       - name: Test
         run: make test CORE=${{ matrix.core }}
 
-      # A feature leg per opt-in time library. The steps above build
-      # the default features, which have none, so jiff's code and chrono's
-      # each compile only in their own leg. Once each is enough: a feature
-      # gates conversions, not anything the core's flavour or the platform
-      # changes.
+      # A leg per opt-in feature. The steps above build the default
+      # features, which have none, so each feature's code compiles only in
+      # its own leg. Once each is enough: no feature's code depends on the
+      # core's flavour or the platform.
       - name: Test the feature legs
         if: matrix.core == 'release' && matrix.os == 'ubuntu-latest'
         run: make test-features

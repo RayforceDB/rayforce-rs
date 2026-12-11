@@ -24,14 +24,24 @@ struct Page {
     feature: Option<String>,
 }
 
+/// The crate's opt-in features, each with whether this test binary was
+/// built with it: the doctest run it starts turns on the same ones.
+const FEATURES: [(&str, bool); 3] = [
+    ("jiff", cfg!(feature = "jiff")),
+    ("chrono", cfg!(feature = "chrono")),
+    ("serde", cfg!(feature = "serde")),
+];
+
 impl Page {
     /// Whether this test binary was built with the page's feature, so the
     /// doctest run it starts includes the page.
     fn in_this_build(&self) -> bool {
-        match self.feature.as_deref() {
-            None => true,
-            Some("chrono") => cfg!(feature = "chrono"),
-            Some(other) => panic!("page {} names an unknown feature {other:?}", self.item),
+        let Some(feature) = self.feature.as_deref() else {
+            return true;
+        };
+        match FEATURES.iter().find(|(name, _)| *name == feature) {
+            Some(&(_, on)) => on,
+            None => panic!("page {} names an unknown feature {feature:?}", self.item),
         }
     }
 }
@@ -132,11 +142,10 @@ fn listed_doctests() -> BTreeMap<String, usize> {
     cmd.args(["test", "-p", "rayforce", "--doc", "--locked"]);
     cmd.arg("--no-default-features");
     cmd.arg("--target-dir").arg(target_dir);
-    if cfg!(feature = "jiff") {
-        cmd.args(["--features", "jiff"]);
-    }
-    if cfg!(feature = "chrono") {
-        cmd.args(["--features", "chrono"]);
+    for (name, on) in FEATURES {
+        if on {
+            cmd.args(["--features", name]);
+        }
     }
     let out = cmd.args(["--", "--list"]).output().unwrap();
     assert!(

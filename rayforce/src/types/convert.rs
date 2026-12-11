@@ -317,7 +317,10 @@ impl Value {
     /// The value of an atom of `E` as a native, `None` for the untyped null
     /// or the atom's null: its reserved value, or for `B8` and `U8` the
     /// core's typed-null bit.
-    fn atom_opt<E: FixedElem, T>(&self, get: impl FnOnce(E) -> Option<T>) -> Result<Option<T>> {
+    pub(crate) fn atom_opt<E: FixedElem, T>(
+        &self,
+        get: impl FnOnce(E) -> Option<T>,
+    ) -> Result<Option<T>> {
         if self.ty() == Type::Null {
             return Ok(None);
         }
@@ -789,6 +792,115 @@ mod jiff_impls {
         type Error = Error;
         fn try_from(span: Timespan) -> Result<Self> {
             Ok(span.get().map(SignedDuration::from_nanos))
+        }
+    }
+}
+
+// ---- ISO 8601 text ----
+
+/// The time types as ISO 8601 text, in the forms RFC 3339 writes, for the
+/// `serde` feature, which offers a time cell as text: `None` for the null.
+#[cfg(feature = "serde")]
+mod iso8601 {
+    use super::{out_of_range, Result, EPOCH_UNIX_SECS};
+    use crate::types::{Date, Time, Timestamp};
+    use std::fmt;
+
+    const SECS_PER_DAY: i64 = 86_400;
+    const MS_PER_SEC: i64 = 1000;
+    const NS_PER_SEC: i64 = 1_000_000_000;
+    const MS_PER_DAY: i64 = SECS_PER_DAY * MS_PER_SEC;
+    const NS_PER_DAY: i64 = SECS_PER_DAY * NS_PER_SEC;
+
+    impl Date {
+        /// `YYYY-MM-DD`, and past the years 0 to 9999 ISO 8601's expanded
+        /// form, a sign and at least six digits: `+010000-01-01`.
+        pub(crate) fn to_iso8601(self) -> Option<String> {
+            self.get().map(|days| Day(i64::from(days)).to_string())
+        }
+    }
+
+    impl Time {
+        /// `HH:MM:SS.mmm`.
+        ///
+        /// # Errors
+        ///
+        /// [`ErrorCode::Range`](crate::ErrorCode::Range) for a time outside
+        /// one day, which the core holds and ISO 8601 has no form for.
+        pub(crate) fn to_iso8601(self) -> Result<Option<String>> {
+            self.get()
+                .map(|ms| {
+                    let ms = i64::from(ms);
+                    if !(0..MS_PER_DAY).contains(&ms) {
+                        return Err(out_of_range("time"));
+                    }
+                    let time = TimeOfDay {
+                        secs: ms / MS_PER_SEC,
+                        frac: ms % MS_PER_SEC,
+                        digits: 3,
+                    };
+                    Ok(time.to_string())
+                })
+                .transpose()
+        }
+    }
+
+    impl Timestamp {
+        /// `YYYY-MM-DDTHH:MM:SS.nnnnnnnnnZ`, in UTC.
+        pub(crate) fn to_iso8601(self) -> Option<String> {
+            self.get().map(|ns| {
+                let (days, ns) = (ns.div_euclid(NS_PER_DAY), ns.rem_euclid(NS_PER_DAY));
+                let time = TimeOfDay {
+                    secs: ns / NS_PER_SEC,
+                    frac: ns % NS_PER_SEC,
+                    digits: 9,
+                };
+                format!("{}T{time}Z", Day(days))
+            })
+        }
+    }
+
+    /// A time of day as `HH:MM:SS.fff`, as [`Time::to_iso8601`] writes it
+    /// and a timestamp after its `T`.
+    struct TimeOfDay {
+        /// Whole seconds since midnight, under a day's.
+        secs: i64,
+        /// The fraction of the second, in `digits` decimal digits.
+        frac: i64,
+        digits: usize,
+    }
+
+    impl fmt::Display for TimeOfDay {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            let &Self { secs, frac, digits } = self;
+            let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+            write!(f, "{h:02}:{m:02}:{s:02}.{frac:0digits$}")
+        }
+    }
+
+    /// A day, counted from 2000-01-01, as the date [`Date::to_iso8601`]
+    /// writes.
+    struct Day(i64);
+
+    impl fmt::Display for Day {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            // Howard Hinnant's `civil_from_days`: a proleptic Gregorian date
+            // of days since 1970-01-01, counted in 400-year eras of 146_097
+            // days that start on 0000-03-01, so a leap day ends its year.
+            let z = self.0 + EPOCH_UNIX_SECS / SECS_PER_DAY + 719_468;
+            let era = z.div_euclid(146_097);
+            let doe = z.rem_euclid(146_097);
+            let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+            let mp = (5 * doy + 2) / 153;
+            let day = doy - (153 * mp + 2) / 5 + 1;
+            let month = if mp < 10 { mp + 3 } else { mp - 9 };
+            let year = yoe + era * 400 + i64::from(month <= 2);
+            if (0..=9999).contains(&year) {
+                write!(f, "{year:04}-{month:02}-{day:02}")
+            } else {
+                write!(f, "{year:+07}-{month:02}-{day:02}")
+            }
         }
     }
 }

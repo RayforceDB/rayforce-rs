@@ -44,7 +44,8 @@ zero-copy where it counts: a numeric column is borrowed as a slice of its elemen
 - **Zero-Copy & High Performance** — build a column in a single `memcpy`, read it back as a
   borrow; minimal overhead between Rust and the RayforceDB runtime via the C API.
 - **Type-Safe** — a full value model (atoms, vectors, lists, dicts, tables) with
-  std `From`/`TryFrom` conversions, std time, and `jiff` or `chrono` temporals on request.
+  std `From`/`TryFrom` conversions, std time, and `jiff` or `chrono` temporals on request;
+  a table's rows read into your own structs through `serde`, also on request.
 - **Lightweight** — the core is less than a 1 MB footprint.
 - **Batteries included** — CSV & splayed I/O, binary serialization, and clients and servers
   for RayforceDB's own IPC and for the q wire.
@@ -172,7 +173,9 @@ and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `lib
 
 With no feature, a timestamp converts to and from std's `SystemTime` and a timespan to
 and from its `Duration`. The opt-in `jiff` feature adds date/time/timestamp conversions to
-and from jiff's types, and the opt-in `chrono` feature the same for chrono's.
+and from jiff's types, and the opt-in `chrono` feature the same for chrono's. The opt-in
+`serde` feature adds `rayforce::serde::from_table`, which reads a table's rows into your
+own types that derive `Deserialize`.
 
 ---
 

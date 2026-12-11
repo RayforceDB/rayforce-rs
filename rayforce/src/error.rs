@@ -748,6 +748,25 @@ impl StdError for Error {
     }
 }
 
+/// A refusal a `Deserialize` impl raises, such as serde's own "missing
+/// field": [`ErrorCode::Domain`], with its text as the message.
+///
+/// ```
+/// use rayforce::ErrorCode;
+/// use serde::de::Error as _;
+///
+/// let e = rayforce::Error::custom("no such market");
+/// assert_eq!(e.code(), ErrorCode::Domain);
+/// assert_eq!(e.to_string(), "domain: no such market");
+/// ```
+#[cfg(feature = "serde")]
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+impl serde::de::Error for Error {
+    fn custom<T: fmt::Display>(msg: T) -> Self {
+        Self::msg(ErrorCode::Domain, msg.to_string())
+    }
+}
+
 /// The crate's result: its error defaults to [`Error`], and takes another,
 /// so `Result<T, MyError>` works where this alias is imported.
 ///

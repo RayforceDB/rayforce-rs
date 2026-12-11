@@ -4,7 +4,7 @@
     reason = "test helpers outside #[test], which clippy.toml's test allowances do not reach"
 )]
 
-use crate::common::{bytes_allocated, col, sample_table};
+use crate::common::{bytes_allocated, col, fresh_dir, sample_table};
 
 use rayforce::expr;
 use rayforce::io::{Csv, Parted, Splayed};
@@ -13,19 +13,11 @@ use rayforce::types::{Elem, Sym, Table, Type, Vector, F64, I64};
 use rayforce::{table, ErrorCode, Runtime, Value};
 use std::ffi::NulError;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The CSV format with `sample_table`'s column types named.
 fn typed() -> Csv {
     Csv::new().column_types(&[Elem::Sym, Elem::F64, Elem::I64])
-}
-
-/// A fresh directory for one test, named by `tag` and the process.
-fn fresh_dir(tag: &str) -> PathBuf {
-    let base = std::env::temp_dir().join(format!("rayforce_rs_io_{tag}_{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&base);
-    std::fs::create_dir_all(&base).unwrap();
-    base
 }
 
 /// The column types of `t`, in order.

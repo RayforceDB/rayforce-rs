@@ -528,6 +528,21 @@ and `q` keep theirs.
   went away mid-exchange or the loop read its hang-up, and a q one once an
   exchange failed.
 
+- **`rayforce::serde::from_table` reads a table's rows into your own types
+  (#137).** Before, a row type was filled by zipping one iterator per
+  column by hand. With the opt-in `serde` feature,
+  `from_table::<Trade>(&t)` answers a `Vec<Trade>` for any type that
+  derives `Deserialize`. Each row is a map from column name to cell, read
+  by index from its column, so `rename`, an ignored extra column and a
+  missing field's error are serde's own. Numbers and booleans come as
+  themselves, symbols and strings as `str`, or as bytes to a target that
+  asks for bytes, a GUID as its 16 bytes, a date, time or timestamp as ISO
+  8601 text that jiff's and chrono's own `serde` features read, a timespan
+  as `i64` nanoseconds, a vector or list cell as a sequence, and a null as
+  `none`. An error names its row and the column it met; a missing
+  field's names its row only. `Error` implements `serde::de::Error`, and
+  its `custom` answers `ErrorCode::Domain`.
+
 ### Changed
 
 - **Breaking: the crate root keeps the runtime, value and error types, and

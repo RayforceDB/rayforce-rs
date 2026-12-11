@@ -131,6 +131,7 @@ nav:
           - Overview: content/documentation/table/overview.md
           - Create: content/documentation/table/create.md
           - Access Values: content/documentation/table/access-values.md
+          - Read into Structs: content/documentation/table/read-into-structs.md
           - Transform: content/documentation/table/transform.md
           - Save and Fetch: content/documentation/table/save-and-fetch.md
           - Splayed and Parted: content/documentation/table/splayed-and-parted.md

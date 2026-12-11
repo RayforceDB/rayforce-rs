@@ -210,6 +210,22 @@ To turn it on:
 rayforce = { version = "2", features = ["chrono"] }
 ```
 
+### The `serde` feature
+
+The `serde` feature is off by default. It adds
+`rayforce::serde::from_table`, which reads every row of a table into a type
+of yours that derives serde's `Deserialize`; [Read into
+Structs](../documentation/table/read-into-structs.md) shows it. The derive
+comes from serde's own `derive` feature.
+
+To turn it on:
+
+```toml
+[dependencies]
+rayforce = { version = "2", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+```
+
 ## :material-arrow-right: Next steps
 
 - [:material-human-greeting-variant: Overview](overview.md) — the 30-second
