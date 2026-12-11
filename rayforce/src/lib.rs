@@ -364,6 +364,9 @@ mod poll;
 pub mod q;
 mod raw;
 mod runtime;
+#[cfg(feature = "serde")]
+#[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
+pub mod serde;
 pub mod text;
 pub mod types;
 mod value;
