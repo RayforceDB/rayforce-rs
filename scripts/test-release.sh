@@ -220,6 +220,19 @@ check "release-pr.yml, missing docs/mkdocs.yml: fails" src no-site 1
 check "  ::error:: annotation" has "$work/step-no-site.out" "::error::"
 check "  names the missing config" has "$work/step-no-site.err" "has no docs/mkdocs.yml"
 
+# A version outside the release grammar is refused on both paths, before the
+# pre-release skip could let it through.
+for v in 2.0.0-rc1 2.0.0-pre.1 2.0.0-beta; do
+  step_case "outside-$v" "$v" clean_guide
+  check "release-pr.yml, $v outside the grammar: fails" src "outside-$v" 1
+  check "  says it is not a release version" has "$work/step-outside-$v.err" "'$v' is not a release version"
+  check "  no OK line" lacks "$work/step-outside-$v.out" "OK: releases"
+done
+release_case outside 2.0.0-beta clean_guide
+check "make release 2.0.0-beta, outside the grammar: stops" stops outside
+check "  prints the usage line" has "$work/release-outside/err" "usage: make release"
+check "  no gh call" no_gh outside
+
 # check-guide.sh alone, run in the seeded repositories above.
 guide() { # name, dir, args...
   local name="$1" dir="$2"
@@ -232,6 +245,12 @@ grc() { [ "$(cat "$work/cg-$1.rc")" = "$2" ]; }
 guide badref step-stable-clean 2.0.0 nosuchref
 check "check-guide.sh, unknown ref: refused" grc badref 1
 check "  says it names no commit" has "$work/cg-badref.err" "nosuchref names no commit"
+
+guide outside step-stable-clean 2.0.0-beta HEAD
+check "check-guide.sh 2.0.0-beta HEAD, outside the grammar: exits 2" grc outside 2
+check "  says it is not a release version" has "$work/cg-outside.err" "'2.0.0-beta' is not a release version"
+guide two-lines step-stable-clean $'2.0.0\nx' HEAD
+check "check-guide.sh, a version of two lines: exits 2" grc two-lines 2
 
 # check-guide.sh owns the deploy rule: a version with a `-` skips.
 guide rc-beta step-stable-beta 2.1.0-rc.1 HEAD

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Fail when <version> deploys the docs site and the site at <ref> names a
-# pre-release, printing each line that does. .github/workflows/docs.yml deploys
-# the site only for a version without a `-`. So the guide first goes live with
-# the next stable release. By then it must name no pre-release.
+# Fail when <version> is not a release version, or when it deploys the docs
+# site and the site at <ref> names a pre-release, printing each line that
+# does. .github/workflows/docs.yml deploys the site only for a version without
+# a `-`. So the guide first goes live with the next stable release. By then it
+# must name no pre-release.
 #
 # scripts/release-pr.sh runs it on origin/dev before it opens the release pull
 # request. .github/workflows/release-pr.yml runs it again on the head of the
@@ -18,20 +19,28 @@ set -euo pipefail
 # pre-releases, so a kind added here reaches it too.
 stable='[0-9]+\.[0-9]+\.[0-9]+'
 pre_release="$stable-(alpha|beta|rc)\.[0-9]+"
+grammar="^($stable|$pre_release)\$"
 
 usage() {
   printf 'usage: %s <version> <ref>\n   or: %s --grammar\n' "$0" "$0" >&2
   exit 2
 }
 if [ $# -eq 1 ] && [ "$1" = --grammar ]; then
-  printf '%s\n' "^($stable|$pre_release)\$"
+  printf '%s\n' "$grammar"
   exit 0
 fi
 [ $# -eq 2 ] || usage
-case "$1" in '' | -*) usage ;; esac
 case "$2" in '' | -*) usage ;; esac
 version="$1"
 ref="$2"
+
+# release-pr.yml reads the version from Cargo.toml and holds it to no grammar
+# but this one, so a version outside it is refused before the skip below lets
+# it through. [[ =~ ]] matches the whole string; grep would match a line of it.
+if ! [[ $version =~ $grammar ]]; then
+  printf '%s is not a release version; it must match %s\n' "'$version'" "$grammar" >&2
+  usage
+fi
 
 # The step "Read whether the version is a pre-release" in
 # .github/workflows/docs.yml tells which versions deploy the site. docs.yml
