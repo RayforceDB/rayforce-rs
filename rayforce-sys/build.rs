@@ -14,6 +14,7 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -523,7 +524,7 @@ fn prune_stale(dst: &Path, staged: &HashSet<PathBuf>) {
     for root in [dst.join("src"), dst.join("include")] {
         walk(&root, &mut |path| {
             if is_source(path) && !staged.contains(path) {
-                let _ = fs::remove_file(path);
+                remove_stale(path);
             }
         });
     }
@@ -575,12 +576,24 @@ fn invalidate_on_stamp_change(core: &Path, stamp: &str) {
     }
     walk(&core.join("src"), &mut |path| {
         if path.extension().is_some_and(|e| e == "o") {
-            let _ = fs::remove_file(path);
+            remove_stale(path);
         }
     });
-    let _ = fs::remove_file(core.join("librayforce.a"));
+    remove_stale(&core.join("librayforce.a"));
     fs::write(&marker, stamp)
         .unwrap_or_else(|e| panic!("failed to write {}: {e}", marker.display()));
+}
+
+/// Remove `path`, a file a stale build left, which may be gone already. Any
+/// other failure panics: the file left behind would build into the library.
+fn remove_stale(path: &Path) {
+    if let Err(e) = fs::remove_file(path) {
+        assert!(
+            e.kind() == io::ErrorKind::NotFound,
+            "failed to remove {}: {e}",
+            path.display()
+        );
+    }
 }
 
 fn sanitize_libclang_path() {

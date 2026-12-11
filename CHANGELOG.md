@@ -1755,6 +1755,14 @@ and `q` keep theirs.
   the core's objects, in a `RAYFORCE_SRC` checkout too. An empty `RAY_MARCH`
   now means unset; it used to pass a bare `-march=`, which clang rejects.
 
+- **A stale core file the build script cannot remove fails the build,
+  rather than building into the library.** After a flavour or `RAY_MARCH`
+  change the build script drops the core's objects and archive, and on a
+  core bump the staged sources the new core no longer has. A removal that
+  failed, as in a read-only directory, was ignored: the new stamp was
+  written, and make archived the previous flavour's object beside the new
+  ones. It now panics, naming the file; a file already gone is fine.
+
 - **The published crates carry the MIT licence text.** `rayforce` and
   `rayforce-sys` named MIT in their manifests, but a crate unpacked from
   crates.io held no `LICENSE` of its own, only the vendored core's and
