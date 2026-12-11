@@ -249,11 +249,11 @@ macro_rules! fixed_cells {
             /// element's cell, a vector or a list as a sequence, and any null,
             /// the untyped one included, as [`Cell::Null`].
             fn lend_item<R>(item: &Value, f: impl FnOnce(Cell<'_>) -> Result<R>) -> Result<R> {
-                if item.is_null() {
-                    return f(Cell::Null);
-                }
                 match item.ty() {
-                    $(Type::Atom(Elem::$e) => f($e::try_from(item)?.to_cell()?),)+
+                    Type::Null => f(Cell::Null),
+                    $(Type::Atom(Elem::$e) => f(item
+                        .atom_opt::<$e, $e>(Some)?
+                        .map_or(Ok(Cell::Null), ToCell::to_cell)?),)+
                     Type::Atom(Elem::Sym | Elem::Str) => item.with_text(|t| f(Cell::text(t)))?,
                     _ => match Cells::of(item) {
                         Cells::Other(ty) => Err(Error::mismatch(&"an atom, a vector or a LIST", ty)),

@@ -4,7 +4,8 @@
 use rayforce::serde::from_table;
 use rayforce::text::{string, sym};
 use rayforce::types::{
-    Date, Guid, Str, Sym, Table, Time, Timespan, Timestamp, Vector, B8, F32, I16, I32, U8,
+    Date, Elem, Guid, List, Str, Sym, Table, Time, Timespan, Timestamp, Vector, B8, F32, I16, I32,
+    U8,
 };
 use rayforce::{ErrorCode, Runtime, Value};
 use serde::de::DeserializeOwned;
@@ -456,6 +457,30 @@ fn a_vector_or_list_cell_reads_as_a_sequence() {
         },
     ];
     assert_eq!(rows, want);
+}
+
+#[test]
+fn a_null_item_of_a_list_cell_reads_as_none() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Flags {
+        xs: Vec<Option<bool>>,
+    }
+    let rows = Runtime::scope(|_rt| {
+        // The untyped null, and `B8`'s, which only the atom's null bit marks.
+        let items = [
+            Value::null(),
+            Value::typed_null(Elem::B8)?,
+            Value::from(true),
+        ];
+        let cell = Value::<List>::try_from(items)?;
+        let column = Value::<List>::try_from([Value::from(cell)])?;
+        from_table::<Flags>(&Value::table(["xs"], [column])?)
+    })
+    .unwrap();
+    let want = Flags {
+        xs: vec![None, None, Some(true)],
+    };
+    assert_eq!(rows, [want]);
 }
 
 #[test]

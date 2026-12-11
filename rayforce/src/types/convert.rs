@@ -317,7 +317,10 @@ impl Value {
     /// The value of an atom of `E` as a native, `None` for the untyped null
     /// or the atom's null: its reserved value, or for `B8` and `U8` the
     /// core's typed-null bit.
-    fn atom_opt<E: FixedElem, T>(&self, get: impl FnOnce(E) -> Option<T>) -> Result<Option<T>> {
+    pub(crate) fn atom_opt<E: FixedElem, T>(
+        &self,
+        get: impl FnOnce(E) -> Option<T>,
+    ) -> Result<Option<T>> {
         if self.ty() == Type::Null {
             return Ok(None);
         }
