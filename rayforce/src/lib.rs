@@ -42,8 +42,8 @@
 //! receives, as a method on [`Runtime`] or as an `rt` argument: evaluating,
 //! reading and setting globals, binding a handler ([`env`](mod@env)), the
 //! event loop, connecting ([`ipc`], [`q`]), decoding bytes
-//! ([`Value::deserialize`]), loading a table from files and running an
-//! [`Expr`]. A `&Runtime` cannot reach another thread, so such a
+//! ([`Value::deserialize`]), loading a table from files ([`io`]) and
+//! running an [`Expr`]. A `&Runtime` cannot reach another thread, so such a
 //! call from a thread you spawn inside the scope does not compile.
 //!
 //! A value constructor, such as `Value::try_from(42)`, takes no token. Called
@@ -295,6 +295,8 @@
 //!   [`text`], for writing and reading text.
 //! - [`expr`], for names, literals and the aggregates of a query, and
 //!   [`Select`] and [`Update`] for the builders.
+//! - [`io`], for the formats a table is kept on disk in: CSV, splayed and
+//!   parted.
 //! - [`env`](mod@env), to bind Rust functions the engine calls.
 //! - [`ipc`] and [`q`], for each protocol's lifecycle and event loop.
 //! - The guide at <https://rs.rayforcedb.com>, which walks through tables
@@ -355,6 +357,7 @@ mod docs_site;
 pub mod env;
 mod error;
 pub mod expr;
+pub mod io;
 pub mod ipc;
 mod macros;
 mod poll;

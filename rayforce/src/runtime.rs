@@ -170,8 +170,9 @@ impl Phase {
 /// binding a handler ([`crate::env`]), fetching the event loop, opening a
 /// connection ([`crate::ipc::Connection::connect`],
 /// [`crate::q::Connection::connect`]), decoding a q response
-/// ([`crate::q::decode_response`]), loading a table from files
-/// ([`Value::read_csv`]) and running an expression ([`crate::expr::Expr::execute`]).
+/// ([`crate::q::decode_response`]), loading a table from files (`load` on
+/// each format of [`crate::io`]) and running an expression
+/// ([`crate::expr::Expr::execute`]).
 /// A `&Runtime` cannot reach another thread, so
 /// such a call from a thread spawned inside the scope does not compile.
 ///

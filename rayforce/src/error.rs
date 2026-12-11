@@ -690,7 +690,7 @@ impl fmt::Debug for Error {
 }
 
 /// An error of `code` alone, with no message, as `std::io::Error` is made
-/// from an `io::ErrorKind`: `Err(ErrorCode::Limit.into())`. It prints the
+/// from a `std::io::ErrorKind`: `Err(ErrorCode::Limit.into())`. It prints the
 /// code's word, `limit`, and allocates nothing.
 impl From<ErrorCode> for Error {
     fn from(code: ErrorCode) -> Self {

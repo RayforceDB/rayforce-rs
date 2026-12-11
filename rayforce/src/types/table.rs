@@ -1,19 +1,14 @@
 //! Tables (`RAY_TABLE`): `Value<Table>`, a schema (column-name symbols)
-//! paired with a list of equal-length column vectors, with its construction,
-//! accessors, and on-disk / CSV I/O. Queries are in `query.rs`.
+//! paired with a list of equal-length column vectors, with its construction
+//! and accessors. Queries are in `expr/query.rs`, files in `io/`.
 
-use crate::error::{check, owned, Error, ErrorCode, Result};
+use crate::error::{check, Error, ErrorCode, Result};
 use crate::raw;
-use crate::runtime::{assert_on_runtime_thread, Runtime};
-use crate::text::{sym, Text, TextBuf};
-use crate::types::Sym;
-use crate::types::{Elem, Type};
-use crate::types::{Table, Vector};
+use crate::runtime::assert_on_runtime_thread;
+use crate::text::{Text, TextBuf};
+use crate::types::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
-use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
-use std::path::Path;
 
 impl Value<Table> {
     // ---- construction ----
@@ -442,265 +437,6 @@ impl Value<Table> {
     pub fn columns(&self) -> Result<Vec<Value>> {
         (0..self.ncols()).map(|i| self.column_at(i)).collect()
     }
-
-    // ---- CSV / on-disk I/O ----
-
-    /// Read a CSV file, parsing its columns, in order, as `column_types`:
-    /// `&[Elem::Sym, Elem::F64, Elem::I64]`. The first line holds the column
-    /// names, as [`write_csv`](Self::write_csv) writes them.
-    ///
-    /// ```
-    /// use rayforce::types::{Elem, Table};
-    /// use rayforce::{Runtime, Value};
-    ///
-    /// Runtime::scope(|rt| {
-    ///     let path = std::env::temp_dir().join(format!("rayforce-doc-{}.csv", std::process::id()));
-    ///     let t: Value<Table> = rt.eval("(table [k v] (list ['a 'b] [1.5 2.5]))")?.try_into()?;
-    ///     t.write_csv(&path)?;
-    ///     let back = Value::read_csv(rt, &[Elem::Sym, Elem::F64], &path)?;
-    ///     assert_eq!(back.to_string(), t.to_string());
-    ///     # std::fs::remove_file(&path).ok();
-    ///     Ok(())
-    /// })
-    /// # .unwrap();
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorCode::Io`] when the file cannot be read;
-    /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
-    /// a file it cannot parse as `column_types`;
-    /// [`ErrorCode::Oom`] when the core cannot allocate the string that
-    /// carries the path.
-    pub fn read_csv(_rt: &Runtime, column_types: &[Elem], path: impl AsRef<Path>) -> Result<Self> {
-        assert_on_runtime_thread("Value::read_csv");
-        // The core's reader knows each vector type by the name it prints.
-        let names: Vec<&str> = column_types
-            .iter()
-            .map(|&e| Type::Vector(e).name())
-            .collect();
-        let schema = Value::<Vector<Sym>>::names(&names)?;
-        let path_v = path_atom(path.as_ref())?;
-        let mut args = [schema.as_ptr(), path_v.as_ptr()];
-        // SAFETY: on the runtime's thread (asserted above). The builtin only
-        // reads its `n` arguments and keeps none (`ray_read_csv_fn`,
-        // src/ops/builtins.c); both are live until the call returns.
-        let r = unsafe { sys::unstable::ray_read_csv_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: the builtin answers an owned table or error, not yet used, on
-        // this thread: what `owned` takes.
-        unsafe { owned(r) }?.try_into()
-    }
-
-    /// Write this table to a CSV file: a header line of the column names,
-    /// then a line per row. An existing file is replaced.
-    /// [`read_csv`](Self::read_csv) reads it back.
-    ///
-    /// ```
-    /// use rayforce::types::Table;
-    /// use rayforce::{Runtime, Value};
-    ///
-    /// Runtime::scope(|rt| {
-    ///     let path = std::env::temp_dir().join(format!("rayforce-doc-w-{}.csv", std::process::id()));
-    ///     let t: Value<Table> = rt.eval("(table [a] (list [1 2]))")?.try_into()?;
-    ///     t.write_csv(&path)?;
-    ///     assert!(std::fs::read_to_string(&path).unwrap().starts_with("a\n"));
-    ///     # std::fs::remove_file(&path).ok();
-    ///     Ok(())
-    /// })
-    /// # .unwrap();
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorCode::Io`] when the file cannot be written, its directory
-    /// missing included; [`ErrorCode::Domain`] for a path holding a NUL;
-    /// [`ErrorCode::Oom`] when the core cannot allocate the string that
-    /// carries the path.
-    pub fn write_csv(&self, path: impl AsRef<Path>) -> Result<()> {
-        let path_v = path_atom(path.as_ref())?;
-        let mut args = [self.as_ptr(), path_v.as_ptr()];
-        // SAFETY: on the runtime's thread (building the path atom asserted it). The
-        // builtin only reads its `n` arguments and keeps none
-        // (`ray_write_csv_fn`, src/ops/builtins.c); both are live until the
-        // call returns.
-        let r = unsafe { sys::unstable::ray_write_csv_fn(args.as_mut_ptr(), 2) };
-        // The builtin answers a fresh `0` atom on success; release it.
-        // SAFETY: that atom, or an owned error, not yet used, on this thread:
-        // what `owned` takes.
-        drop(unsafe { owned(r) }?);
-        Ok(())
-    }
-
-    /// Save as a splayed table under `dir`, one file per column.
-    /// [`load_splayed`](Self::load_splayed) reads it back.
-    ///
-    /// A symbol column is written as positions in a symbol file: at
-    /// `sym_path`, or with `None` at `dir/.sym`, or the parted root's `.sym`
-    /// when `dir` is a partition. Load with the same `sym_path`. It has the
-    /// type of `dir`, so a bare `None` needs no annotation.
-    ///
-    /// The core holds a path in 1024 bytes with its NUL, so a path takes
-    /// at most 1023 bytes less what the save writes after it. For `dir` that
-    /// is `/.write.lock`, 12 bytes, or `/<column>.tmp` for the longest column
-    /// name if that is longer, so 1011 bytes for names of up to 7 bytes; a
-    /// trailing `/` is not counted, as the core drops it. For `sym_path` it
-    /// is `.tmp`, so 1019 bytes. Both are counted as given, but the core
-    /// writes the symbol file at its real path, which a relative path or a
-    /// symlink (`/var` is one on macOS) makes longer: when that does not fit,
-    /// the core fails the save with its own [`ErrorCode::Io`]. Overwriting a saved
-    /// table writes into a new generation directory under `dir`,
-    /// `.generations/g-<time>-<pid>-<n>`, about 40 bytes more, which the
-    /// core refuses with its own [`ErrorCode::Range`] when it does not fit.
-    ///
-    /// ```
-    /// use rayforce::types::Table;
-    /// use rayforce::{Runtime, Value};
-    ///
-    /// Runtime::scope(|rt| {
-    ///     let dir = std::env::temp_dir().join(format!("rayforce-doc-splay-{}", std::process::id()));
-    ///     let t: Value<Table> = rt.eval("(table [k v] (list ['a 'b] [1 2]))")?.try_into()?;
-    ///     t.save_splayed(&dir, None)?;
-    ///     let back = Value::load_splayed(rt, &dir, None)?;
-    ///     assert_eq!(back.to_string(), t.to_string());
-    ///     # drop(back);
-    ///     # std::fs::remove_dir_all(&dir).ok();
-    ///     Ok(())
-    /// })
-    /// # .unwrap();
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorCode::Io`] when a file cannot be written;
-    /// [`ErrorCode::Range`], before anything is written, for an empty path
-    /// or one past the lengths above; [`ErrorCode::Domain`] for a path
-    /// holding a NUL; [`ErrorCode::Oom`] when the core cannot allocate the
-    /// string that carries a path or make the text of a column name; the
-    /// core's error for a path it refuses.
-    pub fn save_splayed<P: AsRef<Path>>(&self, dir: P, sym_path: Option<P>) -> Result<()> {
-        // What the save writes after `dir`: `/.write.lock`, and each column
-        // as `/<name>.tmp` before it is renamed (src/store/splay.c, col.c).
-        let longest = self
-            .column_names()?
-            .iter()
-            .map(|name| name.as_bytes().len())
-            .max()
-            .unwrap_or(0);
-        let room = "/".len() + ".write.lock".len().max(longest + ".tmp".len());
-        check_splay_path("Value::save_splayed", "dir", dir.as_ref(), room)?;
-        if let Some(p) = &sym_path {
-            check_splay_path(
-                "Value::save_splayed",
-                "symbol file",
-                p.as_ref(),
-                ".tmp".len(),
-            )?;
-        }
-        let dir_v = path_atom(dir.as_ref())?;
-        let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
-        let r = if let Some(s) = &sym_v {
-            let mut args = [dir_v.as_ptr(), self.as_ptr(), s.as_ptr()];
-            // SAFETY: on the runtime's thread (building the path atom asserted it). The
-            // builtin only reads its `n` arguments, and keeps the table only by
-            // a reference it takes (`ray_set_splayed_fn`, src/ops/system.c);
-            // all are live until it returns.
-            unsafe { sys::unstable::ray_set_splayed_fn(args.as_mut_ptr(), 3) }
-        } else {
-            let mut args = [dir_v.as_ptr(), self.as_ptr()];
-            // SAFETY: on the runtime's thread; the builtin only reads its two
-            // arguments and keeps the table only by a reference it takes.
-            unsafe { sys::unstable::ray_set_splayed_fn(args.as_mut_ptr(), 2) }
-        };
-        // The builtin answers the table it saved, retained; release that.
-        // SAFETY: that reference, or an owned error, not yet used, on this
-        // thread: what `owned` takes.
-        drop(unsafe { owned(r) }?);
-        Ok(())
-    }
-
-    /// Load a splayed table from `dir`, with the symbol file at `sym_path`,
-    /// or with `None` the one [`save_splayed`](Self::save_splayed) writes by
-    /// default. `sym_path` has the type of `dir`. The example on
-    /// `save_splayed` loads one.
-    ///
-    /// `dir` and `sym_path` take at most 1023 bytes each, what the core
-    /// holds with the NUL. The columns are not known before the load reads
-    /// them, so a `dir` too long for `dir/<column>` and the core's other
-    /// suffixes fails in the core, with its own error.
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorCode::Io`] when `dir` or a column file cannot be read;
-    /// [`ErrorCode::Range`], before anything is read, for an empty path or
-    /// one past 1023 bytes; [`ErrorCode::Domain`] for a path holding a NUL;
-    /// the core's error for a path it refuses and for files that are not a
-    /// splayed table;
-    /// [`ErrorCode::Oom`] when the core cannot allocate the string that
-    /// carries the path.
-    pub fn load_splayed<P: AsRef<Path>>(
-        _rt: &Runtime,
-        dir: P,
-        sym_path: Option<P>,
-    ) -> Result<Self> {
-        assert_on_runtime_thread("Value::load_splayed");
-        check_splay_path("Value::load_splayed", "dir", dir.as_ref(), 0)?;
-        if let Some(p) = &sym_path {
-            check_splay_path("Value::load_splayed", "symbol file", p.as_ref(), 0)?;
-        }
-        let dir_v = path_atom(dir.as_ref())?;
-        let sym_v = sym_path.map(|p| path_atom(p.as_ref())).transpose()?;
-        let r = if let Some(s) = &sym_v {
-            let mut args = [dir_v.as_ptr(), s.as_ptr()];
-            // SAFETY: on the runtime's thread (asserted above). The builtin
-            // only reads its `n` arguments and keeps none (`ray_get_splayed_fn`,
-            // src/ops/system.c); both are live until the call returns.
-            unsafe { sys::unstable::ray_get_splayed_fn(args.as_mut_ptr(), 2) }
-        } else {
-            let mut args = [dir_v.as_ptr()];
-            // SAFETY: on the runtime's thread; the builtin only reads its one
-            // argument and keeps none.
-            unsafe { sys::unstable::ray_get_splayed_fn(args.as_mut_ptr(), 1) }
-        };
-        // SAFETY: the builtin answers an owned table or error, not yet used, on
-        // this thread: what `owned` takes.
-        unsafe { owned(r) }?.try_into()
-    }
-
-    /// Load the table `name` from every partition under `root`, a directory
-    /// whose subdirectories each hold a splayed copy of it, as one table.
-    ///
-    /// ```
-    /// use rayforce::{ErrorCode, Runtime, Value};
-    ///
-    /// Runtime::scope(|rt| {
-    ///     let missing = Value::load_parted(rt, "/no/such/root", "trades").unwrap_err();
-    ///     assert_eq!(missing.code(), ErrorCode::Io);
-    ///     Ok(())
-    /// })
-    /// # .unwrap();
-    /// ```
-    ///
-    /// # Errors
-    ///
-    /// [`ErrorCode::Io`] when `root` cannot be read;
-    /// [`ErrorCode::Range`] for an empty `name`, the symbol null;
-    /// [`ErrorCode::Domain`] for a path holding a NUL; the core's error for
-    /// partitions it cannot load;
-    /// [`ErrorCode::Oom`] when the core cannot allocate the string that
-    /// carries the path.
-    pub fn load_parted(_rt: &Runtime, root: impl AsRef<Path>, name: &str) -> Result<Self> {
-        assert_on_runtime_thread("Value::load_parted");
-        let root_v = path_atom(root.as_ref())?;
-        let name_v = Value::try_from(sym(name))?;
-        let mut args = [root_v.as_ptr(), name_v.as_ptr()];
-        // SAFETY: on the runtime's thread (asserted above). The builtin only
-        // reads its `n` arguments and keeps none (`ray_get_parted_fn`,
-        // src/ops/system.c); both are live until the call returns.
-        let r = unsafe { sys::unstable::ray_get_parted_fn(args.as_mut_ptr(), 2) };
-        // SAFETY: the builtin answers an owned table or error, not yet used, on
-        // this thread: what `owned` takes.
-        unsafe { owned(r) }?.try_into()
-    }
 }
 
 /// A column lookup's answer as a value: `None` for NULL, the error for an
@@ -724,65 +460,10 @@ unsafe fn column_answer(col: raw::Raw) -> Result<Option<Value>> {
     Ok(Some(unsafe { Value::from_borrowed(col) }))
 }
 
-/// The longest path the core's splayed builtins hold: `char dir[1024]` and
-/// `char path[1024]` with the NUL (src/ops/system.c, src/store/splay.c).
-const CORE_PATH_MAX: usize = 1023;
-
-/// Refuse, with [`ErrorCode::Range`], a splayed table's path the core would
-/// misreport or drop: empty, or past [`CORE_PATH_MAX`] bytes, or past it
-/// once the core writes `room` bytes after it. The core drops a trailing
-/// `/` before it appends, so those bytes are not counted against `room`.
-/// `call` and `what` name the call and the path in the refusal.
-fn check_splay_path(call: &str, what: &str, path: &Path, room: usize) -> Result<()> {
-    let bytes = path.as_os_str().as_bytes();
-    if bytes.is_empty() {
-        return Err(Error::msg(
-            ErrorCode::Range,
-            format!("{call}: the {what} path is empty"),
-        ));
-    }
-    // The core keeps the first byte, so `/` stays `/`.
-    let slashes = bytes
-        .iter()
-        .rev()
-        .take_while(|&&b| b == b'/')
-        .count()
-        .min(bytes.len() - 1);
-    let limit = (CORE_PATH_MAX.saturating_sub(room) + slashes).min(CORE_PATH_MAX);
-    if bytes.len() > limit {
-        let after = if room == 0 {
-            String::new()
-        } else {
-            format!(" with the {room} bytes the save writes after it")
-        };
-        return Err(Error::msg(
-            ErrorCode::Range,
-            format!(
-                "{call}: the {what} path is {} bytes, past the {limit} the core takes{after}",
-                bytes.len()
-            ),
-        ));
-    }
-    Ok(())
-}
-
-/// `path` as the string atom the core's file builtins take, its bytes
-/// exactly: a path is bytes on the targets the crate builds for.
-///
-/// A path with an interior NUL is [`ErrorCode::Domain`], as `std::fs`
-/// refuses it: the core opens the path as a C string, which would end at the
-/// NUL and name a different file.
-fn path_atom(path: &Path) -> Result<Value> {
-    let c = CString::new(path.as_os_str().as_bytes()).map_err(|e| {
-        let shown = path.as_os_str().as_bytes().escape_ascii();
-        Error::nul(format!("path {shown} contains NUL"), e)
-    })?;
-    Value::string_bytes(c.as_bytes())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Runtime;
 
     // A name with no text is what `ray_sym_str` answers when the core cannot
     // make a lazily loaded symbol's text, out of memory. `ray_table_add_col`
@@ -805,7 +486,7 @@ mod tests {
             let err = t.column_names().unwrap_err();
             assert_eq!(err.code(), ErrorCode::Oom, "{err}");
             let dir = std::env::temp_dir().join(format!("rayforce-oom-{}", std::process::id()));
-            let err = t.save_splayed(&dir, None).unwrap_err();
+            let err = crate::io::Splayed::new().save(&t, &dir).unwrap_err();
             assert_eq!(err.code(), ErrorCode::Oom, "{err}");
             Ok(())
         })

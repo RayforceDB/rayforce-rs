@@ -160,10 +160,20 @@ and `q` keep theirs.
   `None` for a missing key too.
 - `head(n)`, `tail(n)` and `upsert_columns(n, ..)` take a `usize`;
   `take(n)` keeps its `i64`.
-- `Table::read_csv(&["SYMBOL", "F64"], path)` →
-  `Value::read_csv(rt, &[Elem::Sym, Elem::F64], path)`, and
-  `load_splayed` and `load_parted` take `rt` first. Every path is
-  `impl AsRef<Path>`.
+- The file methods → a struct per format in `rayforce::io`, whose `load`
+  takes `rt` first:
+  - `Table::read_csv(&["SYMBOL", "F64"], path)` →
+    `Csv::new().column_types(&[Elem::Sym, Elem::F64]).load(rt, path)`, or
+    `Csv::new().load(rt, path)` to let the core detect the types;
+  - `t.write_csv(path)` → `Csv::new().save(&t, path)`;
+  - `t.save_splayed(dir, Some(sym))` and `Table::load_splayed(dir,
+    Some(sym))` → `let s = Splayed::new().sym(sym)`, then
+    `s.save(&t, dir)` and `s.load(rt, dir)`; with `None`,
+    `Splayed::new()`;
+  - `Table::load_parted(root, name)` → `Parted::in_db(root).load(rt,
+    name)`.
+
+  Every path is `impl AsRef<Path>`.
 - `len_raw()`, `Value::name_ref`, `VecIter` and `VecElem::RAY_TYPE` →
   gone from the public API.
 - Still compiles: `is_null()` is true for an empty string or symbol and for
@@ -488,7 +498,7 @@ and `q` keep theirs.
   so a struct holding a `Value` derives `Default`.
 
 - **`Error::from(code)` makes an error of that code alone**, as
-  `std::io::Error` is made from an `io::ErrorKind`:
+  `std::io::Error` is made from a `std::io::ErrorKind`:
   `Err(ErrorCode::Limit.into())` prints `limit` and allocates nothing.
 
 - **`Select`, `Update` and a text vector's iterator are `Clone`.** A cloned
@@ -513,8 +523,9 @@ and `q` keep theirs.
   macros `row!` and `columns!`;
   `rayforce::types` holds the kinds, the element types with `Sym` and
   `Str`, `Type`, `Elem` and the iterators; `rayforce::text` holds `sym`,
-  `string` and the text types; and `rayforce::expr` holds `col`, `lit`,
-  `Expr`, the aggregates, `Select`, `Update`, `Order` and `Operation`.
+  `string` and the text types; `rayforce::expr` holds `col`, `lit`,
+  `Expr`, the aggregates, `Select`, `Update`, `Order` and `Operation`; and
+  `rayforce::io` holds the storage formats, `Csv`, `Splayed` and `Parted`.
   *Migrating from 1.x*, under *Imports*, maps each 1.x path.
 
 - **Breaking: the minimum supported Rust is 1.85, where it was 1.83.**
@@ -655,12 +666,35 @@ and `q` keep theirs.
   `Value::table(names, cols)` or `Value::table_from(&names, &cols)`, see
   below; `Table::from_value(v)` and `v.as_table()`
   are `v.try_into()`, `as_value()` is `as_any()`, `into_value()` is
-  `into_any()`, and `Table::read_csv` and the other file loaders are
-  `Value::read_csv` and so on. The query builders, joins, `head`, `tail`
-  and `take` are on `Value<Table>` and return one.
+  `into_any()`, and `Table::read_csv` and the other file methods are the
+  formats of `rayforce::io`, see below. The query builders, joins, `head`,
+  `tail` and `take` are on `Value<Table>` and return one.
 
-- **Breaking: counts are `usize`, paths are path-like, and `read_csv` takes
-  element types.** Move each call:
+- **Breaking: a table's files are read and written through a struct per
+  format, in `rayforce::io`.** `Csv`, `Splayed` and `Parted` each hold how
+  a table is laid out, and their `load` and `save` take which table: the
+  1.x `read_csv`, `write_csv`, `save_splayed`, `load_splayed` and
+  `load_parted` are gone. A setter takes the value and returns it, so one
+  value, kept in a `let`, serves both directions and save and load agree on
+  the layout. `Parted` has no `save`, as the core has none; each partition
+  is written with `Splayed::in_db(root)`.
+  - `Csv::new().load(rt, path)` leaves each column's type to the core,
+    which reads text as symbols; `column_types(&[Elem])` names them, as
+    `read_csv` required, and a save ignores them.
+  - `Splayed::new()` keeps a table at the directory given, its symbols in
+    `<dir>/.sym`; `Splayed::in_db(root)` keeps each table at
+    `<root>/<name>` and their symbols in one `<root>/.sym`. `sym(path)`
+    names another symbol file in both. Under `in_db` a name that is empty,
+    absolute or climbs out of the root with `..` is refused with
+    `ErrorCode::Domain`, and so is a load of a table with its own
+    `<root>/<name>/.sym` and no `sym`, saved with `Splayed::new()`, which
+    the root's `.sym` decoded into other symbols without an error.
+  - `Parted::in_db(root).load(rt, name)` refuses an empty root, or one past
+    the 1023 bytes the core holds, with `ErrorCode::Range`, as `Splayed`
+    refuses its paths.
+
+- **Breaking: counts are `usize`, paths are path-like, and CSV column
+  types are element types.** Move each call:
 
   - `head(n)` and `tail(n)` take a `usize`, so `head(-2)` does not
     compile where it silently meant `head(2)`. `take(n)` stays an `i64`:
@@ -669,14 +703,12 @@ and `q` keep theirs.
   - `slice(offset, len)` is `slice(range)` over any `usize` range:
     `v.slice(1, 3)` is `v.slice(1..4)`. A range that ends past the vector or
     starts after its end is an `ErrorCode::Range` error, never clamped.
-  - `read_csv`, `write_csv`, `save_splayed`, `load_splayed` and
-    `load_parted` take `impl AsRef<Path>`, so a `PathBuf` passes as is. The
-    symbol-file path of `save_splayed` and `load_splayed` has the same type
-    as the directory, so a bare `None` still compiles. A path with an
-    interior NUL is an `ErrorCode::Domain` error, as `std::fs` refuses it,
-    where the core cut it at the NUL and opened another file.
-  - `read_csv(rt, &["SYMBOL", "F64"], path)` is
-    `read_csv(rt, &[Elem::Sym, Elem::F64], path)`; a misspelled type is a
+  - Every path of `rayforce::io` is `impl AsRef<Path>`, so a `PathBuf`
+    passes as is. A path with an interior NUL is an `ErrorCode::Domain`
+    error, as `std::fs` refuses it, where the core cut it at the NUL and
+    opened another file.
+  - CSV column types `&["SYMBOL", "F64"]` are
+    `Csv::column_types(&[Elem::Sym, Elem::F64])`; a misspelled type is a
     compile error, and the string aliases (`BOOL`, `STRING`, lower case)
     are gone.
 
@@ -1024,8 +1056,8 @@ and `q` keep theirs.
     cols)`, and `Value::deserialize(bytes)` to
     `Value::deserialize(rt, bytes)`, so decoding on the thread that read the
     socket fails to compile;
-  - `Value::read_csv`, `Value::load_splayed` and `Value::load_parted`, the
-    table loaders, take `rt` first.
+  - `load` on `Csv`, `Splayed` and `Parted`, the table loaders, takes `rt`
+    first.
 
   The free functions are gone, and so is `on_runtime_thread()`, with
   nothing in its place. A Native handler receives the token and its
@@ -1247,7 +1279,7 @@ and `q` keep theirs.
   ignores that, so the first probe silently waited the system's own, two
   hours by default (RayforceDB/rayforce#2587).
 
-- **Breaking: `save_splayed` and `load_splayed` refuse a path the core
+- **Breaking: `Splayed`'s `save` and `load` refuse a path the core
   cannot hold with `ErrorCode::Range`, naming its length and the limit.** An
   empty path or one of 1024 bytes or more failed as
   `type: expects a string dir path`, a save's dir with no room for
@@ -1501,12 +1533,12 @@ and `q` keep theirs.
   file's number as the process's own and boxed whatever symbol had that
   number.
 
-- **`save_splayed` no longer keeps a reference to the table it saves.** The
+- **A splayed save no longer keeps a reference to the table it saves.** The
   core answers a successful save with the table, retained, and the method
   dropped that answer without releasing it, so the table and its columns
   stayed on the heap until the runtime ended.
 
-- **`write_csv` no longer leaks a value on every call.** The core
+- **A CSV save no longer leaks a value on every call.** The core
   answers a successful write with a fresh `0` atom, which the method dropped
   without releasing, so each write kept one block on the heap until the
   runtime ended.
