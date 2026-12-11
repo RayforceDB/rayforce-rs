@@ -105,13 +105,14 @@ impl Parted {
         unsafe { owned(r) }?.try_into()
     }
 
-    /// A symbol file at `<partition>/.sym` or `<partition>/<name>/.sym`, for
-    /// each entry of the root the core reads as a partition: a name of
-    /// digits and dots (`collect_part_dirs`, src/store/part.c). `None` when
-    /// the root cannot be read, or `name` is not one the core takes, which
-    /// the core then reports: it refuses a name with a `/`, a `\` or a `..`,
-    /// or that starts with `.` (`ray_read_parted`, src/store/part.c), and
-    /// `<partition>/../.sym` would be the root's own.
+    /// A symbol file at `<partition>/.sym` or `<partition>/<name>/.sym`, the
+    /// deeper when both are there, for each entry of the root the core reads
+    /// as a partition: a name of digits and dots (`collect_part_dirs`,
+    /// src/store/part.c). `None` when the root cannot be read, or `name` is
+    /// not one the core takes, which the core then reports: it refuses a
+    /// name with a `/`, a `\` or a `..`, or that starts with `.`
+    /// (`ray_read_parted`, src/store/part.c), and `<partition>/../.sym` would
+    /// be the root's own.
     fn partition_sym_file(&self, name: &str) -> Option<PathBuf> {
         if name.contains(['/', '\\']) || name.contains("..") || name.starts_with('.') {
             return None;

@@ -35,7 +35,7 @@ thread_local! {
 }
 
 /// Record a request of `size` bytes, and say whether it is refused.
-fn refused(size: usize) -> bool {
+fn record_refused(size: usize) -> bool {
     LARGEST.with(|n| n.set(n.get().max(size)));
     REFUSED_FROM.with(|from| size >= from.get())
 }
@@ -45,7 +45,7 @@ fn refused(size: usize) -> bool {
 // which neither allocate nor panic.
 unsafe impl GlobalAlloc for Recording {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if refused(layout.size()) {
+        if record_refused(layout.size()) {
             return std::ptr::null_mut();
         }
         // SAFETY: the caller's contract for `alloc`, passed on.
@@ -58,7 +58,7 @@ unsafe impl GlobalAlloc for Recording {
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if refused(layout.size()) {
+        if record_refused(layout.size()) {
             return std::ptr::null_mut();
         }
         // SAFETY: the caller's contract for `alloc_zeroed`, passed on.
@@ -66,7 +66,7 @@ unsafe impl GlobalAlloc for Recording {
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if refused(new_size) {
+        if record_refused(new_size) {
             return std::ptr::null_mut();
         }
         // SAFETY: the caller's contract for `realloc`, passed on.

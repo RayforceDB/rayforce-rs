@@ -106,9 +106,8 @@ pub enum ErrorCode {
     /// asked for or rejected.
     Access,
     /// The one live runtime a process may have is held by another thread's
-    /// [`Runtime::scope`](crate::Runtime::scope). A retry gets it once that
-    /// scope ends, though never from a thread that scope waits on, as by
-    /// `join`. The bindings alone raise it; its code string is `busy`.
+    /// [`Runtime::scope`](crate::Runtime::scope), whose errors say when a
+    /// retry gets it.
     Busy,
     /// Any other failure: one the bindings raise that no core code names, or
     /// a core code this crate does not map yet. Its code string is `error`,
