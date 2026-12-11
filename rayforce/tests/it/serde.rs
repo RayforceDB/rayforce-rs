@@ -522,3 +522,119 @@ fn a_column_the_target_lacks_is_never_read() {
     })
     .unwrap();
 }
+
+#[test]
+fn every_nullable_elements_null_reads_as_none() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Nulls {
+        h: Option<i16>,
+        i: Option<i32>,
+        e: Option<f32>,
+        date: Option<String>,
+        time: Option<String>,
+        ts: Option<String>,
+        sym: Option<String>,
+    }
+    let rows = Runtime::scope(|_rt| {
+        let t = rayforce::table! {
+            "h" => [I16::NULL],
+            "i" => [I32::NULL],
+            "e" => [F32::NULL],
+            "date" => [Date::NULL],
+            "time" => [Time::NULL],
+            "ts" => [Timestamp::NULL],
+            "sym" => Value::<Vector<Sym>>::try_from([Sym::NULL])?,
+        }?;
+        from_table::<Nulls>(&t)
+    })
+    .unwrap();
+    let none = Nulls {
+        h: None,
+        i: None,
+        e: None,
+        date: None,
+        time: None,
+        ts: None,
+        sym: None,
+    };
+    assert_eq!(rows, [none]);
+}
+
+/// A parted table's columns are of no vector type: a row type that names
+/// one is refused when it reads the cell, and one that names none reads.
+#[test]
+fn a_cell_of_a_column_that_is_no_vector_is_refused_when_read() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Nothing {}
+    #[derive(Debug, Deserialize)]
+    struct Px {
+        #[expect(dead_code, reason = "the read fails at the column")]
+        px: f64,
+    }
+    let db = crate::common::fresh_dir("serde_parted");
+    Runtime::scope(|rt| {
+        let day = table(rt, "(table [px] (list [1.5 2.5]))")?;
+        rayforce::io::Splayed::in_db(&db).save(&day, "2024.01.15/trades")?;
+        let t = rayforce::io::Parted::in_db(&db).load(rt, "trades")?;
+        assert_eq!(from_table::<Nothing>(&t)?, [Nothing {}, Nothing {}]);
+        let err = from_table::<Px>(&t).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
+        let shown = err.to_string();
+        assert!(shown.starts_with("type: row 0: column \"px\": "), "{shown}");
+        Ok(())
+    })
+    .unwrap();
+    std::fs::remove_dir_all(&db).ok();
+}
+
+#[test]
+fn a_symbol_that_is_not_utf8_reads_as_bytes_and_is_refused_as_str() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Raw {
+        s: Bytes,
+    }
+    #[derive(Debug, Deserialize)]
+    struct Utf8 {
+        #[expect(dead_code, reason = "the read fails at the bytes")]
+        s: String,
+    }
+    Runtime::scope(|rt| {
+        let t = table(rt, r#"(table [s] (list (as 'SYM (list "ok" "\377"))))"#)?;
+        let rows = from_table::<Raw>(&t)?;
+        let want = [
+            Raw {
+                s: Bytes(b"ok".to_vec()),
+            },
+            Raw {
+                s: Bytes(vec![0xff]),
+            },
+        ];
+        assert_eq!(rows, want);
+        let err = from_table::<Utf8>(&t).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Domain);
+        let shown = err.to_string();
+        assert!(
+            shown.starts_with("domain: row 1: column \"s\": text is not UTF-8"),
+            "{shown}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_column_name_that_is_not_utf8_is_ignored_like_any_extra_column() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Px {
+        px: f64,
+    }
+    let rows = Runtime::scope(|rt| {
+        let t = table(
+            rt,
+            r#"(table (as 'SYM (list "px" "\377")) (list [1.5] [2]))"#,
+        )?;
+        from_table::<Px>(&t)
+    })
+    .unwrap();
+    assert_eq!(rows, [Px { px: 1.5 }]);
+}
