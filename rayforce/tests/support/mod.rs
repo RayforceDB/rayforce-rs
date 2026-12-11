@@ -260,10 +260,6 @@ pub(crate) fn other_local_address() -> Option<std::net::IpAddr> {
     Some(probe.local_addr().ok()?.ip()).filter(|ip| !ip.is_loopback() && !ip.is_unspecified())
 }
 
-/// A port for a listener, counted up from `base`, one of the ranges above.
-/// The q listener refuses 0, so the number is chosen here: no two calls in this
-/// process share one, and the bind skips a port another process on the box
-/// already holds.
 /// The `std::io::ErrorKind` of the OS or socket error `e` carries as its
 /// cause, if it carries one.
 pub(crate) fn io_kind(e: &rayforce::Error) -> Option<std::io::ErrorKind> {
@@ -272,6 +268,10 @@ pub(crate) fn io_kind(e: &rayforce::Error) -> Option<std::io::ErrorKind> {
         .map(std::io::Error::kind)
 }
 
+/// A port for a listener, counted up from `base`, one of the ranges above.
+/// The q listener refuses 0, so the number is chosen here: no two calls in this
+/// process share one, and the bind skips a port another process on the box
+/// already holds.
 pub(crate) fn free_port(base: u16) -> u16 {
     static NEXT: AtomicU16 = AtomicU16::new(0);
     loop {
