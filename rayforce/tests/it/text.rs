@@ -302,3 +302,18 @@ fn text_and_textbuf_lend_their_bytes_and_their_text() {
     })
     .unwrap();
 }
+
+#[test]
+fn a_cloned_text_iterator_goes_on_from_where_it_was() {
+    Runtime::scope(|_rt| {
+        let v = Value::<Vector<Sym>>::try_from([sym("a"), sym("b"), sym("c")])?;
+        let mut it = v.iter();
+        assert_eq!(it.next(), Some(Some(TextBuf::from("a"))));
+        let rest: Vec<_> = it.clone().flatten().collect();
+        assert_eq!(rest, ["b", "c"]);
+        assert_eq!(it.next_back(), Some(Some(TextBuf::from("c"))));
+        assert_eq!(it.len(), 1);
+        Ok(())
+    })
+    .unwrap();
+}

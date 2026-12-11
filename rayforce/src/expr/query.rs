@@ -86,7 +86,7 @@ fn lower_query_expr(e: &Expr) -> Result<Value> {
 /// A query's `where` clause: every predicate a builder's `filter` was given,
 /// joined with `and` as each is added, so a builder run again lowers the
 /// chain only.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Where(Option<Expr>);
 
 impl Where {
@@ -184,7 +184,11 @@ assert_send_sync!(Order);
 /// # Ok(())
 /// # }).unwrap();
 /// ```
-#[derive(Debug)]
+///
+/// A clone is a second builder over the same table, one reference-count
+/// increment, which goes on apart from this one: a base query kept and
+/// narrowed per call.
+#[derive(Clone, Debug)]
 #[must_use = "a query does nothing until `execute` runs it"]
 pub struct Select {
     from: Value,
@@ -488,7 +492,10 @@ impl Select {
 /// })
 /// # .unwrap();
 /// ```
-#[derive(Debug)]
+///
+/// A clone is a second builder over the same table, which goes on apart
+/// from this one, as a [`Select`]'s does.
+#[derive(Clone, Debug)]
 #[must_use = "a query does nothing until `execute` runs it"]
 pub struct Update {
     from: Value,

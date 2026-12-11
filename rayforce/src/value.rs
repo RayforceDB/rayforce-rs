@@ -888,6 +888,14 @@ mod sealed {
     impl<K: crate::types::Kind> Sealed for super::Value<K> {}
 }
 
+/// The untyped null, as [`Value::null`] makes it, with no runtime: what a
+/// field of a `#[derive(Default)]` struct holds until it is set.
+impl Default for Value {
+    fn default() -> Self {
+        Self::null()
+    }
+}
+
 /// A new handle to the same object: one reference-count increment, no copy.
 /// A write through either handle copies the object first, so the other
 /// keeps its value.

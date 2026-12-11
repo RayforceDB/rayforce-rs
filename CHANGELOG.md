@@ -457,6 +457,25 @@ The crate root keeps `Runtime`, `Poll`, `Value`, `Error`, `ErrorCode` and
   `string(&buf)` writes back what a read gave, and `Text` is `AsRef<Text>`,
   as `Path` is `AsRef<Path>`.
 
+- **`Value::default()` is the untyped null**, as `Value::null()` makes it,
+  so a struct holding a `Value` derives `Default`.
+
+- **`Error::from(code)` makes an error of that code alone**, as
+  `std::io::Error` is made from an `io::ErrorKind`:
+  `Err(ErrorCode::Limit.into())` prints `limit` and allocates nothing.
+
+- **`Select`, `Update` and a text vector's iterator are `Clone`.** A cloned
+  builder is a second query over the same table, one reference-count
+  increment, that goes on apart from the first: a base query kept and
+  narrowed per call. A cloned `TextIter` goes on from where the first is.
+
+- **`ipc::Connection::is_alive` and `q::Connection::is_alive`** say whether
+  a connection is still usable, as `q::Subscription::is_alive` does, so a
+  pool or a reconnect loop checks it without parsing `{:?}`. Neither asks
+  the network: an ipc connection is dead once a send timed out, the server
+  went away mid-exchange or the loop read its hang-up, and a q one once an
+  exchange failed.
+
 ### Changed
 
 - **Breaking: the crate root keeps six items, and every other item is

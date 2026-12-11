@@ -176,9 +176,11 @@ fn execute_fails_with_io_when_the_q_server_goes_away() {
             &q::ConnectOptions::default(),
         )
         .unwrap();
+        assert!(conn.is_alive());
 
         let err = conn.execute("1+1").unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert!(!conn.is_alive(), "the failed exchange shut it");
 
         // The connection is shut, so the next call fails with `Io` too.
         let err = conn.execute("1+1").unwrap_err();

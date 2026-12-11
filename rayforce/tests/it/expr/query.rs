@@ -174,6 +174,25 @@ fn each_single_operand_aggregate_gives_one_row() {
 }
 
 #[test]
+fn a_cloned_builder_goes_on_apart_from_the_original() {
+    Runtime::scope(|_rt| {
+        let t = trades();
+        let all = t.select().agg("sym", col("sym"));
+        let aapl = all.clone().filter(col("sym").eq(sym("AAPL")));
+        assert_eq!(all.execute()?.len(), t.len());
+        assert_eq!(aapl.execute()?.len(), 2);
+
+        let bump = t.update().set("price", col("price") * 2);
+        let only_aapl = bump.clone().filter(col("sym").eq(sym("AAPL")));
+        let doubled = column::<F64>(&bump.execute()?, "price");
+        let some = column::<F64>(&only_aapl.execute()?, "price");
+        assert_ne!(doubled.to_string(), some.to_string());
+        Ok(())
+    })
+    .unwrap();
+}
+
+#[test]
 fn select_order_by() {
     Runtime::scope(|_rt| {
         let t = trades();

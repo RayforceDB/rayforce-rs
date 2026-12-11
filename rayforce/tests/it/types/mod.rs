@@ -128,6 +128,13 @@ fn is_null_holds_for_the_singleton_and_every_typed_null_atom() {
 }
 
 #[test]
+fn the_default_value_is_the_untyped_null() {
+    let v = Value::default();
+    assert!(v.is_null());
+    assert_eq!(v.ty(), Type::Null);
+}
+
+#[test]
 fn is_null_is_false_for_a_value_and_for_every_container() {
     Runtime::scope(|rt| {
         assert!(!Value::try_from(0)?.is_null());

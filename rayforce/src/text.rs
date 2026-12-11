@@ -974,6 +974,19 @@ pub struct TextIter<'a, E: VecElem> {
     back: usize,
 }
 
+/// A second iterator over the same vector, from where this one is, as a
+/// slice iterator's clone is. Written out: a derive would ask the element
+/// marker to be `Clone`, which a borrow of the vector does not need.
+impl<E: VecElem> Clone for TextIter<'_, E> {
+    fn clone(&self) -> Self {
+        Self {
+            vec: self.vec,
+            front: self.front,
+            back: self.back,
+        }
+    }
+}
+
 impl<E: sealed::TextCell> TextIter<'_, E> {
     /// Element `idx`, copied.
     ///

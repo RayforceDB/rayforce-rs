@@ -428,7 +428,7 @@ impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
             .field("addr", &self.addr)
-            .field("open", &self.live_handle().is_ok())
+            .field("open", &self.is_alive())
             .finish_non_exhaustive()
     }
 }
@@ -763,6 +763,31 @@ impl Connection {
             ));
         }
         Ok(self.handle)
+    }
+
+    /// Whether the connection is still usable: its event loop is open, and
+    /// the core has not closed it after a send timed out, the server went
+    /// away mid-exchange, or the loop read its hang-up. A peer gone since
+    /// the last exchange shows once [`Poll::run_for`] reads its hang-up, or
+    /// at the next send, which fails. Asks nothing of the network.
+    ///
+    /// ```no_run
+    /// // Needs a server: rayforce -p 5000
+    /// use rayforce::{ipc, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let opts = ipc::ConnectOptions::default();
+    ///     let mut conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &opts)?;
+    ///     if !conn.is_alive() {
+    ///         conn = ipc::Connection::connect(rt, "127.0.0.1:5000", &opts)?;
+    ///     }
+    ///     conn.execute("(+ 1 2)")?;
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        self.live_handle().is_ok()
     }
 
     /// Send `msg` for the server to evaluate, and return without waiting: the

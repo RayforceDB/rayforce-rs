@@ -635,6 +635,7 @@ fn send_timeout_expires_and_closes_the_client() {
             &ipc::ConnectOptions::default(),
         )
         .unwrap();
+        assert!(client.is_alive());
 
         let budget = Duration::from_millis(200);
         let started = Instant::now();
@@ -665,6 +666,7 @@ fn send_timeout_expires_and_closes_the_client() {
             format!("{client:?}").ends_with("open: false, .. }"),
             "{client:?}"
         );
+        assert!(!client.is_alive());
         Ok(())
     })
     .unwrap();

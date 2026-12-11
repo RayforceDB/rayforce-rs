@@ -400,7 +400,7 @@ impl std::fmt::Debug for Connection {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Connection")
             .field("addr", &self.addr)
-            .field("open", &!self.shut.get())
+            .field("open", &self.is_alive())
             .finish_non_exhaustive()
     }
 }
@@ -586,6 +586,29 @@ impl Connection {
     pub fn send(&self, msg: impl TryInto<Value, Error: Into<Error>>) -> Result<Value> {
         let msg: Value = msg.try_into().map_err(Into::into)?;
         self.exchange(&encode(&msg, MsgType::Sync)?)
+    }
+
+    /// Whether the connection is still usable: no exchange on it has failed,
+    /// which shuts it. A peer gone since the last exchange shows at the next
+    /// one, which fails and shuts it. Asks nothing of the network.
+    ///
+    /// ```no_run
+    /// // Needs a q process listening on port 5010.
+    /// use rayforce::{q, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let opts = q::ConnectOptions::default();
+    ///     let mut conn = q::Connection::connect(rt, "localhost:5010", &opts)?;
+    ///     if conn.execute("1+1").is_err() && !conn.is_alive() {
+    ///         conn = q::Connection::connect(rt, "localhost:5010", &opts)?;
+    ///     }
+    ///     conn.execute("1+1")?;
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        !self.shut.get()
     }
 
     /// Close the connection now rather than on drop. A failed `close(2)` is

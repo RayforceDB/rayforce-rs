@@ -687,6 +687,15 @@ impl fmt::Debug for Error {
     }
 }
 
+/// An error of `code` alone, with no message, as `std::io::Error` is made
+/// from an `io::ErrorKind`: `Err(ErrorCode::Limit.into())`. It prints the
+/// code's word, `limit`, and allocates nothing.
+impl From<ErrorCode> for Error {
+    fn from(code: ErrorCode) -> Self {
+        Self::fixed(code, &"")
+    }
+}
+
 /// A conversion that cannot fail, such as widening a handle, meets the
 /// argument rule's `Error: Into<Error>` bound through this impl.
 impl From<std::convert::Infallible> for Error {
