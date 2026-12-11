@@ -3,9 +3,9 @@
 
 use crate::error::{Error, ErrorCode, Result};
 use crate::text::{Text, TextBuf};
-use crate::types::{Str, Sym, Table, Type, Vector, B8, F32, F64, I16, I32, I64, U8};
+use crate::types::{Guid, Str, Sym, Table, Type, Vector, B8, F32, F64, I16, I32, I64, U8};
 use crate::value::Value;
-use ::serde::de::value::BytesDeserializer;
+use ::serde::de::value::{BytesDeserializer, SeqDeserializer};
 use ::serde::de::Visitor;
 use ::serde::de::{DeserializeOwned, DeserializeSeed, Deserializer, IntoDeserializer, MapAccess};
 use ::serde::forward_to_deserialize_any;
@@ -24,6 +24,7 @@ use ::serde::forward_to_deserialize_any;
 /// | `B8` | `bool` |
 /// | `U8`, `I16`, `I32`, `I64` | the matching integer |
 /// | `F32`, `F64` | the matching float |
+/// | `Guid` | its 16 bytes: `bytes`, or a sequence of `u8` to a target that asks for one, as `[u8; 16]` does |
 /// | `Sym`, `Str` | `str`, refused with [`ErrorCode::Domain`] when not UTF-8; `bytes`, as they are, to a target that asks for bytes |
 /// | the element's null | `none` |
 ///
@@ -188,7 +189,10 @@ macro_rules! fixed_cells {
         }
     };
 }
-fixed_cells!(B8 => Bool, U8 => U8, I16 => I16, I32 => I32, I64 => I64, F32 => F32, F64 => F64);
+fixed_cells!(
+    B8 => Bool, U8 => U8, I16 => I16, I32 => I32, I64 => I64, F32 => F32, F64 => F64,
+    Guid => Guid,
+);
 
 /// Cell `idx` of `cells`, read only when the target asks for it: a column
 /// the target ignores is never read.
@@ -219,14 +223,22 @@ impl<'de> Deserializer<'de> for At<'_> {
         self.deserialize_bytes(visitor)
     }
 
+    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        self.cells
+            .read(self.idx, |cell| cell.deserialize_seq(visitor))
+    }
+
+    fn deserialize_tuple<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value> {
+        self.deserialize_seq(visitor)
+    }
+
     fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
         visitor.visit_unit()
     }
 
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
-        identifier
+        unit unit_struct newtype_struct tuple_struct map struct enum identifier
     }
 }
 
@@ -240,6 +252,7 @@ enum Cell<'t> {
     I64(i64),
     F32(f32),
     F64(f64),
+    Guid([u8; 16]),
     Text(&'t Text),
 }
 
@@ -263,6 +276,7 @@ impl<'de> Deserializer<'de> for Cell<'_> {
             Self::I64(x) => visitor.visit_i64(x),
             Self::F32(x) => visitor.visit_f32(x),
             Self::F64(x) => visitor.visit_f64(x),
+            Self::Guid(g) => visitor.visit_bytes(&g),
             Self::Text(t) => visitor.visit_str(t.as_str()?),
         }
     }
@@ -290,9 +304,23 @@ impl<'de> Deserializer<'de> for Cell<'_> {
         self.deserialize_bytes(visitor)
     }
 
+    /// A GUID's 16 bytes one `u8` at a time, for a target that reads bytes
+    /// as a sequence, as `[u8; 16]` does; any other cell as
+    /// `deserialize_any` offers it.
+    fn deserialize_seq<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value> {
+        match self {
+            Self::Guid(g) => SeqDeserializer::new(g.into_iter()).deserialize_any(visitor),
+            cell => cell.deserialize_any(visitor),
+        }
+    }
+
+    fn deserialize_tuple<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value> {
+        self.deserialize_seq(visitor)
+    }
+
     forward_to_deserialize_any! {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        unit unit_struct newtype_struct seq tuple tuple_struct map struct enum
-        identifier ignored_any
+        unit unit_struct newtype_struct tuple_struct map struct enum identifier
+        ignored_any
     }
 }

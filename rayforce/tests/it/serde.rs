@@ -3,7 +3,7 @@
 
 use rayforce::serde::from_table;
 use rayforce::text::{string, sym};
-use rayforce::types::{Str, Sym, Table, Vector, B8, F32, I16, I32, U8};
+use rayforce::types::{Guid, Str, Sym, Table, Vector, B8, F32, I16, I32, U8};
 use rayforce::{ErrorCode, Runtime, Value};
 use serde::Deserialize;
 
@@ -223,4 +223,31 @@ fn text_that_is_not_utf8_reads_as_bytes_and_is_refused_as_str() {
         Ok(())
     })
     .unwrap();
+}
+
+#[test]
+fn a_guid_cell_reads_as_its_16_bytes() {
+    #[derive(Debug, PartialEq, Deserialize)]
+    struct Order {
+        id: Option<[u8; 16]>,
+        raw: Bytes,
+    }
+    let rows = Runtime::scope(|_rt| {
+        let ids = [Guid::try_from([7; 16])?, Guid::NULL];
+        let raws = [Guid::try_from([1; 16])?, Guid::try_from([2; 16])?];
+        let t = rayforce::table! { "id" => ids, "raw" => raws }?;
+        from_table::<Order>(&t)
+    })
+    .unwrap();
+    let want = [
+        Order {
+            id: Some([7; 16]),
+            raw: Bytes(vec![1; 16]),
+        },
+        Order {
+            id: None,
+            raw: Bytes(vec![2; 16]),
+        },
+    ];
+    assert_eq!(rows, want);
 }
