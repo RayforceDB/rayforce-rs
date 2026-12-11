@@ -790,7 +790,8 @@ struct Shared {
     stop: AtomicBool,
 }
 
-/// The request log: the last `cap` ends, and how many it pushed out.
+/// The request log: the last `cap` ends, and how many it pushed out. A
+/// `cap` of 0 is the log off, which keeps nothing.
 struct Log {
     cap: usize,
     ends: VecDeque<RequestEnd>,
@@ -806,8 +807,17 @@ impl Log {
         }
     }
 
-    /// Keep `end`, pushing out the oldest one when the log is full.
+    /// Whether the log keeps ends at all.
+    fn is_on(&self) -> bool {
+        self.cap > 0
+    }
+
+    /// Keep `end`, pushing out the oldest one when the log is full; nothing
+    /// while the log is off.
     fn push(&mut self, end: RequestEnd) {
+        if !self.is_on() {
+            return;
+        }
         if self.ends.len() == self.cap {
             self.ends.pop_front();
             self.dropped += 1;
@@ -872,7 +882,8 @@ impl Shared {
         let Some(run) = ({ lock(&self.running).take() }) else {
             return;
         };
-        if lock(&self.log).cap == 0 {
+        // Nothing of the request is formatted or copied for a log that is off.
+        if !lock(&self.log).is_on() {
             return;
         }
         let duration = self.clock.now().saturating_duration_since(run.time_started);
