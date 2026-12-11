@@ -25,6 +25,16 @@ fi
 current="$(git show origin/dev:Cargo.toml | sed -n 's/^version = "\(.*\)"$/\1/p' | head -1)"
 [ "$current" != "$version" ] || die "dev is already at $version"
 
+# A pre-release does not deploy the docs site (.github/workflows/docs.yml), so
+# the guide's install lines first go live with the next stable release, and
+# must name it by then. The changelog page only includes the root CHANGELOG.md,
+# so released pre-releases there are not matched; README.md stays out, as its
+# docs.rs links name a caret requirement a stable release satisfies.
+if [[ "$version" != *-* ]] &&
+  git grep -nE '[0-9]+\.[0-9]+\.[0-9]+-(alpha|beta|rc)\.[0-9]+' origin/dev -- docs/docs/content >&2; then
+  die "the guide names a pre-release (above), and $version is the release that deploys it: on dev, set each line to \"${version%%.*}\" or \`cargo add rayforce\`, and drop the pre-release paragraph"
+fi
+
 # What is released must be written down: stop if nothing sits under Unreleased.
 entries="$(git show origin/dev:CHANGELOG.md | awk '/^## Unreleased$/ { on = 1; next } /^## / { on = 0 } on && /^- /' | wc -l)"
 [ "$entries" -gt 0 ] || die "CHANGELOG.md has no entries under '## Unreleased'"

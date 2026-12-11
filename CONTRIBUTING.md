@@ -138,6 +138,10 @@ with a **merge commit**, never a squash: the merge commit's second parent is `de
 so the next release shows only what is new. A squash would leave `master` with a commit
 `dev` does not have, and the next release would show conflicts that are not real.
 
+A stable release after a pre-release first sets the guide's install lines in
+`docs/docs/content` back to the major version (`"2"`, `cargo add rayforce`) on `dev`, since
+a pre-release does not deploy the docs site; `make release` refuses until it does.
+
 The merge starts `.github/workflows/release.yml`, which runs the whole of CI again,
 publishes `rayforce-sys` and `rayforce` to crates.io, and creates the tag and the GitHub
 Release from the changelog section. Nobody pushes a tag. A published version cannot be
