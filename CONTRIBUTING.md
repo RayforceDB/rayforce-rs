@@ -9,8 +9,9 @@ goes through [SECURITY.md](SECURITY.md), not a public issue.
 
 You need a C toolchain (`make`, `clang`), `libclang` for `bindgen`,
 [rustup](https://rustup.rs), the Python that `docs/.python-version` names, with its
-`venv` module, for the docs site `make ci` builds, and `perl` and `ruby` for its test of
-the release scripts. In this repository rustup picks the compiler that
+`venv` module, for the docs site `make ci` builds, and for its test of the release scripts
+the tools the header of `scripts/test-release.sh` lists, such as `perl` and `ruby`. In
+this repository rustup picks the compiler that
 `rust-toolchain.toml` names, so you install no Rust by hand; the crates themselves build
 with the Rust that `rust-version` in `Cargo.toml` names, or later. The C core and the
 rayforce-q client are git submodules under `rayforce-sys/vendor/`:

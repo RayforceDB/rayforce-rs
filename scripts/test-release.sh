@@ -230,12 +230,23 @@ check "  prints the usage line" has "$work/release-bad-kind/err" "usage: make re
 check "  prints the grammar check-guide.sh owns" has "$work/release-bad-kind/err" "$grammar"
 check "  no gh call" no_gh bad-kind
 
+# A field of a workflow's step, found by the step's name: `run` for its script,
+# `with path` for an input. It stops the test, naming what it did not find.
+workflow_step() { # workflow, job, step name, key...
+  ruby -ryaml -e '
+    file, job, name, *keys = ARGV
+    steps = YAML.load_file(file).dig("jobs", job, "steps") || []
+    step = steps.find { |s| s["name"] == name } or
+      abort "test-release: #{file} has no step named #{name.inspect} in job #{job}"
+    value = step.dig(*keys) or abort "test-release: #{file}: step #{name.inspect} has no #{keys.join(" ")}"
+    print value
+  ' "$@"
+}
+
 # release-pr.yml: the check step's script, run as Actions runs a step that
 # names no shell, `bash -e`, where actions/checkout leaves the pull request's head.
-ruby -ryaml -e '
-  steps = YAML.load_file(ARGV[0])["jobs"]["version"]["steps"]
-  print steps.find { |s| s["name"] == "Check the pull request is a release of dev" }["run"]
-' "$repo/.github/workflows/release-pr.yml" >"$work/step.sh" || exit 1
+workflow_step "$repo/.github/workflows/release-pr.yml" version \
+  "Check the pull request is a release of dev" run >"$work/step.sh" || exit 1
 
 step_case() { # name, version, state
   local d="$work/step-$1"
@@ -391,10 +402,8 @@ usage_case "--grammar with more" --grammar HEAD
 # docs.yml and check-guide.sh agree on which versions deploy: run docs.yml's
 # step on Cargo.toml at each version, and make check-guide on a beta guide; it
 # refuses exactly the versions docs.yml deploys.
-ruby -ryaml -e '
-  steps = YAML.load_file(ARGV[0])["jobs"]["build"]["steps"]
-  print steps.find { |s| s["name"] == "Read whether the version is a pre-release" }["run"]
-' "$repo/.github/workflows/docs.yml" >"$work/docs-step.sh" || exit 1
+workflow_step "$repo/.github/workflows/docs.yml" build \
+  "Read whether the version is a pre-release" run >"$work/docs-step.sh" || exit 1
 for v in 2.0.0 3.1.4 2.0.0-beta.1 2.1.0-rc.1 2.0.0-alpha.3; do
   d="$work/agree-$v"
   seed "$d" eval "beta_guide && at_version $v"
@@ -492,8 +501,18 @@ check "no exec bit: ::error:: points above, blames no cause" blames_nothing noex
 check "no exec bit, pre-release: ::error:: points above, blames no cause" blames_nothing noexec-pre
 check "  names the version" has "$work/step-noexec-pre.out" "2.0.0-beta.8"
 
-# The Makefile's MKDOCS_YML is the one place the site's config is named: moved
-# there, it moves for mkdocs, make check-guide and make release alike.
+# docs.yml uploads the site mkdocs builds: the folder of the Makefile's
+# MKDOCS_YML, as make reads it, then site/, since mkdocs.yml sets no site_dir.
+# shellcheck disable=SC2016 # a make variable, for make to expand
+mkdocs_yml="$(cd "$repo" && make -s -f Makefile -f - mkdocs-yml <<<'mkdocs-yml: ; @echo $(MKDOCS_YML)')" || exit 1
+upload="$(workflow_step "$repo/.github/workflows/docs.yml" build "Upload artifact" with path)" || exit 1
+check "docs.yml uploads $upload, the site $mkdocs_yml builds" test "$upload" = "$(dirname "$mkdocs_yml")/site"
+no_site_dir() { [ -f "$1" ] && ! grep -q '^site_dir:' "$1"; }
+check "  $mkdocs_yml sets no site_dir" no_site_dir "$repo/$mkdocs_yml"
+
+# The Makefile's MKDOCS_YML names the site's config for mkdocs, make
+# check-guide and make release: moved there, it moves for all three. The check
+# above ties docs.yml's upload path to it.
 site_moved() {
   beta_guide
   mv docs site

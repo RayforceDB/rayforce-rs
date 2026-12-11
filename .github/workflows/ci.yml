@@ -350,8 +350,8 @@ jobs:
         run: make deny
 
   # The release scripts, run offline in scratch repositories; the header of
-  # scripts/test-release.sh lists them. It builds no Rust. The runner image
-  # carries the git, perl and ruby the test needs.
+  # scripts/test-release.sh lists them and the tools the test needs, which the
+  # runner image carries. It builds no Rust.
   release-scripts:
     runs-on: ubuntu-latest
     steps:
