@@ -783,6 +783,11 @@ impl Server {
     /// A request its client cancelled while queued, and a hook the
     /// embedding called itself, have no end here.
     ///
+    /// Drain on every turn of the loop and write each end out, so the log
+    /// holds one turn's requests between two drains. A growing
+    /// [`dropped`](Self::dropped) count says a turn ended more requests than
+    /// the log keeps:
+    ///
     /// ```
     /// use std::time::Duration;
     /// use rayforce::{ipc, Runtime};
@@ -791,8 +796,23 @@ impl Server {
     ///     // As many ends as the core's own .sys.querylog keeps.
     ///     let opts = ipc::ServeOptions::default().request_log(4096);
     ///     let server = poll.ipc().serve("127.0.0.1:0", &opts)?;
-    ///     poll.run_for(Duration::from_millis(10))?;
-    ///     assert!(server.drain().is_empty(), "no client has sent anything");
+    ///     let mut dropped = 0;
+    ///     // A server loops for as long as it serves; three turns here.
+    ///     for _ in 0..3 {
+    ///         poll.run_for(Duration::from_millis(10))?; // requests are served in here
+    ///         for end in server.drain() {
+    ///             let text = end.text.to_string_lossy();
+    ///             match end.error() {
+    ///                 Some(err) => eprintln!("{text} failed in {:?}: {err}", end.duration),
+    ///                 None => eprintln!("{text} {:?} in {:?}", end.ended, end.duration),
+    ///             }
+    ///         }
+    ///         if server.dropped() > dropped {
+    ///             eprintln!("{} ends pushed out unread", server.dropped() - dropped);
+    ///             dropped = server.dropped();
+    ///         }
+    ///     }
+    ///     assert_eq!(dropped, 0, "no client has sent anything");
     ///     Ok(())
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
