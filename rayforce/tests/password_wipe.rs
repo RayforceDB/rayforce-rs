@@ -7,11 +7,14 @@
 //! would share. The core's and rayforce-q's copies are C allocations it never
 //! sees.
 
+mod support;
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use rayforce::{ipc, q, ErrorCode, Runtime};
+use support::{free_port, PASSWORD_WIPE_PORTS};
 
 /// The password, in no other heap block: the test passes it as a `&'static
 /// str`, so the only heap copies are the ones the crate makes.
@@ -151,11 +154,7 @@ fn a_server_password_is_wiped_from_the_options_and_the_copies_serve_makes() {
         let poll = rt.poll()?;
         let opts = ipc::ServeOptions::default().password(PASSWORD);
         let q_opts = q::ServeOptions::default().password(PASSWORD);
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let port = free_port(PASSWORD_WIPE_PORTS);
         let left = freed_with_password(|| {
             // The first sets the runtime's password, the second compares
             // its own with it.

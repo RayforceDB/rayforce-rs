@@ -37,6 +37,7 @@ pub(crate) const IPC_SERVE_PORTS: u16 = 23000;
 pub(crate) const Q_SUBSCRIBE_PORTS: u16 = 24000;
 pub(crate) const LIFECYCLE_PORTS: u16 = 25000;
 pub(crate) const Q_PORTS: u16 = 27000;
+pub(crate) const PASSWORD_WIPE_PORTS: u16 = 28000;
 /// The library's own unit tests, `serve::tests`, which include this module.
 pub(crate) const SERVE_UNIT_PORTS: u16 = 26000;
 
