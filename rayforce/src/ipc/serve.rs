@@ -493,9 +493,11 @@ impl ServeOptions {
     /// oldest, and [`Server::dropped`] counts each one pushed out. Drain it
     /// at least as often as `cap` requests end to see them all. An end holds
     /// its request's text in full, so `cap` bounds the memory the log takes
-    /// by the requests' sizes, not by a byte count. The core's own query
-    /// log, `.sys.querylog`, cuts each request's text to its first 256
-    /// bytes; an end keeps it whole.
+    /// by the requests' sizes, not by a byte count. A request sent as a
+    /// value, not as text, is kept at its formatted size, about 9 bytes an
+    /// element for `(til 100000000)`, and the loop's thread formats it. The
+    /// core's own query log, `.sys.querylog`, cuts each request's text to
+    /// its first 256 bytes; an end keeps it whole.
     ///
     /// The q wire has no request log.
     ///
