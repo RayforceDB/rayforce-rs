@@ -366,7 +366,8 @@ and `q` keep theirs.
   `RequestEnd`.
 - Still compiles: `server.drain()` answers nothing unless
   `ServeOptions::request_log(n)` is set; set it, with room for the ends
-  that come between two drains, to keep the 1.x log.
+  that come between two drains, to keep the 1.x log. `request_log(4096)`
+  keeps as many ends as the core's own `.sys.querylog` keeps rows.
 
 #### Errors
 

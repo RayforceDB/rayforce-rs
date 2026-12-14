@@ -321,7 +321,7 @@ pub struct Wire<'a> {
 ///         .password("secret")
 ///         .read_only(true)
 ///         .budget(Duration::from_secs(10))
-///         .request_log(1024);
+///         .request_log(4096); // as many ends as the core's own .sys.querylog keeps
 ///     let server = rt.poll()?.ipc().serve("127.0.0.1:0", &opts)?;
 ///     Ok(())
 /// })?;
@@ -492,14 +492,17 @@ impl ServeOptions {
     /// oldest, and [`Server::dropped`] counts each one pushed out. Drain it
     /// at least as often as `cap` requests end to see them all. An end holds
     /// its request's text, a string request's in full, so `cap` bounds the
-    /// memory the log takes by the requests' sizes, not by a byte count.
+    /// memory the log takes by the requests' sizes, not by a byte count. The
+    /// core's own query log, `.sys.querylog`, cuts each request's text to
+    /// its first 256 bytes; an end keeps it whole.
     ///
     /// The q wire has no request log.
     ///
     /// ```
     /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let opts = ipc::ServeOptions::default().request_log(1024);
+    ///     // As many ends as the core's own .sys.querylog keeps.
+    ///     let opts = ipc::ServeOptions::default().request_log(4096);
     ///     let server = rt.poll()?.ipc().serve("127.0.0.1:0", &opts)?;
     ///     assert!(server.drain().is_empty());
     ///     assert_eq!(server.dropped(), 0);
@@ -541,7 +544,7 @@ impl Wire<'_> {
     ///     let poll = rt.poll()?;
     ///     let opts = ipc::ServeOptions::default()
     ///         .budget(Duration::from_secs(10))
-    ///         .request_log(1024);
+    ///         .request_log(4096); // as many ends as the core's own .sys.querylog keeps
     ///     let server = poll.ipc().serve("127.0.0.1:0", &opts)?;
     ///     println!("serving on {}", server.local_addr());
     ///     // A server runs the loop for as long as it serves; three slices here.
@@ -770,10 +773,12 @@ impl Server {
         self.local_addr
     }
 
-    /// The requests that ended since the last call and the
+    /// Nothing unless the server was served with
+    /// [`ServeOptions::request_log`]: the log is off by default.
+    ///
+    /// With it, the requests that ended since the last call and the
     /// [request log](ServeOptions::request_log) still holds, oldest first,
-    /// each handed back once. Nothing unless the server was served with
-    /// `ServeOptions::request_log(cap)`.
+    /// each handed back once.
     ///
     /// A request its client cancelled while queued, and a hook the
     /// embedding called itself, have no end here.
@@ -783,7 +788,8 @@ impl Server {
     /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let opts = ipc::ServeOptions::default().request_log(1024);
+    ///     // As many ends as the core's own .sys.querylog keeps.
+    ///     let opts = ipc::ServeOptions::default().request_log(4096);
     ///     let server = poll.ipc().serve("127.0.0.1:0", &opts)?;
     ///     poll.run_for(Duration::from_millis(10))?;
     ///     assert!(server.drain().is_empty(), "no client has sent anything");

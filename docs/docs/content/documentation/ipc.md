@@ -539,7 +539,7 @@ Runtime::scope(|rt| {
     let poll = rt.poll()?;
     let opts = ipc::ServeOptions::default()
         .budget(Duration::from_secs(10))
-        .request_log(1024);
+        .request_log(4096); // as many ends as the core's own .sys.querylog keeps
     let ipc = poll.ipc().serve("127.0.0.1:5011", &opts)?;
     loop {
         poll.run_for(Duration::from_millis(100))?;   // requests are served in here
