@@ -119,12 +119,8 @@ impl Value {
 /// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
 /// and when the core cannot allocate the atom, as `Box`'s does.
 impl<E: FixedElem> From<E> for Value {
-    #[expect(
-        clippy::panic,
-        reason = "From has no Result: failing to allocate panics, as Box's does"
-    )]
     fn from(e: E) -> Self {
-        Self::try_atom(e).unwrap_or_else(|err| panic!("rayforce: failed to construct atom: {err}"))
+        Self::try_atom(e).unwrap_or_else(|err| err.into_panic("construct atom"))
     }
 }
 
@@ -330,8 +326,28 @@ impl Value {
     }
 }
 
-/// Atom reads into each element newtype, null included: they fail only on an
-/// atom of another type.
+/// The read out of an owned value, as `TryFrom<&Value>` reads it, for each
+/// `$t` that has one, so `rt.eval(src)?.try_into()?` types an answer with
+/// no `&`. The value is dropped after the read.
+macro_rules! owned_reads {
+    ($($t:ty),+ $(,)?) => {$(
+        /// As the read out of a borrowed value.
+        ///
+        /// # Errors
+        ///
+        /// As `TryFrom<&Value>`'s.
+        impl TryFrom<Value> for $t {
+            type Error = Error;
+            fn try_from(v: Value) -> Result<Self> {
+                Self::try_from(&v)
+            }
+        }
+    )+};
+}
+pub(crate) use owned_reads;
+
+/// Atom reads into each element newtype, null included, from a borrowed and
+/// an owned value: they fail only on an atom of another type.
 macro_rules! newtype_reads {
     ($($t:ty),+) => {$(
         /// The atom's value, null included.
@@ -345,13 +361,15 @@ macro_rules! newtype_reads {
                 v.atom()
             }
         }
+        owned_reads!($t);
     )+};
 }
 newtype_reads!(B8, U8, I16, I32, I64, F32, F64, Date, Time, Timestamp, Timespan, Guid);
 
-/// Atom reads into a native and its `Option`, through the newtype `$e`. The
-/// `Option` reads a null as `None`; the native refuses it with "expected
-/// i64, found null". Neither ever answers the reserved value as a number.
+/// Atom reads into a native and its `Option`, through the newtype `$e`, from
+/// a borrowed and an owned value. The `Option` reads a null as `None`; the
+/// native refuses it with "expected i64, found null". Neither ever answers
+/// the reserved value as a number.
 macro_rules! native_reads {
     ($($t:ty => $e:ident),+ $(,)?) => {$(
         /// The atom's value, `None` for the untyped null or the atom's null.
@@ -379,41 +397,10 @@ macro_rules! native_reads {
                     .ok_or_else(|| Error::mismatch(const { &Type::Atom(Elem::$e).name() }, Type::Null))
             }
         }
+        owned_reads!($t, Option<$t>);
     )+};
 }
 native_reads!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F32, f64 => F64);
-
-/// The read out of an owned value, as `TryFrom<&Value>` reads it, for each
-/// `$t` that has one, so `rt.eval(src)?.try_into()?` types an answer with
-/// no `&`. The value is dropped after the read.
-macro_rules! owned_reads {
-    ($($t:ty),+ $(,)?) => {$(
-        /// As the read out of a borrowed value.
-        ///
-        /// # Errors
-        ///
-        /// As `TryFrom<&Value>`'s.
-        impl TryFrom<Value> for $t {
-            type Error = Error;
-            fn try_from(v: Value) -> Result<Self> {
-                Self::try_from(&v)
-            }
-        }
-    )+};
-}
-pub(crate) use owned_reads;
-
-owned_reads!(B8, U8, I16, I32, I64, F32, F64, Date, Time, Timestamp, Timespan, Guid);
-owned_reads!(bool, u8, i16, i32, i64, f32, f64);
-owned_reads!(
-    Option<bool>,
-    Option<u8>,
-    Option<i16>,
-    Option<i32>,
-    Option<i64>,
-    Option<f32>,
-    Option<f64>,
-);
 
 // ---- time ----
 

@@ -276,15 +276,10 @@ impl TryFrom<&Value> for Symbol {
 /// and when the core cannot intern the text or allocate the atom, as `Box`'s
 /// does.
 impl From<Symbol> for Value {
-    #[expect(
-        clippy::panic,
-        reason = "From has no Result: failing to allocate panics, as Box's does"
-    )]
     fn from(s: Symbol) -> Self {
         // A `Symbol` is read from a symbol that is not the null, so its text
         // is not empty, the one refusal `sym` has beyond the core's.
-        Self::try_from(sym(&s))
-            .unwrap_or_else(|err| panic!("rayforce: failed to construct atom: {err}"))
+        Self::try_from(sym(&s)).unwrap_or_else(|err| err.into_panic("construct atom"))
     }
 }
 
