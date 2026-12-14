@@ -869,30 +869,50 @@ fn byte_vectors_collect_and_extend() {
     .unwrap();
 }
 
-/// `cells` boxes each item of a vector or a list as a `Value`, nulls
+/// `cells` yields each item of a vector or a list as a `Value`, nulls
 /// included, for a dump that does not know the kind it reads.
 #[test]
 fn cells_box_each_item_of_a_vector_or_a_list() {
     Runtime::scope(|rt| {
         let longs = rt.eval("[1 0Nl 3]")?.cells()?;
         let read: Vec<Option<i64>> = longs
-            .into_iter()
-            .map(Option::<i64>::try_from)
+            .map(|c| Option::<i64>::try_from(c?))
             .collect::<rayforce::Result<_>>()?;
         assert_eq!(read, [Some(1), None, Some(3)]);
 
         let syms = rt.eval("['a 'b]")?.cells()?;
         let texts: Vec<String> = syms
-            .into_iter()
-            .map(String::try_from)
+            .map(|c| String::try_from(c?))
             .collect::<rayforce::Result<_>>()?;
         assert_eq!(texts, ["a", "b"]);
 
         let mixed = rt.eval("(list 1 'a \"s\")")?.cells()?;
-        let shown: Vec<String> = mixed.iter().map(ToString::to_string).collect();
+        let shown: Vec<String> = mixed
+            .map(|c| c.map(|v| v.to_string()))
+            .collect::<rayforce::Result<_>>()?;
         assert_eq!(shown, ["1", "a", "\"s\""]);
 
-        assert!(rt.eval("(til 0)")?.cells()?.is_empty());
+        assert_eq!(rt.eval("(til 0)")?.cells()?.len(), 0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `cells` is a view: its length is the item count before any item is
+/// boxed, and it reads from either end.
+#[test]
+fn cells_is_a_lazy_view_from_either_end() {
+    Runtime::scope(|rt| {
+        let mut cells = rt.eval("[10 20 30 40]")?.cells()?;
+        assert_eq!(cells.len(), 4);
+        assert_eq!(i64::try_from(cells.next_back().unwrap()?)?, 40);
+        assert_eq!(i64::try_from(cells.next().unwrap()?)?, 10);
+        assert_eq!(cells.len(), 2);
+        let rest = cells.clone();
+        assert_eq!(i64::try_from(cells.next_back().unwrap()?)?, 30);
+        assert_eq!(i64::try_from(cells.next().unwrap()?)?, 20);
+        assert!(cells.next().is_none() && cells.next_back().is_none());
+        assert_eq!(rest.len(), 2);
         Ok(())
     })
     .unwrap();

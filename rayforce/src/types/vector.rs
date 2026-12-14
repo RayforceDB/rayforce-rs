@@ -761,6 +761,62 @@ impl<E: FixedElem> DoubleEndedIterator for VectorIter<'_, E> {
 impl<E: FixedElem> ExactSizeIterator for VectorIter<'_, E> {}
 impl<E: FixedElem> FusedIterator for VectorIter<'_, E> {}
 
+/// The items of a vector or a list as [`Value`]s, from
+/// [`Value::cells`]: each boxed as the iterator reaches it. It holds its own
+/// reference to the vector or list.
+///
+/// An item is `Err` when the core cannot box it, the errors
+/// [`Value::cells`] names.
+#[derive(Debug, Clone)]
+pub struct CellsIter {
+    items: Value,
+    front: usize,
+    back: usize,
+}
+
+impl CellsIter {
+    /// A cursor over all of `items`, which the caller knows to be a vector
+    /// or a list. Anything else yields one `Err` per counted item, never
+    /// undefined behaviour: `element` checks again.
+    pub(crate) fn over(items: Value) -> Self {
+        let back = items.count();
+        Self {
+            items,
+            front: 0,
+            back,
+        }
+    }
+}
+
+impl Iterator for CellsIter {
+    type Item = Result<Value>;
+    fn next(&mut self) -> Option<Result<Value>> {
+        if self.front == self.back {
+            return None;
+        }
+        let item = self.items.element(self.front);
+        self.front += 1;
+        Some(item)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = self.back - self.front;
+        (n, Some(n))
+    }
+}
+
+impl DoubleEndedIterator for CellsIter {
+    fn next_back(&mut self) -> Option<Result<Value>> {
+        if self.front == self.back {
+            return None;
+        }
+        self.back -= 1;
+        Some(self.items.element(self.back))
+    }
+}
+
+impl ExactSizeIterator for CellsIter {}
+impl FusedIterator for CellsIter {}
+
 /// The cells of one append: up to [`CHUNK`] elements gathered on the stack,
 /// so `collect` and `extend` hand the core a run at a time and Rust's
 /// allocator holds no copy of the vector.
@@ -927,14 +983,19 @@ impl Value {
     /// items as they are. For a dump that reads a value of any kind; the
     /// `iter` of a typed vector boxes nothing.
     ///
+    /// A view, not a copy: each item is boxed as the iterator reaches it,
+    /// none up front, and its `len` is the count of items left.
+    ///
     /// ```
-    /// use rayforce::{Runtime, Value};
+    /// use rayforce::{ErrorCode, Runtime};
     ///
     /// Runtime::scope(|rt| {
     ///     let cells = rt.eval("[1 0Nl 3]")?.cells()?;
-    ///     let longs = cells.into_iter().map(Option::<i64>::try_from);
+    ///     assert_eq!(cells.len(), 3);
+    ///     let longs = cells.map(|c| Option::<i64>::try_from(c?));
     ///     assert_eq!(longs.collect::<rayforce::Result<Vec<_>>>()?, [Some(1), None, Some(3)]);
-    ///     assert!(rt.eval("(dict [a] [1])")?.cells().is_err());
+    ///     let err = rt.eval("(dict [a] [1])")?.cells().unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Type);
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -943,21 +1004,28 @@ impl Value {
     /// # Errors
     ///
     /// [`ErrorCode::Type`] for anything but a vector or a list: an atom, a
-    /// dict or a table. [`ErrorCode::Oom`] when the core cannot allocate an
-    /// atom or make a loaded symbol's text, and [`ErrorCode::Corrupt`] for a
-    /// loaded symbol outside its file's symbol table.
-    pub fn cells(&self) -> Result<Vec<Self>> {
-        if !self.is_vec_or_list() {
-            return Err(Error::mismatch(&"vector or LIST", self.ty()));
+    /// dict or a table. Each item is a `Result` of its own:
+    /// [`ErrorCode::Oom`] when the core cannot allocate an atom or make a
+    /// loaded symbol's text, and [`ErrorCode::Corrupt`] for a loaded symbol
+    /// outside its file's symbol table.
+    pub fn cells(&self) -> Result<CellsIter> {
+        self.vec_or_list()?;
+        Ok(CellsIter::over(self.clone()))
+    }
+
+    /// `Ok` for a vector or a list, else the one mismatch error that
+    /// [`cells`](Self::cells) and [`element`](Self::element) answer.
+    fn vec_or_list(&self) -> Result<()> {
+        if self.is_vec_or_list() {
+            Ok(())
+        } else {
+            Err(Error::mismatch(&"vector or LIST", self.ty()))
         }
-        (0..self.count()).map(|idx| self.element(idx)).collect()
     }
 
     /// Box element `idx` of a vector or a list as a [`Value`]. Bounds-checked.
     pub(crate) fn element(&self, idx: usize) -> Result<Self> {
-        if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
-            return Err(Error::mismatch(&"vector or LIST", self.ty()));
-        }
+        self.vec_or_list()?;
         let n = self.count();
         if idx >= n {
             return Err(Error::msg(

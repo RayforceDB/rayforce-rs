@@ -5,7 +5,7 @@ use crate::error::{owned, Error, ErrorCode, Result};
 use crate::expr::Operation;
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, eval_value};
-use crate::types::Dict;
+use crate::types::{CellsIter, Dict};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
@@ -197,10 +197,8 @@ impl Value<Dict> {
     #[must_use]
     pub fn iter(&self) -> DictIter {
         DictIter {
-            keys: self.keys(),
-            values: self.values(),
-            front: 0,
-            back: self.len(),
+            keys: CellsIter::over(self.keys()),
+            values: CellsIter::over(self.values()),
         }
     }
 
@@ -295,10 +293,8 @@ impl Value {
 /// (a corrupt file).
 #[derive(Debug, Clone)]
 pub struct DictIter {
-    keys: Value,
-    values: Value,
-    front: usize,
-    back: usize,
+    keys: CellsIter,
+    values: CellsIter,
 }
 
 impl DictIter {
@@ -306,38 +302,28 @@ impl DictIter {
         clippy::panic,
         reason = "Iterator has no Result; boxing an element in range fails only when the core cannot allocate or reads a corrupt symbol"
     )]
-    fn entry(&self, idx: usize) -> (Value, Value) {
-        let pair = self
-            .keys
-            .element(idx)
-            .and_then(|k| self.values.element(idx).map(|v| (k, v)));
-        pair.unwrap_or_else(|e| panic!("rayforce: dict entry {idx}: {e}"))
+    fn entry(key: Option<Result<Value>>, value: Option<Result<Value>>) -> Option<(Value, Value)> {
+        let pair = match (key?, value?) {
+            (Ok(k), Ok(v)) => Ok((k, v)),
+            (Err(e), _) | (_, Err(e)) => Err(e),
+        };
+        Some(pair.unwrap_or_else(|e| panic!("rayforce: dict entry: {e}")))
     }
 }
 
 impl Iterator for DictIter {
     type Item = (Value, Value);
     fn next(&mut self) -> Option<(Value, Value)> {
-        if self.front == self.back {
-            return None;
-        }
-        let entry = self.entry(self.front);
-        self.front += 1;
-        Some(entry)
+        Self::entry(self.keys.next(), self.values.next())
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let n = self.back - self.front;
-        (n, Some(n))
+        self.keys.size_hint()
     }
 }
 
 impl DoubleEndedIterator for DictIter {
     fn next_back(&mut self) -> Option<(Value, Value)> {
-        if self.front == self.back {
-            return None;
-        }
-        self.back -= 1;
-        Some(self.entry(self.back))
+        Self::entry(self.keys.next_back(), self.values.next_back())
     }
 }
 

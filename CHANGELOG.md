@@ -32,7 +32,7 @@ and `q` keep theirs.
   `Vector`, `Kind` and `Typed`, the element types `B8`, `U8`, `I16`, `I32`,
   `I64`, `F32`, `F64`, `Date`, `Time`, `Timestamp`, `Timespan` and `Sym`,
   and `Type`, `Elem`, `FixedElem`, `VectorIter`, `ListIter`, `DictIter`,
-  `IntoArgs` and `WithCapacity`; `rayforce::text` holds `sym`, `string`,
+  `CellsIter`, `IntoArgs` and `WithCapacity`; `rayforce::text` holds `sym`, `string`,
   `SymText`, `StrText`, `Symbol`, `Text`, `TextBuf` and `TextIter`; and
   `rayforce::expr` holds `Order`.
 
@@ -498,12 +498,17 @@ and `q` keep theirs.
   `String::from(symbol)` keeps its allocation, and `Value::from(symbol)`
   writes it back as a symbol atom.
 
-- **`Value::cells()` boxes each item of a vector or a list as a `Value`.**
+- **`Value::cells()` walks the items of a vector or a list as `Value`s.**
   A dump that reads a value of any kind had to narrow it to each vector
-  kind and to a list before it could walk the items. `v.cells()?` answers
-  one `Value` per item, a vector's elements as atoms, nulls included, and a
-  list's items as they are, each read with `try_into`; an atom, a dict or a
-  table is refused with `ErrorCode::Type`.
+  kind and to a list before it could walk the items. `v.cells()?` is a lazy
+  view, a `CellsIter`, that boxes nothing up front: it yields a
+  `Result<Value>` per item as it reaches it, a vector's elements as atoms,
+  nulls included, and a list's items as they are, each read with
+  `try_into`. It reads from either end and its `len` is the count left. An
+  item is `Err` when the core cannot box it (`ErrorCode::Oom`, or
+  `ErrorCode::Corrupt` for a loaded symbol outside its file's symbol
+  table); an atom, a dict or a table is refused up front with
+  `ErrorCode::Type`.
 
 - **`Timestamp` and `Timespan` convert to and from std's `SystemTime` and
   `Duration`, with no feature.** `Timestamp::try_from(SystemTime)` and
