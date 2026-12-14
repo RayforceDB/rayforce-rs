@@ -3,7 +3,7 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
-## Unreleased
+## 2.0.0-beta.1 - 2026-12-14
 
 ### Migrating from 1.x
 
