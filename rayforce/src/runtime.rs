@@ -671,20 +671,21 @@ impl Runtime {
         eval_value(ast)
     }
 
-    /// The value bound to the global `name`, or `None` when nothing is bound
-    /// to it.
+    /// The value bound to the global `name`, of unknown kind:
+    /// `.try_into()` types it.
     ///
     /// The answer is a new handle to the bound value, which rebinding the
     /// name later does not change. A builtin's name, such as `+`, answers the
     /// builtin.
     ///
     /// ```
-    /// use rayforce::Runtime;
+    /// use rayforce::{ErrorCode, Runtime};
     ///
     /// Runtime::scope(|rt| {
-    ///     assert!(rt.get_global("x")?.is_none());
+    ///     assert_eq!(rt.get_global("x").unwrap_err().code(), ErrorCode::Name);
     ///     rt.eval("(set x 7)")?;
-    ///     assert_eq!(rt.get_global("x")?.map(|v| v.to_string()).as_deref(), Some("7"));
+    ///     let x: i64 = rt.get_global("x")?.try_into()?;
+    ///     assert_eq!(x, 7);
     ///     Ok(())
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
@@ -692,10 +693,11 @@ impl Runtime {
     ///
     /// # Errors
     ///
-    /// [`ErrorCode::Domain`] for an empty name; the bound error's code when
-    /// the global holds an error, and [`ErrorCode::Oom`] when the core
-    /// cannot intern the name.
-    pub fn get_global(&self, name: &str) -> Result<Option<Value>> {
+    /// [`ErrorCode::Name`] when nothing is bound to `name`, as the engine
+    /// refuses an unbound name in an expression; [`ErrorCode::Domain`] for an
+    /// empty name; the bound error's code when the global holds an error, and
+    /// [`ErrorCode::Oom`] when the core cannot intern the name.
+    pub fn get_global(&self, name: &str) -> Result<Value> {
         get_global(name)
     }
 
@@ -711,7 +713,7 @@ impl Runtime {
     /// # use rayforce::types::{Elem, Type};
     /// # rayforce::Runtime::scope(|rt| {
     /// rt.set_global("x", 42)?;
-    /// assert_eq!(rt.get_global("x")?.unwrap().ty(), Type::Atom(Elem::I64));
+    /// assert_eq!(rt.get_global("x")?.ty(), Type::Atom(Elem::I64));
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -1101,7 +1103,7 @@ pub(crate) fn set_global<K: Kind>(name: &str, value: &Value<K>) -> Result<()> {
 
 /// [`Runtime::get_global`], for the crate's own callers. Requires a live
 /// [`Runtime`] on this thread.
-pub(crate) fn get_global(name: &str) -> Result<Option<Value>> {
+pub(crate) fn get_global(name: &str) -> Result<Value> {
     assert_on_runtime_thread("get_global");
     refuse_empty_name("get_global", name)?;
     let id = crate::text::intern(name)?;
@@ -1109,7 +1111,10 @@ pub(crate) fn get_global(name: &str) -> Result<Option<Value>> {
     // binding's own value, borrowed, or NULL.
     let v = unsafe { sys::ray_env_get(id) };
     if v.is_null() {
-        return Ok(None);
+        return Err(Error::msg(
+            ErrorCode::Name,
+            format!("global not found: {name}"),
+        ));
     }
     // SAFETY: `v` is not null, and live while the binding is unchanged.
     if unsafe { crate::raw::is_err(v) } {
@@ -1123,7 +1128,7 @@ pub(crate) fn get_global(name: &str) -> Result<Option<Value>> {
     // SAFETY: the binding's value, live until the name is rebound, which no
     // code runs to do before this retain; on the runtime's thread (asserted
     // above).
-    Ok(Some(unsafe { Value::from_borrowed(v) }))
+    Ok(unsafe { Value::from_borrowed(v) })
 }
 
 /// [`Runtime::eval`], for the crate's own callers. Requires a live [`Runtime`]

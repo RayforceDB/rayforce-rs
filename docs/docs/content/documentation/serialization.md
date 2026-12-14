@@ -117,7 +117,7 @@ Runtime::scope(|rt| {
     let restored: Value<Table> = Value::deserialize(rt, &bytes)?.try_into()?;
 
     assert_eq!(restored.shape(), (2, 2));
-    let px: Value<Vector<F64>> = restored.column("px")?.expect("a px column").try_into()?;
+    let px: Value<Vector<F64>> = restored.column("px")?.try_into()?;
     assert_eq!(px.iter().map(F64::get).collect::<Vec<_>>(), [Some(100.0), Some(200.0)]);
     Ok(())
 })?;

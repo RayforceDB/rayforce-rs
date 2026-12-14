@@ -204,6 +204,32 @@ fn text_and_guid_convert_through_the_std_traits() {
     .unwrap();
 }
 
+/// An owned value reads as the borrowed one does, so the answer of an
+/// eval types with `.try_into()` and no `&`.
+#[test]
+fn an_owned_value_reads_as_a_borrowed_one() {
+    Runtime::scope(|rt| {
+        let long: i64 = rt.eval("42")?.try_into()?;
+        assert_eq!(long, 42);
+        let none: Option<i64> = rt.eval("0Nl")?.try_into()?;
+        assert_eq!(none, None);
+        let float: f64 = rt.eval("1.5")?.try_into()?;
+        assert_eq!(float, 1.5);
+        let yes: bool = rt.eval("true")?.try_into()?;
+        assert!(yes);
+        let date: Date = rt.eval("2001.01.01")?.try_into()?;
+        assert_eq!(date.get(), Some(366));
+        let text: String = rt.eval("'AAPL")?.try_into()?;
+        assert_eq!(text, "AAPL");
+        let null_text: Option<String> = rt.eval("\"\"")?.try_into()?;
+        assert_eq!(null_text, None);
+        let err = i64::try_from(rt.eval("1.5")?).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn matches_engine_evaluation() {
     Runtime::scope(|rt| {

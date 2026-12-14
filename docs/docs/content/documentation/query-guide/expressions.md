@@ -412,7 +412,7 @@ native handler or a lambda set with `set_global`:
 rt.eval("(set twice (fn [x] (* x 2)))")?;
 let e = rayforce::expr::call("twice", [col("size")]);
 let r = t.select().agg("double", e).execute()?;
-let double: Value<Vector<I64>> = r.column("double")?.unwrap().try_into()?;
+let double: Value<Vector<I64>> = r.column("double")?.try_into()?;
 assert_eq!(double.get(0).unwrap().get(), Some(20));
 # Ok(())
 # }).unwrap();
@@ -444,7 +444,7 @@ let r = t
     .select()
     .agg("sector", Expr::op(Operation::At, [col("sector"), col("sym")]))
     .execute()?;
-let sector: Value<Vector<I64>> = r.column("sector")?.unwrap().try_into()?;
+let sector: Value<Vector<I64>> = r.column("sector")?.try_into()?;
 assert_eq!(sector.get(0).unwrap().get(), Some(1));
 # Ok(())
 # }).unwrap();

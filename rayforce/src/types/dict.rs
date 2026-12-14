@@ -5,7 +5,7 @@ use crate::error::{owned, Error, ErrorCode, Result};
 use crate::expr::Operation;
 use crate::raw;
 use crate::runtime::{assert_on_runtime_thread, eval_value};
-use crate::types::Dict;
+use crate::types::{CellsIter, Dict};
 use crate::value::Value;
 use rayforce_sys as sys;
 use std::iter::FusedIterator;
@@ -196,12 +196,7 @@ impl Value<Dict> {
     /// The iterator panics where [`DictIter`] says.
     #[must_use]
     pub fn iter(&self) -> DictIter {
-        DictIter {
-            keys: self.keys(),
-            values: self.values(),
-            front: 0,
-            back: self.len(),
-        }
+        DictIter::over(self.keys(), self.values())
     }
 
     /// The value at `key`: `Ok(None)` for a key the dict does not hold. Keys
@@ -295,22 +290,26 @@ impl Value {
 /// (a corrupt file).
 #[derive(Debug, Clone)]
 pub struct DictIter {
-    keys: Value,
+    keys: CellsIter,
+    /// Read at each key's index, so a value is never paired with another
+    /// key's.
     values: Value,
-    front: usize,
-    back: usize,
 }
 
 impl DictIter {
+    fn over(keys: Value, values: Value) -> Self {
+        Self {
+            keys: CellsIter::over(keys),
+            values,
+        }
+    }
+
     #[expect(
         clippy::panic,
         reason = "Iterator has no Result; boxing an element in range fails only when the core cannot allocate or reads a corrupt symbol"
     )]
-    fn entry(&self, idx: usize) -> (Value, Value) {
-        let pair = self
-            .keys
-            .element(idx)
-            .and_then(|k| self.values.element(idx).map(|v| (k, v)));
+    fn entry(&self, (idx, key): (usize, Result<Value>)) -> (Value, Value) {
+        let pair = key.and_then(|k| self.values.element(idx).map(|v| (k, v)));
         pair.unwrap_or_else(|e| panic!("rayforce: dict entry {idx}: {e}"))
     }
 }
@@ -318,26 +317,18 @@ impl DictIter {
 impl Iterator for DictIter {
     type Item = (Value, Value);
     fn next(&mut self) -> Option<(Value, Value)> {
-        if self.front == self.back {
-            return None;
-        }
-        let entry = self.entry(self.front);
-        self.front += 1;
-        Some(entry)
+        let at = self.keys.next_at()?;
+        Some(self.entry(at))
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let n = self.back - self.front;
-        (n, Some(n))
+        self.keys.size_hint()
     }
 }
 
 impl DoubleEndedIterator for DictIter {
     fn next_back(&mut self) -> Option<(Value, Value)> {
-        if self.front == self.back {
-            return None;
-        }
-        self.back -= 1;
-        Some(self.entry(self.back))
+        let at = self.keys.next_back_at()?;
+        Some(self.entry(at))
     }
 }
 
@@ -368,6 +359,46 @@ mod tests {
                 twice.is_inline(),
                 "its message is fixed, so it allocates nothing"
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    // The core refuses a dict whose keys and values differ in count, so the
+    // iterator is built here over two vectors of their own: values shorter
+    // than the keys panic at the first key with no value, from either end,
+    // never pairing a key with another key's value.
+    fn short_values() -> super::DictIter {
+        super::DictIter::over(
+            Value::try_from([1i64, 2, 3]).unwrap(),
+            Value::try_from([10i64, 20]).unwrap(),
+        )
+    }
+
+    #[test]
+    #[should_panic(expected = "rayforce: dict entry 2: range")]
+    fn values_short_of_the_keys_panic_at_the_index_from_the_front() {
+        Runtime::scope(|_rt| {
+            let mut it = short_values();
+            assert_eq!(
+                it.next().map(|(k, v)| (k.to_string(), v.to_string())),
+                Some(("1".into(), "10".into()))
+            );
+            assert_eq!(
+                it.next().map(|(k, v)| (k.to_string(), v.to_string())),
+                Some(("2".into(), "20".into()))
+            );
+            it.next();
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    #[should_panic(expected = "rayforce: dict entry 2: range")]
+    fn values_short_of_the_keys_panic_at_the_index_from_the_back() {
+        Runtime::scope(|_rt| {
+            short_values().next_back();
             Ok(())
         })
         .unwrap();

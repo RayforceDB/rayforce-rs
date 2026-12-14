@@ -37,7 +37,7 @@ Runtime::scope(|rt| {
     let loaded = splayed.load(rt, base.join("trades"))?;
 
     assert_eq!(loaded.shape(), (3, 3));
-    let size: Value<Vector<I64>> = loaded.column("size")?.expect("a size column").try_into()?;
+    let size: Value<Vector<I64>> = loaded.column("size")?.try_into()?;
     assert_eq!(size.iter().map(I64::get).collect::<Vec<_>>(), [Some(10), Some(20), Some(30)]);
     # std::fs::remove_dir_all(&base).ok();
     Ok(())

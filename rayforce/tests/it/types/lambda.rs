@@ -92,7 +92,7 @@ fn call_takes_values_and_handles() {
 #[test]
 fn a_symbol_argument_is_never_looked_up() {
     Runtime::scope(|rt| {
-        assert!(rt.get_global("A")?.is_none());
+        assert_eq!(rt.get_global("A").unwrap_err().code(), ErrorCode::Name);
         let id = lambda(rt, "(fn [x] x)")?;
         let out = id.call((sym("A"),))?;
         assert_eq!(String::try_from(&out)?, "A");
@@ -120,7 +120,7 @@ fn a_reserved_native_argument_is_refused_before_the_call() {
         let count = lambda(rt, "(fn [x] (set calls (+ calls 1)))")?;
         let err = count.call((i64::MIN,)).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
-        assert_eq!(i64::try_from(&rt.get_global("calls")?.unwrap())?, 0);
+        assert_eq!(i64::try_from(&rt.get_global("calls")?)?, 0);
         Ok(())
     })
     .unwrap();
@@ -165,7 +165,7 @@ fn a_value_of_another_kind_is_refused_naming_it() {
 fn a_global_lambda_reads_back_typed() {
     Runtime::scope(|rt| {
         rt.eval("(set sq (fn [x] (* x x)))")?;
-        let sq: Value<Lambda> = rt.get_global("sq")?.expect("sq is bound").try_into()?;
+        let sq: Value<Lambda> = rt.get_global("sq")?.try_into()?;
         assert_eq!(i64::try_from(&sq.call((9i64,))?)?, 81);
         Ok(())
     })
@@ -197,7 +197,7 @@ fn table() -> rayforce::Result<Value<Table>> {
 
 /// The `i64` column `name` of `t`.
 fn ints(t: &Value<Table>, name: &str) -> rayforce::Result<Vec<Option<i64>>> {
-    let c: Value<Vector<I64>> = t.column(name)?.expect("the column").try_into()?;
+    let c: Value<Vector<I64>> = t.column(name)?.try_into()?;
     Ok(c.iter().map(I64::get).collect())
 }
 
@@ -297,7 +297,7 @@ fn a_lambda_also_under_a_user_global_is_freed_once_that_is_deleted() {
         let before = globals(rt)?;
         let f = lambda(rt, "(fn [x] (* x x))")?;
         rt.set_global("mine", &f)?;
-        let g: Value<Lambda> = rt.get_global("mine")?.expect("mine is bound").try_into()?;
+        let g: Value<Lambda> = rt.get_global("mine")?.try_into()?;
         let out = table()?
             .select()
             .agg("sq", g.apply([col("a")])?)
@@ -337,11 +337,8 @@ fn a_generated_name_rebound_by_rayfall_is_left_alone() {
         let second = called_name(&f.apply([col("a")])?);
         assert_ne!(second, first);
         drop(f);
-        assert_eq!(
-            i64::try_from(&rt.get_global(&first)?.expect("still bound"))?,
-            5
-        );
-        assert!(rt.get_global(&second)?.is_none());
+        assert_eq!(i64::try_from(&rt.get_global(&first)?)?, 5);
+        assert_eq!(rt.get_global(&second).unwrap_err().code(), ErrorCode::Name);
         Ok(())
     })
     .unwrap();
@@ -356,7 +353,7 @@ fn dropping_the_last_handle_deletes_the_generated_slot() {
         assert_eq!(globals(rt)?, before + 1);
         drop(f);
         assert_eq!(globals(rt)?, before);
-        assert!(rt.get_global(&name)?.is_none());
+        assert_eq!(rt.get_global(&name).unwrap_err().code(), ErrorCode::Name);
         Ok(())
     })
     .unwrap();
@@ -406,7 +403,7 @@ fn a_global_a_container_kept_alive_is_unbound_by_the_next_apply() {
         let other = lambda(rt, "(fn [x] x)")?;
         let _ = other.apply([col("a")])?;
         assert_eq!(globals(rt)?, before + 1);
-        assert!(rt.get_global(&name)?.is_none());
+        assert_eq!(rt.get_global(&name).unwrap_err().code(), ErrorCode::Name);
         Ok(())
     })
     .unwrap();
@@ -423,10 +420,7 @@ fn apply_never_takes_a_name_already_bound() {
         let b = lambda(rt, "(fn [x] (+ x 1))")?;
         assert_ne!(called_name(&b.apply([col("a")])?), next);
         drop(b);
-        assert_eq!(
-            i64::try_from(&rt.get_global(&next)?.expect("still bound"))?,
-            42
-        );
+        assert_eq!(i64::try_from(&rt.get_global(&next)?)?, 42);
         Ok(())
     })
     .unwrap();
@@ -458,10 +452,7 @@ fn a_local_of_a_generated_name_never_gets_a_user_global_deleted() {
         // A local of the generated name holds the lambda when its last
         // handle drops; the global of that name is the user's 7.
         rt.eval(&format!("(do (let {name} keep) (del keep) (drop_held 0))"))?;
-        assert_eq!(
-            i64::try_from(&rt.get_global(&name)?.expect("still bound"))?,
-            7
-        );
+        assert_eq!(i64::try_from(&rt.get_global(&name)?)?, 7);
         Ok(())
     })
     .unwrap();

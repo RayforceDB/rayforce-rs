@@ -22,7 +22,7 @@ pub(crate) fn col<E: VecElem>(t: &Value<Table>, name: &str) -> Value<Vector<E>>
 where
     Value<Vector<E>>: TryFrom<Value, Error = rayforce::Error>,
 {
-    t.column(name).unwrap().unwrap().try_into().unwrap()
+    t.column(name).unwrap().try_into().unwrap()
 }
 
 /// A fresh directory for one test, named by `tag` and the process.

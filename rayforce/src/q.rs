@@ -989,7 +989,9 @@ impl Wire<'_> {
     /// ```
     /// use std::time::Duration;
     /// use rayforce::{q, Runtime};
-    /// # let port = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?.port();
+    /// # // Below every ephemeral range, so no port-0 bind elsewhere takes it
+    /// # // between this check and `serve`.
+    /// # let port = (5010..).find(|&p| std::net::TcpListener::bind(("127.0.0.1", p)).is_ok()).unwrap();
     /// Runtime::scope(|rt| {
     ///     rt.eval("(set upd (fn [p] (set last p)))")?;
     ///     let poll = rt.poll()?;

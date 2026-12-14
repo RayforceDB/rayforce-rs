@@ -14,7 +14,7 @@ use crate::types::Type;
 use crate::types::U8;
 use crate::types::{Any, Kind, Vector};
 use rayforce_sys as sys;
-use std::ffi::{CStr, CString};
+use std::ffi::{c_int, CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -950,6 +950,11 @@ impl<K: Kind> Drop for Value<K> {
     }
 }
 
+/// `ray_fmt`'s modes, as rayforce.h names them: the REPL's display, which
+/// cuts a long vector, list or table short, and the same display uncut.
+const FMT_REPL: c_int = 1;
+const FMT_SHOW: c_int = 2;
+
 /// The core's text for the value (`ray_fmt`, in its REPL mode). When the core
 /// cannot format it, the text is a placeholder naming the error's code,
 /// `<unprintable: oom>`, and the result still `Ok`: `to_string()` and
@@ -957,10 +962,30 @@ impl<K: Kind> Drop for Value<K> {
 /// without a runtime, prints `null` on any thread.
 impl<K: Kind> fmt::Display for Value<K> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write_text(f, FMT_REPL)
+    }
+}
+
+impl<K: Kind> Value<K> {
+    /// The value's display form uncut: what `{}` prints, without the row and
+    /// column limits that cut a long vector, list or table short. For a log
+    /// that keeps a value whole.
+    pub(crate) fn to_uncut_string(&self) -> String {
+        let mut out = String::new();
+        // Writing to a `String` cannot fail, and `write_text` answers `Err`
+        // only when its writer does.
+        let _infallible = self.write_text(&mut out, FMT_SHOW);
+        out
+    }
+
+    /// Write the core's text for the value in `ray_fmt`'s `mode` to `out`,
+    /// as [`Display`](fmt::Display) says: a placeholder when the core cannot
+    /// format it, `null` for the null singleton on any thread.
+    fn write_text(&self, out: &mut impl fmt::Write, mode: c_int) -> fmt::Result {
         // The one value made with no runtime: printed without the core, so
         // printing it needs no thread.
         if raw::is_null_singleton(self.as_ptr()) {
-            return f.write_str("null");
+            return out.write_str("null");
         }
         // Every other value lives on its runtime's thread, so this holds; it
         // is a second line, because off that thread the allocation below
@@ -968,9 +993,9 @@ impl<K: Kind> fmt::Display for Value<K> {
         assert_on_runtime_thread("Value's Display");
         // SAFETY: `self` is live, on the runtime's thread (asserted above).
         // `ray_fmt` borrows it and answers an owned string atom or error.
-        let s = unsafe { sys::ray_fmt(self.as_ptr(), 1) };
+        let s = unsafe { sys::ray_fmt(self.as_ptr(), mode) };
         // SAFETY: `ray_fmt`'s owned answer, not yet used, on this thread.
-        unsafe { write_formatted(f, s) }
+        unsafe { write_formatted(out, s) }
     }
 }
 

@@ -32,8 +32,8 @@ and `q` keep theirs.
   `Vector`, `Kind` and `Typed`, the element types `B8`, `U8`, `I16`, `I32`,
   `I64`, `F32`, `F64`, `Date`, `Time`, `Timestamp`, `Timespan` and `Sym`,
   and `Type`, `Elem`, `FixedElem`, `VectorIter`, `ListIter`, `DictIter`,
-  `IntoArgs` and `WithCapacity`; `rayforce::text` holds `sym`, `string`,
-  `SymText`, `StrText`, `Text`, `TextBuf` and `TextIter`; and
+  `CellsIter`, `IntoArgs` and `WithCapacity`; `rayforce::text` holds `sym`, `string`,
+  `SymText`, `StrText`, `Symbol`, `Text`, `TextBuf` and `TextIter`; and
   `rayforce::expr` holds `Order`.
 
 #### Runtime
@@ -41,8 +41,8 @@ and `q` keep theirs.
 - `rayforce::eval(src)`, `eval_value(&ast)` and `set_global(name, &v)` →
   `rt.eval(src)`, `rt.eval_value(&ast)` and `rt.set_global(name, v)`, on
   the `rt` that `Runtime::scope` gives its closure.
-- `get_global(name)` → `rt.get_global(name)`, which answers `Ok(None)` for
-  an unbound name, where it was an error.
+- `get_global(name)` → `rt.get_global(name)`, which refuses an unbound
+  name with `ErrorCode::Name`, where it was `ErrorCode::Other`.
 - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` →
   `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`.
 - `VaryFn::call(args: Args)` → `VaryFn::call(rt: &Runtime, args: &[Value])`,
@@ -158,9 +158,9 @@ and `q` keep theirs.
 - `v.get(i)?` on a list → `v.get(i)` on `Value<List>`, an `Option<Value>`,
   `None` past the end, where it was an error: replace the `?` with a
   check for `None`, such as `.ok_or(…)?`.
-- `table.column(name)?` answers an `Option<Value>`: `None` for a name the
-  table lacks, where that was an error. `get(key)` on a `Value<Dict>` answers
-  `None` for a missing key too.
+- Still compiles: `table.column(name)?` refuses a name the table lacks
+  with `ErrorCode::Name`, where it was `ErrorCode::Other`. `get(key)` on a
+  `Value<Dict>` answers `None` for a missing key.
 - `head(n)`, `tail(n)` and `upsert_columns(n, ..)` take a `usize`;
   `take(n)` keeps its `i64`.
 - The file methods → a struct per format in `rayforce::io`, whose `load`
@@ -272,8 +272,7 @@ and `q` keep theirs.
 
 - `Fn` → `Value<Lambda>`: `Fn::new(src)` → `rt.eval(src)?.try_into()?`,
   `Fn::from_value(v)` → `v.try_into()?`, and `Fn::from_global(name)` →
-  `rt.get_global(name)?.ok_or_else(|| Error::new(ErrorCode::Name, name))?.try_into()?`,
-  as `get_global` answers `Ok(None)` for an unbound name.
+  `rt.get_global(name)?.try_into()?`.
 - `f.call(&[Value::i64(10), Value::i64(32)])` → `f.call((10, 32))`: a
   tuple of up to 8, an array, a `Vec` or a slice, `()` for none.
 - `f.apply(args)` → `f.apply((col("a"), 1))`, the same shapes.
@@ -341,6 +340,8 @@ and `q` keep theirs.
 - `Clock`, `Monotonic`, `ServeIpc::clock` and `QListener::selector_id` →
   gone.
 - A `match` on `Ended`, `By`, `RequestEnd` or `Keepalive` needs a `_` arm.
+- `RequestEnd { text, duration, ended }` → `RequestEnd::new(text,
+  duration, ended)`, and `.with_message(m)` for a failed end's message.
 - `end.text` of an `ipc::RequestEnd` → a `TextBuf`: `{}` of it →
   `end.text.to_string_lossy()`, and a `String` → `end.text.into_string()`,
   which hands the bytes back when they are not UTF-8.
@@ -365,7 +366,8 @@ and `q` keep theirs.
   `RequestEnd`.
 - Still compiles: `server.drain()` answers nothing unless
   `ServeOptions::request_log(n)` is set; set it, with room for the ends
-  that come between two drains, to keep the 1.x log.
+  that come between two drains, to keep the 1.x log. `request_log(4096)`
+  keeps as many ends as the core's own `.sys.querylog` keeps rows.
 
 #### Errors
 
@@ -474,6 +476,39 @@ and `q` keep theirs.
   where `Value::list` panicked. `i64::try_from(&v)` reads an atom, and
   `Option::<i64>::try_from(&v)` reads the untyped null or a null i64 atom as
   `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
+
+- **An owned `Value` reads as a borrowed one does.** `TryFrom<Value>`
+  delegates to `TryFrom<&Value>` for each element newtype, each native
+  number and `bool` and their `Option`s, `String` and `Option<String>`, so
+  `let n: i64 = rt.eval("42")?.try_into()?` types an answer with no `&`.
+  Before, the read took `&Value` alone, and `(&rt.eval(src)?).try_into()?`
+  was the one-liner.
+
+- **`RequestEnd::new(text, duration, ended)` builds a request's end
+  outside the crate.** `RequestEnd` is `#[non_exhaustive]`, so a test of
+  the code that reads a server's ends could not make one. `.with_message(m)`
+  adds a failed end's message, which `error()` reads back.
+
+- **`text::Symbol` reads a symbol atom alone.** `String::try_from(&v)`
+  takes a symbol or a string, so a read that must be a symbol checked the
+  type first. `Symbol::try_from(&v)`, or `v.try_into()` on an owned value,
+  copies a symbol atom's text and refuses anything else, a string atom
+  included, with `ErrorCode::Type`; a null is refused as `String` refuses
+  it, and `Option<Symbol>` reads it as `None`. A `Symbol` derefs to `str`,
+  `String::from(symbol)` keeps its allocation, and `Value::from(symbol)`
+  writes it back as a symbol atom.
+
+- **`Value::cells()` walks the items of a vector or a list as `Value`s.**
+  A dump that reads a value of any kind had to narrow it to each vector
+  kind and to a list before it could walk the items. `v.cells()?` is a lazy
+  view, a `CellsIter`, that boxes nothing up front: it yields a
+  `Result<Value>` per item as it reaches it, a vector's elements as atoms,
+  nulls included, and a list's items as they are, each read with
+  `try_into`. It reads from either end and its `len` is the count left. An
+  item is `Err` when the core cannot box it (`ErrorCode::Oom`, or
+  `ErrorCode::Corrupt` for a loaded symbol outside its file's symbol
+  table); an atom, a dict or a table is refused up front with
+  `ErrorCode::Type`.
 
 - **`Timestamp` and `Timespan` convert to and from std's `SystemTime` and
   `Duration`, with no feature.** `Timestamp::try_from(SystemTime)` and
@@ -1015,8 +1050,9 @@ and `q` keep theirs.
   `ipc::Ended`, `ipc::By`, `ipc::RequestEnd` and `q::Keepalive` are
   `#[non_exhaustive]`, so a later outcome, cause or keepalive mode is not a
   breaking change: a `match` on one from outside the crate needs a `_` arm,
-  and only the server builds a `RequestEnd`, whose fields stay public to
-  read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
+  and code outside the crate builds a `RequestEnd` with `RequestEnd::new`,
+  under *Added*; its fields stay public to read. `Ended` and `By` implement
+  `Hash`, so outcomes count in a map.
 
 - **The reads on the IPC and q handles are `#[must_use]`.**
   `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::local_addr`,
@@ -1032,8 +1068,7 @@ and `q` keep theirs.
 
   - `Fn::new(src)` is `rt.eval(src)?.try_into()?`, `Fn::from_value(v)` is
     `v.try_into()?`, and `Fn::from_global(name)` is
-    `rt.get_global(name)?.ok_or_else(|| Error::new(ErrorCode::Name, name))?.try_into()?`,
-    as `get_global` answers `Ok(None)` for an unbound name. The check that
+    `rt.get_global(name)?.try_into()?`. The check that
     source is a `(fn ...)` form is gone with `new`.
   - `call` and `apply` take a tuple of up to 8, an array, a `Vec` or a slice,
     `()` for none: `add.call(&[Value::i64(10), Value::i64(32)])` is
@@ -1072,9 +1107,12 @@ and `q` keep theirs.
   `features = ["jiff"]`. Either feature builds alone, and both build
   together.
 
-- **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
-  where it was an error, and interns nothing to find out.
-  `Value<Dict>::get` answers `Ok(None)` for a missing key too.
+- **Breaking: `column(name)` refuses a name the table lacks with
+  `ErrorCode::Name`**, where it was `ErrorCode::Other`, and interns nothing
+  to find out, where it interned the name. `rt.get_global(name)` refuses an
+  unbound name with `ErrorCode::Name` too, so either types its answer in one
+  line: `t.column(name)?.try_into()?`. `Value<Dict>::get` answers `Ok(None)`
+  for a missing key.
 
 - **Breaking: a keyed table from a q peer is `Value<q::KeyedTable>`, and
   `attrs()` is gone.** `keys()` and `values()` give its key and value
@@ -1099,8 +1137,8 @@ and `q` keep theirs.
 
   - `eval(src)`, `eval_value(ast)` and `set_global(name, v)` to
     `rt.eval(src)`, `rt.eval_value(ast)` and `rt.set_global(name, v)`;
-  - `get_global(name)` to `rt.get_global(name)`, which returns
-    `Ok(None)` for an unbound name where it returned an error;
+  - `get_global(name)` to `rt.get_global(name)`, which refuses an unbound
+    name with `ErrorCode::Name` where it was `ErrorCode::Other`;
   - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` to
     `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`;
   - `Poll::install()` to `rt.poll()`;
@@ -1215,8 +1253,10 @@ and `q` keep theirs.
   turns it off: the server then keeps no end, formats no request's text and
   copies no error's message. The 1.x log grew until drained, so a server
   that never drained held every request's text. A request sent as other
-  than a string keeps its display form as its text, cut as `{}` cuts a long
-  value. The q wire has no request log.
+  than a string keeps its display form as its text, whole, where `{}` cuts
+  a long vector, list or table short, so the end holds its formatted size
+  and the loop's thread formats it after the request, outside its budget.
+  The q wire has no request log.
 
 - **`RequestEnd::error()` gives the error a failed request ended with**,
   its code and the core's message, where the end kept the code alone. For an

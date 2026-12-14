@@ -45,8 +45,8 @@ pub use kinds::{Any, Dict, Kind, Lambda, List, Table, Typed, Vector};
 pub use lambda::IntoArgs;
 pub use list::ListIter;
 pub use vector::{
-    Date, FixedElem, Guid, Str, Sym, Time, Timespan, Timestamp, VecElem, VectorIter, B8, F32, F64,
-    I16, I32, I64, U8,
+    CellsIter, Date, FixedElem, Guid, Str, Sym, Time, Timespan, Timestamp, VecElem, VectorIter, B8,
+    F32, F64, I16, I32, I64, U8,
 };
 
 use crate::raw::type_id;

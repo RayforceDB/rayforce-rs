@@ -45,12 +45,12 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
             .try_into()
             .unwrap();
         assert_eq!(t.shape(), (5, 4));
-        let seq: Value<Vector<I64>> = t.column("seq").unwrap().unwrap().try_into().unwrap();
+        let seq: Value<Vector<I64>> = t.column("seq").unwrap().try_into().unwrap();
         assert_eq!(
             seq.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), Some(2), Some(3), Some(4), Some(5)]
         );
-        let sym: Value<Vector<Sym>> = t.column("sym").unwrap().unwrap().try_into().unwrap();
+        let sym: Value<Vector<Sym>> = t.column("sym").unwrap().try_into().unwrap();
         assert_eq!(sym.get(0)?.flatten().unwrap(), "AAPL");
         assert_eq!(sym.get(4)?.flatten().unwrap(), "TSLA");
 
@@ -61,7 +61,7 @@ fn real_q_roundtrips_atoms_vectors_and_tables() {
             .try_into()
             .unwrap();
         assert_eq!(t.shape(), (2, 4));
-        let seq: Value<Vector<I64>> = t.column("seq").unwrap().unwrap().try_into().unwrap();
+        let seq: Value<Vector<I64>> = t.column("seq").unwrap().try_into().unwrap();
         assert_eq!(
             seq.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(4), Some(5)]

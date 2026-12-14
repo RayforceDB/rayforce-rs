@@ -348,21 +348,21 @@ impl Value<Table> {
     }
 
     /// The column named `name`, a new handle to it of unknown kind:
-    /// `Ok(None)` when the table has no such column. With a name used twice,
-    /// the first such column.
+    /// `.try_into()` types it. With a name used twice, the first such
+    /// column.
     ///
     /// A name the engine has never seen is not interned by the lookup, so a
     /// typo leaves the symbol table as it was.
     ///
     /// ```
     /// use rayforce::types::{Table, Vector, I64};
-    /// use rayforce::{Runtime, Value};
+    /// use rayforce::{ErrorCode, Runtime, Value};
     ///
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [a b] (list [1 2] [3 4]))")?.try_into()?;
-    ///     let b: Value<Vector<I64>> = t.column("b")?.expect("a column b").try_into()?;
+    ///     let b: Value<Vector<I64>> = t.column("b")?.try_into()?;
     ///     assert_eq!(b.to_string(), "[3 4]");
-    ///     assert!(t.column("typo")?.is_none());
+    ///     assert_eq!(t.column("typo").unwrap_err().code(), ErrorCode::Name);
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -370,19 +370,21 @@ impl Value<Table> {
     ///
     /// # Errors
     ///
-    /// The core's error when it fails to produce the column: an encoded
-    /// column that fails to decode, [`ErrorCode::Oom`], a cancel.
-    pub fn column(&self, name: &str) -> Result<Option<Value>> {
+    /// [`ErrorCode::Name`] when the table has no column `name`; the core's
+    /// error when it fails to produce the column: an encoded column that
+    /// fails to decode, [`ErrorCode::Oom`], a cancel.
+    pub fn column(&self, name: &str) -> Result<Value> {
+        let missing = || Error::msg(ErrorCode::Name, format!("column not found: {name}"));
         // SAFETY: the core reads the `name.len()` bytes at `name` during the
         // call, and interns nothing.
         let id = unsafe { sys::ray_sym_find(name.as_ptr().cast(), name.len()) };
         if id < 0 {
-            return Ok(None);
+            return Err(missing());
         }
         // SAFETY: `self` is a live table, which the core borrows.
         let col = unsafe { sys::ray_table_col(self.as_ptr(), id) };
         // SAFETY: `col` is the column `self` holds, NULL, or an owned error.
-        unsafe { column_answer(col) }
+        unsafe { column_answer(col) }?.ok_or_else(missing)
     }
 
     /// The column at position `idx`, a new handle to it of unknown kind.

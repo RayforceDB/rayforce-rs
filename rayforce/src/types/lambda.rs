@@ -247,7 +247,7 @@ impl Value<Lambda> {
     ///     let t: Value<Table> = rt.eval("(table [a] (list [1 2 3]))")?.try_into()?;
     ///     let add: Value<Lambda> = rt.eval("(fn [x y] (+ x y))")?.try_into()?;
     ///     let r = t.select().agg("b", add.apply((col("a"), 1i64))?).execute()?;
-    ///     assert_eq!(r.column("b")?.expect("b").to_string(), "[2 3 4]");
+    ///     assert_eq!(r.column("b")?.to_string(), "[2 3 4]");
     ///     Ok(())
     /// })
     /// # .unwrap();

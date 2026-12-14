@@ -23,14 +23,14 @@ fn an_expression_built_without_a_runtime_runs_in_a_scope() {
         let qty = Value::try_from([1i64, 2, 3, 4])?;
         let t = Value::table(["account", "qty"], [account.into_any(), qty])?;
         let r = t.select().agg("total", total).filter(filter).execute()?;
-        let got: Value<Vector<I64>> = r.column("total")?.unwrap().try_into()?;
+        let got: Value<Vector<I64>> = r.column("total")?.try_into()?;
         assert_eq!(got.iter().map(I64::get).collect::<Vec<_>>(), [Some(3)]);
         let r = t
             .select()
             .col("qty")
             .filter(col("account").is_in(names))
             .execute()?;
-        let got: Value<Vector<I64>> = r.column("qty")?.unwrap().try_into()?;
+        let got: Value<Vector<I64>> = r.column("qty")?.try_into()?;
         assert_eq!(
             got.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), Some(3), Some(4)]

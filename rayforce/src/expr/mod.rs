@@ -21,7 +21,7 @@
 //!         .eval("(table [sym price size] (list ['MSFT 'AAPL 'MSFT] [10 20 30] [1 2 3]))")?
 //!         .try_into()?;
 //!     let r = t.select().agg("n", msft_notional).execute()?;
-//!     assert_eq!(r.column("n")?.expect("n").to_string(), "[100]");
+//!     assert_eq!(r.column("n")?.to_string(), "[100]");
 //!     Ok(())
 //! })
 //! # .unwrap();
@@ -546,7 +546,7 @@ impl fmt::Debug for Expr {
 /// Runtime::scope(|rt| {
 ///     let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
 ///     let doubled = t.select().agg("y", col("x") * 2).execute()?;
-///     assert_eq!(doubled.column("y")?.expect("y").to_string(), "[2 4 6]");
+///     assert_eq!(doubled.column("y")?.to_string(), "[2 4 6]");
 ///
 ///     rt.set_global("limit", 2)?;
 ///     let small = t.select().filter(col("x").le(col("limit"))).execute()?;

@@ -122,12 +122,12 @@ fn an_element_wise_min_or_max_keeps_every_row() {
             .select()
             .agg("m", Expr::op(Operation::Min, [col("a"), col("b")]))
             .execute()?;
-        assert_eq!(low.column("m")?.expect("m").to_string(), "[1 2 3]");
+        assert_eq!(low.column("m")?.to_string(), "[1 2 3]");
         let high = t
             .select()
             .agg("m", Expr::op(Operation::Max, [col("a"), col("b")]))
             .execute()?;
-        assert_eq!(high.column("m")?.expect("m").to_string(), "[4 5 6]");
+        assert_eq!(high.column("m")?.to_string(), "[4 5 6]");
         Ok(())
     })
     .unwrap();
@@ -191,7 +191,7 @@ fn an_aggregate_only_select_over_no_rows_gives_one_row() {
                 .filter(col("size").gt(1000_i64))
                 .execute()?;
             assert_eq!(none.nrows(), 1, "{op:?}");
-            assert_eq!(none.column("x")?.expect("x").to_string(), shown, "{op:?}");
+            assert_eq!(none.column("x")?.to_string(), shown, "{op:?}");
         }
         Ok(())
     })

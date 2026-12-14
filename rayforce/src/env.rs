@@ -201,7 +201,7 @@ use crate::value::Value;
 /// Runtime::scope(|rt| {
 ///     rt.bind_vary::<Upd>("upd")?;
 ///     rt.eval("(upd 'trade [1 2 3])")?;
-///     assert_eq!(rt.get_global("last")?.map(|v| v.to_string()).as_deref(), Some("[1 2 3]"));
+///     assert_eq!(rt.get_global("last")?.to_string(), "[1 2 3]");
 ///     Ok(())
 /// })?;
 /// # Ok::<(), rayforce::Error>(())

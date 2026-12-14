@@ -490,6 +490,20 @@ impl Error {
         }
     }
 
+    /// Panic with this error, `rayforce: failed to {what}: {self}`: for a
+    /// constructor that has no `Result` to answer, such as a `From`, whose
+    /// failures are allocation and, for the `with_capacity` constructors, a
+    /// capacity the core refuses.
+    #[expect(
+        clippy::panic,
+        reason = "a constructor has no Result: allocation failure, or a type or capacity the core \
+                  refuses, panics rather than return a null, as Box's does"
+    )]
+    #[track_caller]
+    pub(crate) fn into_panic(self, what: &str) -> ! {
+        panic!("rayforce: failed to {what}: {self}")
+    }
+
     /// A value of type `found` where a value of the kind `expected` names was
     /// asked for: `&"…"`, or `const { &K::NAME }` for a generic name.
     pub(crate) fn mismatch(expected: &'static &'static str, found: Type) -> Self {
@@ -873,23 +887,13 @@ pub(crate) unsafe fn owned_materialized(v: Raw) -> Result<Value> {
     Ok(unsafe { Value::from_owned(v) })
 }
 
-/// As [`owned`], panicking on an error: for a constructor that has no
-/// `Result` to answer, whose failures are allocation and, for the
-/// `with_capacity` constructors, a capacity the core refuses.
+/// As [`owned`], panicking on an error as [`Error::into_panic`] does.
 ///
 /// # Safety
 /// As for [`owned`].
-#[expect(
-    clippy::panic,
-    reason = "a constructor has no Result: allocation failure, or a type or capacity the core \
-              refuses, panics rather than return a null"
-)]
 pub(crate) unsafe fn owned_or_panic(v: Raw, what: &str) -> Value {
     // SAFETY: as for `owned`, which is this function's contract.
-    match unsafe { owned(v) } {
-        Ok(v) => v,
-        Err(e) => panic!("rayforce: failed to {what}: {e}"),
-    }
+    unsafe { owned(v) }.unwrap_or_else(|e| e.into_panic(what))
 }
 
 /// [`owned_or_panic`] for a constructor whose answer is of kind `K`.

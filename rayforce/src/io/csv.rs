@@ -79,8 +79,8 @@ impl Csv {
     ///     let path = std::env::temp_dir().join(format!("rayforce-doc-lenient-{}.csv", std::process::id()));
     ///     std::fs::write(&path, "a,b\nabc,1\n2\n").expect("a temporary file");
     ///     let t = Csv::new().column_types(&[Elem::I64, Elem::I64]).load(rt, &path)?;
-    ///     assert_eq!(t.column("a")?.expect("a").to_string(), "[0Nl 2]");
-    ///     assert_eq!(t.column("b")?.expect("b").to_string(), "[1 0Nl]");
+    ///     assert_eq!(t.column("a")?.to_string(), "[0Nl 2]");
+    ///     assert_eq!(t.column("b")?.to_string(), "[1 0Nl]");
     ///     # std::fs::remove_file(&path).ok();
     ///     Ok(())
     /// })

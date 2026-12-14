@@ -132,7 +132,7 @@ fn every_global_call_takes_the_same_names() {
             assert_eq!(err.code(), ErrorCode::Reserved, "{err}");
             assert!(err.to_string().contains(".mine"), "{err}");
         }
-        assert!(rt.get_global(".mine")?.is_none());
+        assert_eq!(rt.get_global(".mine").unwrap_err().code(), ErrorCode::Name);
         // The five connection hooks are the core's exception, for all three.
         rt.set_global(".ipc.on.open", rt.eval("(fn [h] h)")?)?;
         rt.bind_unary::<Id>(".ipc.on.close")?;
@@ -142,13 +142,17 @@ fn every_global_call_takes_the_same_names() {
     .unwrap();
 }
 
+/// An unbound name is refused with `name`, as the engine refuses it in an
+/// expression; once set, the global reads and types with `try_into`.
 #[test]
-fn an_unbound_global_is_none_until_it_is_set() {
+fn an_unbound_global_is_a_name_error_until_it_is_set() {
     Runtime::scope(|rt| {
-        assert!(rt.get_global("unbound_xyz")?.is_none());
+        let err = rt.get_global("unbound_xyz").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Name, "{err}");
+        assert_eq!(err.to_string(), "name: global not found: unbound_xyz");
         rt.set_global("unbound_xyz", 7)?;
-        let bound = rt.get_global("unbound_xyz")?.expect("bound by set_global");
-        assert_eq!(i64::try_from(&bound)?, 7);
+        let bound: i64 = rt.get_global("unbound_xyz")?.try_into()?;
+        assert_eq!(bound, 7);
         Ok(())
     })
     .unwrap();
@@ -157,8 +161,7 @@ fn an_unbound_global_is_none_until_it_is_set() {
 /// What `set_global` stored for `arg`, read back.
 fn stored(rt: &Runtime, arg: impl TryInto<Value, Error: Into<rayforce::Error>>) -> Result<Value> {
     rt.set_global("arg_x", arg)?;
-    rt.get_global("arg_x")?
-        .ok_or_else(|| rayforce::Error::other("arg_x is unbound"))
+    rt.get_global("arg_x")
 }
 
 #[test]
@@ -228,7 +231,7 @@ fn a_bulk_argument_holding_a_reserved_value_is_refused_by_index() {
             err.to_string(),
             "range: NaN at index 0 is the core's F64 null; write F64::NULL to store a null"
         );
-        assert!(rt.get_global("arg_x")?.is_none());
+        assert_eq!(rt.get_global("arg_x").unwrap_err().code(), ErrorCode::Name);
         Ok(())
     })
     .unwrap();

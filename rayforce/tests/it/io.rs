@@ -764,7 +764,7 @@ fn parted_loads_every_partition_as_one_table() {
             .agg("n", expr::sum(expr::col("size")))
             .filter(expr::col("sym").eq(sym("MSFT")))
             .execute()?;
-        assert_eq!(msft.column("n")?.expect("n").to_string(), "[40]");
+        assert_eq!(msft.column("n")?.to_string(), "[40]");
         let missing = Parted::in_db(root.join("none"))
             .load(rt, "trades")
             .unwrap_err();

@@ -201,14 +201,16 @@ pub enum By {
 /// served by a [`Poll::run_for`] called inside a handler: it is part of the
 /// request that runs, so its error is not recorded.
 ///
-/// The fields are public to read. A later release may add one, so only the
-/// server builds a `RequestEnd`.
+/// The fields are public to read. A later release may add one, so code
+/// outside the crate builds a `RequestEnd` with [`RequestEnd::new`], as a
+/// test of the code that reads the ends does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RequestEnd {
     /// The request as the client sent it: its exact bytes when it was a
-    /// string, UTF-8 or not, and otherwise its display form, cut as `{}`
-    /// cuts a long value. `end.text.to_string_lossy()` gives it for a log.
+    /// string, UTF-8 or not, and otherwise its display form, whole where
+    /// `{}` cuts a long value. `end.text.to_string_lossy()` gives it for a
+    /// log.
     pub text: TextBuf,
     /// How long it was evaluated for, on the monotonic clock. The time it
     /// waited behind other requests is not in it.
@@ -221,6 +223,41 @@ pub struct RequestEnd {
 }
 
 impl RequestEnd {
+    /// The end of a request sent as `text`, evaluated for `duration`, that
+    /// ended as `ended`, with no error message: what the server hands back,
+    /// built by hand for a test of the code that reads it.
+    /// [`with_message`](Self::with_message) adds the message of a failed
+    /// one.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::ipc::{Ended, RequestEnd};
+    /// use rayforce::ErrorCode;
+    ///
+    /// let end = RequestEnd::new("(+ 1 x)", Duration::from_millis(3), Ended::Failed(ErrorCode::Name))
+    ///     .with_message("x");
+    /// assert_eq!(end.error().map(|e| e.to_string()).as_deref(), Some("name: x"));
+    /// ```
+    #[must_use]
+    pub fn new(text: impl Into<TextBuf>, duration: Duration, ended: Ended) -> Self {
+        Self {
+            text: text.into(),
+            duration,
+            ended,
+            message: None,
+        }
+    }
+
+    /// This end with `message` as its error's message, which
+    /// [`error`](Self::error) reads back when it [`Failed`](Ended::Failed);
+    /// any other end keeps it unread. The example on [`new`](Self::new)
+    /// sets one.
+    #[must_use]
+    pub fn with_message(mut self, message: impl Into<TextBuf>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
     /// The error a [`Failed`](Ended::Failed) request ended with: its code,
     /// and the message the core gave it, bytes that are not UTF-8 replaced
     /// with U+FFFD. `None` for any other end; a cancelled one keeps its
@@ -285,7 +322,7 @@ pub struct Wire<'a> {
 ///         .password("secret")
 ///         .read_only(true)
 ///         .budget(Duration::from_secs(10))
-///         .request_log(1024);
+///         .request_log(4096); // as many ends as the core's own .sys.querylog keeps
 ///     let server = rt.poll()?.ipc().serve("127.0.0.1:0", &opts)?;
 ///     Ok(())
 /// })?;
@@ -455,15 +492,21 @@ impl ServeOptions {
     /// The log is a ring: once it holds `cap` ends, a new one pushes out the
     /// oldest, and [`Server::dropped`] counts each one pushed out. Drain it
     /// at least as often as `cap` requests end to see them all. An end holds
-    /// its request's text, a string request's in full, so `cap` bounds the
-    /// memory the log takes by the requests' sizes, not by a byte count.
+    /// its request's text in full, so `cap` bounds the memory the log takes
+    /// by the requests' sizes, not by a byte count. A request sent as a
+    /// value, not as text, is kept at its formatted size, about 9 bytes an
+    /// element for `(til 100000000)`, and the loop's thread formats it once
+    /// the request has ended, outside its [`budget`](Self::budget). The
+    /// core's own query log, `.sys.querylog`, cuts each request's text to
+    /// its first 256 bytes; an end keeps it whole.
     ///
     /// The q wire has no request log.
     ///
     /// ```
     /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let opts = ipc::ServeOptions::default().request_log(1024);
+    ///     // As many ends as the core's own .sys.querylog keeps.
+    ///     let opts = ipc::ServeOptions::default().request_log(4096);
     ///     let server = rt.poll()?.ipc().serve("127.0.0.1:0", &opts)?;
     ///     assert!(server.drain().is_empty());
     ///     assert_eq!(server.dropped(), 0);
@@ -505,7 +548,7 @@ impl Wire<'_> {
     ///     let poll = rt.poll()?;
     ///     let opts = ipc::ServeOptions::default()
     ///         .budget(Duration::from_secs(10))
-    ///         .request_log(1024);
+    ///         .request_log(4096); // as many ends as the core's own .sys.querylog keeps
     ///     let server = poll.ipc().serve("127.0.0.1:0", &opts)?;
     ///     println!("serving on {}", server.local_addr());
     ///     // A server runs the loop for as long as it serves; three slices here.
@@ -734,23 +777,46 @@ impl Server {
         self.local_addr
     }
 
-    /// The requests that ended since the last call and the
+    /// Nothing unless the server was served with
+    /// [`ServeOptions::request_log`]: the log is off by default.
+    ///
+    /// With it, the requests that ended since the last call and the
     /// [request log](ServeOptions::request_log) still holds, oldest first,
-    /// each handed back once. Nothing unless the server was served with
-    /// `ServeOptions::request_log(cap)`.
+    /// each handed back once.
     ///
     /// A request its client cancelled while queued, and a hook the
     /// embedding called itself, have no end here.
+    ///
+    /// Drain on every turn of the loop and write each end out, so the log
+    /// holds one turn's requests between two drains. A growing
+    /// [`dropped`](Self::dropped) count says a turn ended more requests than
+    /// the log keeps:
     ///
     /// ```
     /// use std::time::Duration;
     /// use rayforce::{ipc, Runtime};
     /// Runtime::scope(|rt| {
     ///     let poll = rt.poll()?;
-    ///     let opts = ipc::ServeOptions::default().request_log(1024);
+    ///     // As many ends as the core's own .sys.querylog keeps.
+    ///     let opts = ipc::ServeOptions::default().request_log(4096);
     ///     let server = poll.ipc().serve("127.0.0.1:0", &opts)?;
-    ///     poll.run_for(Duration::from_millis(10))?;
-    ///     assert!(server.drain().is_empty(), "no client has sent anything");
+    ///     let mut dropped = 0;
+    ///     // A server loops for as long as it serves; three turns here.
+    ///     for _ in 0..3 {
+    ///         poll.run_for(Duration::from_millis(10))?; // requests are served in here
+    ///         for end in server.drain() {
+    ///             let text = end.text.to_string_lossy();
+    ///             match end.error() {
+    ///                 Some(err) => eprintln!("{text} failed in {:?}: {err}", end.duration),
+    ///                 None => eprintln!("{text} {:?} in {:?}", end.ended, end.duration),
+    ///             }
+    ///         }
+    ///         if server.dropped() > dropped {
+    ///             eprintln!("{} ends pushed out unread", server.dropped() - dropped);
+    ///             dropped = server.dropped();
+    ///         }
+    ///     }
+    ///     assert_eq!(dropped, 0, "no client has sent anything");
     ///     Ok(())
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
@@ -1034,7 +1100,7 @@ fn evaluate(payload: &Value) -> Value {
 }
 
 /// The request as its client sent it: the source's exact bytes when it was
-/// a string, the expression formatted back to source otherwise.
+/// a string, the value's display form, uncut, otherwise.
 fn text_of(payload: &Value) -> TextBuf {
     if is_source(payload) {
         payload
@@ -1043,7 +1109,7 @@ fn text_of(payload: &Value) -> TextBuf {
             .flatten()
             .map_or_else(|| TextBuf::from(Text::new(b"")), TextBuf::from)
     } else {
-        TextBuf::from(payload.to_string())
+        TextBuf::from(payload.to_uncut_string())
     }
 }
 

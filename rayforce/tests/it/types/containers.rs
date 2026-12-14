@@ -627,10 +627,7 @@ fn set_null_past_the_end_of_a_shared_slice_answers_type() {
 fn set_null_on_a_global_leaves_the_environment() {
     Runtime::scope(|rt| {
         rt.eval("(set set_null_cow_gx [1 2 3])")?;
-        let mut g: Value<Vector<I64>> = rt
-            .get_global("set_null_cow_gx")?
-            .expect("bound")
-            .try_into()?;
+        let mut g: Value<Vector<I64>> = rt.get_global("set_null_cow_gx")?.try_into()?;
         g.set_null(1)?;
         assert_eq!(g.get(1).unwrap().get(), None);
         let bound: Value<Vector<I64>> = rt.eval("set_null_cow_gx")?.try_into()?;
@@ -867,6 +864,68 @@ fn byte_vectors_collect_and_extend() {
         flags.extend((0..600).map(|i| B8::from(i % 2 == 0)));
         assert_eq!(flags.len(), 601);
         assert_eq!(flags.get(600).and_then(B8::get), Some(false));
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `cells` yields each item of a vector or a list as a `Value`, nulls
+/// included, for a dump that does not know the kind it reads.
+#[test]
+fn cells_box_each_item_of_a_vector_or_a_list() {
+    Runtime::scope(|rt| {
+        let longs = rt.eval("[1 0Nl 3]")?.cells()?;
+        let read: Vec<Option<i64>> = longs
+            .map(|c| Option::<i64>::try_from(c?))
+            .collect::<rayforce::Result<_>>()?;
+        assert_eq!(read, [Some(1), None, Some(3)]);
+
+        let syms = rt.eval("['a 'b]")?.cells()?;
+        let texts: Vec<String> = syms
+            .map(|c| String::try_from(c?))
+            .collect::<rayforce::Result<_>>()?;
+        assert_eq!(texts, ["a", "b"]);
+
+        let mixed = rt.eval("(list 1 'a \"s\")")?.cells()?;
+        let shown: Vec<String> = mixed
+            .map(|c| c.map(|v| v.to_string()))
+            .collect::<rayforce::Result<_>>()?;
+        assert_eq!(shown, ["1", "a", "\"s\""]);
+
+        assert_eq!(rt.eval("(til 0)")?.cells()?.len(), 0);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `cells` is a view: its length is the item count before any item is
+/// boxed, and it reads from either end.
+#[test]
+fn cells_is_a_lazy_view_from_either_end() {
+    Runtime::scope(|rt| {
+        let mut cells = rt.eval("[10 20 30 40]")?.cells()?;
+        assert_eq!(cells.len(), 4);
+        assert_eq!(i64::try_from(cells.next_back().unwrap()?)?, 40);
+        assert_eq!(i64::try_from(cells.next().unwrap()?)?, 10);
+        assert_eq!(cells.len(), 2);
+        let rest = cells.clone();
+        assert_eq!(i64::try_from(cells.next_back().unwrap()?)?, 30);
+        assert_eq!(i64::try_from(cells.next().unwrap()?)?, 20);
+        assert!(cells.next().is_none() && cells.next_back().is_none());
+        assert_eq!(rest.len(), 2);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An atom, a dict or a table has no cells: `cells` refuses it.
+#[test]
+fn cells_refuse_anything_but_a_vector_or_a_list() {
+    Runtime::scope(|rt| {
+        for src in ["1", "(dict [a] [1])", "(table [a] (list [1]))"] {
+            let err = rt.eval(src)?.cells().unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Type, "{src}: {err}");
+        }
         Ok(())
     })
     .unwrap();

@@ -415,10 +415,10 @@ fn a_dict_lookup_miss_is_none() {
 type Narrow = fn(Value) -> rayforce::Result<()>;
 
 #[test]
-fn a_column_lookup_miss_is_none_and_interns_nothing() {
+fn a_column_lookup_miss_is_a_name_error_and_interns_nothing() {
     Runtime::scope(|rt| {
         let t: Value<Table> = rt.eval("(table [a] (list [1 2]))")?.try_into()?;
-        let hit: Value<Vector<I64>> = t.column("a")?.expect("a column").try_into()?;
+        let hit: Value<Vector<I64>> = t.column("a")?.try_into()?;
         assert_eq!(
             hit.iter().map(I64::get).collect::<Vec<_>>(),
             [Some(1), Some(2)]
@@ -428,7 +428,12 @@ fn a_column_lookup_miss_is_none_and_interns_nothing() {
         sym_count(rt)?;
         let before = sym_count(rt)?;
         assert_eq!(sym_count(rt)?, before, "reading the count changed it");
-        assert!(t.column("never_interned_column_name")?.is_none());
+        let err = t.column("never_interned_column_name").unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Name, "{err}");
+        assert_eq!(
+            err.to_string(),
+            "name: column not found: never_interned_column_name"
+        );
         assert_eq!(sym_count(rt)?, before, "the miss interned its name");
         // the control: a new name the engine sees does move the count
         rt.eval("'interned_by_the_control")?;
