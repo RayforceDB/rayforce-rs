@@ -201,7 +201,7 @@ Runtime::scope(|rt| {
         let joined: Value<Table> = rt
             .eval(&format!("({join} [sym time] windows trades quotes {{total: (sum size)}})"))?
             .try_into()?;
-        let total: Value<Vector<I64>> = joined.column("total")?.expect("a total").try_into()?;
+        let total: Value<Vector<I64>> = joined.column("total")?.try_into()?;
         Ok(total.iter().map(I64::get).collect())
     };
     // The trade at 300: the quote at 290, and with window-join the one at 110.

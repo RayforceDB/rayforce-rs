@@ -588,7 +588,7 @@ fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_doe
             q::decode_response_cols(rt, &kt, &["note", "a"])?.try_into()?;
         same_columns(&kept.keys(), &whole.keys());
         same_columns(&kept.values(), &whole.values());
-        let note = kept.values().column("note")?.expect("column `note`");
+        let note = kept.values().column("note")?;
         assert_eq!(note.ty(), Type::Vector(Elem::Str));
         Ok(())
     })

@@ -627,10 +627,7 @@ fn set_null_past_the_end_of_a_shared_slice_answers_type() {
 fn set_null_on_a_global_leaves_the_environment() {
     Runtime::scope(|rt| {
         rt.eval("(set set_null_cow_gx [1 2 3])")?;
-        let mut g: Value<Vector<I64>> = rt
-            .get_global("set_null_cow_gx")?
-            .expect("bound")
-            .try_into()?;
+        let mut g: Value<Vector<I64>> = rt.get_global("set_null_cow_gx")?.try_into()?;
         g.set_null(1)?;
         assert_eq!(g.get(1).unwrap().get(), None);
         let bound: Value<Vector<I64>> = rt.eval("set_null_cow_gx")?.try_into()?;

@@ -34,7 +34,7 @@ A lambda only comes from evaluation: `rt.eval`, a global read with
 let square: Value<Lambda> = rt.eval("(fn [x] (* x x))")?.try_into()?;
 
 rt.eval("(set sq (fn [x] (* x x)))")?;
-let sq: Value<Lambda> = rt.get_global("sq")?.expect("sq is bound").try_into()?;
+let sq: Value<Lambda> = rt.get_global("sq")?.try_into()?;
 # Ok(())
 # }).unwrap();
 ```
@@ -120,7 +120,7 @@ let out = t
     .agg("next", add.apply((col("value"), 1i64))?)
     .execute()?;
 
-let next: Value<Vector<I64>> = out.column("next")?.expect("a next column").try_into()?;
+let next: Value<Vector<I64>> = out.column("next")?.try_into()?;
 assert_eq!(next.iter().map(I64::get).collect::<Vec<_>>(), [Some(3), Some(4), Some(5)]);
 # Ok(())
 # }).unwrap();
@@ -143,7 +143,7 @@ let out = t
     .agg("sum_sq", sum(square.apply([col("value")])?))
     .execute()?;
 
-let sum_sq: Value<Vector<I64>> = out.column("sum_sq")?.expect("a sum_sq column").try_into()?;
+let sum_sq: Value<Vector<I64>> = out.column("sum_sq")?.try_into()?;
 assert_eq!(sum_sq.iter().map(I64::get).collect::<Vec<_>>(), [Some(29)]); // 4 + 9 + 16
 # Ok(())
 # }).unwrap();
@@ -174,7 +174,7 @@ like any other:
 # use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
 rt.eval("(load \"prelude.rfl\")")?; // defines a `sq` lambda in the global env
-let sq: Value<Lambda> = rt.get_global("sq")?.expect("sq is bound").try_into()?;
+let sq: Value<Lambda> = rt.get_global("sq")?.try_into()?;
 assert_eq!(i64::try_from(&sq.call((9i64,))?)?, 81);
 # Ok(())
 # }).unwrap();

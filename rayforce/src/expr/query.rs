@@ -139,7 +139,7 @@ impl<'a> QueryDict<'a> {
 /// Runtime::scope(|rt| {
 ///     let t: Value<Table> = rt.eval("(table [x] (list [2 3 1]))")?.try_into()?;
 ///     let up = t.select().order_by(["x"], Order::Asc).execute()?;
-///     assert_eq!(up.column("x")?.expect("x").to_string(), "[1 2 3]");
+///     assert_eq!(up.column("x")?.to_string(), "[1 2 3]");
 ///     Ok(())
 /// })
 /// # .unwrap();
@@ -177,8 +177,8 @@ assert_send_sync!(Order);
 ///         .by("sym")
 ///         .order_by(["total"], Order::Desc)
 ///         .execute()?;
-///     assert_eq!(r.column("sym")?.expect("sym").to_string(), "[A B]");
-///     assert_eq!(r.column("total")?.expect("total").to_string(), "[40 20]");
+///     assert_eq!(r.column("sym")?.to_string(), "[A B]");
+///     assert_eq!(r.column("total")?.to_string(), "[40 20]");
 ///     Ok(())
 /// })
 /// # .unwrap();
@@ -292,7 +292,7 @@ impl Select {
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [p q] (list [1 2 3] [10 20 30]))")?.try_into()?;
     /// let per_row = t.select().agg("pq", col("p") * col("q")).execute()?;
-    /// assert_eq!(per_row.column("pq")?.expect("pq").to_string(), "[10 40 90]");
+    /// assert_eq!(per_row.column("pq")?.to_string(), "[10 40 90]");
     /// let summary = t.select().agg("n", col("p").count()).agg("s", col("q").sum()).execute()?;
     /// assert_eq!(summary.nrows(), 1);
     /// # Ok(())
@@ -315,7 +315,7 @@ impl Select {
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3 4]))")?.try_into()?;
     /// let r = t.select().filter(col("x").gt(1)).filter(col("x").lt(4)).execute()?;
-    /// assert_eq!(r.column("x")?.expect("x").to_string(), "[2 3]");
+    /// assert_eq!(r.column("x")?.to_string(), "[2 3]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -341,7 +341,7 @@ impl Select {
     /// let t: Value<Table> = rt.eval("(table [k x] (list ['b 'a 'b] [1 2 3]))")?.try_into()?;
     /// let r = t.select().agg("s", col("x").sum()).by("k").order_by(["k"], Order::Asc).execute()?;
     /// assert_eq!(r.column_names()?, ["k", "s"]);
-    /// assert_eq!(r.column("s")?.expect("s").to_string(), "[2 4]");
+    /// assert_eq!(r.column("s")?.to_string(), "[2 4]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -365,8 +365,8 @@ impl Select {
     ///     .by_expr("odd", col("x") % 2)
     ///     .order_by(["odd"], Order::Asc)
     ///     .execute()?;
-    /// assert_eq!(r.column("odd")?.expect("odd").to_string(), "[0 1]");
-    /// assert_eq!(r.column("s")?.expect("s").to_string(), "[2 4]");
+    /// assert_eq!(r.column("odd")?.to_string(), "[0 1]");
+    /// assert_eq!(r.column("s")?.to_string(), "[2 4]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -390,7 +390,7 @@ impl Select {
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [2 3 1]))")?.try_into()?;
     /// let r = t.select().order_by(["x"], Order::Desc).execute()?;
-    /// assert_eq!(r.column("x")?.expect("x").to_string(), "[3 2 1]");
+    /// assert_eq!(r.column("x")?.to_string(), "[3 2 1]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -493,8 +493,8 @@ impl Select {
 /// Runtime::scope(|rt| {
 ///     let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b] [1 2]))")?.try_into()?;
 ///     let r = t.update().set("x", col("x") * 10).filter(col("k").eq(sym("b"))).execute()?;
-///     assert_eq!(r.column("x")?.expect("x").to_string(), "[1 20]");
-///     assert_eq!(t.column("x")?.expect("x").to_string(), "[1 2]");
+///     assert_eq!(r.column("x")?.to_string(), "[1 20]");
+///     assert_eq!(t.column("x")?.to_string(), "[1 2]");
 ///     Ok(())
 /// })
 /// # .unwrap();
@@ -533,7 +533,7 @@ impl Update {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let r = t.update().set("y", col("x") * 10).execute()?;
     /// assert_eq!(r.column_names()?, ["x", "y"]);
-    /// assert_eq!(r.column("y")?.expect("y").to_string(), "[10 20 30]");
+    /// assert_eq!(r.column("y")?.to_string(), "[10 20 30]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -553,7 +553,7 @@ impl Update {
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let r = t.update().set("x", 0).filter(col("x").gt(1)).execute()?;
-    /// assert_eq!(r.column("x")?.expect("x").to_string(), "[1 0 0]");
+    /// assert_eq!(r.column("x")?.to_string(), "[1 0 0]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -644,7 +644,7 @@ impl Value<Table> {
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
     /// let r = t.update().set("x", col("x") + 1).execute()?;
-    /// assert_eq!(r.column("x")?.expect("x").to_string(), "[2 3 4]");
+    /// assert_eq!(r.column("x")?.to_string(), "[2 3 4]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -689,7 +689,7 @@ impl Value<Table> {
     /// Runtime::scope(|rt| {
     ///     let t: Value<Table> = rt.eval("(table [sym px] (list ['MSFT] [1.5]))")?.try_into()?;
     ///     let t = t.insert_row(row![sym("AAPL"), 189.5])?;
-    ///     assert_eq!(t.column("px")?.expect("px").to_string(), "[1.5 189.5]");
+    ///     assert_eq!(t.column("px")?.to_string(), "[1.5 189.5]");
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -738,7 +738,7 @@ impl Value<Table> {
     ///     let t: Value<Table> = rt.eval("(table [k x] (list ['a] [1]))")?.try_into()?;
     ///     let ks = Value::<Vector<Sym>>::try_from([sym("b"), sym("c")])?;
     ///     let t = t.insert_columns(columns![ks, [2_i64, 3]])?;
-    ///     assert_eq!(t.column("x")?.expect("x").to_string(), "[1 2 3]");
+    ///     assert_eq!(t.column("x")?.to_string(), "[1 2 3]");
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -831,8 +831,8 @@ impl Value<Table> {
     ///     let t: Value<Table> = rt.eval("(table [k x] (list ['a 'b] [1 2]))")?.try_into()?;
     ///     let ks = Value::<Vector<Sym>>::try_from([sym("a"), sym("z")])?;
     ///     let t = t.upsert_columns(1, columns![ks, [10_i64, 26]])?;
-    ///     assert_eq!(t.column("k")?.expect("k").to_string(), "[a b z]");
-    ///     assert_eq!(t.column("x")?.expect("x").to_string(), "[10 2 26]");
+    ///     assert_eq!(t.column("k")?.to_string(), "[a b z]");
+    ///     assert_eq!(t.column("x")?.to_string(), "[10 2 26]");
     ///     Ok(())
     /// })
     /// # .unwrap();
@@ -878,8 +878,8 @@ impl Value<Table> {
     /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
-    /// assert_eq!(t.head(2)?.column("x")?.expect("x").to_string(), "[1 2]");
-    /// assert_eq!(t.head(5)?.column("x")?.expect("x").to_string(), "[1 2 3]");
+    /// assert_eq!(t.head(2)?.column("x")?.to_string(), "[1 2]");
+    /// assert_eq!(t.head(5)?.column("x")?.to_string(), "[1 2 3]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -919,8 +919,8 @@ impl Value<Table> {
     /// # use rayforce::{Runtime, Value};
     /// # Runtime::scope(|rt| {
     /// let t: Value<Table> = rt.eval("(table [x] (list [1 2 3]))")?.try_into()?;
-    /// assert_eq!(t.tail(2)?.column("x")?.expect("x").to_string(), "[2 3]");
-    /// assert_eq!(t.tail(5)?.column("x")?.expect("x").to_string(), "[1 2 3]");
+    /// assert_eq!(t.tail(2)?.column("x")?.to_string(), "[2 3]");
+    /// assert_eq!(t.tail(5)?.column("x")?.to_string(), "[1 2 3]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -952,9 +952,9 @@ impl Value<Table> {
     /// Runtime::scope(|rt| {
     ///     let t = rt.eval("(table [x] (list [1 2 3 4 5]))")?;
     ///     let t: Value<Table> = t.try_into()?;
-    ///     let last: Value<Vector<I64>> = t.take(-2)?.column("x")?.expect("x").try_into()?;
+    ///     let last: Value<Vector<I64>> = t.take(-2)?.column("x")?.try_into()?;
     ///     assert_eq!(last.iter().map(I64::get).collect::<Vec<_>>(), [Some(4), Some(5)]);
-    ///     let cycled = t.take(7)?.column("x")?.expect("x");
+    ///     let cycled = t.take(7)?.column("x")?;
     ///     assert_eq!(cycled.to_string(), "[1 2 3 4 5 1 2]");
     ///     Ok(())
     /// })
@@ -982,7 +982,7 @@ impl Value<Table> {
     /// let u: Value<Table> = rt.eval("(table [k y] (list ['a 'b 'z] [10 20 99]))")?.try_into()?;
     /// let j = t.inner_join(&u, &["k"])?;
     /// assert_eq!(j.column_names()?, ["k", "x", "y"]);
-    /// assert_eq!(j.column("y")?.expect("y").to_string(), "[10 20]");
+    /// assert_eq!(j.column("y")?.to_string(), "[10 20]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -1008,7 +1008,7 @@ impl Value<Table> {
     /// let t: Value<Table> = rt.eval("(table [k x] (list ['a 'c] [1 3]))")?.try_into()?;
     /// let u: Value<Table> = rt.eval("(table [k y] (list ['a 'b] [10 20]))")?.try_into()?;
     /// let j = t.left_join(&u, &["k"])?;
-    /// assert_eq!(j.column("y")?.expect("y").to_string(), "[10 0Nl]");
+    /// assert_eq!(j.column("y")?.to_string(), "[10 0Nl]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```
@@ -1038,7 +1038,7 @@ impl Value<Table> {
     ///     rt.eval("(table [k ts px] (list ['a 'a 'b] [1 3 2] [100 300 200]))")?.try_into()?;
     /// let trades: Value<Table> = rt.eval("(table [k ts] (list ['a 'a 'b] [2 3 1]))")?.try_into()?;
     /// let j = trades.asof_join(&quotes, &["k", "ts"])?;
-    /// assert_eq!(j.column("px")?.expect("px").to_string(), "[100 300 0Nl]");
+    /// assert_eq!(j.column("px")?.to_string(), "[100 300 0Nl]");
     /// # Ok(())
     /// # }).unwrap();
     /// ```

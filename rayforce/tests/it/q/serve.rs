@@ -102,7 +102,7 @@ fn an_async_push_reaches_a_rayfall_function() {
         sock.write_all(&frame(ASYNC, &list(&[sym_atom("upd"), payload])))
             .unwrap();
 
-        let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
+        let got = pump_until(&poll, || rt.get_global("got").ok()).expect("upd ran");
         let got: Value<Dict> = got.try_into()?;
         let keys: Value<Vector<rayforce::types::Sym>> = got.keys().try_into()?;
         assert_eq!(keys.get(0)?.flatten().unwrap(), "trade");
@@ -135,7 +135,7 @@ fn an_encoded_async_frame_is_dispatched_without_a_reply() {
             Value::<List>::try_from(vec![Value::try_from(sym("upd"))?, Value::try_from(42)?])?;
         sock.write_all(&q::encode(&push, MsgType::Async)?).unwrap();
 
-        let got = pump_until(&poll, || rt.get_global("got").ok().flatten()).expect("upd ran");
+        let got = pump_until(&poll, || rt.get_global("got").ok()).expect("upd ran");
         assert_eq!(i64::try_from(&got)?, 42);
 
         // Served on: a reply would be waiting by now.

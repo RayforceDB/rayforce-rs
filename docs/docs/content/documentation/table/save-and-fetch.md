@@ -61,7 +61,7 @@ Runtime::scope(|rt| {
 
     let csv = Csv::new().column_types(&[Elem::Sym, Elem::F64, Elem::I64]);
     let loaded = csv.load(rt, &path)?;
-    let price: Value<Vector<F64>> = loaded.column("price")?.expect("a price column").try_into()?;
+    let price: Value<Vector<F64>> = loaded.column("price")?.try_into()?;
     assert_eq!(price.iter().map(F64::get).collect::<Vec<_>>(), [Some(101.5), Some(202.0), Some(303.25)]);
     # std::fs::remove_file(&path).ok();
     Ok(())

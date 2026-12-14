@@ -41,8 +41,8 @@ and `q` keep theirs.
 - `rayforce::eval(src)`, `eval_value(&ast)` and `set_global(name, &v)` →
   `rt.eval(src)`, `rt.eval_value(&ast)` and `rt.set_global(name, v)`, on
   the `rt` that `Runtime::scope` gives its closure.
-- `get_global(name)` → `rt.get_global(name)`, which answers `Ok(None)` for
-  an unbound name, where it was an error.
+- `get_global(name)` → `rt.get_global(name)`, which refuses an unbound
+  name with `ErrorCode::Name`, where it was `ErrorCode::Other`.
 - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` →
   `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`.
 - `VaryFn::call(args: Args)` → `VaryFn::call(rt: &Runtime, args: &[Value])`,
@@ -158,9 +158,9 @@ and `q` keep theirs.
 - `v.get(i)?` on a list → `v.get(i)` on `Value<List>`, an `Option<Value>`,
   `None` past the end, where it was an error: replace the `?` with a
   check for `None`, such as `.ok_or(…)?`.
-- `table.column(name)?` answers an `Option<Value>`: `None` for a name the
-  table lacks, where that was an error. `get(key)` on a `Value<Dict>` answers
-  `None` for a missing key too.
+- `table.column(name)?` refuses a name the table lacks with
+  `ErrorCode::Name`, where it was `ErrorCode::Other`. `get(key)` on a
+  `Value<Dict>` answers `None` for a missing key.
 - `head(n)`, `tail(n)` and `upsert_columns(n, ..)` take a `usize`;
   `take(n)` keeps its `i64`.
 - The file methods → a struct per format in `rayforce::io`, whose `load`
@@ -272,8 +272,7 @@ and `q` keep theirs.
 
 - `Fn` → `Value<Lambda>`: `Fn::new(src)` → `rt.eval(src)?.try_into()?`,
   `Fn::from_value(v)` → `v.try_into()?`, and `Fn::from_global(name)` →
-  `rt.get_global(name)?.ok_or_else(|| Error::new(ErrorCode::Name, name))?.try_into()?`,
-  as `get_global` answers `Ok(None)` for an unbound name.
+  `rt.get_global(name)?.try_into()?`.
 - `f.call(&[Value::i64(10), Value::i64(32)])` → `f.call((10, 32))`: a
   tuple of up to 8, an array, a `Vec` or a slice, `()` for none.
 - `f.apply(args)` → `f.apply((col("a"), 1))`, the same shapes.
@@ -1059,8 +1058,7 @@ and `q` keep theirs.
 
   - `Fn::new(src)` is `rt.eval(src)?.try_into()?`, `Fn::from_value(v)` is
     `v.try_into()?`, and `Fn::from_global(name)` is
-    `rt.get_global(name)?.ok_or_else(|| Error::new(ErrorCode::Name, name))?.try_into()?`,
-    as `get_global` answers `Ok(None)` for an unbound name. The check that
+    `rt.get_global(name)?.try_into()?`. The check that
     source is a `(fn ...)` form is gone with `new`.
   - `call` and `apply` take a tuple of up to 8, an array, a `Vec` or a slice,
     `()` for none: `add.call(&[Value::i64(10), Value::i64(32)])` is
@@ -1099,9 +1097,12 @@ and `q` keep theirs.
   `features = ["jiff"]`. Either feature builds alone, and both build
   together.
 
-- **Breaking: `column(name)` answers `Ok(None)` for a name the table lacks**,
-  where it was an error, and interns nothing to find out.
-  `Value<Dict>::get` answers `Ok(None)` for a missing key too.
+- **Breaking: `column(name)` refuses a name the table lacks with
+  `ErrorCode::Name`**, where it was `ErrorCode::Other`, and interns nothing
+  to find out, where it interned the name. `rt.get_global(name)` refuses an
+  unbound name with `ErrorCode::Name` too, so either types its answer in one
+  line: `t.column(name)?.try_into()?`. `Value<Dict>::get` answers `Ok(None)`
+  for a missing key.
 
 - **Breaking: a keyed table from a q peer is `Value<q::KeyedTable>`, and
   `attrs()` is gone.** `keys()` and `values()` give its key and value
@@ -1126,8 +1127,8 @@ and `q` keep theirs.
 
   - `eval(src)`, `eval_value(ast)` and `set_global(name, v)` to
     `rt.eval(src)`, `rt.eval_value(ast)` and `rt.set_global(name, v)`;
-  - `get_global(name)` to `rt.get_global(name)`, which returns
-    `Ok(None)` for an unbound name where it returned an error;
+  - `get_global(name)` to `rt.get_global(name)`, which refuses an unbound
+    name with `ErrorCode::Name` where it was `ErrorCode::Other`;
   - `env::bind_vary::<H>(name)` and `env::bind_unary::<H>(name)` to
     `rt.bind_vary::<H>(name)` and `rt.bind_unary::<H>(name)`;
   - `Poll::install()` to `rt.poll()`;

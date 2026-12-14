@@ -779,7 +779,11 @@ fn a_failed_start_removes_the_guard_and_its_hooks() {
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
         for name in [".serve.guard", ".ipc.on.sync", ".ipc.on.async"] {
-            assert!(rt.get_global(name)?.is_none(), "{name} is left bound");
+            assert_eq!(
+                rt.get_global(name).unwrap_err().code(),
+                ErrorCode::Name,
+                "{name} is left bound"
+            );
         }
         let server = poll.ipc().serve("127.0.0.1:0", &logged())?;
         let port = server.local_addr().port();

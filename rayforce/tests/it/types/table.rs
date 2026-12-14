@@ -26,7 +26,7 @@ fn table_takes_an_array_of_columns_of_one_type() {
         let asks = vec![1.6, 2.6];
         let t = Value::table(["bid", "ask"], [bids, asks])?;
         assert_eq!(t.shape(), (2, 2));
-        assert_eq!(t.column("ask")?.expect("ask").to_string(), "[1.6 2.6]");
+        assert_eq!(t.column("ask")?.to_string(), "[1.6 2.6]");
         let held: Value = Value::try_from([1_i64, 2])?;
         let t = Value::table(["a", "b"], [&held, &held])?;
         assert_eq!(t.column_names()?, vec!["a", "b"]);
@@ -59,7 +59,7 @@ fn table_macro_writes_each_name_beside_its_column() {
     Runtime::scope(|_rt| {
         let t = quotes(vec![1.5, 2.5])?;
         assert_eq!(t.column_names()?, vec!["sym", "px", "qty"]);
-        assert_eq!(t.column("qty")?.expect("qty").to_string(), "[10 20]");
+        assert_eq!(t.column("qty")?.to_string(), "[10 20]");
         let err = quotes(vec![1.5, f64::NAN]).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         Ok(())
@@ -167,14 +167,14 @@ fn column_access() {
 /// A missing column is absent, not an error, and looking it up interns no
 /// symbol: a typo leaves the engine's symbol table as it was.
 #[test]
-fn a_missing_column_is_none_and_interns_nothing() {
+fn a_missing_column_is_a_name_error_and_interns_nothing() {
     Runtime::scope(|rt| {
         let t = sample_table();
         let name = format!("no_such_column_{}", std::process::id());
         // The first read interns `.sys.mem`'s own keys after counting.
         sym_count(rt)?;
         let before = sym_count(rt)?;
-        assert!(t.column(&name)?.is_none());
+        assert_eq!(t.column(&name).unwrap_err().code(), ErrorCode::Name);
         assert_eq!(sym_count(rt)?, before, "the lookup interned {name}");
         Ok(())
     })

@@ -236,7 +236,7 @@ let r = t
     .col("price")
     .filter(col("price").within([150.0, 250.0]))
     .execute()?;
-let price: Value<Vector<F64>> = r.column("price")?.unwrap().try_into()?;
+let price: Value<Vector<F64>> = r.column("price")?.try_into()?;
 assert_eq!(price.iter().map(F64::get).collect::<Vec<_>>(), [Some(200.0), Some(210.0)]);
 # Ok(())
 # }).unwrap();

@@ -274,10 +274,7 @@ thread_local! {
 struct PeekV;
 impl UnaryFn for PeekV {
     fn call(rt: &Runtime, _arg: Value) -> rayforce::Result<Value> {
-        let seen = rt.get_global("v").and_then(|v| {
-            let v = v.ok_or_else(|| rayforce::Error::other("v is unbound"))?;
-            Ok((v.ty(), v.frame_len()))
-        });
+        let seen = rt.get_global("v").map(|v| (v.ty(), v.frame_len()));
         PEEKED.with(|p| *p.borrow_mut() = Some(seen));
         Ok(Value::from(true))
     }
