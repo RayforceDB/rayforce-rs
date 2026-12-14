@@ -35,6 +35,10 @@ jobs:
             fail "master only takes the dev -> master release pull request; open this one against dev"
           fi
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          # The grammar scripts/release-pr.sh accepts.
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            fail "the version must be X.Y.Z, X.Y.Z-alpha.N, X.Y.Z-beta.N or X.Y.Z-rc.N; Cargo.toml on dev has '$version'"
+          fi
           if [ "$TITLE" != "$version" ]; then
             fail "the title must be the version being released, '$version' (from Cargo.toml on dev); it is '$TITLE'"
           fi
