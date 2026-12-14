@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use rayforce::text::{string, sym, Text, TextBuf};
+use rayforce::text::{string, sym, Symbol, Text, TextBuf};
 use rayforce::types::{Elem, Str, Sym, Table, Type, Vector};
 use rayforce::{table, ErrorCode, Runtime, Value};
 
@@ -77,6 +77,49 @@ fn a_text_atom_read_takes_a_symbol_or_a_string() {
         assert_eq!(err.to_string(), "type: expected sym or str, found i64");
         let err = one.with_text(|_| ()).unwrap_err();
         assert_eq!(err.to_string(), "type: expected sym or str, found i64");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A `Symbol` reads a symbol atom alone, a string atom refused, and copies
+/// its text out; it writes back a symbol atom.
+#[test]
+fn a_symbol_reads_a_symbol_atom_alone_and_writes_one_back() {
+    Runtime::scope(|rt| {
+        let aapl = Symbol::try_from(&Value::try_from(sym("AAPL"))?)?;
+        assert_eq!(&*aapl, "AAPL");
+        assert_eq!(aapl, "AAPL");
+        let owned: Symbol = rt.eval("'MSFT")?.try_into()?;
+        assert_eq!(owned.len(), 4, "derefs to str");
+
+        let err = Symbol::try_from(&Value::try_from(string("AAPL"))?).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type);
+        assert_eq!(err.to_string(), "type: expected sym, found str");
+        let err = Symbol::try_from(Value::try_from(1i64)?).unwrap_err();
+        assert_eq!(err.to_string(), "type: expected sym, found i64");
+
+        let back = Value::from(aapl.clone());
+        assert_eq!(back.ty(), Type::Atom(Elem::Sym));
+        assert_eq!(back.to_string(), "AAPL");
+        assert_eq!(String::from(aapl), "AAPL");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A null reads as `String` reads it: `Symbol` refuses it, and
+/// `Option<Symbol>` reads `None`, a string null refused.
+#[test]
+fn a_null_symbol_reads_none_and_is_refused_as_a_symbol() {
+    Runtime::scope(|_rt| {
+        for null in [Value::typed_null(Elem::Sym)?, Value::null()] {
+            assert_eq!(Option::<Symbol>::try_from(&null)?, None, "{null:?}");
+            let err = Symbol::try_from(null).unwrap_err();
+            assert_eq!(err.to_string(), "type: expected sym, found null");
+        }
+        let err = Option::<Symbol>::try_from(Value::typed_null(Elem::Str)?).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type);
         Ok(())
     })
     .unwrap();

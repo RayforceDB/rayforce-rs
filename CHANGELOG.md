@@ -33,7 +33,7 @@ and `q` keep theirs.
   `I64`, `F32`, `F64`, `Date`, `Time`, `Timestamp`, `Timespan` and `Sym`,
   and `Type`, `Elem`, `FixedElem`, `VectorIter`, `ListIter`, `DictIter`,
   `IntoArgs` and `WithCapacity`; `rayforce::text` holds `sym`, `string`,
-  `SymText`, `StrText`, `Text`, `TextBuf` and `TextIter`; and
+  `SymText`, `StrText`, `Symbol`, `Text`, `TextBuf` and `TextIter`; and
   `rayforce::expr` holds `Order`.
 
 #### Runtime
@@ -483,6 +483,15 @@ and `q` keep theirs.
   `let n: i64 = rt.eval("42")?.try_into()?` types an answer with no `&`.
   Before, the read took `&Value` alone, and `(&rt.eval(src)?).try_into()?`
   was the one-liner.
+
+- **`text::Symbol` reads a symbol atom alone.** `String::try_from(&v)`
+  takes a symbol or a string, so a read that must be a symbol checked the
+  type first. `Symbol::try_from(&v)`, or `v.try_into()` on an owned value,
+  copies a symbol atom's text and refuses anything else, a string atom
+  included, with `ErrorCode::Type`; a null is refused as `String` refuses
+  it, and `Option<Symbol>` reads it as `None`. A `Symbol` derefs to `str`,
+  `String::from(symbol)` keeps its allocation, and `Value::from(symbol)`
+  writes it back as a symbol atom.
 
 - **`Timestamp` and `Timespan` convert to and from std's `SystemTime` and
   `Duration`, with no feature.** `Timestamp::try_from(SystemTime)` and

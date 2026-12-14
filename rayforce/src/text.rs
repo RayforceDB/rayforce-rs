@@ -14,7 +14,8 @@
 //! and leaves the decoding to the caller: [`Text::as_str`] refuses bytes
 //! that are not UTF-8, [`Text::as_bytes`] gives them as they are, and
 //! [`Text::to_string_lossy`] replaces them. `String::try_from(&value)` is the
-//! shortcut that refuses them.
+//! shortcut that refuses them, and [`Symbol`] the one that takes a symbol
+//! alone.
 
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::raw::{self, Raw};
@@ -153,6 +154,137 @@ impl TryFrom<SymText<'_>> for Value {
                 unsafe { owned(p) }
             }
         }
+    }
+}
+
+/// A **Symbol**'s text, copied out of a symbol atom: what
+/// `Symbol::try_from(&value)` reads, where [`String`] takes a string atom
+/// too. It derefs to `str`, and `Value::from(symbol)` writes it back as a
+/// symbol atom. The copy is of the text, not the core's intern id, so it
+/// outlives the runtime it was read in.
+///
+/// ```
+/// use rayforce::text::{string, Symbol};
+/// use rayforce::{ErrorCode, Runtime, Value};
+///
+/// Runtime::scope(|rt| {
+///     let ticker: Symbol = rt.eval("'AAPL")?.try_into()?;
+///     assert_eq!(ticker, "AAPL");
+///     assert!(ticker.starts_with("AA"));
+///     let refused = Symbol::try_from(Value::try_from(string("AAPL"))?).unwrap_err();
+///     assert_eq!(refused.code(), ErrorCode::Type);
+///     assert_eq!(Value::from(ticker).to_string(), "AAPL");
+///     Ok(())
+/// })
+/// # .unwrap();
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Symbol(Box<str>);
+
+impl std::ops::Deref for Symbol {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+
+impl AsRef<str> for Symbol {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A set of `Symbol`s is looked up with a `&str`.
+impl std::borrow::Borrow<str> for Symbol {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for Symbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl PartialEq<str> for Symbol {
+    fn eq(&self, other: &str) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl PartialEq<&str> for Symbol {
+    fn eq(&self, other: &&str) -> bool {
+        *self.0 == **other
+    }
+}
+
+/// The text, its allocation kept.
+impl From<Symbol> for String {
+    fn from(s: Symbol) -> Self {
+        s.0.into_string()
+    }
+}
+
+/// A symbol atom's text, copied, `None` for the untyped null and the
+/// symbol null.
+///
+/// # Errors
+///
+/// [`ErrorCode::Type`] for anything but the untyped null or a symbol atom,
+/// a string atom included; [`ErrorCode::Domain`] when the text is not
+/// UTF-8; [`ErrorCode::Oom`] when the core cannot make a loaded symbol's
+/// text.
+impl TryFrom<&Value> for Option<Symbol> {
+    type Error = Error;
+    fn try_from(v: &Value) -> Result<Self> {
+        match v.ty() {
+            Type::Null | Type::Atom(Elem::Sym) => {}
+            other => {
+                return Err(Error::mismatch(
+                    const { &Type::Atom(Elem::Sym).name() },
+                    other,
+                ))
+            }
+        }
+        Ok(Option::<String>::try_from(v)?.map(|s| Symbol(s.into_boxed_str())))
+    }
+}
+
+/// A symbol atom's text, copied. The example on [`Symbol`] reads one.
+///
+/// # Errors
+///
+/// [`ErrorCode::Type`] for a null, "expected sym, found null", where
+/// `Option<Symbol>` reads `None`, and for anything but a symbol atom, a
+/// string atom included; [`ErrorCode::Domain`] when the text is not UTF-8;
+/// [`ErrorCode::Oom`] when the core cannot make a loaded symbol's text.
+impl TryFrom<&Value> for Symbol {
+    type Error = Error;
+    fn try_from(v: &Value) -> Result<Self> {
+        Option::<Self>::try_from(v)?
+            .ok_or_else(|| Error::mismatch(const { &Type::Atom(Elem::Sym).name() }, Type::Null))
+    }
+}
+
+/// A symbol atom of the text, interned. The example on [`Symbol`] writes
+/// one back.
+///
+/// # Panics
+///
+/// On a thread with no live runtime, by [the panic rule](crate::Runtime#the-panic-rule),
+/// and when the core cannot intern the text or allocate the atom, as `Box`'s
+/// does.
+impl From<Symbol> for Value {
+    #[expect(
+        clippy::panic,
+        reason = "From has no Result: failing to allocate panics, as Box's does"
+    )]
+    fn from(s: Symbol) -> Self {
+        // A `Symbol` is read from a symbol that is not the null, so its text
+        // is not empty, the one refusal `sym` has beyond the core's.
+        Self::try_from(sym(&s))
+            .unwrap_or_else(|err| panic!("rayforce: failed to construct atom: {err}"))
     }
 }
 
@@ -560,7 +692,7 @@ impl fmt::Debug for Text {
 pub struct TextBuf(Vec<u8>);
 
 // Text read out of a scope leaves it.
-assert_send_sync!(TextBuf, SymText<'static>, StrText<'static>);
+assert_send_sync!(TextBuf, Symbol, SymText<'static>, StrText<'static>);
 
 impl TextBuf {
     /// The text as a `String`, without a copy, or the text itself back when
@@ -770,7 +902,7 @@ impl TryFrom<&Value> for String {
     }
 }
 
-crate::types::convert::owned_reads!(String, Option<String>);
+crate::types::convert::owned_reads!(String, Option<String>, Symbol, Option<Symbol>);
 
 pub(crate) mod sealed {
     use super::Text;
