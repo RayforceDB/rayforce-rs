@@ -871,3 +871,45 @@ fn byte_vectors_collect_and_extend() {
     })
     .unwrap();
 }
+
+/// `cells` boxes each item of a vector or a list as a `Value`, nulls
+/// included, for a dump that does not know the kind it reads.
+#[test]
+fn cells_box_each_item_of_a_vector_or_a_list() {
+    Runtime::scope(|rt| {
+        let longs = rt.eval("[1 0Nl 3]")?.cells()?;
+        let read: Vec<Option<i64>> = longs
+            .into_iter()
+            .map(Option::<i64>::try_from)
+            .collect::<rayforce::Result<_>>()?;
+        assert_eq!(read, [Some(1), None, Some(3)]);
+
+        let syms = rt.eval("['a 'b]")?.cells()?;
+        let texts: Vec<String> = syms
+            .into_iter()
+            .map(String::try_from)
+            .collect::<rayforce::Result<_>>()?;
+        assert_eq!(texts, ["a", "b"]);
+
+        let mixed = rt.eval("(list 1 'a \"s\")")?.cells()?;
+        let shown: Vec<String> = mixed.iter().map(ToString::to_string).collect();
+        assert_eq!(shown, ["1", "a", "\"s\""]);
+
+        assert!(rt.eval("(til 0)")?.cells()?.is_empty());
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An atom, a dict or a table has no cells: `cells` refuses it.
+#[test]
+fn cells_refuse_anything_but_a_vector_or_a_list() {
+    Runtime::scope(|rt| {
+        for src in ["1", "(dict [a] [1])", "(table [a] (list [1]))"] {
+            let err = rt.eval(src)?.cells().unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Type, "{src}: {err}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}

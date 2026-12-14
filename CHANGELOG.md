@@ -493,6 +493,13 @@ and `q` keep theirs.
   `String::from(symbol)` keeps its allocation, and `Value::from(symbol)`
   writes it back as a symbol atom.
 
+- **`Value::cells()` boxes each item of a vector or a list as a `Value`.**
+  A dump that reads a value of any kind had to narrow it to each vector
+  kind and to a list before it could walk the items. `v.cells()?` answers
+  one `Value` per item, a vector's elements as atoms, nulls included, and a
+  list's items as they are, each read with `try_into`; an atom, a dict or a
+  table is refused with `ErrorCode::Type`.
+
 - **`Timestamp` and `Timespan` convert to and from std's `SystemTime` and
   `Duration`, with no feature.** `Timestamp::try_from(SystemTime)` and
   `Timespan::try_from(Duration)` refuse a value past the core's `i64`

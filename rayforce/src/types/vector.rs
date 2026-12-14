@@ -922,6 +922,37 @@ impl<E: FixedElem> Extend<E> for Value<Vector<E>> {
 }
 
 impl Value {
+    /// Each item of a vector or a list as a [`Value`] of its own, in order:
+    /// an atom per element of a vector, its null included, and a list's
+    /// items as they are. For a dump that reads a value of any kind; the
+    /// `iter` of a typed vector boxes nothing.
+    ///
+    /// ```
+    /// use rayforce::{Runtime, Value};
+    ///
+    /// Runtime::scope(|rt| {
+    ///     let cells = rt.eval("[1 0Nl 3]")?.cells()?;
+    ///     let longs = cells.into_iter().map(Option::<i64>::try_from);
+    ///     assert_eq!(longs.collect::<rayforce::Result<Vec<_>>>()?, [Some(1), None, Some(3)]);
+    ///     assert!(rt.eval("(dict [a] [1])")?.cells().is_err());
+    ///     Ok(())
+    /// })
+    /// # .unwrap();
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Type`] for anything but a vector or a list: an atom, a
+    /// dict or a table. [`ErrorCode::Oom`] when the core cannot allocate an
+    /// atom or make a loaded symbol's text, and [`ErrorCode::Corrupt`] for a
+    /// loaded symbol outside its file's symbol table.
+    pub fn cells(&self) -> Result<Vec<Self>> {
+        if !self.is_vec_or_list() {
+            return Err(Error::mismatch(&"vector or LIST", self.ty()));
+        }
+        (0..self.count()).map(|idx| self.element(idx)).collect()
+    }
+
     /// Box element `idx` of a vector or a list as a [`Value`]. Bounds-checked.
     pub(crate) fn element(&self, idx: usize) -> Result<Self> {
         if !self.is_vec() && self.type_code() != raw::type_id(sys::RAY_LIST) {
