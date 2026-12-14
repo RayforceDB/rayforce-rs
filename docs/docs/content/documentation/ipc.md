@@ -554,10 +554,9 @@ Runtime::scope(|rt| {
 `request_log(cap)` keeps the ends of the last `cap` requests; without it, or
 with 0, the server keeps none, and formats no request's text. `drain` hands back
 each request that ended since the last call and the log still holds: its text,
-in full for a string request, where the core's own query log keeps the first
-256 characters; how long it was evaluated; and whether it was `Answered`,
-`Failed` with the core's error, which `end.error()` gives with its message, or
-`Cancelled` by the budget, a hangup or its client. Once the log is full, each
+in full, where the core's own query log keeps the first 256 bytes; how long it
+was evaluated; and whether it was `Answered`, `Failed` with the core's error,
+which `end.error()` gives with its message, or `Cancelled` by the budget, a hangup or its client. Once the log is full, each
 new end pushes out the oldest, and `dropped()` counts them; drain at least as
 often as `cap` requests end to see each one. The Q wire has no request log.
 

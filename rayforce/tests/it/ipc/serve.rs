@@ -267,7 +267,7 @@ fn a_request_is_answered_and_handed_back_whole() {
         let poll = rt.poll()?;
         let ipc = poll.ipc().serve("127.0.0.1:0", &logged().budget(BUDGET))?;
         let port = ipc.local_addr().port();
-        // Longer than the 256 characters the core's query log keeps.
+        // Longer than the 256 bytes the core's query log keeps.
         let text = format!(";; {}\n(+ 1 2)", "x".repeat(300));
         let sent = text.clone();
         assert_eq!(
@@ -280,6 +280,51 @@ fn a_request_is_answered_and_handed_back_whole() {
         assert_eq!(ends[0].text, text.as_str());
         assert_eq!(ends[0].ended, Ended::Answered);
         assert!(ipc.drain().is_empty(), "an end is handed back once");
+        Ok(())
+    })
+    .unwrap();
+}
+
+// A value request's text is its display form uncut: `{}` would cut a
+// 200-element vector after 30 elements.
+#[test]
+fn a_value_request_is_handed_back_whole() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let ipc = poll.ipc().serve("127.0.0.1:0", &logged().budget(BUDGET))?;
+        let port = ipc.local_addr().port();
+        let serialized = rt.eval("(til 200)")?.serialize()?;
+        // The reply is the vector itself; only the end is checked here.
+        let _reply = with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            ipc::send_serialized(&mut sock, &serialized);
+            ipc::reply(&mut sock)
+        });
+
+        let ends = ipc.drain();
+        assert_eq!(ends.len(), 1);
+        let whole = (0..200).map(|i| i.to_string()).collect::<Vec<_>>();
+        let whole = format!("[{}]", whole.join(" "));
+        assert!(whole.len() > 256, "longer than the core's query log keeps");
+        assert_eq!(ends[0].text.to_string_lossy(), whole);
+        Ok(())
+    })
+    .unwrap();
+}
+
+// `request_log(4096)` is documented as "as many ends as the core's own
+// .sys.querylog keeps"; this ties that number to the core's capacity.
+#[test]
+fn the_core_query_log_keeps_4096_rows() {
+    Runtime::scope(|rt| {
+        let capacity = i64::try_from(&rt.eval("(at (.sys.querylog.stats) 'capacity)")?)?;
+        assert_eq!(
+            capacity, 4096,
+            "the core's querylog capacity moved: update `request_log(4096)` and its \
+             \"as many ends as .sys.querylog keeps\" in rayforce/src/ipc/serve.rs (the \
+             Server, request_log and drain docs), \
+             docs/docs/content/documentation/ipc.md and CHANGELOG.md"
+        );
         Ok(())
     })
     .unwrap();

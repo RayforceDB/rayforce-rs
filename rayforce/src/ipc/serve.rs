@@ -208,8 +208,9 @@ pub enum By {
 #[non_exhaustive]
 pub struct RequestEnd {
     /// The request as the client sent it: its exact bytes when it was a
-    /// string, UTF-8 or not, and otherwise its display form, cut as `{}`
-    /// cuts a long value. `end.text.to_string_lossy()` gives it for a log.
+    /// string, UTF-8 or not, and otherwise its display form, whole where
+    /// `{}` cuts a long value. `end.text.to_string_lossy()` gives it for a
+    /// log.
     pub text: TextBuf,
     /// How long it was evaluated for, on the monotonic clock. The time it
     /// waited behind other requests is not in it.
@@ -491,10 +492,10 @@ impl ServeOptions {
     /// The log is a ring: once it holds `cap` ends, a new one pushes out the
     /// oldest, and [`Server::dropped`] counts each one pushed out. Drain it
     /// at least as often as `cap` requests end to see them all. An end holds
-    /// its request's text, a string request's in full, so `cap` bounds the
-    /// memory the log takes by the requests' sizes, not by a byte count. The
-    /// core's own query log, `.sys.querylog`, cuts each request's text to
-    /// its first 256 bytes; an end keeps it whole.
+    /// its request's text in full, so `cap` bounds the memory the log takes
+    /// by the requests' sizes, not by a byte count. The core's own query
+    /// log, `.sys.querylog`, cuts each request's text to its first 256
+    /// bytes; an end keeps it whole.
     ///
     /// The q wire has no request log.
     ///
@@ -1096,7 +1097,7 @@ fn evaluate(payload: &Value) -> Value {
 }
 
 /// The request as its client sent it: the source's exact bytes when it was
-/// a string, the expression formatted back to source otherwise.
+/// a string, the value's display form, uncut, otherwise.
 fn text_of(payload: &Value) -> TextBuf {
     if is_source(payload) {
         payload
@@ -1105,7 +1106,7 @@ fn text_of(payload: &Value) -> TextBuf {
             .flatten()
             .map_or_else(|| TextBuf::from(Text::new(b"")), TextBuf::from)
     } else {
-        TextBuf::from(payload.to_string())
+        TextBuf::from(payload.to_uncut_string())
     }
 }
 

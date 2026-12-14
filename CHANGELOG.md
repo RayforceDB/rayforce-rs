@@ -1253,8 +1253,8 @@ and `q` keep theirs.
   turns it off: the server then keeps no end, formats no request's text and
   copies no error's message. The 1.x log grew until drained, so a server
   that never drained held every request's text. A request sent as other
-  than a string keeps its display form as its text, cut as `{}` cuts a long
-  value. The q wire has no request log.
+  than a string keeps its display form as its text, whole, where `{}` cuts
+  a long vector, list or table short. The q wire has no request log.
 
 - **`RequestEnd::error()` gives the error a failed request ended with**,
   its code and the core's message, where the end kept the code alone. For an
