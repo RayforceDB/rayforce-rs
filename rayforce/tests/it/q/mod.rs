@@ -1044,12 +1044,9 @@ fn credentials_reach_the_q_peer() {
 #[test]
 fn a_refused_q_connect_is_io() {
     Runtime::scope(|rt| {
-        // A port bound and let go: nothing listens there.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // A port free_port bound and let go: nothing listens there, and no
+        // port-0 bind elsewhere can take it.
+        let port = support::free_port(support::Q_PORTS);
         let err = q::Connection::connect(
             rt,
             &format!("127.0.0.1:{port}"),
