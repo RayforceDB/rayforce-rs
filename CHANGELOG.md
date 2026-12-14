@@ -158,8 +158,8 @@ and `q` keep theirs.
 - `v.get(i)?` on a list → `v.get(i)` on `Value<List>`, an `Option<Value>`,
   `None` past the end, where it was an error: replace the `?` with a
   check for `None`, such as `.ok_or(…)?`.
-- `table.column(name)?` refuses a name the table lacks with
-  `ErrorCode::Name`, where it was `ErrorCode::Other`. `get(key)` on a
+- Still compiles: `table.column(name)?` refuses a name the table lacks
+  with `ErrorCode::Name`, where it was `ErrorCode::Other`. `get(key)` on a
   `Value<Dict>` answers `None` for a missing key.
 - `head(n)`, `tail(n)` and `upsert_columns(n, ..)` take a `usize`;
   `take(n)` keeps its `i64`.
@@ -483,6 +483,11 @@ and `q` keep theirs.
   `let n: i64 = rt.eval("42")?.try_into()?` types an answer with no `&`.
   Before, the read took `&Value` alone, and `(&rt.eval(src)?).try_into()?`
   was the one-liner.
+
+- **`RequestEnd::new(text, duration, ended)` builds a request's end
+  outside the crate.** `RequestEnd` is `#[non_exhaustive]`, so a test of
+  the code that reads a server's ends could not make one. `.with_message(m)`
+  adds a failed end's message, which `error()` reads back.
 
 - **`text::Symbol` reads a symbol atom alone.** `String::try_from(&v)`
   takes a symbol or a string, so a read that must be a symbol checked the
@@ -1040,10 +1045,9 @@ and `q` keep theirs.
   `ipc::Ended`, `ipc::By`, `ipc::RequestEnd` and `q::Keepalive` are
   `#[non_exhaustive]`, so a later outcome, cause or keepalive mode is not a
   breaking change: a `match` on one from outside the crate needs a `_` arm,
-  and code outside the crate builds a `RequestEnd` with
-  `RequestEnd::new(text, duration, ended)`, adding a failed end's message
-  with `.with_message(m)`, as a test of the code that reads the ends does;
-  its fields stay public to read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
+  and code outside the crate builds a `RequestEnd` with `RequestEnd::new`,
+  under *Added*; its fields stay public to read. `Ended` and `By` implement
+  `Hash`, so outcomes count in a map.
 
 - **The reads on the IPC and q handles are `#[must_use]`.**
   `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::local_addr`,
