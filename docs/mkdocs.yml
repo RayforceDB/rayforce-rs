@@ -52,6 +52,11 @@ extra:
 
 copyright: Copyright &copy; 2026 RayforceDB
 
+# Drops rustdoc's hidden lines from the Rust blocks, and checks every Rust
+# block rendered as one.
+hooks:
+  - hooks/rust_fences.py
+
 plugins:
   - offline
   - search:
@@ -80,12 +85,19 @@ markdown_extensions:
   - pymdownx.snippets:
       base_path: !relative $config_dir/..
       check_paths: true
-  - pymdownx.superfences
+  # The pages' Rust blocks are doctests too (rayforce/src/docs_site.rs).
+  # rustdoc reads `rust,no_run` and this parser does not; relaxed headers let
+  # it read `rust no_run`, the one form both take.
+  - pymdownx.superfences:
+      relaxed_headers: true
   - pymdownx.tilde
   - attr_list
   - md_in_html
   - tables
   - admonition
+  # A box holding a Rust block or a second paragraph: `/// note | Title`.
+  # rustdoc cannot see a fence indented under a `!!!` box.
+  - pymdownx.blocks.admonition
   - footnotes
 
 extra_css:
@@ -119,6 +131,7 @@ nav:
           - Overview: content/documentation/table/overview.md
           - Create: content/documentation/table/create.md
           - Access Values: content/documentation/table/access-values.md
+          - Read into Structs: content/documentation/table/read-into-structs.md
           - Transform: content/documentation/table/transform.md
           - Save and Fetch: content/documentation/table/save-and-fetch.md
           - Splayed and Parted: content/documentation/table/splayed-and-parted.md

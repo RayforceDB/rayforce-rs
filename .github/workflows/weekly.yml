@@ -3,8 +3,10 @@ name: Weekly
 # Weekly, so an advisory published against a dependency shows without waiting
 # for a push, and so does a dependency release that breaks the build. Users
 # resolve their own dependencies, not this repository's Cargo.lock, so ci.yml
-# runs `cargo update` first when called from here: the whole of CI, on master's
-# head, with the newest versions the manifests allow.
+# runs `cargo update` first when called from here with fresh-resolve: the whole
+# of CI, on dev's head (a schedule runs on the default branch), with the newest
+# versions the manifests allow. The manual trigger runs the same thing on
+# demand, on dev or on another branch.
 #
 # The schedule has a file of its own because GitHub disables a whole workflow,
 # not one trigger: in a public repository a workflow with a schedule is
@@ -14,9 +16,42 @@ name: Weekly
 on:
   schedule:
     - cron: '17 6 * * 1'
+  workflow_dispatch:
 
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      fresh-resolve: true
     permissions:
       contents: read
+
+  # The property-based lifecycle test (rayforce/tests/lifecycle_fuzz.rs) at
+  # the case count `make fuzz` sets, where a pull request runs a few hundred.
+  # On the debug core, whose detector reports a stale retain or release.
+  # Built from Cargo.lock with the pinned Rust: the ci job above covers a
+  # fresh resolve. The fuzz kills a case's child that hangs, but a hang
+  # elsewhere would hold the runner for GitHub's six-hour default, hence the
+  # job's own limit.
+  lifecycle-fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      RAY_MARCH: x86-64-v3
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Set up the native build
+        uses: ./.github/actions/setup-build
+
+      - name: Install the pinned Rust
+        run: rustup toolchain install --profile minimal
+
+      - name: Lifecycle fuzz
+        run: make fuzz CORE=debug

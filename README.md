@@ -20,9 +20,9 @@
 
 [![CI](https://github.com/RayforceDB/rayforce-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/RayforceDB/rayforce-rs/actions/workflows/ci.yml)
 [![Crates.io](https://img.shields.io/crates/v/rayforce.svg)](https://crates.io/crates/rayforce)
-[![Docs.rs](https://img.shields.io/docsrs/rayforce)](https://docs.rs/rayforce)
+[![Docs.rs](https://img.shields.io/docsrs/rayforce)](https://docs.rs/rayforce/%5E2.0.0-beta.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-e5601f.svg)](LICENSE)
-![Rust Version](https://img.shields.io/badge/rustc-1.83%2B-orange.svg)
+[![MSRV](https://img.shields.io/crates/msrv/rayforce)](https://crates.io/crates/rayforce)
 
 Rust bindings for [RayforceDB](https://github.com/RayforceDB/rayforce), a high-performance columnar
 database designed for analytics and data operations. The core is written in pure C with
@@ -30,10 +30,12 @@ minimal overhead — combining columnar storage with SIMD vectorization for ligh
 analytics on time-series and big-data workloads.
 
 The bindings call the core's C API **directly** (no marshalling shim), so reads are
-zero-copy where it counts: a numeric column is exposed as a `&[T]` slice rather than
-copied element by element.
+zero-copy where it counts: a numeric column is borrowed as a slice of its element type,
+`&[I64]` or `&[F64]`, rather than copied element by element.
 
-**Full Documentation:** https://rs.rayforcedb.com/
+**Guide:** https://rs.rayforcedb.com/ \
+**API reference:** [docs.rs/rayforce](https://docs.rs/rayforce/%5E2.0.0-beta.1) \
+**Upgrading from 1.x:** [Migrating from 1.x](CHANGELOG.md#migrating-from-1x) maps each 1.x call to its 2.0 form.
 
 ## Features
 
@@ -42,39 +44,45 @@ copied element by element.
 - **Zero-Copy & High Performance** — build a column in a single `memcpy`, read it back as a
   borrow; minimal overhead between Rust and the RayforceDB runtime via the C API.
 - **Type-Safe** — a full value model (atoms, vectors, lists, dicts, tables) with
-  `ToValue`/`FromValue` conversions and optional `chrono` temporals.
+  std `From`/`TryFrom` conversions, std time, and `jiff` or `chrono` temporals on request;
+  a table's rows read into your own structs through `serde`, also on request.
 - **Lightweight** — the core is less than a 1 MB footprint.
-- **Batteries included** — CSV & splayed I/O, binary serialization, and a TCP/IPC client.
+- **Batteries included** — CSV & splayed I/O, binary serialization, and clients and servers
+  for RayforceDB's own IPC and for the q wire.
 
 ## Quick Start
 
 ```rust
-use rayforce::{col, Runtime, Table, Value};
+use rayforce::expr::col;
+use rayforce::text::sym;
+use rayforce::{table, Runtime};
 
-// One live runtime per process; the scope brackets its whole life.
-Runtime::scope(|_rt| {
-    let quotes = Table::new(
-        &["symbol", "bid", "ask"],
-        &[
-            Value::sym_vec(&["AAPL", "AAPL", "AAPL", "GOOG", "GOOG", "GOOG"]),
-            Value::vec(&[100.0f64, 101.0, 102.0, 200.0, 201.0, 202.0]),
-            Value::vec(&[110.0f64, 111.0, 112.0, 210.0, 211.0, 212.0]),
-        ],
-    )?;
+fn main() -> rayforce::Result<()> {
+    // One live runtime per process; the scope brackets its whole life.
+    Runtime::scope(|_rt| {
+        let quotes = table! {
+            "symbol" => [
+                sym("AAPL"), sym("AAPL"), sym("AAPL"),
+                sym("GOOG"), sym("GOOG"), sym("GOOG"),
+            ],
+            "bid" => [100.0, 101.0, 102.0, 200.0, 201.0, 202.0],
+            "ask" => [110.0, 111.0, 112.0, 210.0, 211.0, 212.0],
+        }?;
 
-    let result = quotes
-        .select()
-        .agg("max_bid", col("bid").max())
-        .agg("min_bid", col("bid").min())
-        .agg("avg_ask", col("ask").avg())
-        .agg("count",   col("bid").count())
-        .filter(col("bid").ge(110.0).and(col("ask").gt(100.0)))
-        .by("symbol")
-        .execute()?;
+        let result = quotes
+            .select()
+            .agg("max_bid", col("bid").max())
+            .agg("min_bid", col("bid").min())
+            .agg("avg_ask", col("ask").avg())
+            .agg("count",   col("bid").count())
+            .filter(col("bid").ge(110.0).and(col("ask").gt(100.0)))
+            .by("symbol")
+            .execute()?;
 
-    println!("{result}");
-    Ok(())
-})?;
+        println!("{result}");
+        Ok(())
+    })
+}
 ```
 
 ```text
@@ -100,7 +108,7 @@ links `librayforce.a`.
 rayforce = { git = "https://github.com/RayforceDB/rayforce-rs" }
 ```
 
-Requirements: a C toolchain (`make`, `clang`) and `libclang` for `bindgen`.
+Requirements: Linux or macOS, a C toolchain (`make`, `clang`) and `libclang` for `bindgen`.
 
 ### Working on the bindings
 
@@ -153,7 +161,7 @@ export RAYFORCE_Q_SRC=/path/to/rayforce-q
 
 Such a checkout is built in place, so incremental state is preserved — except across a
 core-flavour or `RAY_MARCH` change. Release and debug objects share every filename, as do
-objects built for two CPUs, so the first build after `RAYFORCE_CORE_DEBUG` or
+objects built for different CPUs, so the first build after `RAYFORCE_CORE_DEBUG` or
 [`RAY_MARCH`](https://rs.rayforcedb.com/content/get-started/installation.html#prerequisites)
 changes drops every object under `src/` and the `librayforce.a` beside them, and records
 the flags in an untracked `.stamp`. Nothing tracked by git is touched.
@@ -163,7 +171,11 @@ Command Line Tools installed (`xcode-select --install`), nothing needs setting. 
 and Ubuntu, install `clang` and `libclang-dev`. To point bindgen at another `libclang`, see
 [Installation](https://rs.rayforcedb.com/content/get-started/installation.html).
 
-The `chrono` feature is on by default for date/time/timestamp conversions.
+With no feature, a timestamp converts to and from std's `SystemTime` and a timespan to
+and from its `Duration`. The opt-in `jiff` feature adds date/time/timestamp conversions to
+and from jiff's types, and the opt-in `chrono` feature the same for chrono's. The opt-in
+`serde` feature adds `rayforce::serde::from_table`, which reads a table's rows into your
+own types that derive `Deserialize`.
 
 ---
 

@@ -1,44 +1,45 @@
 # :octicons-table-24: Table
 
-A `Table` is a named collection of equal-length column vectors — a schema
+A table is a named collection of equal-length column vectors — a schema
 (the ordered column names) plus the data (one typed [:material-vector-line: Vector](../data-types/vector.md)
 per column). Every column carries its own [data type](../data-types/overview.md),
-and every column must have the same number of rows.
+and every column must have the same number of rows. The API reference for a
+table's methods is on docs.rs, under
+[`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html)'s `Value<Table>` methods.
 
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{table, Runtime, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
-        &["sym", "price", "size"],
-        &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]),
-            Value::vec(&[101.5f64, 202.0, 303.25]),
-            Value::vec(&[10i64, 20, 30]),
-        ],
-    )?;
+    let syms = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?;
+    let t = table! {
+        "sym" => syms,
+        "price" => [101.5, 202.0, 303.25],
+        "size" => [10_i64, 20, 30],
+    }?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
-## A newtype over `Value`
+## A kind of `Value`
 
-`Table` is a thin newtype wrapper around a [`Value`](../data-types/values.md)
-whose underlying handle is a table. This makes the two cheap to move between:
-borrow the inner value with `as_value()`, take ownership with `into_value()`,
-or turn a table-shaped `Value` back into a `Table` with `as_table()` /
-`Table::from_value`. See [Create a Table](create.md#interoperating-with-value)
+A table is a [`Value`](../data-types/values.md) of kind `Table`:
+`Value::table` returns a `Value<Table>`, and the table methods live on that
+type. Moving between the two is cheap: borrow it as a plain value with
+`as_any()`, widen it with `into_any()`, or narrow a table-shaped `Value` back
+with `try_into()`. See [Create a Table](create.md#interoperating-with-value)
 for the full set of conversions.
 
-!!! warning "Use `nrows()` for the row count"
-    Because `Table` wraps a `Value`, calling `Value::len()` on a table returns
-    the number of internal slots (`2`), **not** the row count. Always use
-    [`Table::nrows()`](access-values.md#shape-and-counts) for rows.
+!!! note "`len()` counts rows"
+    On a `Value<Table>`, `len()` is the row count, the same as
+    [`nrows()`](access-values.md#shape-and-counts).
 
 ## Display prints a grid
 
-`Table` implements `Display`, so `println!("{t}")` renders a formatted grid
+A `Value<Table>` implements `Display`, so `println!("{t}")` renders a formatted grid
 with column names, per-column types, and a row/column footer:
 
 ```text
@@ -56,20 +57,21 @@ with column names, per-column types, and a row/column footer:
 
 ## `Clone`
 
-`Table` is `Clone`. Cloning is cheap — it bumps a reference count on the shared
-backing buffers rather than copying the data, so you can freely keep a copy
+A `Value<Table>` is `Clone`. Cloning is cheap: it bumps the table's reference
+count rather than copying the data, so you can freely keep a copy
 before handing a table off to a transform or query.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::types::Table;
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["x"], &[Value::vec(&[1i64, 2, 3])])?;
+    # let t = Value::table(["x"], [[1i64, 2, 3]])?;
     let snapshot = t.clone();
     let trimmed = t.head(2)?;        // original is untouched
     assert_eq!(snapshot.nrows(), 3);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## What you can do with a table

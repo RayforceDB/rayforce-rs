@@ -3,17 +3,27 @@
 Rayforce gives you a small, composable query DSL for working with
 [`Table`](../table/overview.md)s. You describe *what* you want with an
 expression tree (`Expr`), the engine compiles it to a Rayfall program, and
-`.execute()` runs it and hands you back a materialized `Table`.
+`.execute()` runs it and hands you back a materialized `Value<Table>`. The API
+reference for the builders is on docs.rs:
+[`Select`](https://docs.rs/rayforce/2/rayforce/expr/struct.Select.html) and
+[`Update`](https://docs.rs/rayforce/2/rayforce/expr/struct.Update.html).
 
-!!! note "Assume a live runtime"
-    Every example in this guide assumes a single live [`Runtime`](../../get-started/overview.md)
-    and the trades table built below.
+/// note | Assume a live runtime
+Every example in this guide assumes a single live [`Runtime`](../../get-started/overview.md)
+and the trades table built below.
 
-    ```rust
-    use rayforce::{col, lit, sum, avg, count, min, max, Runtime, Table, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+```rust
+use rayforce::expr::{avg, col, count, lit, max, min, sum};
+use rayforce::types::Table;
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+///
 
 ## The query model
 
@@ -21,24 +31,44 @@ A query is built in three steps:
 
 1. **Build an `Expr` tree.** [`col("price")`](expressions.md) references a column,
    `lit(v)` wraps a literal, and operators/methods combine them:
-   `col("price") * col("size")`, `col("price").gt(150.0)`.
-2. **Compile.** A builder (`Table::select()` / `Table::update()`) or a bare
-   `Expr` lowers the tree to engine bytecode. You never call the compiler
-   directly in normal use.
-3. **Evaluate.** `.execute()` runs the compiled program and returns a
-   `Result<Table>` (for builders) or a `Result<Value>` (for a standalone `Expr`).
+   `col("price") * col("size")`, `col("price").gt(150.0)`. The tree is plain
+   Rust data: building it needs no runtime, and it can be moved between
+   threads.
+2. **Hand it to a builder.** `select()` / `update()` on a `Value<Table>`
+   collects the expressions.
+3. **Evaluate.** `.execute()` lowers the tree to the engine's form, runs it and
+   returns a `Result<Value<Table>>` (for builders), or `Expr::execute(rt)` a
+   `Result<Value>` (for a standalone `Expr`).
 
 ```rust
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Value<Table> {
+#     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+# }
+# let t = trades();
 // What you want: rows where price > 150, projecting sym and price.
 let result = t
     .select()
     .cols(["sym", "price"])
     .filter(col("price").gt(150.0))
     .execute()?;
+# Ok(())
+# }).unwrap();
 ```
 
 Nothing runs until `.execute()`. Up to that point you are only assembling a
-description of the work.
+description of the work, and the compiler warns when a builder is dropped
+without it. (Rust does not fire that warning through `?`, so a table method's
+dropped `Result` handled with `?` stays silent.)
 
 ## The example table
 
@@ -46,15 +76,24 @@ The whole guide reuses one small trades table — five rows of `sym`, `price`,
 `size`:
 
 ```rust
-fn trades() -> Table {
-    let sym   = Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG", "MSFT"]);
-    let price = Value::vec(&[100.0f64, 200.0, 110.0, 300.0, 210.0]);
-    let size  = Value::vec(&[10i64, 20, 30, 40, 50]);
-    Table::new(&["sym", "price", "size"], &[sym, price, size]).unwrap()
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+fn trades() -> Value<Table> {
+    let sym   = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
+    let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+    let size  = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
+    Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
 }
 
 let t = trades();
 println!("{t}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text
@@ -74,7 +113,7 @@ println!("{t}");
 
 ## The fluent builders
 
-A `Table` exposes two query entry points, each returning a chainable builder:
+A `Value<Table>` exposes two query entry points, each returning a chainable builder:
 
 | Entry point | Builder | Used for |
 |-------------|---------|----------|
@@ -89,10 +128,10 @@ The `Select` builder methods are:
 | `.agg(name, expr)` | add a computed/aggregated column |
 | `.filter(pred)` | keep matching rows ([WHERE](where.md), AND-combined) |
 | `.by(name)` / `.by_expr(name, expr)` | [group](group-by.md) before aggregating |
-| `.order_by([cols], desc)` | [sort](order-by.md) the result |
-| `.execute()` | compile and run, returning `Result<Table>` |
+| `.order_by([cols], order)` | [sort](order-by.md) the result |
+| `.execute()` | compile and run, returning `Result<Value<Table>>` |
 
-Row- and table-level operations live directly on `Table`:
+Row- and table-level operations live directly on `Value<Table>`:
 [`insert_row`](insert.md) / [`insert_columns`](insert.md),
 [`upsert_columns`](upsert.md), and the
 [`inner_join` / `left_join` / `asof_join`](joins.md) family.
@@ -112,24 +151,38 @@ named methods instead.
 | logical and | `a.and(b)` or `a & b` | `a && b` |
 | logical or | `a.or(b)` or `a \| b` | `a \|\| b` |
 | negate / not | `-col("a")`, `!col("flag")` | — |
-| equal | `col("sym").eq("MSFT")` | `col("sym") == "MSFT"` |
+| equal | `col("sym").eq(sym("MSFT"))` | `col("sym") == "MSFT"` |
 | not equal | `col("a").ne(0i64)` | `col("a") != 0` |
 | less / less-or-equal | `col("a").lt(10i64)`, `.le(10i64)` | `col("a") < 10` |
 | greater / greater-or-equal | `col("a").gt(10i64)`, `.ge(10i64)` | `col("a") > 10` |
 | membership | `col("sym").is_in(set)` | — |
-| pattern match | `col("sym").like("M*")` | — |
+| pattern match | `col("sym").like(string("M*"))` | — |
 
-!!! tip "Bare `&str` is a string atom in expressions"
-    Inside an expression, a plain string slice compiles to a *string* atom, so
-    `col("sym").eq("MSFT")` matches symbol columns naturally. (In the general
-    [`ToValue`](../data-types/values.md) path a `&str` is a *symbol* — the rule
-    flips only inside the DSL.)
+!!! tip "Text is written `sym` or `string`"
+    A bare `&str` is not an expression. Write `sym("MSFT")` for a symbol,
+    which compares as a value and is never looked up as a column, and
+    `string("M*")` for a string, as everywhere else in the crate (see
+    [Values](../data-types/values.md)).
 
 ## A worked example: multi-aggregation select
 
 Group the trades by `sym` and compute five statistics per group in one pass:
 
 ```rust
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation, Order,
+# };
+# use rayforce::text::{string, sym};
+# use rayforce::types::{Guid, Str, Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+# fn trades() -> Value<Table> {
+#     let sym = Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG"), sym("MSFT")]).unwrap();
+#     let price = Value::<Vector<F64>>::try_from([100.0f64, 200.0, 110.0, 300.0, 210.0]).unwrap();
+#     let size = Value::<Vector<I64>>::try_from([10i64, 20, 30, 40, 50]).unwrap();
+#     Value::table(["sym", "price", "size"], [sym.into_any(), price.into_any(), size.into_any()]).unwrap()
+# }
+# let t = trades();
 let stats = t
     .select()
     .agg("total_size", sum(col("size")))
@@ -141,6 +194,8 @@ let stats = t
     .execute()?;
 
 println!("{stats}");
+# Ok(())
+# }).unwrap();
 ```
 
 ```text

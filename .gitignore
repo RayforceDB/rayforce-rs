@@ -2,8 +2,11 @@
 /target/
 **/*.rs.bk
 
-# MkDocs build output
+# MkDocs build output, its virtualenv (scripts/docs-venv.sh), and the
+# bytecode of its hooks
 /docs/site/
+/docs/.venv/
+__pycache__/
 
 # macOS
 .DS_Store

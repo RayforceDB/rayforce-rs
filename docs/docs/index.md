@@ -114,7 +114,7 @@ View on GitHub
 <div class="bento-card bento-card-brand-gold">
 <div class="bento-card-content">
 <h3><strong>Type-Safe &amp; Zero-Copy</strong></h3>
-<p>A full value model — atoms, vectors, lists, dicts, tables — with <code>ToValue</code>/<code>FromValue</code> conversions and optional <code>chrono</code> temporals.</p>
+<p>A full value model — atoms, vectors, lists, dicts, tables — with std <code>From</code>/<code>TryFrom</code> conversions, std time, and <code>jiff</code> or <code>chrono</code> temporals on request.</p>
 </div>
 </div>
 </a>
@@ -137,17 +137,16 @@ View on GitHub
 <p>Build a table, run a grouped aggregation, and print it — all from safe Rust.</p>
 
 ```rust
-use rayforce::{col, sum, Runtime, Table, Value};
+use rayforce::expr::{col, sum};
+use rayforce::text::sym;
+use rayforce::{table, Runtime};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
-        &["sym", "price", "size"],
-        &[
-            Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG"]),
-            Value::vec(&[100.0f64, 200.0, 110.0, 300.0]),
-            Value::vec(&[10i64, 20, 30, 40]),
-        ],
-    )?;
+    let t = table! {
+        "sym" => [sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG")],
+        "price" => [100.0, 200.0, 110.0, 300.0],
+        "size" => [10_i64, 20, 30, 40],
+    }?;
 
     let totals = t
         .select()
@@ -159,6 +158,7 @@ Runtime::scope(|_rt| {
     println!("{totals}");
     Ok(())
 })?;
+# Ok::<(), rayforce::Error>(())
 ```
 
 </div>

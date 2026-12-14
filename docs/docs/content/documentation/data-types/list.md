@@ -1,57 +1,100 @@
 # :material-format-list-bulleted: List
 
-A `List` is an ordered, **heterogeneous** collection of `Value`s (type code `0`).
+A `List` is an ordered, **heterogeneous** collection of `Value`s (`Type::List`).
 Where a [vector](vector.md) holds one element type in a packed buffer, a list can
 mix atoms, vectors, dicts, or even nested lists.
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+///
 
 ## Construction
 
 ```rust
-let items = [Value::i64(42), Value::sym("x"), Value::f64(3.5)];
-let l = Value::list(&items);
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, List, Str, Table};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let items = [Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?];
+let l = Value::<List>::try_from(&items[..])?; // a Value<List>
 
-assert!(l.is_list());
 assert_eq!(l.len(), 3);
+# Ok(())
+# }).unwrap();
 ```
 
-`Value::list` *retains* each element, so the originals stay valid after the list
+`Value::<List>::try_from` *retains* each element, so the originals stay valid after the list
 is built:
 
 ```rust
-let items = [Value::i64(42), Value::sym("x")];
-let l = Value::list(&items);
-assert_eq!(items[0].as_i64()?, 42); // still usable
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::sym;
+# use rayforce::types::{Guid, List, Str, Table};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let items = [Value::try_from(42)?, Value::try_from(sym("x"))?];
+let l = Value::<List>::try_from(&items[..])?;
+assert_eq!(i64::try_from(&items[0])?, 42); // still usable
+# Ok(())
+# }).unwrap();
 ```
 
 ## Access
 
-Use `get` to pull element `i` back out as a `Value`, then read it with the
-appropriate typed reader:
+Use `get` to pull element `i` back out as a `Value`, `None` past the end as
+for a slice, then read it with the appropriate typed reader:
 
 ```rust
-let l = Value::list(&[Value::i64(42), Value::sym("x"), Value::f64(3.5)]);
-assert_eq!(l.get(0)?.as_i64()?, 42);
-assert_eq!(l.get(1)?.as_sym()?, "x");
-assert_eq!(l.get(2)?.as_f64()?, 3.5);
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{sym, Text};
+# use rayforce::types::{Guid, List, Str, Table};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let l = Value::<List>::try_from([Value::try_from(42)?, Value::try_from(sym("x"))?, Value::try_from(3.5)?])?;
+assert_eq!(i64::try_from(&l.get(0).unwrap())?, 42);
+assert_eq!(String::try_from(&l.get(1).unwrap())?, "x");
+assert_eq!(f64::try_from(&l.get(2).unwrap())?, 3.5);
+assert!(l.get(3).is_none());
+# Ok(())
+# }).unwrap();
 ```
 
 ## Building incrementally
 
-Start from `empty_list(capacity)` and append with `list_push`:
+Start from `Value::<List>::with_capacity(capacity)`, a method of the
+`WithCapacity` trait, which vectors share, and append with `push`, which
+takes any value or a reference to one:
 
 ```rust
-let mut l = Value::empty_list(2);
-l.list_push(&Value::i64(1))?;
-l.list_push(&Value::sym("two"))?;
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::text::{sym, Text};
+# use rayforce::types::{Guid, List, Str, Table, WithCapacity};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let mut l = Value::<List>::with_capacity(2);
+l.push(&Value::try_from(1)?)?;
+l.push(&Value::try_from(sym("two"))?)?;
 assert_eq!(l.len(), 2);
-assert_eq!(l.get(1)?.as_sym()?, "two");
+assert_eq!(String::try_from(&l.get(1).unwrap())?, "two");
+# Ok(())
+# }).unwrap();
 ```
 
 !!! tip "List vs Vector"

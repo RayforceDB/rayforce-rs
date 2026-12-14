@@ -2,16 +2,27 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
+    branches: [dev]
   pull_request:
-  # Two workflows call this one: release.yml on a push of a release tag,
-  # before it publishes, and weekly.yml on its schedule. In a called run the
-  # github context is the caller's, so github.event_name is `push` or
-  # `schedule`, never `workflow_call`.
+  # Two workflows call this one: release.yml on a push to master, before it
+  # publishes (which is why master is not among the branches above), and
+  # weekly.yml on its schedule or by hand. In a called run the github context
+  # is the caller's, so github.event_name is `push`, `schedule` or
+  # `workflow_dispatch`, never `workflow_call`.
   workflow_call:
+    inputs:
+      # weekly.yml passes true: the run tests what a user's fresh resolve gets.
+      # A flag rather than a test of the event name, so a scheduled run and a
+      # manual one behave the same. On any other event `inputs` is empty and
+      # the flag reads false.
+      fresh-resolve:
+        type: boolean
+        default: false
 
 env:
   CARGO_TERM_COLOR: always
+  # Incremental artifacts only grow the cached target/ in a one-off build.
+  CARGO_INCREMENTAL: 0
 
 # No job writes to the repository. A job that needs more says so itself.
 permissions:
@@ -21,8 +32,8 @@ permissions:
 # would otherwise hold runners for a result nobody reads. Any other event
 # gets a group per commit and is never cancelled. A group per branch would
 # not do: by default a group keeps one pending run, and a newer one replaces it.
-# A release's call groups by its tag and commit, apart from master's run of the
-# same commit, and release.yml sets no group of its own for this to wait on.
+# A release's call groups by master and its commit, and release.yml sets no
+# group of its own for this to wait on.
 concurrency:
   group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -43,45 +54,61 @@ jobs:
         # cargo call of a `make` run.
         core: [release, debug]
         os: [ubuntu-latest]
-        # macOS is a platform the crate documents and deny.toml counts, so it
-        # is built and tested too. One leg: the debug flavour's detector lives
-        # in the core and is not platform code.
+        # macOS and Linux on ARM are platforms the crate documents and
+        # deny.toml counts, so they are built and tested too. One leg each:
+        # the debug flavour's detector lives in the core and is not platform
+        # code. The ARM leg is where an `i8` spelled for `c_char`, or a cast
+        # that holds only on x86_64, fails.
         include:
           - core: release
             os: macos-latest
+          - core: release
+            os: ubuntu-24.04-arm
     env:
       # The core's `-march`, `native` when unset. Its Makefile names x86-64-v3
       # (AVX2, which every hosted x86 runner has) as the CI choice, as clang's
       # -march=native reports an invalid feature combination on an AVX10 host.
       # build.rs and the server build's `make` both read it, and the cache key
-      # names it. The macOS runners are arm64, where the level means nothing:
-      # empty is unset, so the core builds for the runner's own CPU.
-      RAY_MARCH: ${{ startsWith(matrix.os, 'ubuntu') && 'x86-64-v3' || '' }}
+      # names it. The macOS runners and the Linux ARM ones are arm64, where
+      # the level means nothing: empty is unset, so the core builds for the
+      # runner's own CPU.
+      RAY_MARCH: ${{ matrix.os == 'ubuntu-latest' && 'x86-64-v3' || '' }}
     steps:
       # The C core and the rayforce-q client are submodules under
       # rayforce-sys/vendor/, so this one checkout brings the whole build.
       - name: Checkout bindings
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
       - name: Check vendored core pin
-        run: ./scripts/check-vendored-pin.sh
+        run: make vendored-pin
 
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
-        with:
-          toolchain: stable
-          components: rustfmt, clippy
+      # The compiler and components rust-toolchain.toml names. With no
+      # toolchain argument, rustup (1.28 and later) installs the file's; it is
+      # not left to cargo's first call, as whether that installs a missing
+      # toolchain has changed between rustup releases.
+      - name: Install the pinned Rust
+        if: ${{ !inputs.fresh-resolve }}
+        run: rustup toolchain install --profile minimal
+
+      # weekly.yml's run builds with the newest stable instead, as a user's
+      # fresh resolve would: a release that breaks the build shows there
+      # without waiting for the pin to move. RUSTUP_TOOLCHAIN outranks the file.
+      - name: Install the newest stable Rust
+        if: inputs.fresh-resolve
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          echo "RUSTUP_TOOLCHAIN=stable" >> "$GITHUB_ENV"
 
       # weekly.yml's run is for what a user's fresh resolve gets, so it moves
       # every dependency to its newest allowed version first. Every other run
       # builds what Cargo.lock names.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
+        if: inputs.fresh-resolve
         run: cargo update
 
       - name: Cache cargo
@@ -91,7 +118,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ matrix.core }}-${{ env.RAY_MARCH }}-${{ hashFiles('Cargo.lock') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ matrix.core }}-${{ env.RAY_MARCH }}-${{ hashFiles('Cargo.lock') }}
 
       # A restored target/ keeps the times of the job that saved it, which may
       # have built after this job's checkout. Its outputs would then look newer
@@ -112,98 +139,115 @@ jobs:
         if: matrix.core == 'release'
         run: make check
 
-      # `make test` first builds the core's server binary and checks the
-      # archive is the flavour asked for (scripts/core-server.sh says why each
-      # matters), then runs the suite with RAYFORCE_REQUIRE_SERVER=1, so an
-      # IPC test with no server fails instead of returning early.
+      # `make test` first checks the archive is the flavour asked for and
+      # builds the core's server binary (scripts/core-archive.sh and
+      # scripts/core-server.sh say why each matters), then runs the suite
+      # with RAYFORCE_REQUIRE_SERVER=1, so an IPC test with no server fails
+      # instead of returning early.
       - name: Test
         run: make test CORE=${{ matrix.core }}
 
-      # `chrono` is the one feature and it is on by default, so nothing else
-      # compiles the crate without it. Once is enough: the feature gates
-      # conversions, not anything the core's flavour or the platform changes.
-      - name: Test without default features
-        if: matrix.core == 'release' && runner.os == 'Linux'
-        run: make test ARGS=--no-default-features
+      # A leg per opt-in feature. The steps above build the default
+      # features, which have none, so each feature's code compiles only in
+      # its own leg. Once each is enough: no feature's code depends on the
+      # core's flavour or the platform.
+      - name: Test the feature legs
+        if: matrix.core == 'release' && matrix.os == 'ubuntu-latest'
+        run: make test-features
 
       - name: Check the packaged crate carries the vendored core
-        run: ./scripts/check-packaged-crate.sh --allow-dirty
+        run: make packaged-crate ALLOW_DIRTY=1
 
   # The manifest's rust-version is a promise to users, and nothing else here
-  # compiles with anything but the newest stable. `check` on the library
-  # targets is what a dependent crate compiles; the tests and benches may use a
-  # newer Rust through their own dependencies.
+  # compiles with an older Rust than rust-toolchain.toml's. `check` on the
+  # library targets is what a dependent crate compiles; the tests and benches
+  # may use a newer Rust through their own dependencies.
   msrv:
     runs-on: ubuntu-latest
     env:
       RAY_MARCH: x86-64-v3
     steps:
       - name: Checkout bindings
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      - name: Read rust-version from Cargo.toml
-        id: msrv
-        run: echo "version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' Cargo.toml)" >> "$GITHUB_OUTPUT"
-
-      - name: Install Rust ${{ steps.msrv.outputs.version }}
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
-        with:
-          toolchain: ${{ steps.msrv.outputs.version }}
-
       # weekly.yml's run is for what a user's fresh resolve gets, so it moves
       # every dependency to its newest allowed version first. Every other run
-      # builds what Cargo.lock names.
+      # builds what Cargo.lock names. A bare `cargo` here is
+      # rust-toolchain.toml's, which only this step needs.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
-        run: cargo update
+        if: inputs.fresh-resolve
+        run: |
+          rustup toolchain install --profile minimal
+          cargo update
 
+      # Installs the minimum toolchain if the runner lacks it.
       - name: Check with the minimum supported Rust
-        run: cargo check --workspace --all-features --locked
+        run: make msrv
 
-  # How much of the rayforce crate the tests run, as a table in this job's log.
-  # A report, not a gate: no threshold fails it. A push to master also posts
-  # it to Zulip. Not on a release tag or the weekly run, which would only
-  # repeat master's number.
-  coverage:
-    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+  # The casts that need no core call, under Miri: the reference casts behind
+  # downcast_ref and as_any, a vector's cells read as its element type, bytes
+  # read as Text, and a handler's arguments lent as values. It needs the
+  # native build: Miri compiles the crate, whose build script builds the
+  # core, though the tests call none of it.
+  miri:
     runs-on: ubuntu-latest
     env:
       RAY_MARCH: x86-64-v3
     steps:
       - name: Checkout bindings
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-12-06
+      # Installs the dated nightly the Makefile names if the runner lacks it.
+      - name: Miri
+        run: make miri
+
+  # How much of the rayforce crate the tests run, as a table in this job's log.
+  # A report, not a gate: no threshold fails it. Not on a release or the
+  # weekly run, which would only repeat dev's number.
+  coverage:
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    runs-on: ubuntu-latest
+    env:
+      RAY_MARCH: x86-64-v3
+    steps:
+      - name: Checkout bindings
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          toolchain: stable
-          components: llvm-tools-preview
+          submodules: recursive
+
+      - name: Set up the native build
+        uses: ./.github/actions/setup-build
+
+      # The compiler rust-toolchain.toml names, with the LLVM tools
+      # cargo-llvm-cov reads its profiles with among its components.
+      - name: Install the pinned Rust
+        run: rustup toolchain install --profile minimal
+
+      # The version is the Makefile's pin, installed as a prebuilt binary
+      # whose checksum install-action verifies.
+      - name: Read the pinned cargo-llvm-cov
+        id: pin
+        run: |
+          spec="$(make -s tool-spec TOOL=cargo-llvm-cov)"
+          echo "spec=$spec" >> "$GITHUB_OUTPUT"
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
-          tool: cargo-llvm-cov
+          tool: ${{ steps.pin.outputs.spec }}
 
       - name: Coverage
         run: make coverage
-
-      # A pull request from a fork has no secrets, and its number is in the
-      # log above; the stream gets one message per commit on master.
-      - name: Post coverage to Zulip
-        if: github.event_name == 'push'
-        env:
-          ZULIP_BOT_API_KEY: ${{ secrets.ZULIP_RELEASES_BOT_TOKEN }}
-        run: ./scripts/announce-coverage.sh
 
   # Compares each crate's public API with its newest release on crates.io and
   # reports a change the version in Cargo.toml does not allow. Advisory: a
@@ -218,20 +262,35 @@ jobs:
       RAY_MARCH: x86-64-v3
     steps:
       - name: Checkout bindings
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
 
       - name: Set up the native build
         uses: ./.github/actions/setup-build
 
+      - name: Install the pinned Rust
+        run: rustup toolchain install --profile minimal
+
+      - name: Read the pinned cargo-semver-checks
+        id: pin
+        run: |
+          spec="$(make -s tool-spec TOOL=cargo-semver-checks)"
+          echo "spec=$spec" >> "$GITHUB_OUTPUT"
+
+      - name: Install cargo-semver-checks
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
+        with:
+          tool: ${{ steps.pin.outputs.spec }}
+
       - name: Check semver
-        uses: obi1kenobi/cargo-semver-checks-action@ca1782ea2c032f531b2c3fc696c447fa4962536d # v2.10
+        run: make semver
 
   # cargo-deny over the dependency graph, configured in deny.toml: advisories,
   # licences, duplicate and wildcard dependencies, and sources. It resolves the
   # graph through cargo metadata, which fetches the dependencies but compiles
-  # nothing: no build script runs, so no submodules, toolchain deps or libclang.
+  # nothing: no build script runs, so no submodules, C toolchain or libclang.
+  # It still needs cargo, and cargo in this checkout is rust-toolchain.toml's.
   deny:
     runs-on: ubuntu-latest
     strategy:
@@ -240,7 +299,7 @@ jobs:
         checks:
           - advisories
           - bans licenses sources
-    # It runs on every pull request, every push to master, weekly.yml's call
+    # It runs on every pull request, every push to dev, weekly.yml's call
     # and release.yml's call before publishing. It checks the graph Cargo.lock
     # names (weekly.yml's run updates it first) against the advisory database
     # as it is that day. A new advisory is the likeliest thing to turn an
@@ -253,30 +312,39 @@ jobs:
     # one red job. The other leg always fails the run; with Cargo.lock
     # committed, only a pull request that changes it can bring a new licence.
     continue-on-error: ${{ matrix.checks == 'advisories' && github.event_name == 'pull_request' }}
-    # The job runs a third-party image over the checkout. It writes nothing
+    # The job runs a downloaded binary over the checkout. It writes nothing
     # back: the workflow's token is read-only, and no copy of it is left in
     # .git/config.
     steps:
       - name: Checkout bindings
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Install the pinned Rust
+        run: rustup toolchain install --profile minimal
 
       # weekly.yml's run is for what a user's fresh resolve gets, so it moves
       # every dependency to its newest allowed version first. Every other run
       # builds what Cargo.lock names.
       - name: Update dependencies
-        if: github.event_name == 'schedule'
+        if: inputs.fresh-resolve
         run: cargo update
 
-      # Pinned to v2.1.5 rather than v2. Each action release bakes one
-      # cargo-deny version into its image, 0.22.2 here, and deny.toml is
-      # written against it; a floating tag would swap the checker silently.
-      - name: Check dependencies
-        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+      # deny.toml is written against the Makefile's cargo-deny, so a new
+      # checker arrives only with a bump there.
+      - name: Read the pinned cargo-deny
+        id: pin
+        run: |
+          spec="$(make -s tool-spec TOOL=cargo-deny)"
+          echo "spec=$spec" >> "$GITHUB_OUTPUT"
+
+      - name: Install cargo-deny
+        uses: taiki-e/install-action@b4a0145386adfac90a0e85917a881f5755a52721 # v2.90.15
         with:
-          command: check ${{ matrix.checks }}
-          # Without `arguments` the action adds --all-features. --workspace is
-          # what a virtual manifest implies anyway, so deny.toml's [graph] alone
-          # decides the features.
-          arguments: --workspace
+          tool: ${{ steps.pin.outputs.spec }}
+
+      - name: Check dependencies
+        env:
+          DENY_CHECKS: ${{ matrix.checks }}
+        run: make deny

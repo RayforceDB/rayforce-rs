@@ -7,38 +7,44 @@ building, and nothing to install at runtime.
 
 ## :material-clipboard-check-outline: Prerequisites
 
-- A recent **Rust** toolchain (edition 2021, `rustc` 1.83 or newer). Install via
+- **Linux or macOS.** The crate does not compile for other targets: its
+  soundness rests on an order of thread-local destruction that only these two
+  are known to keep.
+- A recent **Rust** toolchain: edition 2021, and at least the `rust-version` the
+  crate declares, which its crates.io page shows. Install via
   [rustup](https://rustup.rs).
 - A **C toolchain** — `make` and `clang` — to build the RayforceDB core.
 - **`libclang`**, required by [`bindgen`](https://github.com/rust-lang/rust-bindgen)
   to generate the raw FFI bindings.
 
-!!! note "Where `bindgen` finds `libclang`"
-    On macOS, with Xcode or the Command Line Tools installed
-    (`xcode-select --install`), nothing needs setting: `bindgen` finds their
-    `libclang` on its own. On Debian and Ubuntu, install `clang` and
-    `libclang-dev`.
+/// note | Where `bindgen` finds `libclang`
+On macOS, with Xcode or the Command Line Tools installed
+(`xcode-select --install`), nothing needs setting: `bindgen` finds their
+`libclang` on its own. On Debian and Ubuntu, install `clang` and
+`libclang-dev`.
 
-    `LIBCLANG_PATH`, the directory holding the `libclang` to load, is an
-    override only: set it when `bindgen` finds no `libclang`, or to choose a
-    different one. On Debian and Ubuntu, point it at the LLVM of clang's major
-    version, the first field of what `clang -dumpversion` prints:
+`LIBCLANG_PATH`, the directory holding the `libclang` to load, is an
+override only: set it when `bindgen` finds no `libclang`, or to choose a
+different one. On Debian and Ubuntu, point it at the LLVM of clang's major
+version, the first field of what `clang -dumpversion` prints:
 
-    ```sh
-    export LIBCLANG_PATH=/usr/lib/llvm-$(clang -dumpversion | cut -d. -f1)/lib
-    ```
+```sh
+export LIBCLANG_PATH=/usr/lib/llvm-$(clang -dumpversion | cut -d. -f1)/lib
+```
+///
 
-!!! note "The core is built for the building machine's CPU"
-    The core compiles with `-march=native`, so a binary built on one machine can
-    die with `SIGILL` on another whose CPU lacks some of its instructions. To
-    build for a baseline instead, set `RAY_MARCH` to a `-march` value before
-    building: `x86-64-v3` (AVX2) on x86-64, `armv8.2-a` on 64-bit ARM. Empty
-    means unset. A change rebuilds the core, in a
-    [checkout of your own](#building-against-your-own-core-checkout) too.
+/// note | The core is built for the building machine's CPU
+The core compiles with `-march=native`, so a binary built on one machine can
+die with `SIGILL` on another whose CPU lacks some of its instructions. To
+build for a baseline instead, set `RAY_MARCH` to a `-march` value before
+building: `x86-64-v3` (AVX2) on x86-64, `armv8.2-a` on 64-bit ARM. Empty
+means unset. A change rebuilds the core, in a
+[checkout of your own](#building-against-your-own-core-checkout) too.
 
-    ```sh
-    export RAY_MARCH=x86-64-v3   # or armv8.2-a on 64-bit ARM
-    ```
+```sh
+export RAY_MARCH=x86-64-v3   # or armv8.2-a on 64-bit ARM
+```
+///
 
 ## :material-tag-outline: Which core version gets linked
 
@@ -66,16 +72,17 @@ precedence over the vendored copy, and is built in place so your incremental
 state and the version its git history reports are preserved. `RAYFORCE_Q_SRC`
 does the same for the `rayforce-q` IPC client.
 
-!!! warning "Switching core flavour or `RAY_MARCH` rebuilds your checkout from scratch"
+/// warning | Switching core flavour or `RAY_MARCH` rebuilds your checkout from scratch
 
-    The one exception to "incremental state is preserved". Release and debug
-    objects share every filename, as do objects built for two CPUs, and `make`
-    tracks headers but not flags, so flipping `RAYFORCE_CORE_DEBUG` or setting
-    or changing [`RAY_MARCH`](#prerequisites) would otherwise archive a mixed
-    library. The build script therefore drops every object under `src/` and
-    the `librayforce.a` beside them on the first build after a change, and
-    records the flags in an untracked `.stamp` file next to them. Nothing
-    tracked by git is touched.
+The one exception to "incremental state is preserved". Release and debug
+objects share every filename, as do objects built for different CPUs, and `make`
+tracks headers but not flags, so flipping `RAYFORCE_CORE_DEBUG` or setting
+or changing [`RAY_MARCH`](#prerequisites) would otherwise archive a mixed
+library. The build script therefore drops every object under `src/` and
+the `librayforce.a` beside them on the first build after a change, and
+records the flags in an untracked `.stamp` file next to them. Nothing
+tracked by git is touched.
+///
 
 ```sh
 export RAYFORCE_SRC=/path/to/rayforce
@@ -106,8 +113,16 @@ Then edit `rayforce-sys/build.rs` to match — `CORE_VERSION` is the tag without
 its leading `v`:
 
 ```rust
+# use rayforce::expr::{
+#     avg, col, count, distinct, first, last, lit, max, med, min, sum, Expr, Operation,
+# };
+# use rayforce::types::{Guid, Str, Table};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
 const CORE_VERSION: &str = "3.5.0";
 const CORE_COMMIT: &str = "1a2b3c4";
+# Ok(())
+# }).unwrap();
 ```
 
 And check the result:
@@ -130,7 +145,8 @@ nothing is stamped from it, so moving the submodule is the whole change.
 
 !!! warning "A new core may need the bindgen allowlist updated"
     A few of the symbols the safe crate calls are not in the public
-    `rayforce.h` — they are read from the core's private headers instead.
+    `rayforce.h` — they are read from the core's private headers instead,
+    into `rayforce_sys::unstable`.
     `CORE_PRIVATE_HEADERS` and `INTERNAL_FNS` in `rayforce-sys/build.rs` name
     those headers and symbols. Signatures need no maintenance, since bindgen
     reads them from the core, but a bump that renames or relocates one will
@@ -147,28 +163,72 @@ nothing is stamped from it, so moving the submodule is the whole change.
 Add `rayforce` to your crate:
 
 ```sh
-cargo add rayforce
+cargo add rayforce@2.0.0-beta.1
 ```
 
 or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-rayforce = "1"
+rayforce = "2.0.0-beta.1"
 ```
 
-### The `chrono` feature (default)
+The 2.0 line is in beta. Cargo picks a pre-release only for a requirement that
+names one, so `"2"` finds no version until 2.0.0 is out, and `cargo add
+rayforce` alone adds 1.x. `"2.0.0-beta.1"` also takes a later beta and 2.0.0
+itself.
 
-The `chrono` feature is enabled by default. It adds conversions between
-RayforceDB temporal types and [`chrono`](https://docs.rs/chrono) types —
-`NaiveDate` ↔ date, `NaiveTime` ↔ time, and `DateTime<Utc>` ↔ timestamp (the
-RayforceDB epoch is `2000-01-01`).
+### Time and its features
 
-To build without it, disable default features:
+No feature is on by default. With none, a `Timestamp` converts to and from
+std's `SystemTime`, and a `Timespan` to and from `std::time::Duration`. Each
+feature below adds the conversions of one time library, and you turn on the
+one your code uses.
+
+### The `jiff` feature
+
+The `jiff` feature is off by default. It adds conversions between the
+RayforceDB temporal types and [`jiff`](https://docs.rs/jiff) types:
+`civil::Date` and `Date`, `civil::Time` and `Time`, `jiff::Timestamp` and
+`Timestamp`, `SignedDuration` and `Timespan` (the RayforceDB epoch is
+`2000-01-01`). It builds jiff without its time zone database.
+
+To turn it on:
 
 ```toml
 [dependencies]
-rayforce = { version = "1", default-features = false }
+rayforce = { version = "2.0.0-beta.1", features = ["jiff"] }
+```
+
+### The `chrono` feature
+
+The `chrono` feature is off by default. It adds conversions between the
+RayforceDB temporal types and [`chrono`](https://docs.rs/chrono) types:
+`NaiveDate` and `Date`, `NaiveTime` and `Time`, `DateTime<Utc>` and
+`Timestamp`, `chrono::Duration` and `Timespan` (the RayforceDB epoch is
+`2000-01-01`).
+
+To turn it on:
+
+```toml
+[dependencies]
+rayforce = { version = "2.0.0-beta.1", features = ["chrono"] }
+```
+
+### The `serde` feature
+
+The `serde` feature is off by default. It adds
+`rayforce::serde::from_table`, which reads every row of a table into a type
+of yours that derives serde's `Deserialize`; [Read into
+Structs](../documentation/table/read-into-structs.md) shows it. The derive
+comes from serde's own `derive` feature.
+
+To turn it on:
+
+```toml
+[dependencies]
+rayforce = { version = "2.0.0-beta.1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
 ```
 
 ## :material-arrow-right: Next steps

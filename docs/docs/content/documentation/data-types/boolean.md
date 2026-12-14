@@ -1,51 +1,54 @@
 # :material-toggle-switch: Boolean
 
-The `B8` type is a one-byte boolean. Atoms are built with `Value::bool`, vectors
-with `Value::bool_vec`.
+The `B8` type is the core's one-byte boolean. Atoms are built with
+`Value::from(true)`, vectors with `Value::<Vector<B8>>::from([true, false])`.
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+///
 
 ## Atoms
 
 ```rust
-assert!(Value::bool(true).as_bool()?);
-assert!(!Value::bool(false).as_bool()?);
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+assert!(bool::try_from(&Value::from(true))?);
+assert!(!bool::try_from(&Value::from(false))?);
+# Ok(())
+# }).unwrap();
 ```
 
 ## Vectors
 
+A `Value<Vector<B8>>` stores one byte per element. Its `with_slice` lends a
+zero-copy `&[B8]`, and `B8::get()` reads a byte as `Some(true)` when it is not
+zero, as the core reads it, so a byte a q peer sent as 2 is still `true`. A
+boolean vector holds no null, so `get()` is always `Some`, and `B8` has no
+`NULL`.
+
 ```rust
-let b = Value::bool_vec(&[true, false, true]);
+# use rayforce::types::{Vector, B8};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let b = Value::<Vector<B8>>::from([true, false, true]);
 assert_eq!(b.len(), 3);
+assert_eq!(b.iter().map(B8::get).collect::<Vec<_>>(), [Some(true), Some(false), Some(true)]);
+assert_eq!(b.get(1), Some(B8::from(false)));
+# Ok(())
+# }).unwrap();
 ```
 
-### Reading the buffer
-
-Booleans are stored one per byte. `bool_slice()` returns the raw `&[u8]`
-backing store, where `1` is `true` and `0` is `false` — zero-copy, no allocation.
-
-```rust
-let b = Value::bool_vec(&[true, false, true]);
-assert_eq!(b.bool_slice()?, &[1u8, 0, 1]);
-```
-
-To get a `Value` per element instead, use `get`:
-
-```rust
-let b = Value::bool_vec(&[true, false]);
-assert!(b.get(0)?.as_bool()?);
-assert!(!b.get(1)?.as_bool()?);
-```
-
-!!! tip "`bool_slice` is for `B8` vectors only"
-    `bool_slice()` returns `&[u8]` because that is the on-wire layout; it is not
-    the same as `as_slice::<u8>()` on a `U8` vector. Use it when you want to scan
-    or memcpy a boolean column without boxing each element.
+!!! tip "A `B8` is not a `U8`"
+    A `Vector<U8>` is one byte per element too, but the two are different
+    kinds: neither narrows into the other.
 
 See [Vectors](vector.md) for indexing, slicing, and mutation that apply to every
 vector type.

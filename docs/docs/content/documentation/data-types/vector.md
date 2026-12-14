@@ -5,163 +5,222 @@ of a columnar engine. Rayforce vectors live in engine-owned memory, and the Rust
 bindings give you **zero-copy** access to that memory wherever possible. This is
 the page to read if you care about performance.
 
-!!! note "Assume a live runtime"
-    ```rust
-    use rayforce::{Runtime, Value};
-    // every snippet below runs inside:
-    Runtime::scope(|rt| { /* … */ })?;
-    ```
+/// note | Assume a live runtime
+```rust
+use rayforce::{Runtime, Value};
+// every snippet below runs inside:
+Runtime::scope(|rt| {
+    // …
+#   Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+///
 
-The fixed-width element types are captured by the `VecElem` trait:
-`u8`, `i16`, `i32`, `i64`, `f32`, `f64`, and `[u8; 16]` for a GUID (see
-[GUID](guid.md#vectors)). (Booleans, symbols, strings, and temporals have their
-own constructors — see [Boolean](boolean.md), [Symbol](symbol.md),
-[String](string.md), [Temporal](temporal.md).)
+A vector's element type is part of its Rust type: a vector of the core's i64
+is a `Value<Vector<I64>>`. The element types are the core's own values, one
+newtype each: `B8`, `U8`, `I16`, `I32`, `I64`, `F32`, `F64`, `Date`, `Time`,
+`Timestamp`, `Timespan` and `Guid`. An `I64` is a core i64, null included;
+`get()` is the one way out to a Rust `i64`, answering `None` for the null (see
+[Values](values.md#nulls)). Symbols and strings have their own constructors —
+see [Symbol](symbol.md) and [String](string.md).
 
 ## Construction — a single memcpy
 
-`Value::vec(&[T])` builds a vector with one bulk copy of the whole slice, not an
-element-by-element loop.
+A vector builds from a `Vec`, an array or a slice, with one bulk copy of the
+whole buffer, not an element-by-element loop:
+
+- from newtypes with `From`, which checks nothing: `Value::<Vector<I32>>::from(xs)`;
+- from `i64` or `f64` with `TryFrom`, which scans once and refuses the value
+  the core reserves for its null (`i64::MIN`, NaN), naming its index;
+- from `bool` with `From`.
 
 ```rust
-let v = Value::vec(&[1i64, 2, 3, 4, 5]);
+# use rayforce::types::{Vector, B8, I32, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
 assert_eq!(v.len(), 5);
+
+let narrow = Value::<Vector<I32>>::from([I32::try_from(1)?, I32::try_from(2)?]);
+assert_eq!(narrow.len(), 2);
+
+let flags = Value::<Vector<B8>>::from([true, false]);
+assert_eq!(flags.len(), 2);
+
+let err = Value::<Vector<I64>>::try_from([1, i64::MIN]).unwrap_err();
+assert_eq!(
+    err.to_string(),
+    "range: i64::MIN at index 1 is the core's I64 null; write I64::NULL to store a null"
+);
+# Ok(())
+# }).unwrap();
 ```
 
-!!! tip "Annotate the element type"
-    A bare integer literal is `i32`, and a bare float literal is `f64`. For other
-    widths annotate the first element: `Value::vec(&[1i64, 2, 3])`,
-    `Value::vec(&[1.5f32, 2.5])`.
+A vector also collects from an iterator of its elements, and extends with
+more of them: `let v: Value<Vector<I64>> = xs.into_iter().collect();`.
 
-## Zero-copy reads — `as_slice`
+!!! tip "Name the vector's kind"
+    `Value::try_from([1i64, 2, 3])` alone does not compile where nothing says
+    which kind it builds, because both `Value` and `Value<Vector<I64>>` accept
+    the array. Write the kind, `Value::<Vector<I64>>::try_from(..)`, or
+    annotate the binding.
 
-`as_slice::<T>()` borrows the engine buffer directly as `&[T]`; nothing is
-copied. The element type is checked at the boundary, so a mismatch is an error
-rather than a reinterpretation of bytes.
+## Reads — `with_slice`, `get`, `iter`
+
+`with_slice(f)` lends the engine buffer to `f` directly as `&[I64]` for a
+`Vector<I64>`; nothing is copied, nothing is scanned, and the read cannot fail.
+The slice lives for the call only, as `LocalKey::with` lends its value, so it
+cannot outlive the runtime: a helper cannot return a view and a struct cannot
+hold one. Pass the work in as a closure, or copy. `v.get(i)` copies element
+`i`, `None` past the end only. `iter()` and `for x in &v` copy the elements
+out, and run from either end.
 
 ```rust
-let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3, 4, 5]);
-assert!(v.as_slice::<i32>().is_err()); // wrong element type rejected
+# use rayforce::types::{Vector, I32, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let v = Value::<Vector<I64>>::try_from([10i64, 20, 30])?;
+
+let total: i64 = v.with_slice(|xs| xs.iter().filter_map(|x| x.get()).sum());
+assert_eq!(total, 60);
+assert_eq!(v.get(0).unwrap().get(), Some(10));
+assert_eq!(v.get(3), None); // past the end
+assert_eq!(v.iter().rev().map(I64::get).collect::<Vec<_>>(), [Some(30), Some(20), Some(10)]);
+
+// A value of unknown kind is narrowed first, and a wrong element type is
+// rejected there rather than its bytes reinterpreted.
+let any: Value = v.into_any();
+assert!(Value::<Vector<I32>>::try_from(any.clone()).is_err());
+let back: Value<Vector<I64>> = any.try_into()?;
+assert_eq!(back.len(), 3);
+# Ok(())
+# }).unwrap();
 ```
-
-## Boxed access — `get`, `iter`, `to_vec`
-
-When you want owned values or per-element `Value`s:
-
-```rust
-let v = Value::vec(&[10i64, 20, 30]);
-
-assert_eq!(v.get(0)?.as_i64()?, 10);
-assert!(v.get(3).is_err()); // out of range
-
-let owned: Vec<i64> = v.to_vec()?;             // FromValue per element
-assert_eq!(owned, vec![10, 20, 30]);
-
-let via_iter: Vec<i64> =
-    v.iter().map(|r| r.unwrap().as_i64().unwrap()).collect();
-assert_eq!(via_iter, vec![10, 20, 30]);
-```
-
-Prefer `as_slice` for numeric scans; reach for `get`/`iter`/`to_vec` when you
-need `Value`s or a `Vec<T>`.
 
 ## Mutation — `set`, `push`
 
 ```rust
-let mut v = Value::vec(&[1i64, 2, 3]);
-v.set(1, 99i64)?;
-assert_eq!(v.as_slice::<i64>()?, &[1, 99, 3]);
-
-v.push(4i64)?;
-assert_eq!(v.as_slice::<i64>()?, &[1, 99, 3, 4]);
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+v.set(1, I64::try_from(99)?)?;
+v.push(I64::try_from(4)?)?;
+assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(99), Some(3), Some(4)]);
+# Ok(())
+# }).unwrap();
 ```
 
-Both are type-checked. A failed `set` or `push` leaves the value as it was,
-without corrupting or leaking it:
+Both take the vector's element type, so a value of the wrong type does not
+compile, and an element can never be refused for its value. A failed `set` or
+`push` leaves the value as it was, without corrupting or leaking it:
 
 ```rust
-let mut v = Value::vec(&[1i64, 2, 3]);
-assert!(v.set(0, 1.0f64).is_err()); // wrong element type
-assert!(v.set(5, 9i64).is_err());   // out of range
-assert_eq!(v.as_slice::<i64>()?, &[1, 2, 3]); // unchanged
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+assert!(v.set(5, I64::try_from(9)?).is_err()); // out of range
+assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3)]);
+# Ok(())
+# }).unwrap();
 ```
-
-!!! warning "The `i64` literal-suffix gotcha"
-    `set` and `push` infer the element type from the literal you pass. On an
-    `I64` vector, `v.push(4)` passes an `i32` and fails the type check — you must
-    write `v.push(4i64)` and `v.set(1, 99i64)`. The same applies to `i16`,
-    `f32`, etc.
 
 ## Slicing and concatenation
 
 ```rust
-let v = Value::vec(&[1i64, 2, 3, 4, 5]);
-let s = v.slice(1, 3)?; // offset 1, length 3
-assert_eq!(s.as_slice::<i64>()?, &[2, 3, 4]);
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let v = Value::<Vector<I64>>::try_from([1i64, 2, 3, 4, 5])?;
+let s = v.slice(1..4)?; // a view, nothing copied
+assert_eq!(s.iter().map(I64::get).collect::<Vec<_>>(), [Some(2), Some(3), Some(4)]);
+assert!(v.slice(3..6).is_err()); // past the end: a range error, not clamped
 
-let a = Value::vec(&[1i64, 2]);
-let b = Value::vec(&[3i64, 4]);
+let a = Value::<Vector<I64>>::try_from([1i64, 2])?;
+let b = Value::<Vector<I64>>::try_from([3i64, 4])?;
 let c = a.concat(&b)?;
-assert_eq!(c.as_slice::<i64>()?, &[1, 2, 3, 4]);
+assert_eq!(c.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), Some(2), Some(3), Some(4)]);
+# Ok(())
+# }).unwrap();
 ```
 
 ## Nulls { #nulls }
 
-Nulls live **in-band**: an element is null when it holds its type's sentinel —
-`i16::MIN`, `i32::MIN`, `i64::MIN`, `NaN`, the all-zero GUID, the empty symbol,
-the empty string. For the fixed-width types the engine also keeps a `HAS_NULLS`
-attribute as a fast-path hint and checks it first; `Value::vec` raises it when
-the buffer it is handed already contains a sentinel, `set_null` raises it when
-marking an element, and a `slice` inherits its parent's. Symbol and string
-vectors need no hint: the empty value *is* the null.
+Nulls live **in-band**: an element is null when it holds its type's reserved
+value — `i16::MIN`, `i32::MIN`, `i64::MIN`, NaN, the all-zero GUID, the empty
+symbol, the empty string. Each element type names its null, `I64::NULL`, and
+its `get()` answers `None` for it. A `B8` or `U8` vector holds no null.
+
+To build a column with missing values, put the null in the data:
 
 ```rust
-// A buffer carrying a sentinel is null from construction:
-let raw = Value::vec(&[1i64, i64::MIN, 3]);
-assert!(raw.is_null_at(1));
-assert!(raw.get(1)?.is_null());
-assert_eq!(raw.as_slice::<i64>()?, &[1, i64::MIN, 3]); // payload untouched
-assert_eq!(raw.to_vec::<Option<i64>>()?, vec![Some(1), None, Some(3)]);
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let v = Value::<Vector<I64>>::from([I64::try_from(1)?, I64::NULL, I64::try_from(3)?]);
+assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [Some(1), None, Some(3)]);
 
-// Marking an element null writes the sentinel and raises the hint:
-let mut v = Value::vec(&[1i64, 2, 3]);
-v.set_null(1, true)?;
-assert!(v.is_null_at(1));
-assert!(v.get(1)?.is_null());
-assert_eq!(v.get(0)?.as_i64()?, 1); // neighbors untouched
+rt.set_global("xs", &v)?;
+assert_eq!(i64::try_from(&rt.eval("(sum xs)")?)?, 4); // the engine skips the null
+# Ok(())
+# }).unwrap();
 ```
 
-An empty symbol or string element is reported by `is_null_at`, but `get` hands
-back the empty atom rather than the null singleton, so plain `String` extraction
-keeps working and `Option<String>` sees the null:
+`set` and `push` write a null through the core's set-null call, so the core
+counts it as null; `set_null(idx)` does the same:
 
 ```rust
-let strs = Value::str_vec(&["hello", ""]);
-assert!(strs.is_null_at(1));
-assert_eq!(strs.get(1)?.as_string()?, "");
-assert!(strs.get(1)?.is_atom_null());
-assert_eq!(
-    strs.to_vec::<Option<String>>()?,
-    vec![Some("hello".to_string()), None]
-);
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
+v.set(0, I64::NULL)?;
+v.push(I64::NULL)?;
+v.set_null(1)?;
+assert_eq!(v.iter().map(I64::get).collect::<Vec<_>>(), [None, None, Some(3), None]);
+# Ok(())
+# }).unwrap();
 ```
 
-!!! note "Clearing a null, and the hint's blind spot"
-    `set_null(idx, false)` is a no-op — the engine cannot know the value the
-    sentinel replaced — so overwrite the element with `set` to un-null it.
-    Conversely, a numeric sentinel written through `set` or `push` does not
-    raise the hint, so `is_null_at` will not report it; the boxed atom still
-    answers `is_atom_null()` and extracts as `None`. Prefer `set_null` for
-    writing nulls, and `is_null_at(idx)` or `Option<T>` extraction for reading
-    them, over hand-written sentinel comparisons.
+An empty symbol or string element is the null of its type. A text vector has
+no slice, as its elements vary in width: `get(i)` answers
+`Result<Option<Option<TextBuf>>>`, `None` past the end and `Some(None)` for
+the null, and iteration yields `Option<TextBuf>`, each a copy of the exact
+bytes; `with_text(i, f)` lends element `i` to `f` as `&Text`. A read is an
+error where the core cannot make a loaded symbol's text (`Oom`) or a string
+vector is corrupt (`Corrupt`); the iterator panics there instead. `Str::NULL` and `Sym::NULL` write the null, where `string("")` is
+refused:
+
+```rust
+# use rayforce::text::string;
+# use rayforce::types::{Str, Vector};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let strs = Value::<Vector<Str>>::try_from([string("hello"), Str::NULL])?;
+assert_eq!(strs.get(0)?.flatten().unwrap(), "hello");
+assert_eq!(strs.get(1)?, Some(None));
+assert_eq!(strs.get(2)?, None);
+assert!(Value::<Vector<Str>>::try_from([string("")]).is_err());
+# Ok(())
+# }).unwrap();
+```
+
+!!! note "Clearing a null"
+    There is no clearing call: the engine cannot know the value the null
+    replaced. Overwrite the element with `set` to clear it.
 
 ## Constructed vectors match the engine
 
 ```rust
-use rayforce::eval;
-let v = Value::vec(&[0i64, 1, 2, 3, 4]);
-assert_eq!(v.format(), eval("(til 5)")?.format()); // "0 1 2 3 4"
+# use rayforce::types::{Vector, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|rt| {
+let v = Value::<Vector<I64>>::try_from([0i64, 1, 2, 3, 4])?;
+assert_eq!(v.to_string(), rt.eval("(til 5)")?.to_string()); // "0 1 2 3 4"
+# Ok(())
+# }).unwrap();
 ```
 
 For heterogeneous collections, see [Lists](list.md); for keyed data, see

@@ -7,17 +7,16 @@ with idiomatic Rust and run them inside the RayforceDB runtime with little-to-no
 practical overhead.
 
 ```rust
-use rayforce::{col, sum, Runtime, Table, Value};
+use rayforce::expr::{col, sum};
+use rayforce::text::sym;
+use rayforce::{table, Runtime};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
-        &["sym", "price", "size"],
-        &[
-            Value::sym_vec(&["AAPL", "MSFT", "AAPL", "GOOG"]),
-            Value::vec(&[100.0f64, 200.0, 110.0, 300.0]),
-            Value::vec(&[10i64, 20, 30, 40]),
-        ],
-    )?;
+    let t = table! {
+        "sym" => [sym("AAPL"), sym("MSFT"), sym("AAPL"), sym("GOOG")],
+        "price" => [100.0, 200.0, 110.0, 300.0],
+        "size" => [10_i64, 20, 30, 40],
+    }?;
 
     // select total:sum size by sym from t where price > 150.0
     let totals = t
@@ -30,7 +29,7 @@ Runtime::scope(|_rt| {
     println!("{totals}");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## :material-flash: Direct FFI, no shim
@@ -42,31 +41,33 @@ between your Rust code and the engine for in-process work.
 !!! note "Zero-copy where it counts"
     A `Value` is a thin, reference-counted handle onto memory owned by the
     engine. Building a numeric column is a single `memcpy`
-    (`Value::vec(&[T])`), and reading it back is zero-copy: a numeric column is
-    exposed as a `&[T]` slice via `value.as_slice::<T>()` rather than copied
-    element-by-element. Cloning a `Value` only bumps a refcount.
+    (`Value::<Vector<I64>>::try_from([T])?`), and reading it back is zero-copy: a numeric column is
+    lent to a closure as a `&[T]` slice via `with_slice` on its `Value<Vector<..>>` rather than
+    copied element-by-element. Cloning a `Value` only bumps a refcount.
 
 The result is a thin, ergonomic safe layer over a fast vectorized engine —
 without the cost of crossing a process boundary.
 
 ## :material-run: 30-second quickstart
 
-Every program starts by creating a single live [`Runtime`](installation.md). It
-is an RAII guard: keep it alive for as long as you touch any `Value`.
+Engine work runs inside `Runtime::scope`. It starts the one runtime a process
+may have, runs your closure on a thread of its own with the runtime token `rt`,
+and tears the runtime down when the closure returns. A `Value` cannot leave the
+closure, so return plain Rust data from it.
+[Technical Details](technical-details.md) explains why.
 
 ```rust
-use rayforce::{col, Runtime, Table, Value};
+use rayforce::expr::col;
+use rayforce::text::sym;
+use rayforce::{table, Runtime};
 
 Runtime::scope(|_rt| {
-    // Build a table from typed columns.
-    let trades = Table::new(
-        &["sym", "price", "size"],
-        &[
-            Value::sym_vec(&["AAPL", "MSFT", "AAPL"]),
-            Value::vec(&[100.0f64, 200.0, 110.0]),
-            Value::vec(&[10i64, 20, 30]),
-        ],
-    )?;
+    // Build a table from typed columns, each name beside its column.
+    let trades = table! {
+        "sym" => [sym("AAPL"), sym("MSFT"), sym("AAPL")],
+        "price" => [100.0, 200.0, 110.0],
+        "size" => [10_i64, 20, 30],
+    }?;
 
     // Filter and project with the fluent query DSL.
     let big = trades
@@ -77,13 +78,30 @@ Runtime::scope(|_rt| {
     println!("{big}");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
-!!! tip "Integer literals default to `i32`"
-    A bare literal like `42` is `i32` in Rust. Annotate the element type when you
-    build non-`i32` vectors or atoms — `Value::vec(&[1i64, 2, 3])`,
-    `col("size").gt(15i64)`.
+/// tip | An unsuffixed integer is an `i64`
+The conversions take `i64` and `f64` as their only native numbers, so Rust
+infers an unsuffixed literal as one of them: `42` is an `i64` atom, `[1, 2, 3]`
+an `I64` vector, and `col("size").gt(15)` compares with an `i64`, as the
+engine's own `42` is. Another width goes through its element type: an `i32`
+atom is `Value::from(I32::try_from(7)?)`.
+
+```rust
+# use rayforce::expr::col;
+# use rayforce::types::{Elem, Type, Vector, I32, I64};
+# use rayforce::{Runtime, Value};
+# Runtime::scope(|_rt| {
+assert_eq!(Value::try_from(42)?.ty(), Type::Atom(Elem::I64));
+assert_eq!(Value::<Vector<I64>>::try_from([1, 2, 3])?.ty(), Type::Vector(Elem::I64));
+assert_eq!(Value::from(I32::try_from(7)?).ty(), Type::Atom(Elem::I32));
+let big = col("size").gt(15);
+assert_eq!(big, col("size").gt(15i64));
+# Ok(())
+# }).unwrap();
+```
+///
 
 ## :material-arrow-right: Next steps
 
@@ -93,3 +111,5 @@ Runtime::scope(|_rt| {
   workspace, the `Value` RAII model, and the single-thread runtime.
 - [:material-file-document: Documentation](../documentation/overview.md) — data
   types, tables, the query guide, IPC, and serialization.
+- [:material-api: API reference](https://docs.rs/rayforce/2) on docs.rs: every
+  type and method, with its edge cases and an example.

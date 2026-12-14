@@ -51,7 +51,7 @@ fi
 # The key goes to curl on stdin (-K -), so it is in no process's arguments. The
 # text is URL-encoded: sent with -d, an `&` or `+` in a changelog entry would cut
 # or change the message.
-curl -fsS -X POST https://rayforcedb.zulipchat.com/api/v1/messages \
+curl --fail-with-body -sS -X POST https://rayforcedb.zulipchat.com/api/v1/messages \
   -K - <<<"user = \"releases-bot@rayforcedb.zulipchat.com:${BOT_API_KEY}\"" \
   -d type=stream \
   -d "to=Announcements" \

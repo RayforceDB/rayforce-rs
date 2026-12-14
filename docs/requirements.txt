@@ -1,1 +1,35 @@
+# Every package the docs build installs, frozen: generated with `pip freeze` in
+# a clean virtual environment on the Python in docs/.python-version, after
+# installing mkdocs-material. With only the theme pinned, a release of MkDocs
+# or an extension could fail --strict on a pull request that changed nothing.
+# Dependabot bumps the lines one by one, and the docs build runs on its pull
+# requests, so a set that no longer fits fails there.
+babel==2.19.0
+backrefs==8.3.1
+certifi==2026.11.20
+charset-normalizer==3.5.3
+click==8.5.1
+colorama==0.4.6
+ghp-import==2.1.0
+idna==3.21
+Jinja2==3.1.6
+Markdown==3.11.4
+MarkupSafe==3.0.4
+mergedeep==1.3.4
+mkdocs==1.6.1
+mkdocs-get-deps==0.2.2
 mkdocs-material==9.8.2
+mkdocs-material-extensions==1.3.1
+packaging==26.4
+paginate==0.5.7
+pathspec==1.1.1
+platformdirs==4.14.9
+Pygments==2.21.0
+pymdown-extensions==13.1.2
+python-dateutil==4.0.0
+PyYAML==6.0.4
+pyyaml_env_tag==1.1
+requests==2.34.2
+tzdata==2026.6
+urllib3==2.8.0
+watchdog==7.1.1

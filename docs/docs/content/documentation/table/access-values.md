@@ -4,20 +4,22 @@ Once you have a [:octicons-table-24: Table](overview.md) you can inspect its
 shape, pull out whole columns, or read individual cells.
 
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
-        &["sym", "price", "size"],
-        &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]),
-            Value::vec(&[101.5f64, 202.0, 303.25]),
-            Value::vec(&[10i64, 20, 30]),
+    let t = Value::table(
+        ["sym", "price", "size"],
+        [
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
+            Value::try_from([101.5f64, 202.0, 303.25])?,
+            Value::try_from([10i64, 20, 30])?,
         ],
     )?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Shape and counts
@@ -27,90 +29,114 @@ Runtime::scope(|_rt| {
 | `ncols()` | `usize` | number of columns |
 | `nrows()` | `usize` | number of rows |
 | `shape()` | `(usize, usize)` | `(rows, cols)` |
-| `column_names()` | `Vec<String>` | column names, in order |
+| `len()` | `usize` | number of rows, as `nrows()` |
+| `column_names()` | `Result<Vec<TextBuf>>` | column names, in order, copied as they are; each compares with `&str`; `oom` when the core cannot make a name's text |
+
+The API reference for each method is on docs.rs, under
+[`Value`](https://docs.rs/rayforce/2/rayforce/struct.Value.html)'s
+`Value<Table>` methods.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     assert_eq!(t.ncols(), 3);
     assert_eq!(t.nrows(), 3);
     assert_eq!(t.shape(), (3, 3));
-    assert_eq!(t.column_names(), vec!["sym", "price", "size"]);
+    assert_eq!(t.column_names()?, vec!["sym", "price", "size"]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
-!!! warning "Row count"
-    Use `nrows()` for the number of rows. `Value::len()` on a table returns the
-    number of internal slots (`2`), not the row count.
+!!! note "Row count"
+    `len()` and `nrows()` both count rows on a `Value<Table>`.
 
 ## Whole columns
 
 Get a column by name with `column(name)`, by position with `column_at(idx)`, or
-grab them all with `columns()`. Each returns the column as a `Value` vector.
-Lookups that miss return an `Err`.
+grab them all with `columns()`. Each returns the column as a plain `Value`, a
+new reference to it. A name the table lacks is an `Err` with
+`ErrorCode::Name` (and interns nothing); a position past the last column is
+one with `ErrorCode::Range`.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{ErrorCode, Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let price = t.column("price")?;        // by name
     let size  = t.column_at(2)?;           // by index
     let all   = t.columns()?;              // Vec<Value>, in column order
 
+    assert_eq!(price.to_string(), "[101.5 202.0 303.25]");
     assert_eq!(all.len(), 3);
-    assert!(t.column("nope").is_err());    // unknown name -> Err
+    assert_eq!(t.column("nope").unwrap_err().code(), ErrorCode::Name); // unknown name
     assert!(t.column_at(9).is_err());      // out of range -> Err
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## Reading a column (zero-copy)
 
-For numeric columns, `as_slice::<T>()` borrows the column's storage directly as
-a `&[T]` — no allocation, no copy. The element type `T` must match the column's
-type (one of `u8 / i16 / i32 / i64 / f32 / f64`).
+A column comes back as a plain `Value`; narrow it to its vector kind with
+`try_into`, which fails if the column holds another type. A fixed-width column's
+`with_slice(f)` then lends its storage to `f` directly — no allocation, no copy —
+as a slice of the element type, `&[F64]` for an `F64` column, for the call
+only. Each element's `get()` reads it, `None` for a null.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector, F64, I64};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
-    let price: &[f64] = t.column("price")?.as_slice()?;
-    assert_eq!(price, &[101.5, 202.0, 303.25]);
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    let price_col: Value<Vector<F64>> = t.column("price")?.try_into()?;
+    let price = price_col.with_slice(|price: &[F64]| price.iter().map(|x| x.get()).collect::<Vec<_>>());
+    assert_eq!(price, [Some(101.5), Some(202.0), Some(303.25)]);
 
-    let size: &[i64] = t.column_at(2)?.as_slice()?;
-    assert_eq!(size, &[10, 20, 30]);
+    let size_col: Value<Vector<I64>> = t.column_at(2)?.try_into()?;
+    let total: i64 = size_col.iter().filter_map(I64::get).sum();
+    assert_eq!(total, 60);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 !!! tip "Symbol and other columns"
-    `as_slice::<T>()` only applies to the fixed-width numeric types. For symbol,
-    boolean, or temporal columns, use the per-type accessors documented under
-    [Data Types](../data-types/overview.md) (e.g. read each element with `get`,
-    below, or `bool_slice()` for booleans).
+    `with_slice` applies to the fixed-width types: the numeric, boolean,
+    temporal and GUID vectors. A symbol or string column has no slice; read
+    each element with `get`, below, or walk them with `iter`.
 
 ## A single element
 
-`get(i)` returns the element at row `i` of a column as a `Value`, which you can
-then read with the matching `as_*` accessor.
+On a narrowed fixed-width column, `get(i)` returns the element at row `i`, or
+`None` past the last row. On a symbol or string column, `get(i)` returns
+`Result<Option<Option<TextBuf>>>`, a copy: `None` past the last row,
+`Some(None)` for the null, the empty value, and an `Err` where the core cannot
+make the text.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector, F64};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
-    let sym0 = t.column("sym")?.get(0)?.as_sym()?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    let sym: Value<Vector<Sym>> = t.column("sym")?.try_into()?;
+    let sym0 = sym.get(0)?.flatten().unwrap();
     assert_eq!(sym0, "AAPL");
 
-    let price1 = t.column("price")?.get(1)?.as_f64()?;
-    assert_eq!(price1, 202.0);
+    let price: Value<Vector<F64>> = t.column("price")?.try_into()?;
+    assert_eq!(price.get(1).and_then(F64::get), Some(202.0));
+    assert_eq!(price.get(9), None); // past the last row
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
-Next: [slice rows with `head` / `tail` / `take`](transform.md).
+Next: [read every row into a struct of your own](read-into-structs.md), with the
+`serde` feature, or [slice rows with `head` / `tail` / `take`](transform.md).

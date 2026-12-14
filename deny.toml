@@ -7,9 +7,9 @@
 # Cargo.lock is committed, so a run checks the graph it names, and only a new advisory
 # changes the result without a change in this repository. Users resolve their own
 # dependencies, so the weekly run does `cargo update` first, to check the newest versions
-# the manifests allow. Run `cargo deny check` from the workspace root. CI runs the
-# cargo-deny that the cargo-deny-action release pinned in ci.yml carries, named beside the
-# pin; releases before 0.21 reject the `expiry` key below.
+# the manifests allow. Run `make deny`, which CI runs too, with the cargo-deny pinned in
+# the Makefile (`make tools` installs it); releases before 0.21 reject the `expiry` key
+# below.
 
 [graph]
 # The platforms the crate builds on: Linux and macOS, on x86_64 and aarch64. rayforce-sys
@@ -24,8 +24,7 @@ targets = [
     "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
-# Every feature, as a user may turn on any of them. Today that is rayforce's `chrono`,
-# which is also its default.
+# Every feature, as a user may turn on any of them: each of rayforce's is opt-in.
 all-features = true
 no-default-features = false
 
@@ -42,14 +41,14 @@ yanked = "deny"
 # re-check, and give it an `expiry` date: past it, the advisory fails the check again, so
 # the re-check comes due on its own, at the latest in CI's weekly run.
 ignore = [
-    # chrono backs rayforce's `chrono` feature, on by default: the ToValue/FromValue
-    # conversions for NaiveDate, NaiveTime and DateTime<Utc> in convert.rs. The advisory
-    # marks chrono unmaintained (chronotope/chrono#1768); it reports no vulnerability, and
-    # no version is patched. Removing the feature or its default breaks users' code.
-    # Re-check when rayforce gains jiff or time conversions to move users to, or when
-    # chrono gets a maintainer again. A vulnerability in chrono has its own advisory ID
-    # and still fails.
-    { id = "RUSTSEC-2026-0543", expiry = "2027-06-01", reason = "chrono is unmaintained, not vulnerable; it backs the default `chrono` feature's public conversions" },
+    # chrono backs rayforce's opt-in `chrono` feature: the TryFrom conversions between
+    # the time types and NaiveDate, NaiveTime, DateTime<Utc> and Duration in convert.rs.
+    # The advisory marks chrono unmaintained (chronotope/chrono#1768); it reports no
+    # vulnerability, and no version is patched. Removing the feature breaks users' code.
+    # std's conversions and the opt-in `jiff` feature are where users move; re-check when a
+    # later major removes the `chrono` feature, or when chrono gets a maintainer again. A
+    # vulnerability in chrono has its own advisory ID and still fails.
+    { id = "RUSTSEC-2026-0543", expiry = "2027-06-01", reason = "chrono is unmaintained, not vulnerable; it backs the opt-in `chrono` feature's public conversions" },
 ]
 
 [licenses]

@@ -1,38 +1,42 @@
 # :material-table-edit: Transform
 
 The simplest transforms slice rows off a [:octicons-table-24: Table](overview.md).
-`head`, `tail`, and `take` each return a new `Table` and leave the original
+`head`, `tail`, and `take` each return a new `Value<Table>` and leave the original
 untouched.
 
 ```rust
-use rayforce::{Runtime, Table, Value};
+use rayforce::text::sym;
+use rayforce::types::{Sym, Table, Vector};
+use rayforce::{Runtime, Value};
 
 Runtime::scope(|_rt| {
-    let t = Table::new(
-        &["sym", "price", "size"],
-        &[
-            Value::sym_vec(&["AAPL", "MSFT", "GOOG"]),
-            Value::vec(&[101.5f64, 202.0, 303.25]),
-            Value::vec(&[10i64, 20, 30]),
+    let t = Value::table(
+        ["sym", "price", "size"],
+        [
+            Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(),
+            Value::try_from([101.5f64, 202.0, 303.25])?,
+            Value::try_from([10i64, 20, 30])?,
         ],
     )?;
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## `head(n)` — first `n` rows
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let top = t.head(2)?;
     assert_eq!(top.nrows(), 2);
     println!("{top}");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
 ```text
@@ -50,39 +54,69 @@ Runtime::scope(|_rt| {
 ## `tail(n)` — last `n` rows
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let bottom = t.tail(2)?;
-    assert_eq!(bottom.column("sym")?.get(0)?.as_sym()?, "MSFT");
+    let sym: Value<Vector<Sym>> = bottom.column("sym")?.try_into()?;
+    assert_eq!(sym.get(0)?.flatten().unwrap(), "MSFT");
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
+```
+
+`head(n)` and `tail(n)` stop at the row count, as `Iterator::take` does:
+asking for more rows than the table has returns every row, and an empty table
+returns an empty table.
+
+```rust
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
+Runtime::scope(|_rt| {
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
+    assert_eq!(t.head(10)?.nrows(), 3);
+    assert_eq!(t.tail(10)?.nrows(), 3);
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
 ```
 
 ## `take(n)` — `n` rows, signed
 
 `take(n)` takes `n` rows. The count is an `i64`: a **positive** `n` takes from
 the front (like `head`), and a **negative** `n` takes from the end (like
-`tail`).
+`tail`). It is the core's `take`, and it always answers `|n|` rows: past the
+row count the rows repeat, so `take(5)` of a 3-row table is rows 1, 2, 3, 1, 2.
 
 ```rust
-# use rayforce::{Runtime, Table, Value};
+# use rayforce::text::sym;
+# use rayforce::types::{Sym, Table, Vector};
+# use rayforce::{Runtime, Value};
 Runtime::scope(|_rt| {
-    # let t = Table::new(&["sym","price","size"], &[Value::sym_vec(&["AAPL","MSFT","GOOG"]), Value::vec(&[101.5f64,202.0,303.25]), Value::vec(&[10i64,20,30])])?;
+    # let t = Value::table(["sym","price","size"], [Value::<Vector<Sym>>::try_from([sym("AAPL"), sym("MSFT"), sym("GOOG")])?.into_any(), Value::try_from([101.5f64,202.0,303.25])?, Value::try_from([10i64,20,30])?])?;
     let first_two = t.take(2)?;     // same rows as head(2)
     let last_two  = t.take(-2)?;    // same rows as tail(2)
 
-    assert_eq!(first_two.column("sym")?.get(0)?.as_sym()?, "AAPL");
-    assert_eq!(last_two.column("sym")?.get(0)?.as_sym()?, "MSFT");
+    let first_sym: Value<Vector<Sym>> = first_two.column("sym")?.try_into()?;
+    let last_sym: Value<Vector<Sym>> = last_two.column("sym")?.try_into()?;
+    assert_eq!(first_sym.get(0)?.flatten().unwrap(), "AAPL");
+    assert_eq!(last_sym.get(0)?.flatten().unwrap(), "MSFT");
+
+    let cycled: Value<Vector<Sym>> = t.take(5)?.column("sym")?.try_into()?;
+    let cycled: Vec<_> = cycled.iter().map(Option::unwrap).collect();
+    assert_eq!(cycled, ["AAPL", "MSFT", "GOOG", "AAPL", "MSFT"]);
     Ok(())
 })?;
-# Ok::<(), rayforce::RayError>(())
+# Ok::<(), rayforce::Error>(())
 ```
 
-!!! note "`head`/`tail`/`take` all take `i64`"
-    All three accept an `i64`. `head(n)` and `tail(n)` use the magnitude of `n`;
-    `take(n)` additionally interprets the sign to pick the front or the back.
+!!! note "`head` and `tail` take a `usize`, `take` an `i64`"
+    A negative count to `head` or `tail` does not compile. `take(n)` alone is
+    signed, because its sign picks the front or the back. For "at most `n`
+    rows", use `head` or `tail`; `take` cycles.
 
 ## Beyond row slicing
 

@@ -3,7 +3,7 @@ resolver = "2"
 members = ["rayforce-sys", "rayforce"]
 
 [workspace.package]
-version = "1.8.0"
+version = "2.0.0-beta.1"
 edition = "2021"
 license = "MIT"
 authors = ["RayforceDB"]
@@ -11,9 +11,9 @@ repository = "https://github.com/RayforceDB/rayforce-rs"
 homepage = "https://rs.rayforcedb.com"
 documentation = "https://rs.rayforcedb.com"
 readme = "README.md"
-keywords = ["rayforce", "database", "columnar", "kdb", "timeseries"]
+keywords = ["rayforce", "database", "columnar", "timeseries"]
 categories = ["database", "api-bindings"]
-rust-version = "1.83"
+rust-version = "1.85"
 
 [workspace.dependencies]
-rayforce-sys = { path = "rayforce-sys", version = "1.8.0" }
+rayforce-sys = { path = "rayforce-sys", version = "2.0.0-beta.1" }
