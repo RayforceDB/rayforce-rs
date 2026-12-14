@@ -124,6 +124,23 @@ fn assert_cancelled_by_budget_with(
     Ok(())
 }
 
+/// An embedder builds the end its own code reads, for a test of that code:
+/// no server, no runtime. A failed end reads its message back as the error.
+#[test]
+fn an_embedder_builds_a_request_end() {
+    let answered = RequestEnd::new("(+ 1 2)", Duration::from_millis(3), Ended::Answered);
+    assert_eq!(answered.text, "(+ 1 2)");
+    assert_eq!(answered.duration, Duration::from_millis(3));
+    assert_eq!(answered.ended, Ended::Answered);
+    assert!(answered.error().is_none());
+
+    let failed = RequestEnd::new("(+ 1 x)", Duration::ZERO, Ended::Failed(ErrorCode::Name))
+        .with_message("x");
+    let err = failed.error().unwrap();
+    assert_eq!(err.code(), ErrorCode::Name);
+    assert_eq!(err.to_string(), "name: x");
+}
+
 /// The request log is off unless asked for: a served request leaves no end,
 /// and none is counted as dropped.
 #[test]

@@ -201,8 +201,9 @@ pub enum By {
 /// served by a [`Poll::run_for`] called inside a handler: it is part of the
 /// request that runs, so its error is not recorded.
 ///
-/// The fields are public to read. A later release may add one, so only the
-/// server builds a `RequestEnd`.
+/// The fields are public to read. A later release may add one, so code
+/// outside the crate builds a `RequestEnd` with [`RequestEnd::new`], as a
+/// test of the code that reads the ends does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RequestEnd {
@@ -221,6 +222,41 @@ pub struct RequestEnd {
 }
 
 impl RequestEnd {
+    /// The end of a request sent as `text`, evaluated for `duration`, that
+    /// ended as `ended`, with no error message: what the server hands back,
+    /// built by hand for a test of the code that reads it.
+    /// [`with_message`](Self::with_message) adds the message of a failed
+    /// one.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::ipc::{Ended, RequestEnd};
+    /// use rayforce::ErrorCode;
+    ///
+    /// let end = RequestEnd::new("(+ 1 x)", Duration::from_millis(3), Ended::Failed(ErrorCode::Name))
+    ///     .with_message("x");
+    /// assert_eq!(end.error().map(|e| e.to_string()).as_deref(), Some("name: x"));
+    /// ```
+    #[must_use]
+    pub fn new(text: impl Into<TextBuf>, duration: Duration, ended: Ended) -> Self {
+        Self {
+            text: text.into(),
+            duration,
+            ended,
+            message: None,
+        }
+    }
+
+    /// This end with `message` as its error's message, which
+    /// [`error`](Self::error) reads back when it [`Failed`](Ended::Failed);
+    /// any other end keeps it unread. The example on [`new`](Self::new)
+    /// sets one.
+    #[must_use]
+    pub fn with_message(mut self, message: impl Into<TextBuf>) -> Self {
+        self.message = Some(message.into());
+        self
+    }
+
     /// The error a [`Failed`](Ended::Failed) request ended with: its code,
     /// and the message the core gave it, bytes that are not UTF-8 replaced
     /// with U+FFFD. `None` for any other end; a cancelled one keeps its

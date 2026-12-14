@@ -341,6 +341,8 @@ and `q` keep theirs.
 - `Clock`, `Monotonic`, `ServeIpc::clock` and `QListener::selector_id` →
   gone.
 - A `match` on `Ended`, `By`, `RequestEnd` or `Keepalive` needs a `_` arm.
+- `RequestEnd { text, duration, ended }` → `RequestEnd::new(text,
+  duration, ended)`, and `.with_message(m)` for a failed end's message.
 - `end.text` of an `ipc::RequestEnd` → a `TextBuf`: `{}` of it →
   `end.text.to_string_lossy()`, and a `String` → `end.text.into_string()`,
   which hands the bytes back when they are not UTF-8.
@@ -1015,8 +1017,10 @@ and `q` keep theirs.
   `ipc::Ended`, `ipc::By`, `ipc::RequestEnd` and `q::Keepalive` are
   `#[non_exhaustive]`, so a later outcome, cause or keepalive mode is not a
   breaking change: a `match` on one from outside the crate needs a `_` arm,
-  and only the server builds a `RequestEnd`, whose fields stay public to
-  read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
+  and code outside the crate builds a `RequestEnd` with
+  `RequestEnd::new(text, duration, ended)`, adding a failed end's message
+  with `.with_message(m)`, as a test of the code that reads the ends does;
+  its fields stay public to read. `Ended` and `By` implement `Hash`, so outcomes count in a map.
 
 - **The reads on the IPC and q handles are `#[must_use]`.**
   `Poll::is_current`, `q::Subscription::is_alive`, `q::Listener::local_addr`,
