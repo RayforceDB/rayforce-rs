@@ -786,17 +786,31 @@ impl CellsIter {
             back,
         }
     }
+
+    /// The next item from the front and its index in the vector or list.
+    pub(crate) fn next_at(&mut self) -> Option<(usize, Result<Value>)> {
+        if self.front == self.back {
+            return None;
+        }
+        let idx = self.front;
+        self.front += 1;
+        Some((idx, self.items.element(idx)))
+    }
+
+    /// The next item from the back and its index in the vector or list.
+    pub(crate) fn next_back_at(&mut self) -> Option<(usize, Result<Value>)> {
+        if self.front == self.back {
+            return None;
+        }
+        self.back -= 1;
+        Some((self.back, self.items.element(self.back)))
+    }
 }
 
 impl Iterator for CellsIter {
     type Item = Result<Value>;
     fn next(&mut self) -> Option<Result<Value>> {
-        if self.front == self.back {
-            return None;
-        }
-        let item = self.items.element(self.front);
-        self.front += 1;
-        Some(item)
+        self.next_at().map(|(_, item)| item)
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         let n = self.back - self.front;
@@ -806,11 +820,7 @@ impl Iterator for CellsIter {
 
 impl DoubleEndedIterator for CellsIter {
     fn next_back(&mut self) -> Option<Result<Value>> {
-        if self.front == self.back {
-            return None;
-        }
-        self.back -= 1;
-        Some(self.items.element(self.back))
+        self.next_back_at().map(|(_, item)| item)
     }
 }
 
