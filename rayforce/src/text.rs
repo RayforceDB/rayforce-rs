@@ -770,6 +770,8 @@ impl TryFrom<&Value> for String {
     }
 }
 
+crate::types::convert::owned_reads!(String, Option<String>);
+
 pub(crate) mod sealed {
     use super::Text;
     use crate::types::Vector;

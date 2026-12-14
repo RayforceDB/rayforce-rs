@@ -477,6 +477,13 @@ and `q` keep theirs.
   `Option::<i64>::try_from(&v)` reads the untyped null or a null i64 atom as
   `None`; likewise `bool`, `u8`, `i16`, `i32`, `f32` and `f64`.
 
+- **An owned `Value` reads as a borrowed one does.** `TryFrom<Value>`
+  delegates to `TryFrom<&Value>` for each element newtype, each native
+  number and `bool` and their `Option`s, `String` and `Option<String>`, so
+  `let n: i64 = rt.eval("42")?.try_into()?` types an answer with no `&`.
+  Before, the read took `&Value` alone, and `(&rt.eval(src)?).try_into()?`
+  was the one-liner.
+
 - **`Timestamp` and `Timespan` convert to and from std's `SystemTime` and
   `Duration`, with no feature.** `Timestamp::try_from(SystemTime)` and
   `Timespan::try_from(Duration)` refuse a value past the core's `i64`

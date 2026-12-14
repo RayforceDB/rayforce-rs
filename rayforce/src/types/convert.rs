@@ -10,7 +10,8 @@
 //! [`string`](crate::text::string) say which text type is meant, and their
 //! conversions live with them. Out of a value: `TryFrom<&Value>` into each
 //! newtype, null included, and into the native numbers and their `Option`s,
-//! which never show a reserved value.
+//! which never show a reserved value; `TryFrom<Value>` reads the same out of
+//! an owned value.
 
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::assert_on_runtime_thread;
@@ -381,6 +382,38 @@ macro_rules! native_reads {
     )+};
 }
 native_reads!(bool => B8, u8 => U8, i16 => I16, i32 => I32, i64 => I64, f32 => F32, f64 => F64);
+
+/// The read out of an owned value, as `TryFrom<&Value>` reads it, for each
+/// `$t` that has one, so `rt.eval(src)?.try_into()?` types an answer with
+/// no `&`. The value is dropped after the read.
+macro_rules! owned_reads {
+    ($($t:ty),+ $(,)?) => {$(
+        /// As the read out of a borrowed value.
+        ///
+        /// # Errors
+        ///
+        /// As `TryFrom<&Value>`'s.
+        impl TryFrom<Value> for $t {
+            type Error = Error;
+            fn try_from(v: Value) -> Result<Self> {
+                Self::try_from(&v)
+            }
+        }
+    )+};
+}
+pub(crate) use owned_reads;
+
+owned_reads!(B8, U8, I16, I32, I64, F32, F64, Date, Time, Timestamp, Timespan, Guid);
+owned_reads!(bool, u8, i16, i32, i64, f32, f64);
+owned_reads!(
+    Option<bool>,
+    Option<u8>,
+    Option<i16>,
+    Option<i32>,
+    Option<i64>,
+    Option<f32>,
+    Option<f64>,
+);
 
 // ---- time ----
 
