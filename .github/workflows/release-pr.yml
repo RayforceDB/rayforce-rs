@@ -35,6 +35,10 @@ jobs:
             fail "master only takes the dev -> master release pull request; open this one against dev"
           fi
           version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          # The grammar scripts/release-pr.sh accepts.
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            fail "the version must be X.Y.Z, X.Y.Z-alpha.N, X.Y.Z-beta.N or X.Y.Z-rc.N; Cargo.toml on dev has '$version'"
+          fi
           if [ "$TITLE" != "$version" ]; then
             fail "the title must be the version being released, '$version' (from Cargo.toml on dev); it is '$TITLE'"
           fi
@@ -42,8 +46,4 @@ jobs:
             fail "$version is already released; run 'make release VERSION=...' and merge its pull request into dev first"
           fi
           ./scripts/changelog-section.sh "$version" > /dev/null
-          # The header of scripts/check-guide.sh says what make check-guide
-          # refuses, and why both make release and this check run it.
-          make check-guide VERSION="$version" REF=HEAD ||
-            fail "make check-guide failed for $version at HEAD; the lines above say why"
           echo "OK: releases $version"
