@@ -743,10 +743,10 @@ impl Runtime {
     /// Rayfall source, a request a client sends, and a frame a q publisher
     /// pushes all reach `H` by `name`; [`crate::env`] says how. Binding a name
     /// again replaces what it held, a builtin's name included, so `count`
-    /// bound here calls `H`, not the builtin, for the rest of the scope,
-    /// though a query may still call the core's builtin by its name. `pmap`
-    /// calls `H` as `map` does, under any name, and where the core prints the
-    /// function it shows `name` behind a `.`: see
+    /// bound here calls `H`, not the builtin, for the rest of the scope, a
+    /// query's `count` too, which hands `H` the column whole: see
+    /// [Reached from a query](crate::env::VaryFn#reached-from-a-query).
+    /// `pmap` calls `H` as `map` does, under any name: see
     /// [Reached from `pmap`](crate::env::VaryFn#reached-from-pmap).
     ///
     /// ```
@@ -797,7 +797,7 @@ impl Runtime {
     /// [`ErrorCode::Domain`] before `H` runs. Otherwise as
     /// [`Runtime::bind_vary`]: binding a name again replaces what it held, a
     /// builtin's included, and `pmap` calls `H` as `map` does (see
-    /// [Reached from `pmap`](crate::env::UnaryFn#reached-from-pmap)).
+    /// [Reached from `pmap`](crate::env::VaryFn#reached-from-pmap)).
     ///
     /// ```
     /// use rayforce::{env::UnaryFn, ErrorCode, Runtime, Value};

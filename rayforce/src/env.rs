@@ -66,7 +66,8 @@
 //!
 //! The core's parallel map, `pmap`, calls a handler as `map` would, whatever
 //! name it is bound under: [Reached from `pmap`](VaryFn#reached-from-pmap)
-//! says how.
+//! says how. A query calls a handler on a column, not a row, whatever name
+//! it is bound under: [Reached from a query](VaryFn#reached-from-a-query).
 //!
 //! # State, and a borrow across an engine call
 //!
@@ -213,9 +214,16 @@ use crate::value::Value;
 /// runtime's thread, with no worker thread running beside it. That holds
 /// under any name, a pure builtin's such as `upper` included.
 ///
-/// A builtin's name is still a poor choice: inside a query the core may call
-/// its own builtin by that name and skip the handler, so
-/// `(select {u: (upper s) from: t})` runs the core's `upper`.
+/// # Reached from a query
+///
+/// Binding a builtin's name replaces the builtin everywhere, queries
+/// included: `(select {u: (upper s) from: t})` calls the handler, as do the
+/// [`Select`](crate::expr::Select) builder's own operations that name it
+/// (`col("v").sum()` emits `(sum v)`). In a `select` the handler takes the
+/// column whole, or only the rows `where:` keeps, and under `by:` each
+/// group's rows, as `update` and a direct call give them. It is never an
+/// aggregate: without `by:`, an atom it answers is repeated on every row,
+/// where the core's `sum` gives one row.
 ///
 /// # Open to implement
 ///
@@ -260,15 +268,9 @@ pub trait VaryFn {
 /// # Ok::<(), rayforce::Error>(())
 /// ```
 ///
-/// # Reached from `pmap`
-///
-/// `pmap` calls a handler as `map` does: once per element, in order, on the
-/// runtime's thread, with no worker thread running beside it. That holds
-/// under any name, a pure builtin's such as `upper` included.
-///
-/// A builtin's name is still a poor choice: inside a query the core may call
-/// its own builtin by that name and skip the handler, so
-/// `(select {u: (upper s) from: t})` runs the core's `upper`.
+/// `pmap` and a query reach it as they reach a [`VaryFn`]: see
+/// [Reached from `pmap`](VaryFn#reached-from-pmap) and
+/// [Reached from a query](VaryFn#reached-from-a-query).
 ///
 /// # Open to implement
 ///

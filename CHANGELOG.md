@@ -95,6 +95,17 @@ All notable changes to `rayforce` are documented here. This project adheres to
   sockets listen and split the clients between them
   (RayforceDB/rayforce#2612). Still compiles: a serve on macOS that shared
   such a port fails with `Io`; serve another port.
+- **Breaking: a handler called in a `select` gets the column whole (#89).**
+  Still compiles, and does something else. A handler bound with `bind_unary`
+  or `bind_vary` and named in a query, `(select {u: (f s) from: t})`, was
+  called once per row with that row's cell; it is now called once with the
+  column, or with the rows `where:` keeps, and under `by:` once per group
+  with the group's rows, as `update` and a direct call already called it
+  (RayforceDB/rayforce#2586). A handler bound under a builtin's name, such as
+  `upper`, now runs in a query too, where the core could run its own builtin
+  instead (RayforceDB/rayforce#2585), and so does the `Select` builder's
+  `col("v").sum()` for one bound as `sum`. Such a handler is no aggregate:
+  without `by:`, an atom it answers is repeated on every row.
 
 ## 2.0.0-beta.1 - 2026-12-14
 
