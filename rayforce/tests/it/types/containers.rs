@@ -229,7 +229,7 @@ fn vector_nulls() {
         v.set(1, I64::try_from(2)?).unwrap();
         assert_eq!(v.get(1).unwrap().get(), Some(2));
 
-        // set and push of the null go through the core's set-null call too.
+        // A null written by set or push is one the core counts too.
         v.set(0, I64::NULL).unwrap();
         v.push(I64::NULL).unwrap();
         assert_eq!(
@@ -744,9 +744,9 @@ fn collect_and_extend_keep_every_element_across_chunk_boundaries() {
     .unwrap();
 }
 
-/// The core's raw append leaves its null flag to the caller
-/// (RayforceDB/rayforce#2594), so a null in any chunk, not only the first,
-/// must still read as null to Rayfall.
+/// `collect` and `extend` append a chunk at a time, and the core's raw
+/// append raises the null flag for a null in any chunk, not only the first
+/// (RayforceDB/rayforce#2594), so Rayfall reads it as null.
 #[test]
 fn a_null_in_a_later_chunk_reads_null_in_rayfall() {
     Runtime::scope(|rt| {
