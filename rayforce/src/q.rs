@@ -1604,12 +1604,13 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// - A compressed message is still decompressed whole: q's compression does
 ///   not let a reader skip, so the saving starts after it.
 /// - A text column, q's general list of char vectors, comes back as a string
-///   vector (`RAY_STR`), as [`decode_response`] returns it. rayforce-q 2.7.0
+///   vector (`RAY_STR`), as [`decode_response`] returns it. rayforce-q
 ///   leaves it a list of string atoms here, and this converts it. One shape
-///   that rayforce-q 2.7.0 cannot project: a text column whose every cell is
-///   one character, which q sends as a single char vector, is an `Err`
+///   rayforce-q cannot project: a text column whose every cell is one
+///   character, which q sends as a single char vector, is an `Err`
 ///   (`` domain: table add_col: column must be list/vector-like ``), though
-///   [`decode_response`] decodes it.
+///   [`decode_response`] decodes it
+///   ([RayforceDB/rayforce-q#98](https://github.com/RayforceDB/rayforce-q/issues/98)).
 ///
 /// Needs `rayforce-q` 2.5.0 or later. Like [`decode_response`], it takes the
 /// runtime token.
@@ -1620,8 +1621,8 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// - [`ErrorCode::Domain`]: a name holding a NUL, one the table lacks, or
 ///   one given twice.
 /// - [`ErrorCode::Range`]: more names than a C `int` counts.
-/// - [`ErrorCode::Domain`]: a one-character text column on rayforce-q
-///   2.7.0, as above.
+/// - [`ErrorCode::Domain`]: a one-character text column, as above
+///   ([RayforceDB/rayforce-q#98](https://github.com/RayforceDB/rayforce-q/issues/98)).
 pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response_cols");
     let (body, compressed) = response_body(msg)?;
@@ -1769,13 +1770,13 @@ impl Value<KeyedTable> {
 /// vectors. Since rayforce-q 2.7.0 (its #44), `q_decode` turns such a column
 /// into a `RAY_STR` vector when it builds a table, but `q_decode_cols` builds
 /// the projected table without that step, so a kept text column comes back as
-/// a `RAY_LIST` of string atoms. This applies the same rule as `q_decode`: a
-/// non-empty list whose every element is a string atom becomes a string vector
-/// of those bytes. The projected table is a keyed table's value side, the
-/// second of the two tables it decodes to, or the whole message. A table that
-/// holds no such column comes back untouched; one that went through `q_decode`
-/// holds none, so this is a no-op once rayforce-q converts the projected
-/// columns itself.
+/// a `RAY_LIST` of string atoms (RayforceDB/rayforce-q#98). This applies the
+/// same rule as `q_decode`: a non-empty list whose every element is a string
+/// atom becomes a string vector of those bytes. The projected table is a
+/// keyed table's value side, the second of the two tables it decodes to, or
+/// the whole message. A table that holds no such column comes back
+/// untouched; one that went through `q_decode` holds none, so this is a no-op
+/// once rayforce-q converts the projected columns itself.
 fn projected_str_columns(v: Value) -> Result<Value> {
     if let Some(t) = v.downcast_ref::<Table>() {
         return Ok(str_columns(t.as_any())?.unwrap_or(v));

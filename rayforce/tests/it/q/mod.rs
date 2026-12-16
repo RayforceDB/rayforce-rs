@@ -595,13 +595,14 @@ fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_doe
     .unwrap();
 }
 
-/// rayforce-q 2.7.0's `q_decode_cols` builds its table without the text-column
-/// step `q_decode` takes, and the Rust side can only convert what it gets back.
-/// A text column whose every cell is one character travels as one char vector,
-/// which that table build refuses. When rayforce-q fixes it, this fails: update
-/// the `decode_response_cols` docs and flip the assertion.
+/// rayforce-q's `q_decode_cols` builds its table without the text-column step
+/// `q_decode` takes (RayforceDB/rayforce-q#98), and the Rust side can only
+/// convert what it gets back. A text column whose every cell is one character
+/// travels as one char vector, which that table build refuses. When
+/// rayforce-q fixes it, this fails: update the `decode_response_cols` docs and
+/// flip the assertion.
 #[test]
-fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q_2_7_0() {
+fn decode_response_cols_cannot_project_a_one_character_text_column() {
     Runtime::scope(|rt| {
         let m = msg(&table(
             &["seq", "c"],
