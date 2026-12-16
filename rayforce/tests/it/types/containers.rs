@@ -349,8 +349,8 @@ fn dict_with_a_count_mismatch_is_a_domain_error() {
     .unwrap();
 }
 
-/// A key used twice is refused: the core keeps both, a read finds the first
-/// and `concat` replaces only it (RayforceDB/rayforce#2607). Equal by the
+/// A key used twice is refused, as the core's `dict` refuses it
+/// (RayforceDB/rayforce#2607); `ray_dict_new` would keep both. Equal by the
 /// core's own rule, so two nulls and two equal items of a list count.
 #[test]
 fn dict_refuses_a_duplicate_key() {

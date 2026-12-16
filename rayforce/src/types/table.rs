@@ -146,10 +146,11 @@ impl Value<Table> {
                 format!("table: {} names but {} columns", names.len(), columns.len()),
             ));
         }
-        // The core keeps an empty or repeated name: a read finds the first
-        // column of a name, `update` writes every one, and the empty name
-        // has no literal to read it by (RayforceDB/rayforce#2607). Drop this
-        // check at the core bump that refuses them (#89).
+        // The core's `table` refuses an empty or repeated name
+        // (RayforceDB/rayforce#2607), but `ray_table_add_col`, which builds
+        // this one, keeps it: a read would find the first column of a name,
+        // `update` write every one, and the empty name has no literal to
+        // read it by.
         let mut seen = std::collections::HashSet::with_capacity(names.len());
         for name in names.iter().map(AsRef::as_ref) {
             let refused = if name.is_empty() {
