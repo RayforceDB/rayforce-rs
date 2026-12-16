@@ -123,9 +123,6 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_serde_fail_clear",
     // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
     "ray_type_name",
-    // src/core/ipc.h — a handle's connection facts. The safe crate no longer
-    // calls it; kept so `unstable` does not lose it.
-    "ray_ipc_tx_info",
     // src/core/ipc.h — the serial of the connection at a handle, 0 for none,
     // from a count that never repeats, and a close that does nothing once the
     // handle holds another serial: the safe crate's connection identity, as

@@ -106,6 +106,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   instead (RayforceDB/rayforce#2585), and so does the `Select` builder's
   `col("v").sum()` for one bound as `sum`. Such a handler is no aggregate:
   without `by:`, an atom it answers is repeated on every row.
+- **Breaking: `rayforce-sys`'s `ray_ipc_tx_info` binding is gone (#89).**
+  `rayforce_sys::unstable::ray_ipc_tx_info` and its `ray_ipc_tx_info_t` are
+  no longer generated. Nothing else called it: the safe crate read a
+  connection's opened time from it as its identity, and now reads the
+  serial (`ray_ipc_handle_serial`). Code that needs a connection's queue
+  facts declares the core's function itself.
 
 ### Fixed
 
