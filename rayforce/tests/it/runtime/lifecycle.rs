@@ -347,11 +347,13 @@ fn refused_by<T>(result: &rayforce::Result<T>, api: &str) -> bool {
 struct LateLoop {
     poll: Poll,
     client: Option<rayforce::ipc::Connection>,
+    server: Option<rayforce::ipc::Server>,
 }
 
 impl Drop for LateLoop {
     fn drop(&mut self) {
         let client = self.client.take().unwrap();
+        let server = self.server.take().unwrap();
         let seen = vec![
             ("the poll is not current", !self.poll.is_current()),
             (
@@ -392,6 +394,10 @@ impl Drop for LateLoop {
                     "ipc::Connection",
                 ),
             ),
+            (
+                "closing the server fails, naming it",
+                refused_by(&server.close(), "ipc::Server::close"),
+            ),
             ("values still build", support::runtime_on_this_thread()),
         ];
         drop(client);
@@ -418,6 +424,11 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
                             &format!("127.0.0.1:{peer}"),
                             &rayforce::ipc::ConnectOptions::default(),
                         )?),
+                        server: Some(
+                            rt.poll()?
+                                .ipc()
+                                .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?,
+                        ),
                     };
                     LATE_LOOP.with(|l| *l.borrow_mut() = Some(late));
                     Ok(())
@@ -427,7 +438,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
+            assert_eq!(seen.len(), 8, "the kept handles were dropped: {seen:?}");
             let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
             assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(

@@ -925,6 +925,55 @@ fn a_scoped_ipv6_address_is_not_served_yet() {
     .unwrap();
 }
 
+/// `close` stops accepting: the port refuses a new connect and is free to
+/// serve again, while a client accepted before it is still answered, its
+/// requests still under the guard, which keeps native IPC from being served
+/// again until the runtime ends.
+#[test]
+fn close_stops_accepting_and_keeps_serving_accepted_clients() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let server = poll.ipc().serve("127.0.0.1:0", &logged())?;
+        let addr = server.local_addr();
+        let port = addr.port();
+        let (mut accepted, first) = with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            ipc::send(&mut sock, "(+ 1 2)");
+            let first = ipc::reply(&mut sock);
+            (sock, first)
+        });
+        assert_eq!(first, Reply::Long(3));
+
+        server.close()?;
+        assert!(
+            TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
+            "{addr} still accepts"
+        );
+        let second = with_client(&poll, move || {
+            ipc::send(&mut accepted, "(+ 2 3)");
+            ipc::reply(&mut accepted)
+        });
+        assert_eq!(second, Reply::Long(5), "the accepted client is answered");
+        assert!(
+            rt.get_global(".serve.guard").is_ok(),
+            "the guard stays for the accepted client"
+        );
+
+        let again = poll
+            .q()
+            .serve(addr, &rayforce::q::ServeOptions::default())?;
+        assert_eq!(again.local_addr(), addr, "the port is served again");
+        let native = poll.ipc().serve("127.0.0.1:0", &logged()).unwrap_err();
+        assert_eq!(
+            native.code(),
+            ErrorCode::Other,
+            "the guard is one per process, and stays until the runtime ends: {native}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
 // --- Restricted mode ----------------------------------------------------------
 //
 // The guard's hooks are globals, so a client that could rebind them would

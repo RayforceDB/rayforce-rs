@@ -571,8 +571,12 @@ often as `cap` requests end to see each one. The Q wire has no request log.
   it restricts its other connections made after it too.
   `ipc::ServeOptions::read_only`'s documentation lists them, and has a table
   of what read-only mode does on each wire.
-- As with the Q listener, the socket closes only with the runtime. Dropping the
-  `ipc::Server` stops the guard, not the serving.
+- `server.close()` stops accepting: the port is free again, and a client
+  already accepted is still served, under the guard, until the runtime ends.
+  The guard is one per process, so the runtime cannot serve native IPC again
+  before then. Dropping the `ipc::Server` instead stops the guard, not the
+  serving: the socket then closes only with the runtime, as the Q listener's
+  does.
 - Only a client's request is guarded. A hook the embedding calls itself, from
   its own eval, a timer or a handler on the Q wire, runs to its end with no
   budget, and `drain` does not report it.

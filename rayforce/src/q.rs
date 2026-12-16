@@ -1003,9 +1003,9 @@ impl Wire<'_> {
                 Ok(id)
             })
         };
-        let local_addr = self.poll.serve_with(API, &opts.access, listen)?;
+        let listening = self.poll.serve_with(API, &opts.access, listen)?;
         Ok(Listener {
-            local_addr,
+            local_addr: listening.addr(),
             poll: self.poll.clone(),
         })
     }
@@ -1015,9 +1015,11 @@ impl Wire<'_> {
 ///
 /// A handle, not an owner: the listening socket belongs to the poll, which
 /// belongs to the runtime, and it is closed when the runtime is torn down.
-/// Dropping this does not stop serving, because the core exposes no way to
-/// deregister a selector through the public header, so there is nothing sound
-/// for a `Drop` to call. It keeps a clone of the [`Poll`], so it carries no
+/// Dropping this does not stop serving, and it has no `close` yet. That waits
+/// for rayforce-q to mark its listener, so a close goes through the core's
+/// public `ray_poll_listener_close`, as
+/// [`ipc::Server::close`](crate::ipc::Server::close) does.
+/// It keeps a clone of the [`Poll`], so it carries no
 /// lifetime; once the runtime's teardown has closed the loop, the listening
 /// socket is gone with it.
 ///

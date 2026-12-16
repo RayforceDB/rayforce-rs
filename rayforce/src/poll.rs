@@ -243,6 +243,25 @@ pub struct Poll {
     _not_send: PhantomData<*mut ()>,
 }
 
+/// A listener [`Poll::listen_on`] registered: its selector id, its serial
+/// and the address it is bound to. The core reuses an id once its listener
+/// is closed, and a listener on the same address can take it, so
+/// [`Poll::close_listener`] checks the serial too.
+#[derive(Debug)]
+pub(crate) struct Listening {
+    id: i64,
+    serial: NonZeroU64,
+    addr: SocketAddr,
+}
+
+impl Listening {
+    /// The address the listener is bound to, its port the kernel's choice
+    /// when it was asked for port 0.
+    pub(crate) fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+}
+
 impl std::fmt::Debug for Poll {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Poll")
@@ -472,18 +491,18 @@ impl Poll {
 
     /// Listen on the first address `addr` resolves to that `bind` takes,
     /// trying each in turn, as std's `TcpListener::bind` does, and answer
-    /// the address the listener is bound to. `bind` listens on one address
-    /// and answers the listener's selector id. An IPv6 address with a scope,
-    /// a link-local `[fe80::1%1]`, is refused with [`ErrorCode::Nyi`] and not
-    /// handed to `bind`: both wires reach the core's `ray_sock_listen_at`,
-    /// which parses the host with `inet_pton` and sets no scope id. When none
-    /// is taken, the last refusal is the error, naming `api`.
+    /// the listener. `bind` listens on one address and answers the
+    /// listener's selector id. An IPv6 address with a scope, a link-local
+    /// `[fe80::1%1]`, is refused with [`ErrorCode::Nyi`] and not handed to
+    /// `bind`: both wires reach the core's `ray_sock_listen_at`, which
+    /// parses the host with `inet_pton` and sets no scope id. When none is
+    /// taken, the last refusal is the error, naming `api`.
     pub(crate) fn listen_on(
         &self,
         api: &str,
         addr: impl ToSocketAddrs,
         mut bind: impl FnMut(SocketAddr) -> Result<i64>,
-    ) -> Result<SocketAddr> {
+    ) -> Result<Listening> {
         let addrs = addr.to_socket_addrs().map_err(|e| {
             Error::caused(
                 ErrorCode::Io,
@@ -504,12 +523,18 @@ impl Poll {
                 // Listening: no other address is tried, whatever the address
                 // lookup answers.
                 Ok(id) => {
-                    return self.listener_addr(id).ok_or_else(|| {
-                        Error::msg(
+                    let (Some(serial), Some(bound)) = (self.serial(id), self.listener_addr(id))
+                    else {
+                        return Err(Error::msg(
                             ErrorCode::Other,
                             format!("{api}: the listener on {addr} did not resolve"),
-                        )
-                    })
+                        ));
+                    };
+                    return Ok(Listening {
+                        id,
+                        serial,
+                        addr: bound,
+                    });
                 }
                 Err(e) => last = Some(e),
             }
@@ -520,6 +545,26 @@ impl Poll {
                 format!("{api}: the address resolves to no address"),
             )
         }))
+    }
+
+    /// Stop `listener`, which [`listen_on`](Self::listen_on) registered on
+    /// this loop; the connections it accepted stay open. An id that no
+    /// longer holds that listener, by its serial, is left as it is. An error
+    /// naming `api` once the loop is closed.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "taken whole, so a closed listener cannot be closed again"
+    )]
+    pub(crate) fn close_listener(&self, api: &str, listener: Listening) -> Result<()> {
+        let Listening { id, serial, .. } = listener;
+        let ptr = self.live_ptr(api)?;
+        if self.serial(id) == Some(serial) {
+            // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on
+            // this thread). The core closes the id only if it is a TCP
+            // listener of the poll, and leaves the connections it accepted.
+            unsafe { sys::ray_poll_listener_close(ptr, id) };
+        }
+        Ok(())
     }
 
     /// The address the listener with selector `id` is bound to, its port
@@ -606,5 +651,39 @@ impl Poll {
         // owns it until a deregister, and none runs during this copy.
         let sel = unsafe { &*sel };
         Some((sel.fd, sel.serial))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Runtime;
+    use std::net::TcpStream;
+
+    /// A listener the core dropped under the crate frees its id, and Rayfall's
+    /// own `.sys.listen` on the same address takes it. Closing the first
+    /// listener's `Listening` leaves that one serving.
+    #[test]
+    fn closing_a_listener_leaves_a_later_one_in_its_id() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            let listen =
+                |addr: SocketAddr| i64::try_from(&rt.eval(&format!("(.sys.listen \"{addr}\")"))?);
+            let first = poll.listen_on("test", "127.0.0.1:0", listen)?;
+            let (id, addr) = (first.id, first.addr());
+            // SAFETY: the runtime's live poll, on its thread; `id` is the
+            // listener just registered, closed once here.
+            unsafe { sys::ray_poll_listener_close(poll.live_ptr("test")?, id) };
+            let later = listen(addr)?;
+            assert_eq!(later, id, "the core reuses the freed id");
+
+            poll.close_listener("test", first)?;
+            assert!(
+                TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_ok(),
+                "closing the first listener closed the later one on {addr}"
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 }

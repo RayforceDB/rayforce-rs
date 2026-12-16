@@ -21,6 +21,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   bind `::1` alone, where `::1` was refused and `127.0.0.1` served, and a
   client that dials `127.0.0.1` is then refused. Serve `127.0.0.1:5000` to
   keep IPv4 clients.
+- **`ipc::Server::close` stops a native server listening (#89).** The port is
+  free again once it returns, where the socket stayed open until the runtime
+  ended, dropped server or not. A client already accepted is still served,
+  under the guard, until the runtime ends, so the runtime cannot
+  `ipc::Wire::serve` again before then. It calls the core's new
+  `ray_poll_listener_close`. A `q::Listener` has no `close` yet. It waits
+  for rayforce-q to mark its listener, so a close goes through the same call.
 
 ### Changed
 

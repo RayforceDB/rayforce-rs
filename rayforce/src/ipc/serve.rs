@@ -55,7 +55,7 @@ use rayforce_sys as sys;
 
 use crate::env::{bind_unary, unbind, UnaryFn};
 use crate::error::{code_of, message_of, Error, ErrorCode, Result};
-use crate::poll::{Access, Poll};
+use crate::poll::{Access, Listening, Poll};
 use crate::raw;
 use crate::runtime::{debug_assert_on_runtime_thread, eval, on_runtime_thread, Runtime};
 use crate::text::{Text, TextBuf};
@@ -669,7 +669,7 @@ impl Wire<'_> {
             *installed = Some(ours);
         }
         let listening = install_hooks().and_then(|()| self.poll.listen_on(API, addr, listen));
-        let local_addr = listening.inspect_err(|_| {
+        let listening = listening.inspect_err(|_| {
             uninstall_hooks();
             // A failed start leaves nothing behind. A server that started
             // keeps it bound when dropped: a hook a client kept may still
@@ -677,7 +677,8 @@ impl Wire<'_> {
             let _ = unbind(GUARD);
         })?;
         Ok(Server {
-            local_addr,
+            uninstall: Uninstall,
+            listening,
             shared,
             poll: self.poll.clone(),
         })
@@ -720,15 +721,20 @@ fn uninstall_hooks() {
 
 /// Rayforce's IPC, served and guarded, which [`Wire::serve`] returns.
 ///
+/// [`close`](Self::close) stops the listening; dropping it does not.
 /// Dropping it stops the watcher and removes the hooks, but the port goes on
-/// serving, unguarded: as with [`crate::q::Listener`], the core offers no way to
-/// stop listening. Keep it for as long as the loop runs.
+/// serving, unguarded, until the runtime's teardown closes the loop. Keep it
+/// for as long as the loop runs, or close it.
 ///
 /// `!Send`, like every handle on the loop, from the [`Poll`] it keeps a clone
 /// of.
-#[must_use = "dropping the server removes its guard, and the port goes on serving unguarded"]
+#[must_use = "dropping the server removes its guard, and the port goes on serving unguarded; \
+              close() it to stop serving"]
 pub struct Server {
-    local_addr: SocketAddr,
+    /// First, so it runs before the fields after it drop.
+    uninstall: Uninstall,
+    /// The listener, which [`Server::close`] closes.
+    listening: Listening,
     shared: Arc<Shared>,
     /// The loop the port is served on.
     poll: Poll,
@@ -737,7 +743,7 @@ pub struct Server {
 impl std::fmt::Debug for Server {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Server")
-            .field("local_addr", &self.local_addr)
+            .field("local_addr", &self.listening.addr())
             .field("open", &self.poll.is_current())
             .finish_non_exhaustive()
     }
@@ -748,7 +754,7 @@ impl Server {
     /// [`Wire::serve`] was given port 0.
     #[must_use]
     pub fn local_addr(&self) -> SocketAddr {
-        self.local_addr
+        self.listening.addr()
     }
 
     /// Nothing unless the server was served with
@@ -807,9 +813,50 @@ impl Server {
     pub fn dropped(&self) -> u64 {
         lock(&self.shared.log).dropped
     }
+
+    /// Stop accepting: the listening socket is closed and the port is free
+    /// to serve again, through the core's `ray_poll_listener_close`. A
+    /// connection already accepted stays open and its requests stay under
+    /// the guard, budget and hang-up check included, until the runtime's
+    /// teardown, so this runtime cannot serve native IPC again through
+    /// [`Wire::serve`] before then. Ends are no longer handed back, as the
+    /// server is gone.
+    ///
+    /// ```
+    /// use rayforce::{ipc, Runtime};
+    /// Runtime::scope(|rt| {
+    ///     let poll = rt.poll()?;
+    ///     let server = poll.ipc().serve("127.0.0.1:0", &ipc::ServeOptions::default())?;
+    ///     let addr = server.local_addr();
+    ///     server.close()?;
+    ///     assert!(std::net::TcpStream::connect(addr).is_err(), "nothing listens");
+    ///     Ok(())
+    /// })?;
+    /// # Ok::<(), rayforce::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// [`ErrorCode::Other`]: the loop is closed, from step 1 of the
+    /// runtime's [teardown](crate::Runtime::scope) on, which closed the
+    /// listener already. The server is dropped then, as it would be without
+    /// this call.
+    pub fn close(self) -> Result<()> {
+        debug_assert_on_runtime_thread("ipc::Server::close");
+        self.poll
+            .close_listener("ipc::Server::close", self.listening)?;
+        let Self { uninstall, .. } = self;
+        std::mem::forget(uninstall);
+        Ok(())
+    }
 }
 
-impl Drop for Server {
+/// Stops the guard and removes the hooks when a [`Server`] is dropped;
+/// [`Server::close`] forgets it, so the guard stays for the connections
+/// already accepted.
+struct Uninstall;
+
+impl Drop for Uninstall {
     fn drop(&mut self) {
         uninstall_hooks();
     }
