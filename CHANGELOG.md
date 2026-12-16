@@ -25,6 +25,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
   or a decode, fails with `Domain`; an uneven `insert` fails with `Length`;
   `(date 'local)` fails with `Type`; and a null appended reads as a null at
   once.
+- **Breaking: a bound handler shows the name it was bound under (#89).** The
+  value of a handler bound as `upper` displays as `<upper>`, where it
+  displayed as `<.upper>`, and a call with the wrong number of arguments
+  fails with `upper: takes 1 argument, got 2`, where it named `.upper`. The
+  binder put the `.` there so that `pmap` would not run the handler on its
+  workers; the core now runs there only the builtins it registered itself
+  (RayforceDB/rayforce#2577). `pmap` still calls a handler as `map` does.
+  Still compiles: code that matched `<.upper>` or a `.upper:` message
+  reads `<upper>` and `upper:`.
 
 ## 2.0.0-beta.1 - 2026-12-14
 

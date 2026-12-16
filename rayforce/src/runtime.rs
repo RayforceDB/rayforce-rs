@@ -781,8 +781,8 @@ impl Runtime {
     /// - [`ErrorCode::Oom`] when the core cannot build the function, intern
     ///   the name or grow the global table.
     ///
-    /// Where the core prints the function, it keeps 13 bytes of `.name`, so
-    /// two handlers whose names share their first 12 bytes print the same and
+    /// Where the core prints the function, it keeps 13 bytes of `name`, so
+    /// two handlers whose names share their first 13 bytes print the same and
     /// their arity errors read the same: prefer short names, or ones that
     /// differ early.
     pub fn bind_vary<H: VaryFn>(&self, name: &str) -> Result<()> {
@@ -827,7 +827,7 @@ impl Runtime {
     /// [`ErrorCode::Oom`] when the core cannot build the function, intern the
     /// name or grow the global table.
     ///
-    /// As there, names that share their first 12 bytes print the same: prefer
+    /// As there, names that share their first 13 bytes print the same: prefer
     /// short names, or ones that differ early.
     pub fn bind_unary<H: UnaryFn>(&self, name: &str) -> Result<()> {
         refuse_reserved_name("Runtime::bind_unary", name)?;

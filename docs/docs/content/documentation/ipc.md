@@ -362,15 +362,10 @@ the handler, and record it there.
 /// note | A handler never runs in parallel
 
 A handler runs on the scope's thread, one call at a time, `pmap`'s calls
-included. The core's `pmap` picks the functions it runs on its worker threads
-by the name stored in the function object, so a handler bound as `upper`
-would pass for the core's `upper` ([#114](https://github.com/RayforceDB/rayforce-rs/issues/114)).
-The binder names the function object `upper` behind a `.`, which `pmap`
-never runs on its workers, while the global you call stays `upper`. Printing
-the function shows that name, `<.upper>`. The `.` goes once the core decides
-by the function itself
-([RayforceDB/rayforce#2577](https://github.com/RayforceDB/rayforce/issues/2577)),
-with the core update in [#89](https://github.com/RayforceDB/rayforce-rs/issues/89).
+included. The core's `pmap` runs on its worker threads only the builtins it
+registered itself, so a handler bound under a builtin's name, such as
+`upper`, runs as `map` does
+([RayforceDB/rayforce#2577](https://github.com/RayforceDB/rayforce/issues/2577)).
 ///
 
 /// note | Teardown order

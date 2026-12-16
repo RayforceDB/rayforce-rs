@@ -287,3 +287,21 @@ fn pmap_calls_a_handler_bound_under_its_own_name_as_map_does() {
     })
     .unwrap();
 }
+
+/// The function object carries the name it was bound under, a builtin's
+/// included: no prefix the core prints with it.
+#[test]
+fn a_handler_shows_the_name_it_was_bound_under() {
+    Runtime::scope(|rt| {
+        rt.bind_unary::<Twice>("upper")?;
+        assert_eq!(rt.get_global("upper")?.to_string(), "<upper>");
+        let err = rt.eval("(upper 1 2)").unwrap_err();
+        assert!(
+            err.to_string().contains("upper: takes 1 argument, got 2")
+                && !err.to_string().contains(".upper"),
+            "{err}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
