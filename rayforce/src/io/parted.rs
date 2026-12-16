@@ -1,6 +1,6 @@
 //! The parted format.
 
-use super::{check_path, own_sym_file, path_atom, SYM_FILE};
+use super::{own_sym_file, path_atom, SYM_FILE};
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::text::sym;
@@ -52,13 +52,12 @@ impl Parted {
     /// # Errors
     ///
     /// [`ErrorCode::Io`](crate::ErrorCode::Io) when the root cannot be read
-    /// or holds no partition;
-    /// [`ErrorCode::Range`](crate::ErrorCode::Range), before anything is
-    /// read, for an empty root or one with no room for the `/.sym` the core
-    /// adds to it in the longest path it holds, as
-    /// [`Splayed`'s lengths](super::Splayed#path-lengths) count it, and for
-    /// an empty `name`, the symbol null;
-    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for a root or a
+    /// or holds no partition, or has no room for the `/.sym` the core adds
+    /// to it in the 1023 bytes it holds;
+    /// [`ErrorCode::Range`](crate::ErrorCode::Range) for an empty `name`,
+    /// the symbol null;
+    /// [`ErrorCode::Domain`](crate::ErrorCode::Domain) for an empty root or
+    /// one of 1024 bytes or more, for a root or a
     /// `name` holding a NUL, and for a partition holding a symbol file of
     /// its own, at `<partition>/.sym` or `<partition>/<name>/.sym`, as
     /// [`Splayed::in_db`](super::Splayed::in_db) on the partition writes:
@@ -69,13 +68,6 @@ impl Parted {
     /// allocate the string that carries the path.
     pub fn load(&self, _rt: &Runtime, name: &str) -> Result<Value<Table>> {
         assert_on_runtime_thread("Parted::load");
-        // The core builds `<root>/.sym` in the longest path it holds.
-        check_path(
-            "Parted::load",
-            "root",
-            &self.root,
-            "/".len() + SYM_FILE.len(),
-        )?;
         let root = path_atom(&self.root)?;
         // The core copies the name whole, but its checks and its lookup stop
         // at a NUL: `trades\0junk` would load `trades`.

@@ -76,6 +76,18 @@ All notable changes to `rayforce` are documented here. This project adheres to
   two-hour default. The core now caps each wait at 32,767 s on every platform
   (RayforceDB/rayforce#2587), so a silent peer is found dead before such a
   budget runs out. A budget past `i32::MAX` milliseconds is still `Range`.
+- **Breaking: an empty or over-long `Splayed` or `Parted` path is `Domain`,
+  where it was `Range` (#89).** The core now checks every path a save builds
+  before it writes one, and names the longest that fits the table:
+  `.db.splayed.set path is empty or too long, got 1012 bytes (at most 1011
+  for this table)` (RayforceDB/rayforce#2588). The crate's own check, now
+  gone, counted a path as given; the core counts it as the kernel walks it,
+  with symlinks expanded, so a save under macOS's `/var` that passed the
+  crate's check and then failed with `Io` part way is now refused before it
+  starts. A `Parted` root with no room for the `/.sym` the core adds to it
+  is the core's `Io`, where the crate refused it with `Range`. Still
+  compiles: code that matches `ErrorCode::Range` for a path needs `Domain`,
+  or `Io` for such a `Parted` root.
 - **Breaking: on macOS, serving on a port held on an overlapping address
   fails with `Io`, as on Linux (#89).** `ipc::Wire::serve` and
   `q::Wire::serve` on `127.0.0.1:5000` while another socket listens on

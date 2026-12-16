@@ -93,12 +93,14 @@ Runtime::scope(|rt| {
 
 The core holds a path in 1024 bytes with its NUL. A load takes a path of up to
 1023 bytes. A save takes less, because it writes files after the path: the
-table's directory leaves room for `/.write.lock`, or `/<column>.tmp` for a
-longer column name, and the symbol file for `.tmp`; a parted root leaves room
-for the `/.sym` the core adds to it. An empty path, or one past that, is
-refused with `ErrorCode::Range` before anything is written or read.
-The core writes the symbol file at its real path, so a relative path or a
-symlink can still make it too long, and the core then fails the save with
+table's directory leaves room for the longest of its files, such as
+`/.write.lock` or `/<column>.tmp`, and the symbol file for `.tmp`. The core
+measures a path as the kernel walks it, a symlink such as macOS's `/var`
+expanded, and checks every path a save builds before it writes any. An empty
+path, or one past that, is refused with `ErrorCode::Domain`, and a save's
+message names the longest path that fits the table
+([RayforceDB/rayforce#2588](https://github.com/RayforceDB/rayforce/issues/2588)).
+A parted root with no room for the `/.sym` the core adds to it is
 `ErrorCode::Io`.
 
 ## Parted — `Parted::in_db`
