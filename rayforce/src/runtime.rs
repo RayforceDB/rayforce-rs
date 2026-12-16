@@ -10,11 +10,13 @@
 //! closure there, and returns once that thread has ended and taken the runtime
 //! with it. A thread never hosts a second runtime.
 //!
-//! That shape is what keeps the crate sound. `ray_runtime_destroy` unmaps the
-//! engine heap without consulting any object's reference count, so a [`Value`]
-//! that outlived its runtime would point into unmapped address space, or, once
-//! the next runtime's heap lands at the same addresses, at that runtime's
-//! objects. No handle outlives its runtime:
+//! That shape is what keeps the crate sound. The core's header says what a
+//! runtime gave out is valid until `ray_runtime_destroy`, whatever its
+//! reference count (`include/rayforce.h`, RayforceDB/rayforce#2340): the
+//! call unmaps the engine heap, so a [`Value`] that outlived its runtime
+//! would point into unmapped address space, or, once the next runtime's heap
+//! lands at the same addresses, at that runtime's objects. No handle
+//! outlives its runtime:
 //!
 //! - the bounds on [`Runtime::scope`] stop a handle leaving the closure by
 //!   return or by capture;
