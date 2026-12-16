@@ -53,6 +53,12 @@ All notable changes to `rayforce` are documented here. This project adheres to
   the handshake is over, a server's copy of each login once it is checked, and
   the password `ServeOptions::password` set when the loop closes
   (RayforceDB/rayforce#2589).
+- **`q::Keepalive::Budget` takes a budget of 65,536 s or more (#89).**
+  `connect` refused one with `Range`, because Linux refused the first probe's
+  wait, half the budget, and the core ignored that, leaving the system's
+  two-hour default. The core now caps each wait at 32,767 s on every platform
+  (RayforceDB/rayforce#2587), so a silent peer is found dead before such a
+  budget runs out. A budget past `i32::MAX` milliseconds is still `Range`.
 
 ## 2.0.0-beta.1 - 2026-12-14
 

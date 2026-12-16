@@ -313,14 +313,16 @@ let conn = q::Connection::connect(rt, "127.0.0.1:5010", &opts)?;
 ```
 
 The budget is roughly when a silent peer counts as dead. On Linux it can be
-up to one probe interval late, because the kernel acts on a probe tick. It is
-bounded at both ends. `connect` refuses a budget of 65,536 s (about 18.2 hours)
-or more with `ErrorCode::Range`, on every platform: Linux refuses the idle time
-it implies, half the budget, and the core ignores that, so the first probe
-would wait the system's own idle time, two hours by default. Under 6 s the
-probes go 1 s apart, and under 2 s the first one waits 1 s too. A short budget
-still limits every acknowledgement, so one of 500 ms fails a live peer that
-takes longer than that to acknowledge.
+up to one probe interval late, because the kernel acts on a probe tick. The
+probes' waits are bounded at both ends. Each waits at most 32,767 s, the
+longest Linux takes, on every platform
+([RayforceDB/rayforce#2587](https://github.com/RayforceDB/rayforce/issues/2587)),
+so from a budget of about 18.2 hours a silent peer is found dead before the
+budget runs out. Under 6 s the probes go 1 s apart, and under 2 s the first
+one waits 1 s too. A short budget still limits every acknowledgement, so one
+of 500 ms fails a live peer that takes longer than that to acknowledge.
+`connect` refuses a zero budget and one past `i32::MAX` milliseconds, about
+24.8 days, with `ErrorCode::Range`.
 ///
 
 /// note | A handler is a type, not a closure

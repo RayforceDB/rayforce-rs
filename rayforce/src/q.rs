@@ -124,54 +124,33 @@ pub enum Keepalive {
     /// to one interval late: rayforce-q measured a 25 s budget failing at
     /// 28.3 s with the peer's packets dropped.
     ///
-    /// The budget is bounded at both ends:
+    /// The probes' waits are bounded at both ends:
     ///
-    /// - `connect` refuses a budget of 65,536 s (65,536,000 ms, about 18.2
-    ///   hours) or more with [`ErrorCode::Range`], on every platform. Half
-    ///   of it in whole seconds passes 32,767 s, the longest idle time Linux
-    ///   takes; the kernel refuses the setting and the core ignores the
-    ///   refusal, so the first probe would go out after the system's own idle
-    ///   time, two hours unless `net.ipv4.tcp_keepalive_time` says otherwise
+    /// - Each waits at most 32,767 s, the longest Linux takes, on every
+    ///   platform
     ///   ([RayforceDB/rayforce#2587](https://github.com/RayforceDB/rayforce/issues/2587)).
+    ///   From a budget of 65,534 s (about 18.2 hours) the first probe waits
+    ///   that long, and from 196,602 s each later one, so a silent peer is
+    ///   found dead before the budget runs out.
     /// - Under 6,000 ms the probes go out 1 s apart, their floor, and under
     ///   2,000 ms the first one waits its 1 s floor too. `TCP_USER_TIMEOUT`
     ///   is still the budget itself, so a short budget limits any
     ///   acknowledgement: one of 500 ms fails a live connection whose peer
     ///   takes longer than that to acknowledge what was sent.
     ///
-    /// `connect` also refuses a zero budget with [`ErrorCode::Range`], and
-    /// rounds one under 1 ms up to 1 ms.
+    /// `connect` refuses a zero budget and one past `i32::MAX` milliseconds
+    /// (about 24.8 days) with [`ErrorCode::Range`], and rounds one under 1 ms
+    /// up to 1 ms.
     Budget(Duration),
 }
 
 impl Keepalive {
-    /// The longest idle time, in seconds, Linux takes (`TCP_KEEPIDLE`).
-    const MAX_IDLE_S: c_int = 32_767;
-
-    /// The longest budget, in milliseconds, whose idle time Linux takes: the
-    /// core sets it to `budget_ms / 2000` seconds.
-    const MAX_BUDGET_MS: c_int = (Self::MAX_IDLE_S + 1) * 2000 - 1;
-
     /// The `keepalive_ms` `q_connect_opts` takes.
     fn c_ms(self) -> Result<c_int> {
         match self {
             Self::Auto => Ok(sys::Q_KEEPALIVE_AUTO),
             Self::Off => Ok(sys::Q_KEEPALIVE_OFF),
-            Self::Budget(budget) => {
-                let ms = millis("keepalive budget", budget)?;
-                if ms > Self::MAX_BUDGET_MS {
-                    return Err(Error::msg(
-                        ErrorCode::Range,
-                        format!(
-                            "a keepalive budget of {budget:?} is past {} ms: the first \
-                             probe waits half the budget, and Linux takes at most {} s",
-                            Self::MAX_BUDGET_MS,
-                            Self::MAX_IDLE_S
-                        ),
-                    ));
-                }
-                Ok(ms)
-            }
+            Self::Budget(budget) => millis("keepalive budget", budget),
         }
     }
 }
@@ -305,8 +284,7 @@ impl ConnectOptions {
     /// [`Keepalive`].
     ///
     /// `connect` refuses a zero budget with [`Range`](ErrorCode::Range), as
-    /// it does a timeout, and one of 65,536 s or more, whose idle time Linux
-    /// refuses, so the first probe would wait the system's own; see
+    /// it does a timeout, and one past `i32::MAX` milliseconds; see
     /// [`Keepalive::Budget`].
     ///
     /// ```
@@ -492,8 +470,8 @@ impl Connection {
     ///   cause's kind is `Other`.
     /// - [`ErrorCode::Access`]: the handshake failed. rayforce-q has one code
     ///   for a rejected login and a peer that hung up during the handshake.
-    /// - [`ErrorCode::Range`]: a zero timeout or keepalive budget, a timeout
-    ///   past `i32::MAX` milliseconds, or a budget of 65,536 s or more.
+    /// - [`ErrorCode::Range`]: a zero timeout or keepalive budget, or one
+    ///   past `i32::MAX` milliseconds.
     /// - [`ErrorCode::Domain`]: `addr` is not `HOST:PORT` with a port from
     ///   1 to 65535, or a NUL byte in the host, the user or the password.
     /// - [`ErrorCode::Other`]: a failure rayforce-q gives no code for.
