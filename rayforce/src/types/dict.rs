@@ -58,13 +58,14 @@ impl Value<Dict> {
                 &"dict: a key is used twice",
             ));
         }
-        Self::dict_of_distinct_keys(keys, values)
+        Self::dict_skipping_key_check(keys, values)
     }
 
     /// [`Value::dict`] without its duplicate-key check, which evaluates the
-    /// core's `distinct`: for a caller whose keys are distinct already, as
-    /// the query builders check their column names.
-    pub(crate) fn dict_of_distinct_keys(keys: Value, values: Value) -> Result<Self> {
+    /// core's `distinct`: for the query builders, whose dict the core's
+    /// `select` refuses a repeated name in itself and whose `Update` builder
+    /// refuses one before it builds the dict.
+    pub(crate) fn dict_skipping_key_check(keys: Value, values: Value) -> Result<Self> {
         assert_on_runtime_thread("Value::dict");
         // SAFETY: on the runtime's thread (asserted above); `into_raw` hands
         // over each argument's owned reference, which `ray_dict_new` consumes,

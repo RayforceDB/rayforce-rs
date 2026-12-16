@@ -304,27 +304,29 @@ fn update_where_combined() {
     .unwrap();
 }
 
-/// A builder refuses a column name used twice, which the core's query dict
-/// would carry twice (RayforceDB/rayforce#2607), and a name the core reads
-/// as a clause of the query, whose column it would drop or misread.
+/// A column name used twice is refused, by the core's `select`
+/// (RayforceDB/rayforce#2607) and by the `Update` builder, since the core's
+/// `update` refuses a name set twice only for a column the table lacks, and
+/// a name the core reads as a clause of the query, whose column it would drop
+/// or misread, by the builder.
 #[test]
 fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
     Runtime::scope(|_rt| {
         let t = trades();
         let refused = [
             (
-                "\"x\" is used twice",
+                "duplicate column name `x`",
                 t.select()
                     .agg("x", col("size"))
                     .agg("x", col("price"))
                     .execute(),
             ),
             (
-                "\"sym\" is used twice",
+                "duplicate column name `sym`",
                 t.select().col("sym").col("sym").execute(),
             ),
             (
-                "\"s\" is used twice",
+                "by-dict has duplicate key",
                 t.select()
                     .col("size")
                     .by_expr("s", col("sym"))
@@ -344,7 +346,11 @@ fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
                 t.select().col("sym").by("by").execute(),
             ),
             (
-                "\"y\" is used twice",
+                "the column name \"size\" is used twice",
+                t.update().set("size", 1).set("size", 0).execute(),
+            ),
+            (
+                "the column name \"y\" is used twice",
                 t.update()
                     .set("y", col("size"))
                     .set("y", col("price"))

@@ -34,6 +34,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
   (RayforceDB/rayforce#2577). `pmap` still calls a handler as `map` does.
   Still compiles: code that matched `<.upper>` or a `.upper:` message
   reads `<upper>` and `upper:`.
+- **The `Select` builder leaves a column name used twice to the core (#89).**
+  `Select::execute` still fails with `Domain`, now with the core's message:
+  ``select: duplicate column name `x` ``, or `by-dict has duplicate key` for
+  a `by` name given twice, where it read `the column name "x" is used twice`
+  (RayforceDB/rayforce#2607). `Update::execute` keeps the crate's refusal
+  and message for a `set` name given twice: the core's `update` refuses it
+  only for a column the table lacks, and for one the table holds keeps the
+  first expression. A clause word as a column name is still refused by both
+  builders.
 
 ## 2.0.0-beta.1 - 2026-12-14
 
