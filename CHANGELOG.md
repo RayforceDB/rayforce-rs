@@ -48,6 +48,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   table unchanged, now with the core's message, where the crate's read
   `a column gains 1 rows where the first gains 2`
   (RayforceDB/rayforce#2606).
+- **No copy of a password outlives its use (#89).** The core now clears its
+  own copies, as the crate already cleared its: a client's login buffer once
+  the handshake is over, a server's copy of each login once it is checked, and
+  the password `ServeOptions::password` set when the loop closes
+  (RayforceDB/rayforce#2589).
 
 ## 2.0.0-beta.1 - 2026-12-14
 

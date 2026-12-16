@@ -383,8 +383,9 @@ impl ServeOptions {
     /// are overwritten with zeros before they are freed: the options' own, a
     /// clone's, one a second `password` call replaces, and the copies
     /// `serve` makes for the core. A `String` you pass in is moved in and
-    /// wiped with them; a `&str` is copied, and stays yours. Not wiped are
-    /// the core's copies, the runtime's own and each login it checks
+    /// wiped with them; a `&str` is copied, and stays yours. The core clears
+    /// its own: each login once it is checked, and the runtime's copy when
+    /// the loop closes
     /// ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
     ///
     /// ```

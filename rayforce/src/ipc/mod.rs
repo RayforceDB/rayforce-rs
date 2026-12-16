@@ -206,9 +206,8 @@ impl ConnectOptions {
     /// options' own, a clone's, one that a second `credentials` call
     /// replaces, and the copy `connect` makes for the C call, a refused one
     /// included. A `String` you pass in is moved in and wiped with them; a
-    /// `&str` is copied, and stays yours. Not wiped is the core's login
-    /// buffer, which keeps it in freed memory, and in a core dump, until
-    /// overwritten
+    /// `&str` is copied, and stays yours. The core clears its login buffer
+    /// once the handshake is over
     /// ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
     ///
     /// ```

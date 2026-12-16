@@ -504,7 +504,8 @@ runtime's, read-only once a read-only server has started.
 empty one, which the core reads as none, and one holding a NUL are refused
 with `ErrorCode::Domain`, and one past the 253 bytes a client can send with
 `ErrorCode::Range`. The crate wipes its copies of it, as it does a connect
-password; the core's are not
+password, and the core clears its own: each login once it is checked, and
+the runtime's copy when the loop closes
 ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
 ///
 
