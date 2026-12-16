@@ -1284,8 +1284,9 @@ impl Subscription {
     }
 
     /// The poll, unless its event loop is closed (an `Other` refusal naming
-    /// `api`) or the connection is gone (`io`). `ipc::Connection::live_handle` in
-    /// ipc.rs keeps the same order; change both together.
+    /// `api`) or the connection is gone (`io`). `ipc::Connection::live_handle`
+    /// in ipc/mod.rs keeps the same order, and says why a closed loop refuses
+    /// a send; change both together.
     ///
     /// The loop is asked first: off a closed loop `is_alive` reads false too,
     /// as `Poll::serial` asks the loop itself, so a closed loop would read as a
