@@ -371,9 +371,8 @@ fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
     .unwrap();
 }
 
-/// Columns of different lengths are refused, the table as it was: the core's
-/// `insert` appends each as it is, leaving a table whose columns disagree on
-/// the row count (RayforceDB/rayforce#2606).
+/// Columns of different lengths are refused by the core's `insert`
+/// (RayforceDB/rayforce#2606), and the table is as it was.
 #[test]
 fn insert_columns_refuses_columns_of_different_lengths() {
     Runtime::scope(|rt| {

@@ -43,6 +43,11 @@ All notable changes to `rayforce` are documented here. This project adheres to
   only for a column the table lacks, and for one the table holds keeps the
   first expression. A clause word as a column name is still refused by both
   builders.
+- **`Table::insert_row` and `insert_columns` leave uneven columns to the core
+  (#89).** Values that add different row counts still fail with `Length`, the
+  table unchanged, now with the core's message, where the crate's read
+  `a column gains 1 rows where the first gains 2`
+  (RayforceDB/rayforce#2606).
 
 ## 2.0.0-beta.1 - 2026-12-14
 

@@ -793,34 +793,11 @@ impl Value<Table> {
         // `ray_insert`, which borrows its `n` forms (the header); both are
         // live until the call returns.
         let r = unsafe { sys::ray_insert(args.as_mut_ptr(), 2) };
+        // Values that add different row counts the core refuses with
+        // `Length` (RayforceDB/rayforce#2606).
         // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
-        let t: Self = unsafe { owned_materialized(r) }?.try_into()?;
-        // The core's `insert` appends what each value holds, so values that
-        // add different row counts leave a table whose columns disagree on
-        // its row count (RayforceDB/rayforce#2606). How many rows a value
-        // adds is the core's rule (a list column boxes a whole value as one
-        // cell), so the check reads the table it built. Drop it at the core
-        // bump that refuses them (#89).
-        t.check_rows_added(op, self.nrows())?;
-        Ok(t)
-    }
-
-    /// Refuse with `Length` this table, which an insert built from one of
-    /// `before` rows, when its columns gained different row counts.
-    fn check_rows_added(&self, op: &str, before: usize) -> Result<()> {
-        let columns = self.columns()?;
-        let mut added = columns.iter().map(|c| c.count().saturating_sub(before));
-        let Some(first) = added.next() else {
-            return Ok(());
-        };
-        match added.find(|&n| n != first) {
-            None => Ok(()),
-            Some(other) => Err(Error::msg(
-                ErrorCode::Length,
-                format!("{op}: a column gains {other} rows where the first gains {first}"),
-            )),
-        }
+        unsafe { owned_materialized(r) }?.try_into()
     }
 
     /// Insert or update rows given column-wise, returning the new table;
