@@ -123,9 +123,15 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_serde_fail_clear",
     // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
     "ray_type_name",
-    // src/core/ipc.h — a handle's connection facts; the safe crate reads the
-    // time it opened, as the connection's identity
+    // src/core/ipc.h — a handle's connection facts. The safe crate no longer
+    // calls it; kept so `unstable` does not lose it.
     "ray_ipc_tx_info",
+    // src/core/ipc.h — the serial of the connection at a handle, 0 for none,
+    // from a count that never repeats, and a close that does nothing once the
+    // handle holds another serial: the safe crate's connection identity, as
+    // a handle is reused
+    "ray_ipc_handle_serial",
+    "ray_ipc_close_serial",
     // src/core/ipc.h — the message type of the IPC request being evaluated:
     // RAY_IPC_MSG_SYNC or RAY_IPC_MSG_ASYNC, or -1 when none is running. The
     // serve guard budgets only a request, and checks only a SYNC one's client

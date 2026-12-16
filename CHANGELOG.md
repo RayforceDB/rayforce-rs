@@ -107,6 +107,21 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `col("v").sum()` for one bound as `sum`. Such a handler is no aggregate:
   without `by:`, an atom it answers is repeated on every row.
 
+### Fixed
+
+- **A closed `ipc::Connection` is told from any later connection in its slot,
+  on any clock (#89).** The client knew its connection by the time it was
+  opened and a closed latch, which left two gaps on a coarse wall clock: the
+  event loop closed the connection and nothing asked the client before the
+  next connection took the slot, or a frame the server pushed during an
+  exchange closed it and opened another there. A stale client then reached the
+  new connection, and dropping it closed that one. It now keeps the
+  connection's serial, from a count the core never repeats
+  (`ray_ipc_handle_serial`, core v3.6.0), and closes through
+  `ray_ipc_close_serial`, which leaves a later connection open. The serial
+  is the identity RayforceDB/rayforce#2380 asked for; the core documents and
+  tests it as such. `rayforce-sys` binds both in `unstable`.
+
 ## 2.0.0-beta.1 - 2026-12-14
 
 ### Migrating from 1.x
