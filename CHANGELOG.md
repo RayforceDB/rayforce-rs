@@ -127,6 +127,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `ray_ipc_close_serial`, which leaves a later connection open. The serial
   is the identity RayforceDB/rayforce#2380 asked for; the core documents and
   tests it as such. `rayforce-sys` binds both in `unstable`.
+- **A closed `q::Subscription` is told from a client the runtime's own
+  `q::Listener` accepted into its slot (#89).** The subscription knew its
+  connection by its slot, the address of its state and a count the crate
+  kept for each attach. An accepted client takes no count, and its state
+  often lands at the freed address, so a stale subscription read that
+  client as its own: `is_alive` answered true, a send reached the client,
+  and dropping the subscription closed it. It now keeps the selector's
+  serial, from a count the core never repeats in the process and sets for
+  every connection, accepted ones included (core v3.6.0).
 
 ## 2.0.0-beta.1 - 2026-12-14
 

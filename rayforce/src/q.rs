@@ -76,11 +76,11 @@
 //! [`Runtime::scope`](crate::Runtime::scope), and every handle is `!Send`.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::ffi::{c_void, CStr, CString};
+use std::cell::Cell;
+use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::num::NonZeroU64;
 use std::os::fd::BorrowedFd;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
@@ -711,49 +711,6 @@ impl Connection {
     }
 }
 
-thread_local! {
-    /// The attach that currently owns each selector id.
-    ///
-    /// Selector ids are slot indices that `ray_poll_register` reuses the moment
-    /// a connection goes away, and the rx state the slot points at is malloc'd,
-    /// so it can come back at the same address too — the pair is not an
-    /// identity on its own. A counter bumped on every attach is, for every
-    /// connection this crate opened.
-    static ATTACHED: RefCell<HashMap<i64, u64>> = RefCell::new(HashMap::new());
-    static NEXT_TOKEN: Cell<u64> = const { Cell::new(1) };
-}
-
-fn claim_selector(id: i64) -> u64 {
-    let token = NEXT_TOKEN.with(|n| {
-        let t = n.get();
-        n.set(t + 1);
-        t
-    });
-    ATTACHED.with(|a| a.borrow_mut().insert(id, token));
-    token
-}
-
-/// False once [`ATTACHED`] is destroyed at thread exit, which happens before a
-/// `Subscription` kept in a thread-local touched earlier is dropped. By then
-/// the loop that held the selector is gone too.
-fn selector_is_claimed_by(id: i64, token: u64) -> bool {
-    ATTACHED
-        .try_with(|a| a.borrow().get(&id) == Some(&token))
-        .unwrap_or(false)
-}
-
-/// Give up this handle's claim, so the map does not grow with each reconnect.
-/// Only clears the entry if it is still ours — a successor may already own it.
-/// Nothing to release once [`ATTACHED`] is destroyed at thread exit.
-fn release_selector(id: i64, token: u64) {
-    let _ = ATTACHED.try_with(|a| {
-        let mut a = a.borrow_mut();
-        if a.get(&id) == Some(&token) {
-            a.remove(&id);
-        }
-    });
-}
-
 impl Connection {
     /// Hand this connection to the event loop and return a [`Subscription`].
     ///
@@ -821,10 +778,9 @@ impl Connection {
                 return Err(e);
             }
         };
-        // The selector's `data` is the per-connection state q_conn_attach just
-        // allocated. Hold on to it: ids are slot indices and get reused, so it
-        // is the only way to tell our connection from its successor.
-        let Some(data) = poll.selector_data(id) else {
+        // Ids are slot indices and get reused: the serial is what tells this
+        // connection from a later one in the slot, an attach or an accept.
+        let Some(serial) = poll.serial(id) else {
             // SAFETY: `id` is the connection just attached to the live poll;
             // closing it releases the state the attach made, once.
             unsafe { sys::q_conn_close(poll_ptr, id) };
@@ -833,13 +789,11 @@ impl Connection {
                 &"Q: attached selector did not resolve",
             ));
         };
-        let token = claim_selector(id);
         Ok(Subscription {
             addr,
             poll: poll.clone(),
             id,
-            data,
-            token,
+            serial,
             waiting: Cell::new(false),
         })
     }
@@ -1183,13 +1137,10 @@ pub struct Subscription {
     poll: Poll,
     /// The poll selector this connection was registered under.
     id: i64,
-    /// The rx machine's per-connection state. Part of this connection's
-    /// identity: a selector that resolves but points at different state is a
-    /// different connection.
-    data: *mut c_void,
-    /// The other part. `data` alone is not enough — it is a freed-and-reused
-    /// allocation, so a successor can land on the same address.
-    token: u64,
+    /// The selector's serial, this connection's identity: a later
+    /// connection in slot `id`, one this crate attached or one a listener
+    /// accepted, has another (see [`Poll::serial`]).
+    serial: NonZeroU64,
     /// A sync send on this connection is waiting for its response. A
     /// handler it dispatches cannot send sync on it: both would claim the
     /// next response.
@@ -1337,7 +1288,7 @@ impl Subscription {
     /// ipc.rs keeps the same order; change both together.
     ///
     /// The loop is asked first: off a closed loop `is_alive` reads false too,
-    /// as `Poll::holds` asks the loop itself, so a closed loop would read as a
+    /// as `Poll::serial` asks the loop itself, so a closed loop would read as a
     /// gone connection.
     fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
         let poll = self.poll.live_ptr(api)?;
@@ -1378,7 +1329,7 @@ impl Subscription {
     /// ```
     #[must_use]
     pub fn is_alive(&self) -> bool {
-        selector_is_claimed_by(self.id, self.token) && self.poll.holds(self.id, self.data)
+        self.poll.serial(self.id) == Some(self.serial)
     }
 
     /// Close the connection now rather than on drop.
@@ -1432,7 +1383,6 @@ impl Drop for Subscription {
             // dropped once, so closed once.
             unsafe { sys::q_conn_close(poll, self.id) };
         }
-        release_selector(self.id, self.token);
     }
 }
 

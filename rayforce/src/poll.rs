@@ -22,10 +22,11 @@
 //! ```
 
 use std::cell::Cell;
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs};
+use std::num::NonZeroU64;
 use std::os::fd::RawFd;
 use std::time::Duration;
 
@@ -570,23 +571,14 @@ impl Poll {
         Ok(self.ptr)
     }
 
-    /// Does selector `id` still resolve, and is it still *the same connection*?
-    ///
-    /// The rx machine deregisters a selector when its peer closes or its frame
-    /// stream goes bad, so this going false *is* the disconnect signal. The
-    /// `data` compare is what makes it a disconnect signal rather than a slot
-    /// probe: `ray_poll_register` hands out the first free index, so an id is
-    /// reused the moment its connection goes away. `q_conn_send` guards itself
-    /// the same way (`q_server.c`: `sel->data != cd`).
-    pub(crate) fn holds(&self, id: i64, data: *mut c_void) -> bool {
-        self.selector(id).is_some_and(|(_, held)| held == data)
-    }
-
-    /// The `data` pointer the rx machine holds for selector `id`, if it
-    /// resolves. This is the per-connection state `q_conn_attach` allocated,
-    /// and doubles as that connection's identity.
-    pub(crate) fn selector_data(&self, id: i64) -> Option<*mut c_void> {
-        self.selector(id).map(|(_, data)| data)
+    /// The serial of the connection selector `id` holds, if it resolves: the
+    /// core's count, set by `ray_poll_register` and never repeated in the
+    /// process, so it tells a connection from any later one in the slot.
+    /// Neither the id nor the selector's `data` does: `ray_poll_register`
+    /// hands out the first free index, and `malloc` the freed address.
+    pub(crate) fn serial(&self, id: i64) -> Option<NonZeroU64> {
+        self.selector(id)
+            .and_then(|(_, serial)| NonZeroU64::new(serial))
     }
 
     /// The socket of selector `id`, if it resolves. The core owns it and
@@ -598,9 +590,9 @@ impl Poll {
             .filter(|fd| *fd >= 0)
     }
 
-    /// Selector `id`'s socket and `data`, copied out, if the loop is open on
+    /// Selector `id`'s socket and serial, copied out, if the loop is open on
     /// this thread and `id` resolves.
-    fn selector(&self, id: i64) -> Option<(i64, *mut c_void)> {
+    fn selector(&self, id: i64) -> Option<(i64, u64)> {
         if !self.is_current() {
             return None;
         }
@@ -613,6 +605,6 @@ impl Poll {
         // SAFETY: a non-null selector is registered in the live poll, which
         // owns it until a deregister, and none runs during this copy.
         let sel = unsafe { &*sel };
-        Some((sel.fd, sel.data))
+        Some((sel.fd, sel.serial))
     }
 }
