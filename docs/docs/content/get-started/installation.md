@@ -101,11 +101,11 @@ Moving the pin means moving the submodule and the constants together:
 ```sh
 # 1. Move the submodule to the new tag.
 git -C rayforce-sys/vendor/rayforce fetch --tags
-git -C rayforce-sys/vendor/rayforce checkout v3.5.0
+git -C rayforce-sys/vendor/rayforce checkout v3.6.0
 git add rayforce-sys/vendor/rayforce
 
 # 2. Read back the values build.rs must stamp.
-git -C rayforce-sys/vendor/rayforce describe --tags --exact-match   # -> v3.5.0
+git -C rayforce-sys/vendor/rayforce describe --tags --exact-match   # -> v3.6.0
 git -C rayforce-sys/vendor/rayforce rev-parse --short=7 HEAD        # -> e.g. 1a2b3c4
 ```
 
@@ -119,7 +119,7 @@ its leading `v`:
 # use rayforce::types::{Guid, Str, Table};
 # use rayforce::{Runtime, Value};
 # Runtime::scope(|rt| {
-const CORE_VERSION: &str = "3.5.0";
+const CORE_VERSION: &str = "3.6.0";
 const CORE_COMMIT: &str = "1a2b3c4";
 # Ok(())
 # }).unwrap();

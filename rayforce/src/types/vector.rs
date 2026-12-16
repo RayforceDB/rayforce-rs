@@ -1245,15 +1245,12 @@ mod tests {
         .unwrap();
     }
 
-    // RayforceDB/rayforce#2520: the core's vector null test counts its
-    // minimum as null only while the vector's null flag is raised, and its
-    // append does not raise it. The crate never appends a null that way (a
-    // push of `I64::NULL` goes through the set-null call), so the case is
-    // built with the core's append here. The newtype reads the minimum as
-    // null always, the atom rule; when the core keeps a validity mask the two
-    // agree, and this test is to revisit.
+    // The core's append raises the vector's null flag when it copies the
+    // minimum (RayforceDB/rayforce#2520), so its null test and the newtype,
+    // which reads the minimum as null always, agree on a null the crate did
+    // not write: a push of `I64::NULL` goes through the set-null call.
     #[test]
-    fn a_minimum_appended_with_the_flag_clear_reads_none() {
+    fn a_minimum_appended_by_the_core_is_null_to_both() {
         Runtime::scope(|_rt| {
             let mut v = Value::<Vector<I64>>::try_from([1i64])?;
             let min = i64::MIN;
@@ -1265,7 +1262,7 @@ mod tests {
             assert_eq!(v.get(1).and_then(I64::get), None);
             // SAFETY: `v` is a live vector and 1 is below its length.
             let core_null = unsafe { sys::ray_vec_is_null(v.as_ptr(), 1) };
-            assert!(!core_null, "the core now counts it as null: revisit #2520");
+            assert!(core_null, "the core's append left the minimum a value");
             Ok(())
         })
         .unwrap();

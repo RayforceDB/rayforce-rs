@@ -25,11 +25,6 @@
 //! A NaN the engine's own arithmetic produces is the null, as the core reads
 //! it, and a float infinity that arrives on the wire becomes a null in the
 //! core: neither is checked here.
-//!
-//! An element the engine appended as the reserved value while its vector had
-//! no null reads as `None` here, though the core's own vector null test calls
-//! it "not null" until the vector's null flag is raised. The two agree once
-//! the core keeps a separate validity mask (RayforceDB/rayforce#2520).
 
 use crate::error::{Error, ErrorCode, Result};
 use std::cmp::Ordering;

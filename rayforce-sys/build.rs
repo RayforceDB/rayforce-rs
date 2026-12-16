@@ -38,7 +38,7 @@ use version_probe::{VersionProbe, GOAL};
 /// tree, the release PR's head, is. CI asserts either form, see
 /// `scripts/check-vendored-pin.sh` and the "Check vendored core pin" step in
 /// `.github/workflows/ci.yml`.
-const CORE_VERSION: &str = "3.5.0";
+const CORE_VERSION: &str = "3.6.0";
 
 /// Commit the `vendor/rayforce` submodule is pinned to, stamped alongside
 /// [`CORE_VERSION`]. Also checked by CI's "Check vendored core pin" step.
@@ -49,7 +49,7 @@ const CORE_VERSION: &str = "3.5.0";
 /// under OUT_DIR, an unset value does not fall back to "unknown" — it silently
 /// reports the HEAD of whatever unrelated repository happens to enclose the
 /// build directory.
-const CORE_COMMIT: &str = "61a56d8";
+const CORE_COMMIT: &str = "518d7d1";
 
 /// Warning flags for the vendored core build — the core's own `WARNS_BASE`
 /// (`Makefile:44`) minus `-Werror`. Consumers compile this with whatever
