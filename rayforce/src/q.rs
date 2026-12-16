@@ -956,9 +956,13 @@ impl Wire<'_> {
     ///
     /// `addr` is what [`std::net::TcpListener::bind`] takes, such as
     /// `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, and it is tried the same
-    /// way: each address it resolves to in turn, until one is bound. Name
-    /// the interface: `0.0.0.0` serves every one, and anyone who reaches
-    /// the port can run code in the runtime.
+    /// way: each address it resolves to in turn, until one is bound. A host
+    /// name is served on the first of its addresses that binds and on no
+    /// other: `"localhost:5010"` may bind `::1` alone, which serves IPv6
+    /// alone, and a peer that dials `127.0.0.1` is then refused; serve
+    /// `"127.0.0.1:5010"` to keep IPv4 peers. Name the interface: `0.0.0.0`
+    /// serves every one, and anyone who reaches the port can run code in the
+    /// runtime.
     ///
     /// Frames arrive only while the loop runs, so the caller keeps calling
     /// [`Poll::run_for`]. The listener lives as long as the loop does; see
@@ -986,23 +990,21 @@ impl Wire<'_> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorCode::Nyi`]: every address `addr` resolves to is IPv6, as
-    ///   the core listens on IPv4 alone
-    ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)),
-    ///   or its port is 0, which rayforce-q refuses
+    /// - [`ErrorCode::Nyi`]: the port is 0, which rayforce-q refuses
     ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
     ///   pick the port yourself; or the runtime already serves, on either
     ///   wire, with another password or read-only setting, as the core
     ///   keeps one of each per runtime
-    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
+    ///   or the last address `addr` resolves to is IPv6 with a scope, such
+    ///   as `[fe80::1%1]`, which the core's listener does not take.
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
-    ///   listen on it, such as a port already bound on the same address or
-    ///   an address that is not this host's. rayforce-q also prints that
-    ///   reason to standard error. On macOS a port held on another address
-    ///   of this host can be shared instead, as
-    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) says.
+    ///   listen on it, such as a port already bound on the same address,
+    ///   or on `0.0.0.0` against a specific one such as `127.0.0.1`, or an
+    ///   address that is not this host's. rayforce-q also prints that
+    ///   reason to standard error.
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
     ///   listened but its listener did not resolve.

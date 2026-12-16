@@ -433,12 +433,11 @@ Runtime::scope(|rt| {
 
 The `q::Listener` is a handle, not an owner: the socket belongs to the poll and
 closes with the runtime, and dropping the handle does not stop serving.
-`local_addr()` is the address it is bound to. Two addresses are not served
-yet, and are refused with `ErrorCode::Nyi`, naming the issue: port 0, which
-rayforce-q refuses
+`local_addr()` is the address it is bound to. An IPv6 address, `[::1]:5010`,
+is served as on the native wire. Port 0 is not served yet, and is refused with
+`ErrorCode::Nyi`, as rayforce-q refuses it
 ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)),
-so pick the port yourself; and IPv6, as the core's listener is IPv4 alone
-([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
+so pick the port yourself.
 
 Every runtime has rayforce-q's own `.q.*` verbs, as its binary does: `.q.on`
 installs a hook for the q frames of every connection, inbound or attached, and
@@ -581,16 +580,12 @@ often as `cap` requests end to see each one. The Q wire has no request log.
   `.ipc.handle`, keeps it open until the request ends; the client sees the
   close then.
 - The address is taken as the Q listener takes it. Port 0 binds a port the
-  kernel picks, which `local_addr()` reports. IPv6 is refused with
-  `ErrorCode::Nyi`, as the core's listener is IPv4 alone
+  kernel picks, which `local_addr()` reports. An IPv6 address, `[::1]:5000`,
+  serves IPv6 alone, `[::]` too
   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
 - A zero budget, which would cancel every request, is refused with
-  `ErrorCode::Range`. A port another socket holds on the same address is
-  refused with `ErrorCode::Io`. On macOS, one that another socket of the
-  same user holds on the other kind of address, `0.0.0.0` against
-  `127.0.0.1`, is shared instead: the core binds with `SO_REUSEADDR`, and
-  each socket takes the clients whose destination it matches more
-  closely. Linux refuses it.
+  `ErrorCode::Range`. A port another socket holds on the same address, or
+  on `0.0.0.0` against `127.0.0.1`, is refused with `ErrorCode::Io`.
 - The budget and the hang-up check are a stopgap until a core release has a
   time limit per request and a stop on a hang-up, asked for in
   [RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505).

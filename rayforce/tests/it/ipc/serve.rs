@@ -891,21 +891,35 @@ fn the_server_binds_the_address_it_is_given() {
     .unwrap();
 }
 
-/// The core's listener is IPv4 alone (RayforceDB/rayforce#2600). An address
-/// that resolves to IPv6 first is tried as std's `TcpListener::bind` does:
-/// the IPv4 one after it is bound.
+/// The core listens on IPv6 too, port 0 included (RayforceDB/rayforce#2600),
+/// and `local_addr` reports the port the kernel picked.
 #[test]
-fn ipv6_is_not_served_yet_and_the_next_address_is_tried() {
+fn ipv6_is_served_on_the_port_the_kernel_picks() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let opts = logged();
-        let err = poll.ipc().serve("[::1]:0", &opts).expect_err("IPv6");
+        let server = poll.ipc().serve("[::1]:0", &logged())?;
+        let at = server.local_addr();
+        assert!(at.is_ipv6() && at.port() != 0, "{at}");
+        assert!(
+            TcpStream::connect_timeout(&at, Duration::from_secs(1)).is_ok(),
+            "nothing listens on {at}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An IPv6 address with a scope, a link-local `[fe80::1%1]`, is refused with
+/// `nyi`: the core's listener takes no scope.
+#[test]
+fn a_scoped_ipv6_address_is_not_served_yet() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let link_local = std::net::Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let addr = std::net::SocketAddrV6::new(link_local, 0, 0, 1);
+        let err = poll.ipc().serve(addr, &logged()).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
-        assert!(err.to_string().contains("rayforce#2600"), "{err}");
-        let v6_then_v4: [std::net::SocketAddr; 2] =
-            ["[::1]:0".parse().unwrap(), "127.0.0.1:0".parse().unwrap()];
-        let server = poll.ipc().serve(&v6_then_v4[..], &opts)?;
-        assert!(server.local_addr().is_ipv4(), "{server:?}");
+        assert!(err.to_string().contains("scope"), "{err}");
         Ok(())
     })
     .unwrap();

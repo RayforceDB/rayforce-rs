@@ -5,6 +5,23 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
+### Added
+
+- **Breaking: `ipc::Wire::serve` and `q::Wire::serve` listen on IPv6 (#89).**
+  An address such as `[::1]:5000` is served, IPv6 alone, `[::]` too, where
+  both wires refused it with `Nyi` (RayforceDB/rayforce#2600); `local_addr`
+  reports it. On the native wire, port 0 is the core's own pick, where the
+  crate picked a port on a socket of its own, handed it to the core and
+  retried when another socket took it in between. The q wire still refuses
+  port 0 with `Nyi` (RayforceDB/rayforce-q#80). An IPv6 address with a
+  scope, such as `[fe80::1%1]`, is still refused with `Nyi`, as the core's
+  listener does not take one.
+  Still compiles, and does something else: a host name is served on the
+  first of its addresses that binds, so `serve("localhost:5000", ..)` may
+  bind `::1` alone, where `::1` was refused and `127.0.0.1` served, and a
+  client that dials `127.0.0.1` is then refused. Serve `127.0.0.1:5000` to
+  keep IPv4 clients.
+
 ### Changed
 
 - **Breaking: the vendored core is v3.6.0 (`518d7d1`), from v3.5.0
@@ -59,6 +76,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   two-hour default. The core now caps each wait at 32,767 s on every platform
   (RayforceDB/rayforce#2587), so a silent peer is found dead before such a
   budget runs out. A budget past `i32::MAX` milliseconds is still `Range`.
+- **Breaking: on macOS, serving on a port held on an overlapping address
+  fails with `Io`, as on Linux (#89).** `ipc::Wire::serve` and
+  `q::Wire::serve` on `127.0.0.1:5000` while another socket listens on
+  `0.0.0.0:5000`, or the other way round, are refused, where macOS let both
+  sockets listen and split the clients between them
+  (RayforceDB/rayforce#2612). Still compiles: a serve on macOS that shared
+  such a port fails with `Io`; serve another port.
 
 ## 2.0.0-beta.1 - 2026-12-14
 

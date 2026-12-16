@@ -25,7 +25,7 @@ use std::cell::Cell;
 use std::ffi::{c_void, CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs};
 use std::os::fd::RawFd;
 use std::time::Duration;
 
@@ -471,16 +471,17 @@ impl Poll {
 
     /// Listen on the first address `addr` resolves to that `bind` takes,
     /// trying each in turn, as std's `TcpListener::bind` does, and answer
-    /// the address the listener is bound to. `bind` listens on one IPv4
-    /// address and answers the listener's selector id. An IPv6 address is
-    /// refused with [`ErrorCode::Nyi`]: the core's listener is IPv4 alone
-    /// (RayforceDB/rayforce#2600). When none is taken, the last refusal is
-    /// the error, naming `api`.
+    /// the address the listener is bound to. `bind` listens on one address
+    /// and answers the listener's selector id. An IPv6 address with a scope,
+    /// a link-local `[fe80::1%1]`, is refused with [`ErrorCode::Nyi`] and not
+    /// handed to `bind`: both wires reach the core's `ray_sock_listen_at`,
+    /// which parses the host with `inet_pton` and sets no scope id. When none
+    /// is taken, the last refusal is the error, naming `api`.
     pub(crate) fn listen_on(
         &self,
         api: &str,
         addr: impl ToSocketAddrs,
-        mut bind: impl FnMut(SocketAddrV4) -> Result<i64>,
+        mut bind: impl FnMut(SocketAddr) -> Result<i64>,
     ) -> Result<SocketAddr> {
         let addrs = addr.to_socket_addrs().map_err(|e| {
             Error::caused(
@@ -492,29 +493,23 @@ impl Poll {
         let mut last = None;
         for addr in addrs {
             let tried = match addr {
-                SocketAddr::V4(v4) => match bind(v4) {
-                    // Listening: no other address is tried, whatever the
-                    // address lookup answers.
-                    Ok(id) => {
-                        return self.listener_addr(id).ok_or_else(|| {
-                            Error::msg(
-                                ErrorCode::Other,
-                                format!("{api}: the listener on {v4} did not resolve"),
-                            )
-                        })
-                    }
-                    Err(e) => Err(e),
-                },
-                SocketAddr::V6(v6) => Err(Error::msg(
+                SocketAddr::V6(v6) if v6.scope_id() != 0 => Err(Error::msg(
                     ErrorCode::Nyi,
-                    format!(
-                        "{api}: {v6} is IPv6, and the core listens on IPv4 alone \
-                         (RayforceDB/rayforce#2600)"
-                    ),
+                    format!("{api}: {v6} has a scope, which the core's listener does not take"),
                 )),
+                _ => bind(addr),
             };
             match tried {
-                Ok(bound) => return Ok(bound),
+                // Listening: no other address is tried, whatever the address
+                // lookup answers.
+                Ok(id) => {
+                    return self.listener_addr(id).ok_or_else(|| {
+                        Error::msg(
+                            ErrorCode::Other,
+                            format!("{api}: the listener on {addr} did not resolve"),
+                        )
+                    })
+                }
                 Err(e) => last = Some(e),
             }
         }
@@ -530,22 +525,42 @@ impl Poll {
     /// the kernel's choice when it was asked for port 0.
     fn listener_addr(&self, id: i64) -> Option<SocketAddr> {
         let fd = self.selector_fd(id)?;
-        // SAFETY: `sockaddr_in` is plain integers, for which zero is valid.
-        let mut sa: libc::sockaddr_in = unsafe { std::mem::zeroed() };
-        let mut len = libc::socklen_t::try_from(std::mem::size_of_val(&sa)).ok()?;
+        // SAFETY: `sockaddr_storage` is plain integers, for which zero is
+        // valid.
+        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+        let mut len = libc::socklen_t::try_from(std::mem::size_of_val(&ss)).ok()?;
         // SAFETY: `fd` is the live listener's socket, which the core keeps
-        // open while the loop is and this call only reads; `sa` and `len`
-        // are a valid place for an address of `len` bytes. No copy of the
-        // socket is made, so this cannot fail for want of a descriptor.
-        let rc = unsafe { libc::getsockname(fd, (&raw mut sa).cast(), &raw mut len) };
-        // The core listens on IPv4 alone.
-        if rc != 0 || i32::from(sa.sin_family) != libc::AF_INET {
+        // open while the loop is and this call only reads; `ss` and `len`
+        // are a valid place for an address of `len` bytes, room for any
+        // family. No copy of the socket is made, so this cannot fail for
+        // want of a descriptor.
+        let rc = unsafe { libc::getsockname(fd, (&raw mut ss).cast(), &raw mut len) };
+        if rc != 0 {
             return None;
         }
-        Some(SocketAddr::V4(SocketAddrV4::new(
-            Ipv4Addr::from(u32::from_be(sa.sin_addr.s_addr)),
-            u16::from_be(sa.sin_port),
-        )))
+        match i32::from(ss.ss_family) {
+            libc::AF_INET => {
+                // SAFETY: the family says `ss` holds a `sockaddr_in`, which
+                // `sockaddr_storage` is sized and aligned for.
+                let sa = unsafe { &*(&raw const ss).cast::<libc::sockaddr_in>() };
+                Some(SocketAddr::V4(SocketAddrV4::new(
+                    Ipv4Addr::from(u32::from_be(sa.sin_addr.s_addr)),
+                    u16::from_be(sa.sin_port),
+                )))
+            }
+            libc::AF_INET6 => {
+                // SAFETY: the family says `ss` holds a `sockaddr_in6`, which
+                // `sockaddr_storage` is sized and aligned for.
+                let sa = unsafe { &*(&raw const ss).cast::<libc::sockaddr_in6>() };
+                Some(SocketAddr::V6(SocketAddrV6::new(
+                    Ipv6Addr::from(sa.sin6_addr.s6_addr),
+                    u16::from_be(sa.sin6_port),
+                    u32::from_be(sa.sin6_flowinfo),
+                    sa.sin6_scope_id,
+                )))
+            }
+            _ => None,
+        }
     }
 
     /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error naming

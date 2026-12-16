@@ -44,7 +44,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::CString;
-use std::net::{SocketAddr, SocketAddrV4, TcpListener, ToSocketAddrs};
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -531,11 +531,15 @@ impl Wire<'_> {
     /// does and what it cannot reach.
     ///
     /// `addr` is what [`std::net::TcpListener::bind`] takes, such as
-    /// `"127.0.0.1:5000"` or `("0.0.0.0", 5000)`, and it is tried the same
-    /// way: each address it resolves to in turn, until one is bound. Name
-    /// the interface: `0.0.0.0` serves every one, and anyone who reaches
-    /// the port can run code in the runtime. Port 0 binds a port the kernel
-    /// picks, which [`Server::local_addr`] reports.
+    /// `"127.0.0.1:5000"`, `"[::1]:5000"` or `("0.0.0.0", 5000)`, and it is
+    /// tried the same way: each address it resolves to in turn, until one
+    /// is bound. An IPv6 address serves IPv6 alone, `[::]` too. A host name
+    /// is served on the first of its addresses that binds and on no other:
+    /// `"localhost:5000"` may bind `::1` alone, and a client that dials
+    /// `127.0.0.1` is then refused; serve `"127.0.0.1:5000"` to keep IPv4
+    /// clients. Name the interface: `0.0.0.0` serves every one, and anyone
+    /// who reaches the port can run code in the runtime. Port 0 binds a port
+    /// the kernel picks, which [`Server::local_addr`] reports.
     ///
     /// The listener is the core's own, `.sys.listen`, and the guard is the
     /// core's `.ipc.on.sync` and `.ipc.on.async` hooks, installed as globals,
@@ -566,20 +570,19 @@ impl Wire<'_> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorCode::Nyi`]: every address `addr` resolves to is IPv6, as
-    ///   the core listens on IPv4 alone
-    ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600));
-    ///   or the runtime already serves, on either wire, with another
-    ///   password or read-only setting, as the core keeps one of each per
-    ///   runtime
-    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// - [`ErrorCode::Nyi`]: the runtime already serves, on either wire,
+    ///   with another password or read-only setting, as the core keeps one
+    ///   of each per runtime
+    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
+    ///   or the last address `addr` resolves to is IPv6 with a scope, such
+    ///   as `[fe80::1%1]`, which the core's listener does not take.
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes, or the
     ///   budget is zero, which would cancel every request.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or the core cannot
     ///   listen on it, such as a port another socket holds on the same
-    ///   address or an address that is not this host's. See below for a
-    ///   port held on another address of this host.
+    ///   address, or on `0.0.0.0` against a specific one such as
+    ///   `127.0.0.1`, or an address that is not this host's.
     /// - [`ErrorCode::Other`]: this process already serves IPC through
     ///   here, because the core's hooks are one per process; the event loop
     ///   is closed, from step 1 of the runtime's
@@ -594,21 +597,12 @@ impl Wire<'_> {
     /// `.serve.guard`. When this process already serves IPC, the running
     /// server's guard is left as it is.
     ///
-    /// On macOS, a port that another socket of the same user holds on the
-    /// other kind of address, `0.0.0.0` against a specific one such as
-    /// `127.0.0.1`, is not refused: the core binds with `SO_REUSEADDR`, which
-    /// macOS reads as leave to share it, and both sockets then listen, each
-    /// taking the clients whose destination it matches more closely. Linux
-    /// refuses it with [`ErrorCode::Io`]. On port 0 this needs another
-    /// process to bind the port the kernel picked in the moment between the
-    /// pick and the core's own bind.
-    ///
     /// ```
     /// use rayforce::{ipc, ErrorCode, Runtime};
     /// Runtime::scope(|rt| {
-    ///     let opts = ipc::ServeOptions::default();
-    ///     let err = rt.poll()?.ipc().serve("[::1]:0", &opts).unwrap_err();
-    ///     assert_eq!(err.code(), ErrorCode::Nyi);
+    ///     let opts = ipc::ServeOptions::default().password("");
+    ///     let err = rt.poll()?.ipc().serve("127.0.0.1:0", &opts).unwrap_err();
+    ///     assert_eq!(err.code(), ErrorCode::Domain);
     ///     Ok(())
     /// })?;
     /// # Ok::<(), rayforce::Error>(())
@@ -703,34 +697,13 @@ fn install_hooks() -> Result<()> {
     Ok(())
 }
 
-/// How many ports [`listen`] tries for port 0 before it gives up.
-const PORT_0_TRIES: usize = 8;
-
 /// Listen on `addr` with the core's own listener, `.sys.listen`, and answer
 /// its selector id: Rayfall is the documented way in for an embedder that
-/// owns the loop. `.sys.listen` refuses port 0, so for it the kernel picks
-/// a free port on a socket of this crate's, which is closed and the port
-/// handed to the core; another socket can take it in between, so a refusal
-/// tries the next port the kernel picks.
-fn listen(addr: SocketAddrV4) -> Result<i64> {
-    let at = |addr: SocketAddrV4| {
-        eval(&format!("(.sys.listen \"{addr}\")")).and_then(|id| i64::try_from(&id))
-    };
-    if addr.port() != 0 {
-        return at(addr);
-    }
-    let mut last = None;
-    for _ in 0..PORT_0_TRIES {
-        let port = TcpListener::bind(addr)
-            .and_then(|l| l.local_addr())
-            .map_err(|e| Error::caused(ErrorCode::Io, format!("IPC: cannot listen on {addr}"), e))?
-            .port();
-        match at(SocketAddrV4::new(*addr.ip(), port)) {
-            Ok(id) => return Ok(id),
-            Err(e) => last = Some(e),
-        }
-    }
-    Err(last.unwrap_or_else(|| Error::fixed(ErrorCode::Io, &"IPC: no port to listen on")))
+/// owns the loop. It takes an IPv6 address as `[v6]:PORT`, as `addr`
+/// displays one, and port 0 as the kernel's pick
+/// (RayforceDB/rayforce#2600).
+fn listen(addr: SocketAddr) -> Result<i64> {
+    eval(&format!("(.sys.listen \"{addr}\")")).and_then(|id| i64::try_from(&id))
 }
 
 /// Undo what `serve` did. Best effort: a hook that cannot be deleted is still
