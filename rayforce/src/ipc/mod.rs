@@ -758,8 +758,7 @@ impl Connection {
     fn live_handle(&self) -> Result<i64> {
         self.poll.live_ptr_holding_by(
             "ipc::Connection",
-            self.selector,
-            serial,
+            || self.selector.is_held(serial),
             &"ipc::Connection: the connection is closed (a send timed out, or the \
              server went away)",
         )?;
@@ -969,7 +968,10 @@ mod tests {
             let port = handshake_peer(|mut sock| drop(read_body(&mut sock)));
             let stale =
                 Connection::connect(rt, &format!("127.0.0.1:{port}"), &ConnectOptions::default())?;
-            assert!(stale.execute("1").is_err());
+            let e = stale
+                .execute("1")
+                .expect_err("the peer hung up mid-exchange");
+            assert_eq!(e.code(), ErrorCode::Io, "{e}");
             assert_told_from_its_successor(rt, stale)
         })
         .unwrap();
