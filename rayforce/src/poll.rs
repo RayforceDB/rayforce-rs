@@ -250,7 +250,7 @@ pub struct Poll {
 /// [`Poll::registered`]; an IPC connection reads its own through
 /// `ray_ipc_handle_serial`. [`is_held`](Self::is_held) is the one check
 /// that tells it from a later selector in its slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Selector {
     id: i64,
     serial: NonZeroU64,

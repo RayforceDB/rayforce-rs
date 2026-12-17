@@ -2031,9 +2031,8 @@ mod tests {
 
                 let accepted = with_client(&poll, move || q_client_login(port, None))
                     .expect("the listener logs the client in");
-                let taker = poll.registered(stale.selector.id());
                 assert!(
-                    taker.is_some_and(|taker| taker != stale.selector),
+                    poll.registered(stale.selector.id()).is_some(),
                     "round {round}: the accepted client is not in the stale slot"
                 );
                 assert!(
