@@ -739,18 +739,13 @@ impl Connection {
         Ok(unsafe { Value::from_owned(r) })
     }
 
-    /// Whether the core has closed this client's connection: its slot no
-    /// longer holds the connection with this client's [`serial`].
-    fn is_closed(&self) -> bool {
-        !self.selector.is_held(serial)
-    }
-
     /// The handle, unless the loop it lives in is closed or the core has
     /// closed the connection: a send timed out, the server went away during
     /// an exchange, or the loop read its hang-up. Its slot may hold another
-    /// connection by then, which this client must never reach.
+    /// connection by then, which this client must never reach: its slot no
+    /// longer holds the connection with this client's [`serial`].
     ///
-    /// The loop is asked first. From step 1 of
+    /// The loop is asked first ([`Poll::live_ptr_holding`]). From step 1 of
     /// [teardown](crate::Runtime::scope) on, its destroy closes every
     /// connection, and the crate refuses every send, a close hook's
     /// included. The core no longer crashes there: since v3.6.0 its destroy
@@ -758,17 +753,15 @@ impl Connection {
     /// (RayforceDB/rayforce#2365). But a sync send then still waits for its
     /// answer with no deadline unless one was set, so a silent peer would
     /// hold the teardown up (RayforceDB/rayforce#3000, point (c)), and that
-    /// is why the crate refuses. `Subscription::live_poll` in q.rs keeps the
-    /// same order; change both together.
+    /// is why the crate refuses.
     fn live_handle(&self) -> Result<i64> {
-        self.poll.check_current_for("ipc::Connection")?;
-        if self.is_closed() {
-            return Err(Error::fixed(
-                ErrorCode::Io,
-                &"ipc::Connection: the connection is closed (a send timed out, or the \
-                 server went away)",
-            ));
-        }
+        self.poll.live_ptr_holding(
+            "ipc::Connection",
+            self.selector,
+            serial,
+            &"ipc::Connection: the connection is closed (a send timed out, or the \
+             server went away)",
+        )?;
         Ok(self.selector.id())
     }
 

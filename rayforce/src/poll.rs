@@ -662,13 +662,36 @@ impl Poll {
         Ok(self.ptr)
     }
 
+    /// The raw handle, unless the loop is closed (the `Other` refusal of
+    /// [`check_current_for`](Self::check_current_for), naming `api`) or
+    /// `selector`'s slot no longer holds it by `serial_of`, the read it was
+    /// made with (an `Io` refusal, `closed`): the one sequence every send
+    /// on a connection starts with.
+    ///
+    /// The loop is asked first. Off a closed loop the slot reads empty too,
+    /// so a closed loop would read as a gone connection, and a serial read
+    /// reaches the loop, which only an open one may.
+    pub(crate) fn live_ptr_holding(
+        &self,
+        api: &str,
+        selector: Selector,
+        serial_of: impl FnOnce(i64) -> Option<NonZeroU64>,
+        closed: &'static &'static str,
+    ) -> Result<*mut sys::ray_poll_t> {
+        let ptr = self.live_ptr(api)?;
+        if !selector.is_held(serial_of) {
+            return Err(Error::fixed(ErrorCode::Io, closed));
+        }
+        Ok(ptr)
+    }
+
     /// The serial of the selector `id` holds, a connection or a listener, if
     /// it resolves: the core's count, set by `ray_poll_register` and never
     /// repeated in the process, so it tells a selector from any later one in
     /// the slot.
     /// Neither the id nor the selector's `data` does: `ray_poll_register`
     /// hands out the first free index, and `malloc` the freed address.
-    fn serial(&self, id: i64) -> Option<NonZeroU64> {
+    pub(crate) fn serial(&self, id: i64) -> Option<NonZeroU64> {
         self.selector(id)
             .and_then(|(_, serial)| NonZeroU64::new(serial))
     }

@@ -1286,19 +1286,15 @@ impl Subscription {
     }
 
     /// The poll, unless its event loop is closed (an `Other` refusal naming
-    /// `api`) or the connection is gone (`io`). `ipc::Connection::live_handle`
-    /// in ipc/mod.rs keeps the same order, and says why a closed loop refuses
-    /// a send; change both together.
-    ///
-    /// The loop is asked first: off a closed loop `is_alive` reads false too,
-    /// as `Poll::holds` asks the loop itself, so a closed loop would read as a
-    /// gone connection.
+    /// `api`) or the connection is gone (`io`), in that order
+    /// ([`Poll::live_ptr_holding`]).
     fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
-        let poll = self.poll.live_ptr(api)?;
-        if !self.is_alive() {
-            return Err(Error::fixed(ErrorCode::Io, &"Q: subscription is closed"));
-        }
-        Ok(poll)
+        self.poll.live_ptr_holding(
+            api,
+            self.selector,
+            |id| self.poll.serial(id),
+            &"Q: subscription is closed",
+        )
     }
 
     /// Is the connection still up?
