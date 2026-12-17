@@ -142,6 +142,10 @@ const INTERNAL_FNS: &[&str] = &[
     // layout copied by hand is exactly the kind of thing that goes wrong
     // silently.
     "ray_poll_get",
+    // src/core/poll.h — close selector `id`, whichever wire registered it: its
+    // close callback closes the socket. `Poll::listen_on` closes a listener it
+    // cannot read back.
+    "ray_poll_deregister",
     // src/core/sock.h — whether a connected socket's peer has closed its end,
     // reset it, or the connection failed; 1 gone, 0 open or not known. A
     // poll(2) with no wait and a one-byte peek: it consumes nothing and keeps

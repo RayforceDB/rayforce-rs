@@ -122,6 +122,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Fixed
 
+- **A failed `serve` closes the listener it opened (#89).** When the core or
+  rayforce-q answered a listener that the crate then could not read back,
+  `ipc::Wire::serve` and `q::Wire::serve` returned `Other` ("the listener on
+  ... did not resolve") and left the port open. It accepted clients until
+  the runtime ended, under whatever password an earlier serve set, none if
+  this serve was the runtime's first, and on the native wire with no guard.
+  The listener is now closed before the error.
+  `rayforce-sys` binds `ray_poll_deregister` in `unstable` for it.
 - **A closed `ipc::Connection` is told from any later connection in its slot,
   on any clock (#89).** The client knew its connection by the time it was
   opened and a closed latch, which left two gaps on a coarse wall clock: the

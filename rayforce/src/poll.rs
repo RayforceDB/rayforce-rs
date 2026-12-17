@@ -525,6 +525,16 @@ impl Poll {
                 Ok(id) => {
                     let (Some(serial), Some(bound)) = (self.serial(id), self.listener_addr(id))
                     else {
+                        // `bind` registered a listener: close it, or the port
+                        // accepts clients until teardown under an earlier
+                        // serve's password, if any, and no guard. Not
+                        // `ray_poll_listener_close`: it reads the port this
+                        // branch may have failed on, and skips rayforce-q's
+                        // listener, which carries no listener mark.
+                        // SAFETY: the runtime's live poll (`live_ptr` held on
+                        // this thread); `id` is what `bind` just registered,
+                        // and an id that does not resolve is left alone.
+                        unsafe { sys::unstable::ray_poll_deregister(self.live_ptr(api)?, id) };
                         return Err(Error::msg(
                             ErrorCode::Other,
                             format!("{api}: the listener on {addr} did not resolve"),
@@ -682,6 +692,72 @@ mod tests {
                 TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_ok(),
                 "closing the first listener closed the later one on {addr}"
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// Listen with `listen` on 127.0.0.1 at `port`, then zero the new
+    /// listener's serial, so the read [`Poll::listen_on`] makes after `bind`
+    /// finds none. Asserts that `listen_on` fails with "did not resolve" and
+    /// that the port no longer accepts a connection.
+    fn listen_unresolved(poll: &Poll, port: u16, listen: impl Fn(SocketAddr) -> Result<i64>) {
+        let mut bound = None;
+        let err = poll
+            .listen_on("test", ("127.0.0.1", port), |addr| {
+                let id = listen(addr)?;
+                bound = poll.listener_addr(id);
+                // SAFETY: the runtime's live poll, on its thread; `id` is the
+                // listener just registered, so it resolves.
+                let sel = unsafe { sys::unstable::ray_poll_get(poll.live_ptr("test")?, id) };
+                // SAFETY: a resolved selector, which the poll owns until a
+                // deregister; nothing else reads it during the write.
+                unsafe { (*sel).serial = 0 };
+                Ok(id)
+            })
+            .expect_err("a listener without a serial does not resolve");
+        let addr = bound.expect("the listener had an address");
+        assert!(err.to_string().contains("did not resolve"), "{err}");
+        assert!(
+            TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
+            "the port on {addr} still accepts after listen_on failed"
+        );
+    }
+
+    /// A native listener `bind` registered and `listen_on` then failed to
+    /// resolve is closed before the error, so its port does not go on
+    /// accepting clients nothing guards.
+    #[test]
+    fn a_native_listener_that_does_not_resolve_is_closed() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            listen_unresolved(&poll, 0, |addr| {
+                i64::try_from(&rt.eval(&format!("(.sys.listen \"{addr}\")"))?)
+            });
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// As above, for rayforce-q's listener.
+    #[test]
+    fn a_q_listener_that_does_not_resolve_is_closed() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            let port = crate::test_support::free_port(crate::test_support::SERVE_UNIT_PORTS);
+            listen_unresolved(&poll, port, |addr| {
+                // SAFETY: the runtime's live poll, on its thread; the host is
+                // a NUL-terminated literal the call only reads.
+                let id = unsafe {
+                    sys::q_serve_at(
+                        poll.live_ptr("test")?,
+                        c"127.0.0.1".as_ptr(),
+                        i32::from(addr.port()),
+                    )
+                };
+                assert!(id >= 0, "rayforce-q listens on {addr}");
+                Ok(id)
+            });
             Ok(())
         })
         .unwrap();
