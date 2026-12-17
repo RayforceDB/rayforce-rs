@@ -273,10 +273,12 @@ fn a_close_hook_that_sends_on_its_own_connection_leaves_the_process_up() {
                 let poll = rt.poll()?;
                 rt.eval(HOOK)?;
                 rt.eval(&format!("(set hung (.ipc.open \"127.0.0.1:{hangs_up}\"))"))?;
-                let ran = support::pump_until(&poll, || {
-                    rt.get_global("hook_ran").ok().filter(|v| !v.is_null())
-                });
-                assert!(ran.is_some(), "the peer hung up, and the hook did not run");
+                assert!(
+                    support::pump_until_holds(&poll, || {
+                        rt.get_global("hook_ran").is_ok_and(|v| !v.is_null())
+                    }),
+                    "the peer hung up, and the hook did not run"
+                );
                 // Still open when the closure returns, so teardown closes it.
                 rt.eval(&format!("(set kept (.ipc.open \"127.0.0.1:{answers}\"))"))?;
                 Ok(())
