@@ -360,6 +360,11 @@ fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
                 "\"nearest\" is a clause",
                 t.update().set("nearest", col("size")).execute(),
             ),
+            // A clause word is refused before an earlier name given twice.
+            (
+                "\"where\" is a clause",
+                t.update().set("y", 1).set("y", 0).set("where", 1).execute(),
+            ),
         ];
         for (what, r) in refused {
             let err = r.unwrap_err();

@@ -2,6 +2,8 @@
 //! paired with a list of equal-length column vectors, with its construction
 //! and accessors. Queries are in `expr/query.rs`, files in `io/`.
 
+use std::collections::HashSet;
+
 use crate::error::{check, Error, ErrorCode, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
@@ -9,6 +11,29 @@ use crate::text::{Text, TextBuf};
 use crate::types::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
+
+/// The column names a table or an `update` gives, so far: a name given a
+/// second time is refused, where the core would keep both columns or both
+/// writes.
+pub(crate) struct DistinctNames<'a>(HashSet<&'a str>);
+
+impl<'a> DistinctNames<'a> {
+    /// Room for `n` names.
+    pub(crate) fn with_capacity(n: usize) -> Self {
+        Self(HashSet::with_capacity(n))
+    }
+
+    /// Take `name`, refused with `Domain` naming `api` when it came before.
+    pub(crate) fn insert(&mut self, api: &str, name: &'a str) -> Result<()> {
+        if self.0.insert(name) {
+            return Ok(());
+        }
+        Err(Error::msg(
+            ErrorCode::Domain,
+            format!("{api}: the column name {name:?} is used twice"),
+        ))
+    }
+}
 
 impl Value<Table> {
     // ---- construction ----
@@ -151,16 +176,15 @@ impl Value<Table> {
         // this one, keeps it: a read would find the first column of a name,
         // `update` write every one, and the empty name has no literal to
         // read it by.
-        let mut seen = std::collections::HashSet::with_capacity(names.len());
+        let mut distinct = DistinctNames::with_capacity(names.len());
         for name in names.iter().map(AsRef::as_ref) {
-            let refused = if name.is_empty() {
-                "a column name is empty".to_owned()
-            } else if !seen.insert(name) {
-                format!("the column name {name:?} is used twice")
-            } else {
-                continue;
-            };
-            return Err(Error::msg(ErrorCode::Domain, format!("table: {refused}")));
+            if name.is_empty() {
+                return Err(Error::msg(
+                    ErrorCode::Domain,
+                    "table: a column name is empty".to_owned(),
+                ));
+            }
+            distinct.insert("table", name)?;
         }
         for (i, c) in columns.iter().enumerate() {
             if !c.is_vec_or_list() {
