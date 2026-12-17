@@ -372,6 +372,12 @@ impl Value<Table> {
             .collect()
     }
 
+    /// Refuse with [`ErrorCode::Oom`] a column name with no text, which the
+    /// core answers when it cannot make a lazily loaded symbol's text.
+    pub(crate) fn refuse_textless_names(&self) -> Result<()> {
+        self.column_names().map(drop)
+    }
+
     /// The column named `name`, a new handle to it of unknown kind:
     /// `.try_into()` types it. With a name used twice, the first such
     /// column.
