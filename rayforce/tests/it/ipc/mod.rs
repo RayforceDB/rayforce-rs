@@ -826,48 +826,11 @@ fn a_server_error_leaves_the_connection_open() {
 }
 
 #[test]
-fn a_timed_out_client_does_not_reach_the_next_connection() {
-    // The expiry frees the client's slot in the poll, and the next connection
-    // takes it, so the stale client's handle now names that one. Sending on
-    // it would deliver to the wrong server, and dropping it would close a
-    // connection someone else holds.
-    let bin = require_binary!();
-    let port = free_port(IPC_PORTS);
-    let _server = spawn_server(&bin, port);
-
-    Runtime::scope(|rt| {
-        let silent = silent_peer();
-        let stale = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{silent}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        let slot = open_handles(rt)?;
-        assert!(stale
-            .execute_timeout("(+ 1 2)", Duration::from_millis(100))
-            .is_err());
-
-        let live = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{port}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
-        assert!(stale.execute("(+ 1 2)").is_err());
-        drop(stale);
-        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
 fn a_client_whose_server_died_does_not_reach_the_next_connection() {
-    // The same hazard without a deadline: when the peer is gone, the exchange
-    // reads its EOF, or its write fails, and either way the core deregisters
-    // the connection, freeing the slot.
+    // The next connection takes the slot of one the exchange itself closed:
+    // when the peer is gone, the exchange reads its EOF, or its write fails,
+    // and either way the core deregisters the connection. ipc::tests covers
+    // a slot freed by a deadline or by the loop reading a hang-up.
     let bin = require_binary!();
     let second = free_port(IPC_PORTS);
     let _second = spawn_server(&bin, second);
@@ -896,47 +859,6 @@ fn a_client_whose_server_died_does_not_reach_the_next_connection() {
             .execute("(+ 1 2)")
             .expect_err("the stale client reached the next connection");
         assert_eq!(e.code(), ErrorCode::Io, "{e}");
-        drop(stale);
-        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
-    // The client never sends after its peer hangs up: the loop reads the EOF
-    // and closes the connection, so nothing on the client's side saw it go.
-    let bin = require_binary!();
-    let port = free_port(IPC_PORTS);
-    let _server = spawn_server(&bin, port);
-
-    Runtime::scope(|rt| {
-        let stale = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{}", spawn_hangup_peer()),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        let slot = open_handles(rt)?;
-        let poll = rt.poll()?;
-        pump_until(&poll, || open_handles(rt).ok()?.is_empty().then_some(()))
-            .expect("the loop closes the connection its peer hung up");
-
-        let live = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{port}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
-        // Refused with the core's own code for a closed connection, as a send
-        // that reached the core would have been.
-        let e = stale
-            .execute("(+ 1 2)")
-            .expect_err("the stale client reached the next connection");
-        assert_eq!(e.code(), ErrorCode::Io, "{e}");
-        assert_eq!(e.code().as_str(), "io");
         drop(stale);
         assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
         Ok(())
