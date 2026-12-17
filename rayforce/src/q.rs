@@ -80,7 +80,6 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::num::NonZeroU64;
 use std::os::fd::BorrowedFd;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
@@ -89,7 +88,7 @@ use rayforce_sys as sys;
 
 use crate::connect::{millis, ClientOptions, HostPort};
 use crate::error::{check, owned, Error, ErrorCode, Result};
-use crate::poll::{Access, Poll};
+use crate::poll::{Access, Poll, Selector};
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::types::{Kind, List, Table};
 use crate::value::Value;
@@ -780,7 +779,7 @@ impl Connection {
         };
         // Ids are slot indices and get reused: the serial is what tells this
         // connection from a later one in the slot, an attach or an accept.
-        let Some(serial) = poll.serial(id) else {
+        let Some(selector) = poll.registered(id) else {
             // SAFETY: `id` is the connection just attached to the live poll;
             // closing it releases the state the attach made, once.
             unsafe { sys::q_conn_close(poll_ptr, id) };
@@ -792,8 +791,7 @@ impl Connection {
         Ok(Subscription {
             addr,
             poll: poll.clone(),
-            id,
-            serial,
+            selector,
             waiting: Cell::new(false),
         })
     }
@@ -1137,12 +1135,10 @@ pub struct Subscription {
     /// The address of the connection it was attached from, for `Debug`.
     addr: String,
     poll: Poll,
-    /// The poll selector this connection was registered under.
-    id: i64,
-    /// The selector's serial, this connection's identity: a later
-    /// connection in slot `id`, one this crate attached or one a listener
-    /// accepted, has another (see [`Poll::serial`]).
-    serial: NonZeroU64,
+    /// The poll selector this connection was registered under, its
+    /// identity: a later connection in its slot, one this crate attached or
+    /// one a listener accepted, is another selector.
+    selector: Selector,
     /// A sync send on this connection is waiting for its response. A
     /// handler it dispatches cannot send sync on it: both would claim the
     /// next response.
@@ -1258,10 +1254,11 @@ impl Subscription {
             ));
         }
         let _waiting = Waiting::set(&self.waiting);
-        // SAFETY: `poll` is the runtime's live poll and `self.id` still this
-        // subscription's connection (`live_poll`); `msg` is live on this thread
-        // (a `Value`'s invariant), and the send borrows it. The answer is owned.
-        let res = unsafe { sys::q_conn_send(poll, self.id, msg.as_ptr()) };
+        // SAFETY: `poll` is the runtime's live poll and `self.selector` still
+        // this subscription's connection (`live_poll`); `msg` is live on this
+        // thread (a `Value`'s invariant), and the send borrows it. The answer
+        // is owned.
+        let res = unsafe { sys::q_conn_send(poll, self.selector.id(), msg.as_ptr()) };
         if res.is_null() {
             return Err(Error::fixed(
                 ErrorCode::Other,
@@ -1291,7 +1288,7 @@ impl Subscription {
     /// a send; change both together.
     ///
     /// The loop is asked first: off a closed loop `is_alive` reads false too,
-    /// as `Poll::serial` asks the loop itself, so a closed loop would read as a
+    /// as `Poll::holds` asks the loop itself, so a closed loop would read as a
     /// gone connection.
     fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
         let poll = self.poll.live_ptr(api)?;
@@ -1332,7 +1329,7 @@ impl Subscription {
     /// ```
     #[must_use]
     pub fn is_alive(&self) -> bool {
-        self.poll.serial(self.id) == Some(self.serial)
+        self.poll.holds(self.selector)
     }
 
     /// Close the connection now rather than on drop.
@@ -1381,10 +1378,10 @@ impl Drop for Subscription {
         // this cannot deregister a connection that inherited our id after the
         // peer went away — nor touch a poll whose runtime is already gone.
         if let Ok(poll) = self.live_poll("Subscription::drop") {
-            // SAFETY: `poll` is the runtime's live poll and `self.id` still this
-            // subscription's connection (`live_poll` checked its identity);
-            // dropped once, so closed once.
-            unsafe { sys::q_conn_close(poll, self.id) };
+            // SAFETY: `poll` is the runtime's live poll and `self.selector`
+            // still this subscription's connection (`live_poll` checked its
+            // identity); dropped once, so closed once.
+            unsafe { sys::q_conn_close(poll, self.selector.id()) };
         }
     }
 }

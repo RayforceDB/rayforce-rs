@@ -93,7 +93,7 @@ pub use serve::{By, Ended, RequestEnd, ServeOptions, Server, Wire};
 
 use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, materialize, Error, ErrorCode, Result};
-use crate::poll::Poll;
+use crate::poll::{Poll, Selector};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::types::Kind;
 use crate::value::Value;
@@ -421,12 +421,10 @@ pub struct Connection {
     /// The loop the connection lives in. Every use of the connection is
     /// gated on it being open.
     poll: Poll,
-    /// The connection's slot in the loop, which another connection takes
-    /// once this one closes.
-    handle: i64,
-    /// The connection's serial: with `handle`, its identity, which no later
-    /// connection in the slot shares. See [`serial`].
-    serial: NonZeroU64,
+    /// The connection's selector, read through [`serial`]: its slot in the
+    /// loop, which another connection takes once this one closes, and its
+    /// serial, which that one does not share.
+    selector: Selector,
     /// The deadline of a request sent without one of its own, in the core's
     /// milliseconds; 0 waits as long as the server takes.
     request_timeout_ms: i64,
@@ -559,7 +557,7 @@ impl Connection {
                 }
                 Ok(handle)
             })?;
-        let Some(serial) = serial(handle) else {
+        let Some(selector) = Selector::read(handle, serial) else {
             return Err(Error::msg(
                 ErrorCode::Other,
                 format!("connect to {addr} failed: the new connection did not resolve"),
@@ -568,8 +566,7 @@ impl Connection {
         Ok(Self {
             addr: addr.to_owned(),
             poll,
-            handle,
-            serial,
+            selector,
             request_timeout_ms,
         })
     }
@@ -745,7 +742,7 @@ impl Connection {
     /// Whether the core has closed this client's connection: its slot no
     /// longer holds the connection with this client's [`serial`].
     fn is_closed(&self) -> bool {
-        serial(self.handle) != Some(self.serial)
+        !self.selector.is_held(serial)
     }
 
     /// The handle, unless the loop it lives in is closed or the core has
@@ -771,7 +768,7 @@ impl Connection {
                  server went away)",
             ));
         }
-        Ok(self.handle)
+        Ok(self.selector.id())
     }
 
     /// Whether the connection is still usable: its event loop is open, and
@@ -865,7 +862,12 @@ impl Drop for Connection {
             // SAFETY: the loop is open on this thread; the core closes the
             // connection in `handle` only while it has this client's serial,
             // so a later connection in the slot is left open.
-            unsafe { sys::unstable::ray_ipc_close_serial(self.handle, self.serial.get()) }
+            unsafe {
+                sys::unstable::ray_ipc_close_serial(
+                    self.selector.id(),
+                    self.selector.serial().get(),
+                );
+            }
         }
     }
 }
@@ -914,7 +916,7 @@ mod tests {
             Connection::connect(rt, &format!("127.0.0.1:{peer}"), &ConnectOptions::default())?;
         let poll = rt.poll()?;
         let deadline = Instant::now() + Duration::from_secs(5);
-        while serial(stale.handle).is_some() {
+        while serial(stale.selector.id()).is_some() {
             assert!(Instant::now() < deadline, "the loop never read the hang-up");
             poll.run_for(Duration::from_millis(10))?;
         }
@@ -930,7 +932,11 @@ mod tests {
             &format!("127.0.0.1:{}", silent_peer()),
             &ConnectOptions::default(),
         )?;
-        assert_eq!(live.handle, stale.handle, "the freed slot is reused");
+        assert_eq!(
+            live.selector.id(),
+            stale.selector.id(),
+            "the freed slot is reused"
+        );
         assert!(
             stale.send_async(1).is_err(),
             "the stale client reached the next connection"
