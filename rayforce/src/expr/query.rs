@@ -557,7 +557,6 @@ impl Update {
 
     fn compile_dict(&self) -> Result<Value<Dict>> {
         refuse_clause_words("update", self.sets.iter().map(|(n, _)| n))?;
-        // RayforceDB/rayforce#3000, point (d).
         let mut distinct = DistinctNames::with_capacity(self.sets.len());
         for (name, _) in &self.sets {
             distinct.insert("update", name)?;
