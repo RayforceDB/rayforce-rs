@@ -313,14 +313,16 @@ let conn = q::Connection::connect(rt, "127.0.0.1:5010", &opts)?;
 ```
 
 The budget is roughly when a silent peer counts as dead. On Linux it can be
-up to one probe interval late, because the kernel acts on a probe tick. It is
-bounded at both ends. `connect` refuses a budget of 65,536 s (about 18.2 hours)
-or more with `ErrorCode::Range`, on every platform: Linux refuses the idle time
-it implies, half the budget, and the core ignores that, so the first probe
-would wait the system's own idle time, two hours by default. Under 6 s the
-probes go 1 s apart, and under 2 s the first one waits 1 s too. A short budget
-still limits every acknowledgement, so one of 500 ms fails a live peer that
-takes longer than that to acknowledge.
+up to one probe interval late, because the kernel acts on a probe tick. The
+probes' waits are bounded at both ends. Each waits at most 32,767 s, the
+longest Linux takes, on every platform
+([RayforceDB/rayforce#2587](https://github.com/RayforceDB/rayforce/issues/2587)),
+so from a budget of about 18.2 hours a silent peer is found dead before the
+budget runs out. Under 6 s the probes go 1 s apart, and under 2 s the first
+one waits 1 s too. A short budget still limits every acknowledgement, so one
+of 500 ms fails a live peer that takes longer than that to acknowledge.
+`connect` refuses a zero budget and one past `i32::MAX` milliseconds, about
+24.8 days, with `ErrorCode::Range`.
 ///
 
 /// note | A handler is a type, not a closure
@@ -362,15 +364,10 @@ the handler, and record it there.
 /// note | A handler never runs in parallel
 
 A handler runs on the scope's thread, one call at a time, `pmap`'s calls
-included. The core's `pmap` picks the functions it runs on its worker threads
-by the name stored in the function object, so a handler bound as `upper`
-would pass for the core's `upper` ([#114](https://github.com/RayforceDB/rayforce-rs/issues/114)).
-The binder names the function object `upper` behind a `.`, which `pmap`
-never runs on its workers, while the global you call stays `upper`. Printing
-the function shows that name, `<.upper>`. The `.` goes once the core decides
-by the function itself
-([RayforceDB/rayforce#2577](https://github.com/RayforceDB/rayforce/issues/2577)),
-with the core update in [#89](https://github.com/RayforceDB/rayforce-rs/issues/89).
+included. The core's `pmap` runs on its worker threads only the builtins it
+registered itself, so a handler bound under a builtin's name, such as
+`upper`, runs as `map` does
+([RayforceDB/rayforce#2577](https://github.com/RayforceDB/rayforce/issues/2577)).
 ///
 
 /// note | Teardown order
@@ -436,12 +433,11 @@ Runtime::scope(|rt| {
 
 The `q::Listener` is a handle, not an owner: the socket belongs to the poll and
 closes with the runtime, and dropping the handle does not stop serving.
-`local_addr()` is the address it is bound to. Two addresses are not served
-yet, and are refused with `ErrorCode::Nyi`, naming the issue: port 0, which
-rayforce-q refuses
+`local_addr()` is the address it is bound to. An IPv6 address, `[::1]:5010`,
+is served as on the native wire. Port 0 is not served yet, and is refused with
+`ErrorCode::Nyi`, as rayforce-q refuses it
 ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)),
-so pick the port yourself; and IPv6, as the core's listener is IPv4 alone
-([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
+so pick the port yourself.
 
 Every runtime has rayforce-q's own `.q.*` verbs, as its binary does: `.q.on`
 installs a hook for the q frames of every connection, inbound or attached, and
@@ -509,7 +505,8 @@ runtime's, read-only once a read-only server has started.
 empty one, which the core reads as none, and one holding a NUL are refused
 with `ErrorCode::Domain`, and one past the 253 bytes a client can send with
 `ErrorCode::Range`. The crate wipes its copies of it, as it does a connect
-password; the core's are not
+password, and the core clears its own: each login once it is checked, and
+the runtime's copy when the loop closes
 ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
 ///
 
@@ -574,8 +571,12 @@ often as `cap` requests end to see each one. The Q wire has no request log.
   it restricts its other connections made after it too.
   `ipc::ServeOptions::read_only`'s documentation lists them, and has a table
   of what read-only mode does on each wire.
-- As with the Q listener, the socket closes only with the runtime. Dropping the
-  `ipc::Server` stops the guard, not the serving.
+- `server.close()` stops accepting: the port is free again, and a client
+  already accepted is still served, under the guard, until the runtime ends.
+  The guard is one per process, so the runtime cannot serve native IPC again
+  before then. Dropping the `ipc::Server` instead stops the guard, not the
+  serving: the socket then closes only with the runtime, as the Q listener's
+  does.
 - Only a client's request is guarded. A hook the embedding calls itself, from
   its own eval, a timer or a handler on the Q wire, runs to its end with no
   budget, and `drain` does not report it.
@@ -583,16 +584,12 @@ often as `cap` requests end to see each one. The Q wire has no request log.
   `.ipc.handle`, keeps it open until the request ends; the client sees the
   close then.
 - The address is taken as the Q listener takes it. Port 0 binds a port the
-  kernel picks, which `local_addr()` reports. IPv6 is refused with
-  `ErrorCode::Nyi`, as the core's listener is IPv4 alone
+  kernel picks, which `local_addr()` reports. An IPv6 address, `[::1]:5000`,
+  serves IPv6 alone, `[::]` too
   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)).
 - A zero budget, which would cancel every request, is refused with
-  `ErrorCode::Range`. A port another socket holds on the same address is
-  refused with `ErrorCode::Io`. On macOS, one that another socket of the
-  same user holds on the other kind of address, `0.0.0.0` against
-  `127.0.0.1`, is shared instead: the core binds with `SO_REUSEADDR`, and
-  each socket takes the clients whose destination it matches more
-  closely. Linux refuses it.
+  `ErrorCode::Range`. A port another socket holds on the same address, or
+  on `0.0.0.0` against `127.0.0.1`, is refused with `ErrorCode::Io`.
 - The budget and the hang-up check are a stopgap until a core release has a
   time limit per request and a stop on a hang-up, asked for in
   [RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505).

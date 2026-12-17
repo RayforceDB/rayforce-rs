@@ -10,11 +10,13 @@
 //! closure there, and returns once that thread has ended and taken the runtime
 //! with it. A thread never hosts a second runtime.
 //!
-//! That shape is what keeps the crate sound. `ray_runtime_destroy` unmaps the
-//! engine heap without consulting any object's reference count, so a [`Value`]
-//! that outlived its runtime would point into unmapped address space, or, once
-//! the next runtime's heap lands at the same addresses, at that runtime's
-//! objects. No handle outlives its runtime:
+//! That shape is what keeps the crate sound. The core's header says what a
+//! runtime gave out is valid until `ray_runtime_destroy`, whatever its
+//! reference count (`include/rayforce.h`, RayforceDB/rayforce#2340): the
+//! call unmaps the engine heap, so a [`Value`] that outlived its runtime
+//! would point into unmapped address space, or, once the next runtime's heap
+//! lands at the same addresses, at that runtime's objects. No handle
+//! outlives its runtime:
 //!
 //! - the bounds on [`Runtime::scope`] stop a handle leaving the closure by
 //!   return or by capture;
@@ -743,10 +745,10 @@ impl Runtime {
     /// Rayfall source, a request a client sends, and a frame a q publisher
     /// pushes all reach `H` by `name`; [`crate::env`] says how. Binding a name
     /// again replaces what it held, a builtin's name included, so `count`
-    /// bound here calls `H`, not the builtin, for the rest of the scope,
-    /// though a query may still call the core's builtin by its name. `pmap`
-    /// calls `H` as `map` does, under any name, and where the core prints the
-    /// function it shows `name` behind a `.`: see
+    /// bound here calls `H`, not the builtin, for the rest of the scope, a
+    /// query's `count` too, which hands `H` the column whole: see
+    /// [Reached from a query](crate::env::VaryFn#reached-from-a-query).
+    /// `pmap` calls `H` as `map` does, under any name: see
     /// [Reached from `pmap`](crate::env::VaryFn#reached-from-pmap).
     ///
     /// ```
@@ -781,8 +783,8 @@ impl Runtime {
     /// - [`ErrorCode::Oom`] when the core cannot build the function, intern
     ///   the name or grow the global table.
     ///
-    /// Where the core prints the function, it keeps 13 bytes of `.name`, so
-    /// two handlers whose names share their first 12 bytes print the same and
+    /// Where the core prints the function, it keeps 13 bytes of `name`, so
+    /// two handlers whose names share their first 13 bytes print the same and
     /// their arity errors read the same: prefer short names, or ones that
     /// differ early.
     pub fn bind_vary<H: VaryFn>(&self, name: &str) -> Result<()> {
@@ -797,7 +799,7 @@ impl Runtime {
     /// [`ErrorCode::Domain`] before `H` runs. Otherwise as
     /// [`Runtime::bind_vary`]: binding a name again replaces what it held, a
     /// builtin's included, and `pmap` calls `H` as `map` does (see
-    /// [Reached from `pmap`](crate::env::UnaryFn#reached-from-pmap)).
+    /// [Reached from `pmap`](crate::env::VaryFn#reached-from-pmap)).
     ///
     /// ```
     /// use rayforce::{env::UnaryFn, ErrorCode, Runtime, Value};
@@ -827,7 +829,7 @@ impl Runtime {
     /// [`ErrorCode::Oom`] when the core cannot build the function, intern the
     /// name or grow the global table.
     ///
-    /// As there, names that share their first 12 bytes print the same: prefer
+    /// As there, names that share their first 13 bytes print the same: prefer
     /// short names, or ones that differ early.
     pub fn bind_unary<H: UnaryFn>(&self, name: &str) -> Result<()> {
         refuse_reserved_name("Runtime::bind_unary", name)?;

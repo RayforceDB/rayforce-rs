@@ -250,22 +250,57 @@ fn a_restricted_peer_hands_a_sync_hook_a_string_inside_its_request() {
     .unwrap();
 }
 
-/// rayforce-q refuses port 0 (RayforceDB/rayforce-q#80), and the core's
-/// listener is IPv4 alone (RayforceDB/rayforce#2600): both are `nyi`, naming
-/// the issue.
+/// rayforce-q refuses port 0 (RayforceDB/rayforce-q#80): `nyi`, naming the
+/// issue.
 #[test]
-fn port_zero_and_ipv6_are_not_served_yet() {
+fn port_zero_is_not_served_yet() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let opts = q::ServeOptions::default();
-        for (addr, issue) in [
-            ("127.0.0.1:0", "rayforce-q#80"),
-            ("[::1]:5010", "rayforce#2600"),
-        ] {
-            let err = poll.q().serve(addr, &opts).expect_err(addr);
-            assert_eq!(err.code(), ErrorCode::Nyi, "{addr}: {err}");
-            assert!(err.to_string().contains(issue), "{addr}: {err}");
-        }
+        let err = poll
+            .q()
+            .serve("127.0.0.1:0", &q::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        assert!(err.to_string().contains("rayforce-q#80"), "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// rayforce-q listens on an IPv6 address through the core, which takes
+/// one since RayforceDB/rayforce#2600, and `local_addr` reports it.
+#[test]
+fn ipv6_is_served() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let port = free_port(Q_SERVE_PORTS);
+        let addr = std::net::SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, port));
+        let listener = poll.q().serve(addr, &q::ServeOptions::default())?;
+        assert_eq!(listener.local_addr(), addr);
+        assert!(
+            TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_ok(),
+            "nothing listens on {addr}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An IPv6 address with a scope, a link-local `[fe80::1%1]`, is refused with
+/// `nyi`: rayforce-q listens through the core's `ray_sock_listen_at`, which
+/// sets no scope id.
+#[test]
+fn a_scoped_ipv6_address_is_not_served_yet() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let link_local = std::net::Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let addr = std::net::SocketAddrV6::new(link_local, free_port(Q_SERVE_PORTS), 0, 1);
+        let err = poll
+            .q()
+            .serve(addr, &q::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        assert!(err.to_string().contains("scope"), "{err}");
         Ok(())
     })
     .unwrap();
@@ -289,6 +324,37 @@ fn a_port_in_use_is_io() {
             .serve(addr, &rayforce::ipc::ServeOptions::default())
             .unwrap_err();
         assert_eq!(native.code(), ErrorCode::Io, "{native}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A port another socket holds on an overlapping address, the wildcard
+/// against a specific one in either order, is refused with `io` on both
+/// wires, macOS included (RayforceDB/rayforce#2612), where macOS let both
+/// sockets listen.
+#[test]
+fn a_port_held_on_an_overlapping_address_is_io() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        for (held_on, served_on) in [("0.0.0.0", "127.0.0.1"), ("127.0.0.1", "0.0.0.0")] {
+            let held = std::net::TcpListener::bind((held_on, 0)).unwrap();
+            let addr = (served_on, held.local_addr().unwrap().port());
+            let q = poll
+                .q()
+                .serve(addr, &q::ServeOptions::default())
+                .unwrap_err();
+            assert_eq!(q.code(), ErrorCode::Io, "q, held on {held_on}: {q}");
+            let native = poll
+                .ipc()
+                .serve(addr, &rayforce::ipc::ServeOptions::default())
+                .unwrap_err();
+            assert_eq!(
+                native.code(),
+                ErrorCode::Io,
+                "native, held on {held_on}: {native}"
+            );
+        }
         Ok(())
     })
     .unwrap();

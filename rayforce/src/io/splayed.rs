@@ -1,6 +1,6 @@
 //! The splayed format.
 
-use super::{check_path, own_sym_file, path_atom, SYM_FILE};
+use super::{own_sym_file, path_atom, SYM_FILE};
 use crate::error::{owned, Error, ErrorCode, Result};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::types::Table;
@@ -51,18 +51,20 @@ use std::path::{Component, Path, PathBuf};
 /// # Path lengths
 ///
 /// The core holds a path in 1024 bytes with its NUL, so a path takes at
-/// most 1023 bytes less what a save writes after it. For the table's
-/// directory that is `/.write.lock`, or `/<column>.tmp` for the longest
-/// column name if that is longer; a trailing `/` is not counted, as the
-/// core drops it. For the symbol file it is `.tmp`. A load does not know
-/// the columns before it reads them, so it checks the 1023 bytes alone,
-/// and a directory too long for `<dir>/<column>` fails in the core, with
-/// its own error. Paths are counted as given, but the core writes the symbol file
-/// at its real path, which a relative path or a symlink (`/var` is one on
-/// macOS) makes longer: when that does not fit, the core fails the save
-/// with [`ErrorCode::Io`]. Overwriting a saved table writes into a new
-/// generation directory under it, `.generations/g-<time>-<pid>-<n>`, which
-/// the core refuses with [`ErrorCode::Range`] when it does not fit.
+/// most 1023 bytes less what a save writes after it: for the table's
+/// directory, the longest of its files, such as `/.write.lock` or
+/// `/<column>.tmp`, and for the symbol file, `.tmp`. A trailing `/` is not
+/// counted, as the core drops it. The core measures a path as the kernel
+/// walks it, a symlink in it expanded (`/var` is one on macOS), and checks
+/// every path a save builds before it writes any. One that does not fit is
+/// [`ErrorCode::Domain`], and the message names the longest that fits the
+/// table
+/// ([RayforceDB/rayforce#2588](https://github.com/RayforceDB/rayforce/issues/2588)).
+/// A load refuses a path of 1024 bytes or more the same way; a directory
+/// too long for `<dir>/<column>` fails in the core, with its own error.
+/// Overwriting a saved table writes into a new generation directory under
+/// it, `.generations/g-<time>-<pid>-<n>`, which the core refuses with
+/// [`ErrorCode::Range`] when it does not fit.
 #[derive(Clone, Debug, Default)]
 pub struct Splayed {
     root: Option<PathBuf>,
@@ -120,9 +122,9 @@ impl Splayed {
     /// # Errors
     ///
     /// [`ErrorCode::Io`] when a file cannot be written;
-    /// [`ErrorCode::Range`], before anything is written, for an empty path
-    /// or root, or one past the [lengths](Self#path-lengths);
-    /// [`ErrorCode::Domain`] for a path holding a NUL, and under `in_db`
+    /// [`ErrorCode::Domain`], before anything is written, for an empty path
+    /// or root, or one past the [lengths](Self#path-lengths), for a path
+    /// holding a NUL, and under `in_db`
     /// for a name it refuses or a symbol file on the way to the table, as
     /// [`in_db`](Self::in_db) gives them; [`ErrorCode::Oom`] when the core
     /// cannot allocate the string that carries a path or make the text of a
@@ -133,19 +135,10 @@ impl Splayed {
 
     fn save_at(&self, table: &Value<Table>, dir: &Path) -> Result<()> {
         let (dir, sym) = self.paths("Splayed::save", dir)?;
-        // What the save writes after `dir`: `/.write.lock`, and each column
-        // as `/<name>.tmp` before it is renamed (src/store/splay.c, col.c).
-        let longest = table
-            .column_names()?
-            .iter()
-            .map(|name| name.as_bytes().len())
-            .max()
-            .unwrap_or(0);
-        let room = "/".len() + ".write.lock".len().max(longest + ".tmp".len());
-        check_path("Splayed::save", "dir", &dir, room)?;
-        if let Some(sym) = &sym {
-            check_path("Splayed::save", "symbol file", sym, ".tmp".len())?;
-        }
+        // A column name with no text, which the core answers when it cannot
+        // make a lazily loaded symbol's text, is Oom here: the core would
+        // save the column under it.
+        table.column_names()?;
         let dir = path_atom(&dir)?;
         let sym = sym.as_deref().map(path_atom).transpose()?;
         let r = if let Some(s) = &sym {
@@ -176,9 +169,9 @@ impl Splayed {
     /// # Errors
     ///
     /// [`ErrorCode::Io`] when `dir` or a column file cannot be read;
-    /// [`ErrorCode::Range`], before anything is read, for an empty path or
-    /// root, or one past the [lengths](Self#path-lengths);
-    /// [`ErrorCode::Domain`] for a path holding a NUL, and under `in_db` for
+    /// [`ErrorCode::Domain`], before anything is read, for an empty path or
+    /// root, or one past the [lengths](Self#path-lengths), for a path
+    /// holding a NUL, and under `in_db` for
     /// a name it refuses or a symbol file on the way to the table, as
     /// [`in_db`](Self::in_db) gives them; the core's error for a path it
     /// refuses and for files
@@ -191,10 +184,6 @@ impl Splayed {
     fn load_at(&self, dir: &Path) -> Result<Value<Table>> {
         assert_on_runtime_thread("Splayed::load");
         let (dir, sym) = self.paths("Splayed::load", dir)?;
-        check_path("Splayed::load", "dir", &dir, 0)?;
-        if let Some(sym) = &sym {
-            check_path("Splayed::load", "symbol file", sym, 0)?;
-        }
         let dir = path_atom(&dir)?;
         let sym = sym.as_deref().map(path_atom).transpose()?;
         let r = if let Some(s) = &sym {
@@ -223,11 +212,20 @@ impl Splayed {
         call: &str,
         dir: &'a Path,
     ) -> Result<(Cow<'a, Path>, Option<Cow<'a, Path>>)> {
+        // The core never sees the root, and reads an empty symbol file path
+        // on a load as none given.
+        for (what, path) in [("root", &self.root), ("symbol file", &self.sym)] {
+            if path.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
+                return Err(Error::msg(
+                    ErrorCode::Domain,
+                    format!("{call}: the {what} path is empty"),
+                ));
+            }
+        }
         let named = self.sym.as_deref().map(Cow::Borrowed);
         let Some(root) = &self.root else {
             return Ok((Cow::Borrowed(dir), named));
         };
-        check_path(call, "root", root, 0)?;
         if let Some(refused) = refused_name(dir) {
             return Err(Error::msg(
                 ErrorCode::Domain,

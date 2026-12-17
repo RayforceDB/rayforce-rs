@@ -123,9 +123,12 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_serde_fail_clear",
     // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
     "ray_type_name",
-    // src/core/ipc.h — a handle's connection facts; the safe crate reads the
-    // time it opened, as the connection's identity
-    "ray_ipc_tx_info",
+    // src/core/ipc.h — the serial of the connection at a handle, 0 for none,
+    // from a count that never repeats, and a close that does nothing once the
+    // handle holds another serial: the safe crate's connection identity, as
+    // a handle is reused
+    "ray_ipc_handle_serial",
+    "ray_ipc_close_serial",
     // src/core/ipc.h — the message type of the IPC request being evaluated:
     // RAY_IPC_MSG_SYNC or RAY_IPC_MSG_ASYNC, or -1 when none is running. The
     // serve guard budgets only a request, and checks only a SYNC one's client
@@ -134,10 +137,15 @@ const INTERNAL_FNS: &[&str] = &[
     // src/core/poll.h — resolve a selector id. Returns NULL once the rx machine
     // has deregistered one, which is how a peer disconnect is observed: there is
     // no error, the id simply stops resolving. Pulls in `ray_selector` with its
-    // real layout, deliberately — `data` is the per-connection state and doubles
-    // as that connection's identity, and a layout copied by hand is exactly the
-    // kind of thing that goes wrong silently.
+    // real layout, deliberately — `serial`, a count the core never repeats, tells
+    // a connection from a later one in its slot, `fd` is its socket, and a
+    // layout copied by hand is exactly the kind of thing that goes wrong
+    // silently.
     "ray_poll_get",
+    // src/core/poll.h — close selector `id`, whichever wire registered it: its
+    // close callback closes the socket. `Poll::listen_on` closes a listener it
+    // cannot read back.
+    "ray_poll_deregister",
     // src/core/sock.h — whether a connected socket's peer has closed its end,
     // reset it, or the connection failed; 1 gone, 0 open or not known. A
     // poll(2) with no wait and a one-byte peek: it consumes nothing and keeps

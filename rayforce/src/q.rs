@@ -76,11 +76,11 @@
 //! [`Runtime::scope`](crate::Runtime::scope), and every handle is `!Send`.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
-use std::ffi::{c_void, CStr, CString};
+use std::cell::Cell;
+use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::num::NonZeroU64;
 use std::os::fd::BorrowedFd;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
@@ -124,54 +124,33 @@ pub enum Keepalive {
     /// to one interval late: rayforce-q measured a 25 s budget failing at
     /// 28.3 s with the peer's packets dropped.
     ///
-    /// The budget is bounded at both ends:
+    /// The probes' waits are bounded at both ends:
     ///
-    /// - `connect` refuses a budget of 65,536 s (65,536,000 ms, about 18.2
-    ///   hours) or more with [`ErrorCode::Range`], on every platform. Half
-    ///   of it in whole seconds passes 32,767 s, the longest idle time Linux
-    ///   takes; the kernel refuses the setting and the core ignores the
-    ///   refusal, so the first probe would go out after the system's own idle
-    ///   time, two hours unless `net.ipv4.tcp_keepalive_time` says otherwise
+    /// - Each waits at most 32,767 s, the longest Linux takes, on every
+    ///   platform
     ///   ([RayforceDB/rayforce#2587](https://github.com/RayforceDB/rayforce/issues/2587)).
+    ///   From a budget of 65,534 s (about 18.2 hours) the first probe waits
+    ///   that long, and from 196,602 s each later one, so a silent peer is
+    ///   found dead before the budget runs out.
     /// - Under 6,000 ms the probes go out 1 s apart, their floor, and under
     ///   2,000 ms the first one waits its 1 s floor too. `TCP_USER_TIMEOUT`
     ///   is still the budget itself, so a short budget limits any
     ///   acknowledgement: one of 500 ms fails a live connection whose peer
     ///   takes longer than that to acknowledge what was sent.
     ///
-    /// `connect` also refuses a zero budget with [`ErrorCode::Range`], and
-    /// rounds one under 1 ms up to 1 ms.
+    /// `connect` refuses a zero budget and one past `i32::MAX` milliseconds
+    /// (about 24.8 days) with [`ErrorCode::Range`], and rounds one under 1 ms
+    /// up to 1 ms.
     Budget(Duration),
 }
 
 impl Keepalive {
-    /// The longest idle time, in seconds, Linux takes (`TCP_KEEPIDLE`).
-    const MAX_IDLE_S: c_int = 32_767;
-
-    /// The longest budget, in milliseconds, whose idle time Linux takes: the
-    /// core sets it to `budget_ms / 2000` seconds.
-    const MAX_BUDGET_MS: c_int = (Self::MAX_IDLE_S + 1) * 2000 - 1;
-
     /// The `keepalive_ms` `q_connect_opts` takes.
     fn c_ms(self) -> Result<c_int> {
         match self {
             Self::Auto => Ok(sys::Q_KEEPALIVE_AUTO),
             Self::Off => Ok(sys::Q_KEEPALIVE_OFF),
-            Self::Budget(budget) => {
-                let ms = millis("keepalive budget", budget)?;
-                if ms > Self::MAX_BUDGET_MS {
-                    return Err(Error::msg(
-                        ErrorCode::Range,
-                        format!(
-                            "a keepalive budget of {budget:?} is past {} ms: the first \
-                             probe waits half the budget, and Linux takes at most {} s",
-                            Self::MAX_BUDGET_MS,
-                            Self::MAX_IDLE_S
-                        ),
-                    ));
-                }
-                Ok(ms)
-            }
+            Self::Budget(budget) => millis("keepalive budget", budget),
         }
     }
 }
@@ -305,8 +284,7 @@ impl ConnectOptions {
     /// [`Keepalive`].
     ///
     /// `connect` refuses a zero budget with [`Range`](ErrorCode::Range), as
-    /// it does a timeout, and one of 65,536 s or more, whose idle time Linux
-    /// refuses, so the first probe would wait the system's own; see
+    /// it does a timeout, and one past `i32::MAX` milliseconds; see
     /// [`Keepalive::Budget`].
     ///
     /// ```
@@ -492,8 +470,8 @@ impl Connection {
     ///   cause's kind is `Other`.
     /// - [`ErrorCode::Access`]: the handshake failed. rayforce-q has one code
     ///   for a rejected login and a peer that hung up during the handshake.
-    /// - [`ErrorCode::Range`]: a zero timeout or keepalive budget, a timeout
-    ///   past `i32::MAX` milliseconds, or a budget of 65,536 s or more.
+    /// - [`ErrorCode::Range`]: a zero timeout or keepalive budget, or one
+    ///   past `i32::MAX` milliseconds.
     /// - [`ErrorCode::Domain`]: `addr` is not `HOST:PORT` with a port from
     ///   1 to 65535, or a NUL byte in the host, the user or the password.
     /// - [`ErrorCode::Other`]: a failure rayforce-q gives no code for.
@@ -733,49 +711,6 @@ impl Connection {
     }
 }
 
-thread_local! {
-    /// The attach that currently owns each selector id.
-    ///
-    /// Selector ids are slot indices that `ray_poll_register` reuses the moment
-    /// a connection goes away, and the rx state the slot points at is malloc'd,
-    /// so it can come back at the same address too — the pair is not an
-    /// identity on its own. A counter bumped on every attach is, for every
-    /// connection this crate opened.
-    static ATTACHED: RefCell<HashMap<i64, u64>> = RefCell::new(HashMap::new());
-    static NEXT_TOKEN: Cell<u64> = const { Cell::new(1) };
-}
-
-fn claim_selector(id: i64) -> u64 {
-    let token = NEXT_TOKEN.with(|n| {
-        let t = n.get();
-        n.set(t + 1);
-        t
-    });
-    ATTACHED.with(|a| a.borrow_mut().insert(id, token));
-    token
-}
-
-/// False once [`ATTACHED`] is destroyed at thread exit, which happens before a
-/// `Subscription` kept in a thread-local touched earlier is dropped. By then
-/// the loop that held the selector is gone too.
-fn selector_is_claimed_by(id: i64, token: u64) -> bool {
-    ATTACHED
-        .try_with(|a| a.borrow().get(&id) == Some(&token))
-        .unwrap_or(false)
-}
-
-/// Give up this handle's claim, so the map does not grow with each reconnect.
-/// Only clears the entry if it is still ours — a successor may already own it.
-/// Nothing to release once [`ATTACHED`] is destroyed at thread exit.
-fn release_selector(id: i64, token: u64) {
-    let _ = ATTACHED.try_with(|a| {
-        let mut a = a.borrow_mut();
-        if a.get(&id) == Some(&token) {
-            a.remove(&id);
-        }
-    });
-}
-
 impl Connection {
     /// Hand this connection to the event loop and return a [`Subscription`].
     ///
@@ -843,10 +778,9 @@ impl Connection {
                 return Err(e);
             }
         };
-        // The selector's `data` is the per-connection state q_conn_attach just
-        // allocated. Hold on to it: ids are slot indices and get reused, so it
-        // is the only way to tell our connection from its successor.
-        let Some(data) = poll.selector_data(id) else {
+        // Ids are slot indices and get reused: the serial is what tells this
+        // connection from a later one in the slot, an attach or an accept.
+        let Some(serial) = poll.serial(id) else {
             // SAFETY: `id` is the connection just attached to the live poll;
             // closing it releases the state the attach made, once.
             unsafe { sys::q_conn_close(poll_ptr, id) };
@@ -855,13 +789,11 @@ impl Connection {
                 &"Q: attached selector did not resolve",
             ));
         };
-        let token = claim_selector(id);
         Ok(Subscription {
             addr,
             poll: poll.clone(),
             id,
-            data,
-            token,
+            serial,
             waiting: Cell::new(false),
         })
     }
@@ -978,9 +910,13 @@ impl Wire<'_> {
     ///
     /// `addr` is what [`std::net::TcpListener::bind`] takes, such as
     /// `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, and it is tried the same
-    /// way: each address it resolves to in turn, until one is bound. Name
-    /// the interface: `0.0.0.0` serves every one, and anyone who reaches
-    /// the port can run code in the runtime.
+    /// way: each address it resolves to in turn, until one is bound. A host
+    /// name is served on the first of its addresses that binds and on no
+    /// other: `"localhost:5010"` may bind `::1` alone, which serves IPv6
+    /// alone, and a peer that dials `127.0.0.1` is then refused; serve
+    /// `"127.0.0.1:5010"` to keep IPv4 peers. Name the interface: `0.0.0.0`
+    /// serves every one, and anyone who reaches the port can run code in the
+    /// runtime.
     ///
     /// Frames arrive only while the loop runs, so the caller keeps calling
     /// [`Poll::run_for`]. The listener lives as long as the loop does; see
@@ -1008,23 +944,21 @@ impl Wire<'_> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorCode::Nyi`]: every address `addr` resolves to is IPv6, as
-    ///   the core listens on IPv4 alone
-    ///   ([RayforceDB/rayforce#2600](https://github.com/RayforceDB/rayforce/issues/2600)),
-    ///   or its port is 0, which rayforce-q refuses
+    /// - [`ErrorCode::Nyi`]: the port is 0, which rayforce-q refuses
     ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
     ///   pick the port yourself; or the runtime already serves, on either
     ///   wire, with another password or read-only setting, as the core
     ///   keeps one of each per runtime
-    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
+    ///   or the last address `addr` resolves to is IPv6 with a scope, such
+    ///   as `[fe80::1%1]`, which the core's listener does not take.
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
-    ///   listen on it, such as a port already bound on the same address or
-    ///   an address that is not this host's. rayforce-q also prints that
-    ///   reason to standard error. On macOS a port held on another address
-    ///   of this host can be shared instead, as
-    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) says.
+    ///   listen on it, such as a port already bound on the same address,
+    ///   or on `0.0.0.0` against a specific one such as `127.0.0.1`, or an
+    ///   address that is not this host's. rayforce-q also prints that
+    ///   reason to standard error.
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
     ///   listened but its listener did not resolve.
@@ -1069,9 +1003,9 @@ impl Wire<'_> {
                 Ok(id)
             })
         };
-        let local_addr = self.poll.serve_with(API, &opts.access, listen)?;
+        let listening = self.poll.serve_with(API, &opts.access, listen)?;
         Ok(Listener {
-            local_addr,
+            local_addr: listening.addr(),
             poll: self.poll.clone(),
         })
     }
@@ -1081,9 +1015,11 @@ impl Wire<'_> {
 ///
 /// A handle, not an owner: the listening socket belongs to the poll, which
 /// belongs to the runtime, and it is closed when the runtime is torn down.
-/// Dropping this does not stop serving, because the core exposes no way to
-/// deregister a selector through the public header, so there is nothing sound
-/// for a `Drop` to call. It keeps a clone of the [`Poll`], so it carries no
+/// Dropping this does not stop serving, and it has no `close` yet. That waits
+/// for rayforce-q to mark its listener, so a close goes through the core's
+/// public `ray_poll_listener_close`, as
+/// [`ipc::Server::close`](crate::ipc::Server::close) does.
+/// It keeps a clone of the [`Poll`], so it carries no
 /// lifetime; once the runtime's teardown has closed the loop, the listening
 /// socket is gone with it.
 ///
@@ -1203,13 +1139,10 @@ pub struct Subscription {
     poll: Poll,
     /// The poll selector this connection was registered under.
     id: i64,
-    /// The rx machine's per-connection state. Part of this connection's
-    /// identity: a selector that resolves but points at different state is a
-    /// different connection.
-    data: *mut c_void,
-    /// The other part. `data` alone is not enough — it is a freed-and-reused
-    /// allocation, so a successor can land on the same address.
-    token: u64,
+    /// The selector's serial, this connection's identity: a later
+    /// connection in slot `id`, one this crate attached or one a listener
+    /// accepted, has another (see [`Poll::serial`]).
+    serial: NonZeroU64,
     /// A sync send on this connection is waiting for its response. A
     /// handler it dispatches cannot send sync on it: both would claim the
     /// next response.
@@ -1353,11 +1286,12 @@ impl Subscription {
     }
 
     /// The poll, unless its event loop is closed (an `Other` refusal naming
-    /// `api`) or the connection is gone (`io`). `ipc::Connection::live_handle` in
-    /// ipc.rs keeps the same order; change both together.
+    /// `api`) or the connection is gone (`io`). `ipc::Connection::live_handle`
+    /// in ipc/mod.rs keeps the same order, and says why a closed loop refuses
+    /// a send; change both together.
     ///
     /// The loop is asked first: off a closed loop `is_alive` reads false too,
-    /// as `Poll::holds` asks the loop itself, so a closed loop would read as a
+    /// as `Poll::serial` asks the loop itself, so a closed loop would read as a
     /// gone connection.
     fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
         let poll = self.poll.live_ptr(api)?;
@@ -1398,7 +1332,7 @@ impl Subscription {
     /// ```
     #[must_use]
     pub fn is_alive(&self) -> bool {
-        selector_is_claimed_by(self.id, self.token) && self.poll.holds(self.id, self.data)
+        self.poll.serial(self.id) == Some(self.serial)
     }
 
     /// Close the connection now rather than on drop.
@@ -1452,7 +1386,6 @@ impl Drop for Subscription {
             // dropped once, so closed once.
             unsafe { sys::q_conn_close(poll, self.id) };
         }
-        release_selector(self.id, self.token);
     }
 }
 
@@ -1671,12 +1604,13 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// - A compressed message is still decompressed whole: q's compression does
 ///   not let a reader skip, so the saving starts after it.
 /// - A text column, q's general list of char vectors, comes back as a string
-///   vector (`RAY_STR`), as [`decode_response`] returns it. rayforce-q 2.7.0
+///   vector (`RAY_STR`), as [`decode_response`] returns it. rayforce-q
 ///   leaves it a list of string atoms here, and this converts it. One shape
-///   that rayforce-q 2.7.0 cannot project: a text column whose every cell is
-///   one character, which q sends as a single char vector, is an `Err`
+///   rayforce-q cannot project: a text column whose every cell is one
+///   character, which q sends as a single char vector, is an `Err`
 ///   (`` domain: table add_col: column must be list/vector-like ``), though
-///   [`decode_response`] decodes it.
+///   [`decode_response`] decodes it
+///   ([RayforceDB/rayforce-q#98](https://github.com/RayforceDB/rayforce-q/issues/98)).
 ///
 /// Needs `rayforce-q` 2.5.0 or later. Like [`decode_response`], it takes the
 /// runtime token.
@@ -1687,8 +1621,8 @@ pub fn decode_response(_rt: &Runtime, msg: &[u8]) -> Result<Value> {
 /// - [`ErrorCode::Domain`]: a name holding a NUL, one the table lacks, or
 ///   one given twice.
 /// - [`ErrorCode::Range`]: more names than a C `int` counts.
-/// - [`ErrorCode::Domain`]: a one-character text column on rayforce-q
-///   2.7.0, as above.
+/// - [`ErrorCode::Domain`]: a one-character text column, as above
+///   ([RayforceDB/rayforce-q#98](https://github.com/RayforceDB/rayforce-q/issues/98)).
 pub fn decode_response_cols<S: AsRef<str>>(_rt: &Runtime, msg: &[u8], cols: &[S]) -> Result<Value> {
     assert_on_runtime_thread("q::decode_response_cols");
     let (body, compressed) = response_body(msg)?;
@@ -1836,13 +1770,13 @@ impl Value<KeyedTable> {
 /// vectors. Since rayforce-q 2.7.0 (its #44), `q_decode` turns such a column
 /// into a `RAY_STR` vector when it builds a table, but `q_decode_cols` builds
 /// the projected table without that step, so a kept text column comes back as
-/// a `RAY_LIST` of string atoms. This applies the same rule as `q_decode`: a
-/// non-empty list whose every element is a string atom becomes a string vector
-/// of those bytes. The projected table is a keyed table's value side, the
-/// second of the two tables it decodes to, or the whole message. A table that
-/// holds no such column comes back untouched; one that went through `q_decode`
-/// holds none, so this is a no-op once rayforce-q converts the projected
-/// columns itself.
+/// a `RAY_LIST` of string atoms (RayforceDB/rayforce-q#98). This applies the
+/// same rule as `q_decode`: a non-empty list whose every element is a string
+/// atom becomes a string vector of those bytes. The projected table is a
+/// keyed table's value side, the second of the two tables it decodes to, or
+/// the whole message. A table that holds no such column comes back
+/// untouched; one that went through `q_decode` holds none, so this is a no-op
+/// once rayforce-q converts the projected columns itself.
 fn projected_str_columns(v: Value) -> Result<Value> {
     if let Some(t) = v.downcast_ref::<Table>() {
         return Ok(str_columns(t.as_any())?.unwrap_or(v));

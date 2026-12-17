@@ -10,7 +10,8 @@ use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 use rayforce::env::{UnaryFn, VaryFn};
-use rayforce::types::{Vector, I64};
+use rayforce::expr::col;
+use rayforce::types::{Table, Vector, I64};
 use rayforce::{Error, ErrorCode, Runtime, Value};
 
 /// Names its arity, matched with a slice pattern, as a symbol it evaluates
@@ -284,6 +285,105 @@ fn pmap_calls_a_handler_bound_under_its_own_name_as_map_does() {
     Runtime::scope(|rt| {
         rt.bind_unary::<Slow>("slow_id")?;
         pmap_runs_as_map(rt, "slow_id", "(pmap slow_id xs)")
+    })
+    .unwrap();
+}
+
+/// The function object carries the name it was bound under, a builtin's
+/// included: no prefix the core prints with it.
+#[test]
+fn a_handler_shows_the_name_it_was_bound_under() {
+    Runtime::scope(|rt| {
+        rt.bind_unary::<Twice>("upper")?;
+        assert_eq!(rt.get_global("upper")?.to_string(), "<upper>");
+        let err = rt.eval("(upper 1 2)").unwrap_err();
+        assert!(
+            err.to_string().contains("upper: takes 1 argument, got 2")
+                && !err.to_string().contains(".upper"),
+            "{err}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Each argument `Seen` was called with, as text, in call order.
+static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Records its argument in `SEEN` and answers it unchanged.
+struct Seen;
+
+impl UnaryFn for Seen {
+    fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
+        SEEN.lock().unwrap().push(arg.to_string());
+        Ok(arg)
+    }
+}
+
+/// `query`'s result and the arguments `Seen` got while it ran.
+fn seen_by(rt: &Runtime, query: &str) -> rayforce::Result<(Value, Vec<String>)> {
+    SEEN.lock().unwrap().clear();
+    let result = rt.eval(query)?;
+    Ok((result, std::mem::take(&mut *SEEN.lock().unwrap())))
+}
+
+/// The table both query tests run on.
+const KSV: &str = "(set t (table [k s v] (list [1 2 1 2] ['ab 'cd 'ef 'gh] [1 2 3 4])))";
+
+/// A handler bound as `upper` replaces the builtin in a query too, and is
+/// handed the column whole, or the rows `where:` keeps, or each group's
+/// rows under `by:` (RayforceDB/rayforce#2585, #2586); so is one bound
+/// under a name of its own.
+#[test]
+fn a_handler_in_a_select_is_handed_whole_columns() {
+    Runtime::scope(|rt| {
+        rt.eval(KSV)?;
+        rt.bind_unary::<Seen>("upper")?;
+        let (_, seen) = seen_by(rt, "(select {u: (upper s) from: t})")?;
+        assert_eq!(seen, ["[ab cd ef gh]"]);
+        let (_, seen) = seen_by(rt, "(select {u: (upper s) from: t where: (> v 1)})")?;
+        assert_eq!(seen, ["[cd ef gh]"]);
+        let (_, seen) = seen_by(rt, "(select {u: (upper s) from: t by: k})")?;
+        assert_eq!(seen, ["[ab ef]", "[cd gh]"]);
+        // Under a name of its own, the handler is handed the column too.
+        rt.bind_unary::<Seen>("seen")?;
+        let (_, seen) = seen_by(rt, "(select {u: (seen s) from: t})")?;
+        assert_eq!(seen, ["[ab cd ef gh]"]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Answers 42 whatever it is handed.
+struct FortyTwo;
+
+impl UnaryFn for FortyTwo {
+    fn call(rt: &Runtime, _arg: Value) -> rayforce::Result<Value> {
+        rt.eval("42")
+    }
+}
+
+/// A handler bound as `sum` is no aggregate: without `by:`, the atom it
+/// answers is repeated on every row, where the core's `sum` gives one row.
+/// The `Select` builder's `sum()` emits `(sum v)` and calls it too.
+#[test]
+fn a_handler_bound_as_sum_gives_a_row_per_table_row() {
+    Runtime::scope(|rt| {
+        rt.eval(KSV)?;
+        let t: Value<Table> = rt.get_global("t")?.try_into()?;
+        let core = rt.eval("(select {c: (sum v) from: t})")?;
+        assert_eq!(
+            core.to_string(),
+            rt.eval("(table [c] (list [10]))")?.to_string()
+        );
+
+        rt.bind_unary::<FortyTwo>("sum")?;
+        let queried = rt.eval("(select {c: (sum v) from: t})")?;
+        let built = t.select().agg("c", col("v").sum()).execute()?;
+        let every_row = rt.eval("(table [c] (list [42 42 42 42]))")?.to_string();
+        assert_eq!(queried.to_string(), every_row);
+        assert_eq!(built.to_string(), every_row);
+        Ok(())
     })
     .unwrap();
 }

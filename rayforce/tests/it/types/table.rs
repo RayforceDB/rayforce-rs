@@ -100,9 +100,9 @@ fn rejects_non_vector_columns() {
     .unwrap();
 }
 
-/// An empty column name or one used twice is refused: the core keeps them,
-/// a read finds the first of a name and `update` writes every one, and the
-/// empty name has no literal to read it by (RayforceDB/rayforce#2607).
+/// An empty column name or one used twice is refused, as the core's `table`
+/// refuses them (RayforceDB/rayforce#2607); `ray_table_add_col` would keep
+/// them.
 #[test]
 fn table_refuses_an_empty_or_repeated_column_name() {
     Runtime::scope(|_rt| {

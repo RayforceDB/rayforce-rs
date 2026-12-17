@@ -98,9 +98,8 @@ use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::types::Kind;
 use crate::value::Value;
 use rayforce_sys as sys;
-use std::cell::Cell;
 use std::fmt;
-use std::mem::MaybeUninit;
+use std::num::NonZeroU64;
 use std::ptr;
 use std::time::Duration;
 
@@ -206,9 +205,8 @@ impl ConnectOptions {
     /// options' own, a clone's, one that a second `credentials` call
     /// replaces, and the copy `connect` makes for the C call, a refused one
     /// included. A `String` you pass in is moved in and wiped with them; a
-    /// `&str` is copied, and stays yours. Not wiped is the core's login
-    /// buffer, which keeps it in freed memory, and in a core dump, until
-    /// overwritten
+    /// `&str` is copied, and stays yours. The core clears its login buffer
+    /// once the handshake is over
     /// ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
     ///
     /// ```
@@ -294,27 +292,21 @@ impl ConnectOptions {
     }
 }
 
-/// When the connection in slot `handle` of the runtime's poll was opened, in
-/// the core's nanoseconds, or `None` when the slot holds no connection.
+/// The serial of the connection in slot `handle` of the runtime's poll, or
+/// `None` when the slot holds no connection.
 ///
 /// A slot is reused: the next connection opened takes the lowest free one, so
-/// the slot alone does not say which connection sits there. The slot and this
-/// time together tell two connections apart only when the clock ticked between
-/// them. The core reads `CLOCK_REALTIME`, a wall clock: not monotonic, and its
-/// resolution is not promised (4 ms on Linux's jiffies clocksource), so a
-/// connection that takes a freed slot within the same tick looks the same.
-/// [`Connection`] closes that gap once it has seen the close; see its `closed`
-/// field. A core connection id that is never reused, requested upstream as
-/// RayforceDB/rayforce#2380, will replace this check.
-fn opened_ns(handle: i64) -> Option<i64> {
-    let mut info = MaybeUninit::<sys::unstable::ray_ipc_tx_info_t>::uninit();
-    // SAFETY: `info` is a valid place for the core to write; an unknown
-    // `handle` is answered `RAY_ERR_IO`, not dereferenced.
-    let rc = unsafe { sys::unstable::ray_ipc_tx_info(handle, info.as_mut_ptr()) };
-    // SAFETY: on `RAY_OK` the core has written every field. No header
-    // promises it: the one `RAY_OK` path of `ray_ipc_tx_info`'s body
-    // (src/core/ipc.c) does, at this core version. `info` is read only then.
-    (rc == sys::ray_err_t_RAY_OK).then(|| unsafe { info.assume_init() }.opened_ns)
+/// the slot alone does not say which connection sits there. The serial does:
+/// the core numbers every selector it registers from one process-wide count
+/// that never repeats and never answers 0 (`ray_poll_next_serial`,
+/// src/core/poll.c), so a later connection in the slot never has this one's.
+/// The serial is the identity RayforceDB/rayforce#2380 asked for; the core
+/// documents and tests it as such.
+fn serial(handle: i64) -> Option<NonZeroU64> {
+    // SAFETY: on the runtime's thread, as every caller is, with its loop
+    // open: the core reads the runtime's poll unlocked. A handle that names
+    // no connection of that poll is answered 0, not dereferenced.
+    NonZeroU64::new(unsafe { sys::unstable::ray_ipc_handle_serial(handle) })
 }
 
 /// The core adds the timeout to its monotonic millisecond clock to get a
@@ -394,10 +386,10 @@ fn connect_error(code: i64, os: std::io::Error, context: String) -> Error {
 /// address and whether the connection is still usable, never the
 /// credentials.
 ///
-/// Confined to its [`crate::Runtime::scope`], like a [`Value`]: `ray_ipc_close`
-/// runs on drop and reaches into the runtime, so the heap has to still be mapped
-/// then. Being `!Send` is what keeps it inside, because the bounds on
-/// `Runtime::scope` are spelled in terms of `Send`.
+/// Confined to its [`crate::Runtime::scope`], like a [`Value`]:
+/// `ray_ipc_close_serial` runs on drop and reaches into the runtime, so the
+/// heap has to still be mapped then. Being `!Send` is what keeps it inside,
+/// because the bounds on `Runtime::scope` are spelled in terms of `Send`.
 ///
 /// Its connection lives in the runtime's event loop, which closes in step 1 of
 /// [teardown](crate::Runtime::scope). From then on a client kept in a
@@ -432,21 +424,9 @@ pub struct Connection {
     /// The connection's slot in the loop, which another connection takes
     /// once this one closes.
     handle: i64,
-    /// When the connection was opened: with `handle`, its identity, unless
-    /// a later connection in the slot was opened within the same clock tick.
-    /// See [`opened_ns`].
-    opened_ns: i64,
-    /// Set the first time the client finds its slot without this connection,
-    /// and never cleared: from then on a later connection in the slot cannot
-    /// pass as this one, however coarse the clock. A failed exchange asks as
-    /// the send returns, before a later connect can take the slot. A close the
-    /// loop read is found the next time the client is used, dropped included.
-    /// Two gaps are left, both needing the next connection in the slot to be
-    /// opened within the clock tick this one was: the loop closed the
-    /// connection and nothing asked the client before the next connection
-    /// took the slot; or a frame the server pushed during an exchange closed
-    /// this connection and opened another here before the send returned.
-    closed: Cell<bool>,
+    /// The connection's serial: with `handle`, its identity, which no later
+    /// connection in the slot shares. See [`serial`].
+    serial: NonZeroU64,
     /// The deadline of a request sent without one of its own, in the core's
     /// milliseconds; 0 waits as long as the server takes.
     request_timeout_ms: i64,
@@ -579,7 +559,7 @@ impl Connection {
                 }
                 Ok(handle)
             })?;
-        let Some(opened_ns) = opened_ns(handle) else {
+        let Some(serial) = serial(handle) else {
             return Err(Error::msg(
                 ErrorCode::Other,
                 format!("connect to {addr} failed: the new connection did not resolve"),
@@ -589,8 +569,7 @@ impl Connection {
             addr: addr.to_owned(),
             poll,
             handle,
-            opened_ns,
-            closed: Cell::new(false),
+            serial,
             request_timeout_ms,
         })
     }
@@ -754,13 +733,8 @@ impl Connection {
         let r = unsafe { check(r) };
         // An error is either the server's answer, with the connection
         // intact, or the core's own, some of which close it: an expired
-        // deadline, or a peer gone mid-exchange. Only the slot tells them
-        // apart, as a server can answer with any error. Asked as the send
-        // returns, before a later connect can take the slot, it answers on
-        // any clock, and the answer latches.
-        if r.is_err() {
-            self.is_closed();
-        }
+        // deadline, or a peer gone mid-exchange. The next use asks the slot,
+        // which tells them apart.
         // SAFETY: `check` passed `r` on as owned and not an error.
         let r = unsafe { materialize(r?) }?;
         // SAFETY: `materialize` answers an owned, non-error object, whose
@@ -769,13 +743,9 @@ impl Connection {
     }
 
     /// Whether the core has closed this client's connection: its slot no
-    /// longer holds the connection this client opened, as far as
-    /// [`opened_ns`] can tell. The first `true` latches in `closed`.
+    /// longer holds the connection with this client's [`serial`].
     fn is_closed(&self) -> bool {
-        if !self.closed.get() && opened_ns(self.handle) != Some(self.opened_ns) {
-            self.closed.set(true);
-        }
-        self.closed.get()
+        serial(self.handle) != Some(self.serial)
     }
 
     /// The handle, unless the loop it lives in is closed or the core has
@@ -785,9 +755,13 @@ impl Connection {
     ///
     /// The loop is asked first. From step 1 of
     /// [teardown](crate::Runtime::scope) on, its destroy closes every
-    /// connection, and a send from a close hook would free the selector the
-    /// destroy is still walking. `Subscription::live_poll` in q.rs keeps the
-    /// same order; change both together.
+    /// connection, and the crate refuses every send, a close hook's
+    /// included: a send then waits for its answer as any does, with no
+    /// deadline unless one was set, so a silent peer would hold the
+    /// teardown up. That is the crate's choice, not a gap in the core, whose
+    /// destroy since v3.6.0 frees no selector under a close hook's send
+    /// (RayforceDB/rayforce#2365). `Subscription::live_poll` in q.rs keeps
+    /// the same order; change both together.
     fn live_handle(&self) -> Result<i64> {
         self.poll.check_current_for("ipc::Connection")?;
         if self.is_closed() {
@@ -887,10 +861,11 @@ impl Drop for Connection {
         // has to run while the heap is still mapped. It does: a client cannot
         // leave its scope's thread, which drops it before the runtime. Once
         // the loop is closed, the loop's teardown closes the connection.
-        if let Ok(handle) = self.live_handle() {
-            // SAFETY: the open loop still holds this client's connection in
-            // `handle` (`live_handle`), and nothing uses the handle after.
-            unsafe { sys::ray_ipc_close(handle) }
+        if self.poll.is_current() {
+            // SAFETY: the loop is open on this thread; the core closes the
+            // connection in `handle` only while it has this client's serial,
+            // so a later connection in the slot is left open.
+            unsafe { sys::unstable::ray_ipc_close_serial(self.handle, self.serial.get()) }
         }
     }
 }
@@ -930,85 +905,84 @@ mod tests {
         })
     }
 
+    /// A client whose peer hangs up after the handshake, once the loop has
+    /// read the hang-up and closed its connection, which nothing has asked
+    /// the client about.
+    fn connect_and_wait_until_closed(rt: &Runtime) -> Result<Connection> {
+        let peer = handshake_peer(drop);
+        let stale =
+            Connection::connect(rt, &format!("127.0.0.1:{peer}"), &ConnectOptions::default())?;
+        let poll = rt.poll()?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while serial(stale.handle).is_some() {
+            assert!(Instant::now() < deadline, "the loop never read the hang-up");
+            poll.run_for(Duration::from_millis(10))?;
+        }
+        Ok(stale)
+    }
+
+    /// Connect again, which takes the slot `stale`'s closed connection
+    /// freed, and check that `stale` cannot reach the new connection and
+    /// that dropping it leaves the new one open.
+    fn assert_told_from_its_successor(rt: &Runtime, stale: Connection) -> Result<()> {
+        let live = Connection::connect(
+            rt,
+            &format!("127.0.0.1:{}", silent_peer()),
+            &ConnectOptions::default(),
+        )?;
+        assert_eq!(live.handle, stale.handle, "the freed slot is reused");
+        assert!(
+            stale.send_async(1).is_err(),
+            "the stale client reached the next connection"
+        );
+        drop(stale);
+        assert!(
+            live.is_alive(),
+            "dropping the stale client closed the next connection"
+        );
+        Ok(())
+    }
+
     #[test]
-    fn a_timed_out_client_stays_closed_when_the_next_connection_shares_its_stamp() {
-        // On a coarse wall clock, Linux's jiffies clocksource for one, the
-        // connection that takes the freed slot can be stamped with the same
-        // opened time. Copying the stamp over stands in for that clock.
+    fn a_timed_out_client_is_told_from_the_next_connection_in_its_slot() {
+        // The expiry closes the connection, and the next connection takes
+        // the freed slot.
         Runtime::scope(|rt| {
             let port = silent_peer();
-            let mut stale =
-                Connection::connect(rt, &format!("127.0.0.1:{port}"), &ConnectOptions::default())
-                    .unwrap();
+            let stale =
+                Connection::connect(rt, &format!("127.0.0.1:{port}"), &ConnectOptions::default())?;
             assert!(stale
                 .execute_timeout("1", Duration::from_millis(50))
                 .is_err());
-
-            let live =
-                Connection::connect(rt, &format!("127.0.0.1:{port}"), &ConnectOptions::default())
-                    .unwrap();
-            assert_eq!(live.handle, stale.handle, "the freed slot is reused");
-            stale.opened_ns = live.opened_ns;
-
-            let sent = stale.send_async(1);
-            assert!(
-                sent.is_err(),
-                "the stale client reached the next connection"
-            );
-            drop(stale);
-            assert_eq!(
-                opened_ns(live.handle),
-                Some(live.opened_ns),
-                "dropping the stale client closed the next connection"
-            );
-            Ok(())
+            assert_told_from_its_successor(rt, stale)
         })
         .unwrap();
     }
 
     #[test]
-    fn a_client_refused_once_stays_closed_when_the_next_connection_shares_its_stamp() {
+    fn a_client_refused_once_is_told_from_the_next_connection_in_its_slot() {
         // The loop reads the peer's hang-up and closes the connection, so the
         // client learns of it only when it is next used. Told the connection
         // is gone, the caller connects again, and the next connection takes
-        // the freed slot before the stale client drops. Copying the stamp
-        // over stands in for a coarse clock, as above.
+        // the freed slot before the stale client drops.
         Runtime::scope(|rt| {
-            let peer = handshake_peer(drop);
-            let mut stale =
-                Connection::connect(rt, &format!("127.0.0.1:{peer}"), &ConnectOptions::default())?;
-            let poll = rt.poll()?;
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while opened_ns(stale.handle).is_some() {
-                assert!(Instant::now() < deadline, "the loop never read the hang-up");
-                poll.run_for(Duration::from_millis(10))?;
-            }
+            let stale = connect_and_wait_until_closed(rt)?;
             let refused = stale
                 .send_async(1)
                 .expect_err("the loop closed the connection");
             assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
-
-            let live = Connection::connect(
-                rt,
-                &format!("127.0.0.1:{}", silent_peer()),
-                &ConnectOptions::default(),
-            )?;
-            assert_eq!(live.handle, stale.handle, "the freed slot is reused");
-            stale.opened_ns = live.opened_ns;
-
-            let sent = stale.send_async(1);
-            assert!(
-                sent.is_err(),
-                "the stale client reached the next connection"
-            );
-            drop(stale);
-            assert_eq!(
-                opened_ns(live.handle),
-                Some(live.opened_ns),
-                "dropping the stale client closed the next connection"
-            );
-            Ok(())
+            assert_told_from_its_successor(rt, stale)
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_client_never_asked_since_the_loop_closed_it_is_told_from_the_next_connection() {
+        // The loop reads the peer's hang-up and closes the connection, and
+        // nothing asks the client before the next connection takes the freed
+        // slot: the stale client, with the same handle, is refused, and
+        // dropping it leaves the next connection open.
+        Runtime::scope(|rt| assert_told_from_its_successor(rt, connect_and_wait_until_closed(rt)?))
+            .unwrap();
     }
 }

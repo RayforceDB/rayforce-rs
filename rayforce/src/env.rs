@@ -66,7 +66,8 @@
 //!
 //! The core's parallel map, `pmap`, calls a handler as `map` would, whatever
 //! name it is bound under: [Reached from `pmap`](VaryFn#reached-from-pmap)
-//! says how.
+//! says how. A query calls a handler on a column, not a row, whatever name
+//! it is bound under: [Reached from a query](VaryFn#reached-from-a-query).
 //!
 //! # State, and a borrow across an engine call
 //!
@@ -213,29 +214,22 @@ use crate::value::Value;
 /// runtime's thread, with no worker thread running beside it. That holds
 /// under any name, a pure builtin's such as `upper` included.
 ///
-/// The core picks the functions it runs on its worker threads by the name
-/// stored in the function object, not by the function itself, so a handler
-/// bound as `upper` once passed for the core's `upper` and ran beside the
-/// workers, sometimes twice for an element ([#114]). The binder therefore
-/// names the function object `name` behind a `.`, which `pmap` never runs in
-/// parallel; the global you call keeps `name`. The `.` shows where the core
-/// prints the function itself: the value of `upper` displays as `<.upper>`,
-/// and a call with the wrong number of arguments fails with
-/// `.upper: takes 1 argument, got 2`. It goes away once the core decides by
-/// the function ([RayforceDB/rayforce#2577]), with the core update in [#89].
+/// # Reached from a query
 ///
-/// A builtin's name stays a poor choice for another reason: inside a query
-/// the core may call its own builtin by that name and skip the handler, so
-/// `(select {u: (upper s) from: t})` runs the core's `upper`.
+/// Binding a builtin's name replaces the builtin everywhere, queries
+/// included: `(select {u: (upper s) from: t})` calls the handler, as do the
+/// [`Select`](crate::expr::Select) builder's own operations that name it
+/// (`col("v").sum()` emits `(sum v)`). In a `select` the handler takes the
+/// column whole, or only the rows `where:` keeps, and under `by:` each
+/// group's rows, as `update` and a direct call give them. It is never an
+/// aggregate: without `by:`, an atom it answers is repeated on every row,
+/// where the core's `sum` gives one row.
 ///
 /// # Open to implement
 ///
 /// You implement this trait, so it is not sealed, and a later version adds
 /// no required method to it.
 ///
-/// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
-/// [#89]: https://github.com/RayforceDB/rayforce-rs/issues/89
-/// [RayforceDB/rayforce#2577]: https://github.com/RayforceDB/rayforce/issues/2577
 pub trait VaryFn {
     /// Handle one call. `rt` is the runtime token, and `args` the call's
     /// arguments, lent for the call and empty for a call with none. The
@@ -274,35 +268,15 @@ pub trait VaryFn {
 /// # Ok::<(), rayforce::Error>(())
 /// ```
 ///
-/// # Reached from `pmap`
-///
-/// `pmap` calls a handler as `map` does: once per element, in order, on the
-/// runtime's thread, with no worker thread running beside it. That holds
-/// under any name, a pure builtin's such as `upper` included.
-///
-/// The core picks the functions it runs on its worker threads by the name
-/// stored in the function object, not by the function itself, so a handler
-/// bound as `upper` once passed for the core's `upper` and ran beside the
-/// workers, sometimes twice for an element ([#114]). The binder therefore
-/// names the function object `name` behind a `.`, which `pmap` never runs in
-/// parallel; the global you call keeps `name`. The `.` shows where the core
-/// prints the function itself: the value of `upper` displays as `<.upper>`,
-/// and a call with the wrong number of arguments fails with
-/// `.upper: takes 1 argument, got 2`. It goes away once the core decides by
-/// the function ([RayforceDB/rayforce#2577]), with the core update in [#89].
-///
-/// A builtin's name stays a poor choice for another reason: inside a query
-/// the core may call its own builtin by that name and skip the handler, so
-/// `(select {u: (upper s) from: t})` runs the core's `upper`.
+/// `pmap` and a query reach it as they reach a [`VaryFn`]: see
+/// [Reached from `pmap`](VaryFn#reached-from-pmap) and
+/// [Reached from a query](VaryFn#reached-from-a-query).
 ///
 /// # Open to implement
 ///
 /// You implement this trait, so it is not sealed, and a later version adds
 /// no required method to it.
 ///
-/// [#114]: https://github.com/RayforceDB/rayforce-rs/issues/114
-/// [#89]: https://github.com/RayforceDB/rayforce-rs/issues/89
-/// [RayforceDB/rayforce#2577]: https://github.com/RayforceDB/rayforce/issues/2577
 pub trait UnaryFn {
     /// Handle one call. `rt` is the runtime token, and `arg` the call's one
     /// argument, a new handle the handler may keep. The answer is the call's
@@ -518,39 +492,20 @@ pub(crate) fn bind_unary<H: UnaryFn>(name: &str) -> Result<()> {
     bind_obj(name, f)
 }
 
-/// Validate a binding name, on the runtime's own thread, and answer the name
-/// the function object itself carries: `name` behind a `.`, unless it starts
-/// with one already.
+/// Validate a binding name, on the runtime's own thread, and answer it as
+/// the name the function object carries.
 ///
 /// `ray_fn_*` allocates out of the engine heap, which is thread-local, so
 /// calling either binder off that thread is a use-after-free rather than an
 /// error the core reports. `api`, the public function, names a refusal.
 ///
-/// The `.` is for `pmap`, which decides that a builtin may run on its worker
-/// threads by the name stored in the function object (`pmap_fnobj_ok` in
-/// src/ops/query.c), not by the function: a handler named `upper` would pass
-/// as the core's `upper` and run during a dispatch, where this thread runs
-/// as worker 0 beside workers 1..n. It refuses every name that starts with
-/// `.`, the core's own system and I/O builtins, so it runs a handler as `map`
-/// does, on this thread. The global the caller binds keeps `name`. A workaround
-/// until the core decides by the function itself (RayforceDB/rayforce#2577),
-/// to drop with the core bump (#89).
+/// The name does not decide where `pmap` runs the handler: the core runs on
+/// its workers only a function it registered itself
+/// (RayforceDB/rayforce#2577), so a handler named `upper` runs as `map` does,
+/// on this thread. The tests in tests/it/runtime/env.rs named
+/// `pmap_calls_a_*_as_map_does` fail if a handler runs in a dispatch again.
 fn bind_name(api: &str, name: &str) -> Result<CString> {
     assert_on_runtime_thread(api);
     crate::runtime::refuse_empty_name(api, name)?;
-    // Checked on `name` itself, so the `NulError` counts its position there.
-    let nul = |e| Error::nul("function name contains NUL", e);
-    let c = CString::new(name).map_err(nul)?;
-    if name.starts_with('.') {
-        return Ok(c);
-    }
-    // The whole workaround rests on one line of the core: `pmap_fnobj_ok`
-    // (src/ops/query.c:3757 at the pinned core) refuses a dotted name before
-    // it reads its list. When the core bump (#89) brings
-    // RayforceDB/rayforce#2577, drop the `.` and keep the tests in
-    // tests/it/runtime/env.rs named `pmap_calls_a_*_as_map_does`, which fail if a
-    // handler runs in a dispatch again.
-    let mut obj_name = c.into_bytes();
-    obj_name.insert(0, b'.');
-    CString::new(obj_name).map_err(nul)
+    CString::new(name).map_err(|e| Error::nul("function name contains NUL", e))
 }

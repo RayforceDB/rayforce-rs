@@ -891,21 +891,84 @@ fn the_server_binds_the_address_it_is_given() {
     .unwrap();
 }
 
-/// The core's listener is IPv4 alone (RayforceDB/rayforce#2600). An address
-/// that resolves to IPv6 first is tried as std's `TcpListener::bind` does:
-/// the IPv4 one after it is bound.
+/// The core listens on IPv6 too, port 0 included (RayforceDB/rayforce#2600),
+/// and `local_addr` reports the port the kernel picked.
 #[test]
-fn ipv6_is_not_served_yet_and_the_next_address_is_tried() {
+fn ipv6_is_served_on_the_port_the_kernel_picks() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
-        let opts = logged();
-        let err = poll.ipc().serve("[::1]:0", &opts).expect_err("IPv6");
+        let server = poll.ipc().serve("[::1]:0", &logged())?;
+        let at = server.local_addr();
+        assert!(at.is_ipv6() && at.port() != 0, "{at}");
+        assert!(
+            TcpStream::connect_timeout(&at, Duration::from_secs(1)).is_ok(),
+            "nothing listens on {at}"
+        );
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// An IPv6 address with a scope, a link-local `[fe80::1%1]`, is refused with
+/// `nyi`: the core's listener takes no scope.
+#[test]
+fn a_scoped_ipv6_address_is_not_served_yet() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let link_local = std::net::Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let addr = std::net::SocketAddrV6::new(link_local, 0, 0, 1);
+        let err = poll.ipc().serve(addr, &logged()).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
-        assert!(err.to_string().contains("rayforce#2600"), "{err}");
-        let v6_then_v4: [std::net::SocketAddr; 2] =
-            ["[::1]:0".parse().unwrap(), "127.0.0.1:0".parse().unwrap()];
-        let server = poll.ipc().serve(&v6_then_v4[..], &opts)?;
-        assert!(server.local_addr().is_ipv4(), "{server:?}");
+        assert!(err.to_string().contains("scope"), "{err}");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// `close` stops accepting: the port refuses a new connect and is free to
+/// serve again, while a client accepted before it is still answered, its
+/// requests still under the guard, which keeps native IPC from being served
+/// again until the runtime ends.
+#[test]
+fn close_stops_accepting_and_keeps_serving_accepted_clients() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let server = poll.ipc().serve("127.0.0.1:0", &logged())?;
+        let addr = server.local_addr();
+        let port = addr.port();
+        let (mut accepted, first) = with_client(&poll, move || {
+            let mut sock = ipc::connect(port);
+            ipc::send(&mut sock, "(+ 1 2)");
+            let first = ipc::reply(&mut sock);
+            (sock, first)
+        });
+        assert_eq!(first, Reply::Long(3));
+
+        server.close()?;
+        assert!(
+            TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
+            "{addr} still accepts"
+        );
+        let second = with_client(&poll, move || {
+            ipc::send(&mut accepted, "(+ 2 3)");
+            ipc::reply(&mut accepted)
+        });
+        assert_eq!(second, Reply::Long(5), "the accepted client is answered");
+        assert!(
+            rt.get_global(".serve.guard").is_ok(),
+            "the guard stays for the accepted client"
+        );
+
+        let again = poll
+            .q()
+            .serve(addr, &rayforce::q::ServeOptions::default())?;
+        assert_eq!(again.local_addr(), addr, "the port is served again");
+        let native = poll.ipc().serve("127.0.0.1:0", &logged()).unwrap_err();
+        assert_eq!(
+            native.code(),
+            ErrorCode::Other,
+            "the guard is one per process, and stays until the runtime ends: {native}"
+        );
         Ok(())
     })
     .unwrap();

@@ -595,8 +595,9 @@ impl<E: FixedElem> Value<Vector<E>> {
     }
 
     /// Overwrite element `idx` with `elem`. A null, such as `I64::NULL`, is
-    /// then written through the core's set-null call, as
-    /// [`set_null`](Self::set_null) writes it, so the core counts it as null.
+    /// a null to the core too, as one [`set_null`](Self::set_null) writes is:
+    /// the core's write raises the vector's null flag when it copies a null
+    /// (RayforceDB/rayforce#2520).
     /// A slice is copied into a vector of its own first, whatever `elem` is,
     /// and so is a vector another handle shares, so the write reaches this
     /// value alone.
@@ -639,19 +640,14 @@ impl<E: FixedElem> Value<Vector<E>> {
                 (&raw const elem).cast::<c_void>(),
             )
         };
+        // A null's bits raise the vector's null flag in the core's write
+        // (RayforceDB/rayforce#2520).
         // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "set") }?;
-        if sealed::Fixed::is_null(elem) {
-            // The write left the null's bits in a vector of its own, never a
-            // slice; the set-null call raises the flag the core reads them by.
-            self.set_null(idx)?;
-        }
-        Ok(())
+        unsafe { self.install_mutation(r, "set") }
     }
 
-    /// Append `elem`. A null, such as `I64::NULL`, is written through the
-    /// core's set-null call, so the core counts it as null. A vector another
-    /// handle shares is copied first.
+    /// Append `elem`. A null, such as `I64::NULL`, is a null to the core
+    /// too. A vector another handle shares is copied first.
     ///
     /// ```
     /// use rayforce::types::{Vector, WithCapacity, F64};
@@ -676,14 +672,10 @@ impl<E: FixedElem> Value<Vector<E>> {
         // one a growing write takes; the core copies one cell of `E`'s width
         // from `elem`.
         let r = unsafe { sys::ray_vec_append(self.as_ptr(), (&raw const elem).cast::<c_void>()) };
+        // A null's bits raise the vector's null flag in the core's append
+        // (RayforceDB/rayforce#2520).
         // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "push") }?;
-        if sealed::Fixed::is_null(elem) {
-            // The append left the null's bits; the set-null call raises the
-            // flag the core reads them by.
-            self.set_null(self.len() - 1)?;
-        }
-        Ok(())
+        unsafe { self.install_mutation(r, "push") }
     }
 }
 
@@ -887,13 +879,12 @@ impl<E: FixedElem> Value<Vector<E>> {
         }
     }
 
-    /// Append `cells` in one growing write, and raise the core's null flag
-    /// if one of them is a null.
+    /// Append `cells` in one growing write. The core raises the vector's
+    /// null flag when one of them is a null (RayforceDB/rayforce#2594).
     fn append_cells(&mut self, cells: &[E]) -> Result<()> {
         if cells.is_empty() {
             return Ok(());
         }
-        let start = self.len();
         // SAFETY: `self` is a live vector of `E` cells whose reference is the
         // one a growing write takes; the core copies `cells.len()` cells of
         // `E`'s width (`#[repr(transparent)]` over the core's cell) out of
@@ -906,15 +897,7 @@ impl<E: FixedElem> Value<Vector<E>> {
             )
         };
         // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "extend") }?;
-        // The raw append copies the null's bits and leaves the vector's null
-        // flag to its caller (RayforceDB/rayforce#2594). The flag is the
-        // vector's, so one set-null call raises it for the chunk. Drop this
-        // once the core scans what it appends (#89).
-        if let Some(i) = cells.iter().position(|&e| sealed::Fixed::is_null(e)) {
-            self.set_null(start + i)?;
-        }
-        Ok(())
+        unsafe { self.install_mutation(r, "extend") }
     }
 }
 
@@ -1247,8 +1230,8 @@ mod tests {
 
     // The core's append raises the vector's null flag when it copies the
     // minimum (RayforceDB/rayforce#2520), so its null test and the newtype,
-    // which reads the minimum as null always, agree on a null the crate did
-    // not write: a push of `I64::NULL` goes through the set-null call.
+    // which reads the minimum as null always, agree on a null written by a
+    // raw append, as they do on one `push` writes.
     #[test]
     fn a_minimum_appended_by_the_core_is_null_to_both() {
         Runtime::scope(|_rt| {
