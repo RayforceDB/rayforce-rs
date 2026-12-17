@@ -911,6 +911,12 @@ mod tests {
             .execute_timeout("1", Duration::from_millis(50))
             .expect_err("the stale client reached the next connection");
         assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
+        // A deadline that passed is `Io` too: only `live_handle`'s refusal
+        // says the request never left.
+        assert!(
+            refused.to_string().contains("the connection is closed"),
+            "{refused}"
+        );
         drop(stale);
         assert!(
             live.is_alive(),
