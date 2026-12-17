@@ -875,37 +875,9 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::ipc::{handshake_peer, silent_peer};
+    use crate::test_support::pump_until;
     use crate::{ErrorCode, Runtime};
-    use std::io::{self, Read, Write};
-    use std::net::{TcpListener, TcpStream};
-    use std::thread;
-    use std::time::Instant;
-
-    /// A peer that completes each client's handshake as a server without
-    /// authentication does, then hands the socket to `then`. The integration
-    /// tests' `support::ipc::handshake_peer`, which a unit test cannot reach.
-    fn handshake_peer(then: fn(TcpStream)) -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        thread::spawn(move || {
-            for mut sock in listener.incoming().flatten() {
-                thread::spawn(move || {
-                    let mut hs = [0u8; 2];
-                    if sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0]).is_ok() {
-                        then(sock);
-                    }
-                });
-            }
-        });
-        port
-    }
-
-    /// A peer that never answers.
-    fn silent_peer() -> u16 {
-        handshake_peer(|mut sock| {
-            let _ = io::copy(&mut sock, &mut io::sink());
-        })
-    }
 
     /// A client whose peer hangs up after the handshake, once the loop has
     /// read the hang-up and closed its connection, which nothing has asked
@@ -914,12 +886,10 @@ mod tests {
         let peer = handshake_peer(drop);
         let stale =
             Connection::connect(rt, &format!("127.0.0.1:{peer}"), &ConnectOptions::default())?;
-        let poll = rt.poll()?;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while serial(stale.selector.id()).is_some() {
-            assert!(Instant::now() < deadline, "the loop never read the hang-up");
-            poll.run_for(Duration::from_millis(10))?;
-        }
+        pump_until(&rt.poll()?, || {
+            serial(stale.selector.id()).is_none().then_some(())
+        })
+        .expect("the loop never read the hang-up");
         Ok(stale)
     }
 
