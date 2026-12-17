@@ -26,7 +26,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   ended, dropped server or not. A client already accepted is still served,
   under the guard, until the runtime ends, so the runtime cannot
   `ipc::Wire::serve` again before then. It calls the core's new
-  `ray_poll_listener_close`. A `q::Listener` has no `close` yet. It waits
+  `ray_poll_listener_close`. A `q::Listener` has no `close` yet. That waits
   for rayforce-q to mark its listener, so a close goes through the same call.
 
 ### Changed
@@ -44,11 +44,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and `date` and `time` read the clock only for the atom `0` and are a `Type`
   error for anything but it or a temporal value, `(date 'local)` included.
   rayforce-q stays at 2.7.1.
-  Still compiles, and does something else: Rayfall that builds a table or
-  dict naming a column or key twice, by `table`, `dict`, `xcol`, a CSV read
-  or a decode, fails with `Domain`; an uneven `insert` fails with `Length`;
-  `(date 'local)` fails with `Type`; and a null appended reads as a null at
-  once.
+  Still compiles, and does something else: give every column or key a
+  non-empty name of its own, insert the same number of rows into every
+  column, and pass `date` and `time` `0` or a temporal value; a null
+  appended reads as one at once.
 - **Breaking: a bound handler shows the name it was bound under (#89).** The
   value of a handler bound as `upper` displays as `<upper>`, where it
   displayed as `<.upper>`, and a call with the wrong number of arguments
@@ -126,9 +125,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   rayforce-q answered a listener that the crate then could not read back,
   `ipc::Wire::serve` and `q::Wire::serve` returned `Other` ("the listener on
   ... did not resolve") and left the port open. It accepted clients until
-  the runtime ended, under whatever password an earlier serve set, none if
-  this serve was the runtime's first, and on the native wire with no guard.
-  The listener is now closed before the error.
+  the runtime ended. If this serve was the runtime's first, no password or
+  read-only setting applied; otherwise the earlier serve's did. On the
+  native wire no guard ran. The listener is now closed before the error.
   `rayforce-sys` binds `ray_poll_deregister` in `unstable` for it.
 - **A closed `ipc::Connection` is told from any later connection in its slot,
   on any clock (#89).** The client knew its connection by the time it was
