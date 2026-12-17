@@ -557,10 +557,8 @@ impl Update {
 
     fn compile_dict(&self) -> Result<Value<Dict>> {
         // One walk: a clause word is refused wherever it stands, before a
-        // name given twice. The core's `update` refuses a name given twice
-        // only for a column the table lacks: one the table holds it writes
-        // with the first expression and drops the second
-        // (RayforceDB/rayforce#3000, point (d)).
+        // name given twice, which `DistinctNames` refuses where the core's
+        // `update` would not (RayforceDB/rayforce#3000, point (d)).
         let mut distinct = DistinctNames::with_capacity(self.sets.len());
         let mut repeated = Ok(());
         for (name, _) in &self.sets {
