@@ -617,7 +617,7 @@ dependencies = [
 
 [[package]]
 name = "rayforce"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "chrono",
  "criterion",
@@ -631,7 +631,7 @@ dependencies = [
 
 [[package]]
 name = "rayforce-sys"
-version = "2.0.0-beta.1"
+version = "2.0.0-beta.2"
 dependencies = [
  "bindgen",
  "cc",
