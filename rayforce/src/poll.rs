@@ -662,9 +662,10 @@ impl Poll {
         Ok(self.ptr)
     }
 
-    /// The serial of the connection selector `id` holds, if it resolves: the
-    /// core's count, set by `ray_poll_register` and never repeated in the
-    /// process, so it tells a connection from any later one in the slot.
+    /// The serial of the selector `id` holds, a connection or a listener, if
+    /// it resolves: the core's count, set by `ray_poll_register` and never
+    /// repeated in the process, so it tells a selector from any later one in
+    /// the slot.
     /// Neither the id nor the selector's `data` does: `ray_poll_register`
     /// hands out the first free index, and `malloc` the freed address.
     fn serial(&self, id: i64) -> Option<NonZeroU64> {
