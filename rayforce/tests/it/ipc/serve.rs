@@ -910,7 +910,8 @@ fn ipv6_is_served_on_the_port_the_kernel_picks() {
 }
 
 /// An IPv6 address with a scope, a link-local `[fe80::1%1]`, is refused with
-/// `nyi`: the core's listener takes no scope.
+/// `nyi`: the core's listener takes no scope. The q wire's serve goes through
+/// the same refusal, before either wire binds.
 #[test]
 fn a_scoped_ipv6_address_is_not_served_yet() {
     Runtime::scope(|rt| {

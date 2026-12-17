@@ -909,15 +909,11 @@ impl Wire<'_> {
     /// available to an embedding: a runtime that defines `upd` in Rayfall
     /// and serves a port is an RDB a q publisher can write into.
     ///
-    /// `addr` is what [`std::net::TcpListener::bind`] takes, such as
-    /// `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, and it is tried the same
-    /// way: each address it resolves to in turn, until one is bound. A host
-    /// name is served on the first of its addresses that binds and on no
-    /// other: `"localhost:5010"` may bind `::1` alone, which serves IPv6
-    /// alone, and a peer that dials `127.0.0.1` is then refused; serve
-    /// `"127.0.0.1:5010"` to keep IPv4 peers. Name the interface: `0.0.0.0`
-    /// serves every one, and anyone who reaches the port can run code in the
-    /// runtime.
+    /// `addr`, such as `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, is taken
+    /// and tried as [`ipc::Wire::serve`](crate::ipc::Wire::serve) takes and
+    /// tries it, which says what a host name such as `localhost` binds. Name
+    /// the interface: `0.0.0.0` serves every one, and anyone who reaches the
+    /// port can run code in the runtime.
     ///
     /// Frames arrive only while the loop runs, so the caller keeps calling
     /// [`Poll::run_for`]. The listener lives as long as the loop does; see
@@ -951,8 +947,8 @@ impl Wire<'_> {
     ///   wire, with another password or read-only setting, as the core
     ///   keeps one of each per runtime
     ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
-    ///   or the last address `addr` resolves to is IPv6 with a scope, such
-    ///   as `[fe80::1%1]`, which the core's listener does not take.
+    ///   or `addr` is an IPv6 address with a scope, which
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) refuses too.
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
