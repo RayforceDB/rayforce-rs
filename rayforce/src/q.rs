@@ -944,14 +944,9 @@ impl Wire<'_> {
     ///
     /// - [`ErrorCode::Nyi`]: the port is 0, which rayforce-q refuses
     ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
-    ///   pick the port yourself; or the runtime already serves, on either
-    ///   wire, with another password or read-only setting, as the core
-    ///   keeps one of each per runtime
-    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
-    ///   or the last address `addr` resolves to is IPv6 with a scope, which
-    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) refuses too.
-    /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
-    /// - [`ErrorCode::Range`]: the password is past 253 bytes.
+    ///   pick the port yourself; or the last address `addr` resolves to is
+    ///   IPv6 with a scope, which [`ipc::Wire::serve`](crate::ipc::Wire::serve)
+    ///   refuses too.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
     ///   listen on it, for reasons such as those
     ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives. rayforce-q
@@ -959,6 +954,9 @@ impl Wire<'_> {
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
     ///   listened but its listener did not resolve.
+    /// - The password, or the runtime's earlier serve, is refused for the
+    ///   reasons [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives, with
+    ///   the same codes.
     ///
     /// ```
     /// use rayforce::{q, ErrorCode, Runtime};
