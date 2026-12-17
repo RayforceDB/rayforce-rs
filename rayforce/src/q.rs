@@ -1288,12 +1288,8 @@ impl Subscription {
     /// `api`) or the connection is gone (`io`), in that order
     /// ([`Poll::live_ptr_holding`]).
     fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
-        self.poll.live_ptr_holding(
-            api,
-            self.selector,
-            |id| self.poll.serial(id),
-            &"Q: subscription is closed",
-        )
+        self.poll
+            .live_ptr_holding(api, self.selector, &"Q: subscription is closed")
     }
 
     /// Is the connection still up?

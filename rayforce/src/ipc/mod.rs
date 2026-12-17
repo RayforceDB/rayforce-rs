@@ -741,11 +741,12 @@ impl Connection {
 
     /// The handle, unless the loop it lives in is closed or the core has
     /// closed the connection: a send timed out, the server went away during
-    /// an exchange, or the loop read its hang-up. Its slot may hold another
-    /// connection by then, which this client must never reach: its slot no
-    /// longer holds the connection with this client's [`serial`].
+    /// an exchange, or the loop read its hang-up; either way its slot no
+    /// longer holds the connection with this client's [`serial`]. The slot
+    /// may hold another connection by then, which this client must never
+    /// reach.
     ///
-    /// The loop is asked first ([`Poll::live_ptr_holding`]). From step 1 of
+    /// The loop is asked first ([`Poll::live_ptr_holding_by`]). From step 1 of
     /// [teardown](crate::Runtime::scope) on, its destroy closes every
     /// connection, and the crate refuses every send, a close hook's
     /// included. The core no longer crashes there: since v3.6.0 its destroy
@@ -755,7 +756,7 @@ impl Connection {
     /// hold the teardown up (RayforceDB/rayforce#3000, point (c)), and that
     /// is why the crate refuses.
     fn live_handle(&self) -> Result<i64> {
-        self.poll.live_ptr_holding(
+        self.poll.live_ptr_holding_by(
             "ipc::Connection",
             self.selector,
             serial,
