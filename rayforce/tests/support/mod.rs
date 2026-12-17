@@ -331,6 +331,11 @@ pub(crate) fn pump_until<T>(poll: &Poll, mut f: impl FnMut() -> Option<T>) -> Op
     f()
 }
 
+/// Pump the loop until `f` holds or the budget runs out; whether it held.
+pub(crate) fn pump_until_holds(poll: &Poll, mut f: impl FnMut() -> bool) -> bool {
+    pump_until(poll, || f().then_some(())).is_some()
+}
+
 /// How long [`with_client`] waits for its client. Past any budget a test sets,
 /// so only a client whose server never answers runs into it.
 const CLIENT_WAIT: Duration = Duration::from_secs(60);

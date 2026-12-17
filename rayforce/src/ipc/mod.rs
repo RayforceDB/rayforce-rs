@@ -877,7 +877,7 @@ impl Drop for Connection {
 mod tests {
     use super::*;
     use crate::test_support::ipc::{handshake_peer, silent_peer};
-    use crate::test_support::pump_until;
+    use crate::test_support::pump_until_holds;
     use crate::{ErrorCode, Runtime};
 
     /// A client whose peer hangs up after the handshake, once the loop has
@@ -887,10 +887,10 @@ mod tests {
         let peer = handshake_peer(drop);
         let stale =
             Connection::connect(rt, &format!("127.0.0.1:{peer}"), &ConnectOptions::default())?;
-        pump_until(&rt.poll()?, || {
-            serial(stale.selector.id()).is_none().then_some(())
-        })
-        .expect("the loop never read the hang-up");
+        assert!(
+            pump_until_holds(&rt.poll()?, || serial(stale.selector.id()).is_none()),
+            "the loop never read the hang-up"
+        );
         Ok(stale)
     }
 
@@ -910,6 +910,12 @@ mod tests {
         );
         let refused = stale
             .send_async(1)
+            .expect_err("the stale client reached the next connection");
+        assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
+        // With a deadline: a request that reached the silent peer would
+        // wait on it.
+        let refused = stale
+            .execute_timeout("1", Duration::from_millis(50))
             .expect_err("the stale client reached the next connection");
         assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
         drop(stale);

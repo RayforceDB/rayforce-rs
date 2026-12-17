@@ -921,6 +921,14 @@ fn a_scoped_ipv6_address_is_not_served_yet() {
         let err = poll.ipc().serve(addr, &logged()).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
         assert!(err.to_string().contains("scope"), "{err}");
+        // A nonzero port: q refuses port 0 on its own, with `nyi` too.
+        let addr = std::net::SocketAddrV6::new(link_local, 1, 0, 1);
+        let err = poll
+            .q()
+            .serve(addr, &rayforce::q::ServeOptions::default())
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
+        assert!(err.to_string().contains("scope"), "{err}");
         Ok(())
     })
     .unwrap();

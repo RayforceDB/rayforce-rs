@@ -911,8 +911,9 @@ impl Wire<'_> {
     ///
     /// `addr`, such as `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, is taken
     /// and tried as [`ipc::Wire::serve`](crate::ipc::Wire::serve) takes and
-    /// tries it, which says what a host name such as `localhost` binds. Name
-    /// the interface: `0.0.0.0` serves every one, and anyone who reaches the
+    /// tries it, which says what a host name such as `localhost` binds,
+    /// except port 0, which rayforce-q refuses (see Errors). Name the
+    /// interface: `0.0.0.0` serves every one, and anyone who reaches the
     /// port can run code in the runtime.
     ///
     /// Frames arrive only while the loop runs, so the caller keeps calling
@@ -1995,7 +1996,7 @@ mod tests {
     use super::*;
     use crate::test_support::wire::{q_client_login, q_login};
     use crate::test_support::{
-        free_port, one_client_peer, pump_until, with_client, SERVE_UNIT_PORTS,
+        free_port, one_client_peer, pump_until_holds, with_client, SERVE_UNIT_PORTS,
     };
     use std::io::{ErrorKind, Read};
     use std::thread;
@@ -2024,7 +2025,7 @@ mod tests {
                 )?
                 .attach(&poll)?;
                 assert!(
-                    pump_until(&poll, || (!stale.is_alive()).then_some(())).is_some(),
+                    pump_until_holds(&poll, || !stale.is_alive()),
                     "round {round}: the publisher never went"
                 );
 
