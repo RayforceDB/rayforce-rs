@@ -27,8 +27,8 @@ use support::wire::{
     silent_q_peer, sym_atom, sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
-    install_recording_sync_hook, linger, one_client_peer, pump_until, refusal, with_client,
-    CREATE_SEEN, RECORDING_HOOK,
+    install_recording_sync_hook, linger, one_client_peer, pump_until, pump_until_holds, refusal,
+    with_client, CREATE_SEEN, RECORDING_HOOK,
 };
 
 /// A publisher: handshake, answer one sync request, then push `pushes`.
@@ -89,11 +89,6 @@ impl env::UnaryFn for OnEod {
         UNARY_CALLS.fetch_add(1, Ordering::SeqCst);
         Ok(Value::null())
     }
-}
-
-/// Pump the loop until `f` holds or the budget runs out.
-fn pump_until_holds(poll: &Poll, mut f: impl FnMut() -> bool) -> bool {
-    pump_until(poll, || f().then_some(())).is_some()
 }
 
 // --- Tests ----------------------------------------------------------------

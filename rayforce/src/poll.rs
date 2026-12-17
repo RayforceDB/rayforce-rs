@@ -22,10 +22,11 @@
 //! ```
 
 use std::cell::Cell;
-use std::ffi::{c_void, CStr, CString};
+use std::ffi::{CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs};
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs};
+use std::num::NonZeroU64;
 use std::os::fd::RawFd;
 use std::time::Duration;
 
@@ -240,6 +241,61 @@ impl fmt::Debug for Access {
 pub struct Poll {
     ptr: *mut sys::ray_poll_t,
     _not_send: PhantomData<*mut ()>,
+}
+
+/// A selector the core registered on the loop: its id, a slot the core
+/// hands to the next selector once this one is gone, and its serial, which
+/// no later selector in the slot has (see [`Poll::serial`]). Each is read
+/// from the core when the selector is registered, by
+/// [`Poll::registered`]; an IPC connection reads its own through
+/// `ray_ipc_handle_serial`. [`is_held`](Self::is_held) is the one check
+/// that tells it from a later selector in its slot.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Selector {
+    id: i64,
+    serial: NonZeroU64,
+}
+
+impl Selector {
+    /// The selector slot `id` holds now, by `serial_of`, the core's read of
+    /// a slot's serial; `None` when the slot holds none.
+    pub(crate) fn read(id: i64, serial_of: impl FnOnce(i64) -> Option<NonZeroU64>) -> Option<Self> {
+        serial_of(id).map(|serial| Self { id, serial })
+    }
+
+    /// The slot, which the core reuses once the selector is gone.
+    pub(crate) fn id(self) -> i64 {
+        self.id
+    }
+
+    /// The serial, which no later selector in the slot has.
+    pub(crate) fn serial(self) -> NonZeroU64 {
+        self.serial
+    }
+
+    /// Does its slot still hold this selector, by `serial_of`, the read it
+    /// was made with?
+    pub(crate) fn is_held(self, serial_of: impl FnOnce(i64) -> Option<NonZeroU64>) -> bool {
+        serial_of(self.id) == Some(self.serial)
+    }
+}
+
+/// A listener [`Poll::listen_on`] registered: its selector and the address
+/// it is bound to. The core reuses an id once its listener is closed, and a
+/// listener on the same address can take it, so [`Poll::close_listener`]
+/// closes only the selector itself.
+#[derive(Debug)]
+pub(crate) struct Listening {
+    selector: Selector,
+    addr: SocketAddr,
+}
+
+impl Listening {
+    /// The address the listener is bound to, its port the kernel's choice
+    /// when it was asked for port 0.
+    pub(crate) fn addr(&self) -> SocketAddr {
+        self.addr
+    }
 }
 
 impl std::fmt::Debug for Poll {
@@ -471,17 +527,18 @@ impl Poll {
 
     /// Listen on the first address `addr` resolves to that `bind` takes,
     /// trying each in turn, as std's `TcpListener::bind` does, and answer
-    /// the address the listener is bound to. `bind` listens on one IPv4
-    /// address and answers the listener's selector id. An IPv6 address is
-    /// refused with [`ErrorCode::Nyi`]: the core's listener is IPv4 alone
-    /// (RayforceDB/rayforce#2600). When none is taken, the last refusal is
-    /// the error, naming `api`.
+    /// the listener. `bind` listens on one address and answers the
+    /// listener's selector id. An IPv6 address with a scope, a link-local
+    /// `[fe80::1%1]`, is refused with [`ErrorCode::Nyi`] and not handed to
+    /// `bind`: both wires reach the core's `ray_sock_listen_at`, which
+    /// parses the host with `inet_pton` and sets no scope id. When none is
+    /// taken, the last refusal is the error, naming `api`.
     pub(crate) fn listen_on(
         &self,
         api: &str,
         addr: impl ToSocketAddrs,
-        mut bind: impl FnMut(SocketAddrV4) -> Result<i64>,
-    ) -> Result<SocketAddr> {
+        mut bind: impl FnMut(SocketAddr) -> Result<i64>,
+    ) -> Result<Listening> {
         let addrs = addr.to_socket_addrs().map_err(|e| {
             Error::caused(
                 ErrorCode::Io,
@@ -492,29 +549,39 @@ impl Poll {
         let mut last = None;
         for addr in addrs {
             let tried = match addr {
-                SocketAddr::V4(v4) => match bind(v4) {
-                    // Listening: no other address is tried, whatever the
-                    // address lookup answers.
-                    Ok(id) => {
-                        return self.listener_addr(id).ok_or_else(|| {
-                            Error::msg(
-                                ErrorCode::Other,
-                                format!("{api}: the listener on {v4} did not resolve"),
-                            )
-                        })
-                    }
-                    Err(e) => Err(e),
-                },
-                SocketAddr::V6(v6) => Err(Error::msg(
+                SocketAddr::V6(v6) if v6.scope_id() != 0 => Err(Error::msg(
                     ErrorCode::Nyi,
-                    format!(
-                        "{api}: {v6} is IPv6, and the core listens on IPv4 alone \
-                         (RayforceDB/rayforce#2600)"
-                    ),
+                    format!("{api}: {v6} has a scope, which the core's listener does not take"),
                 )),
+                _ => bind(addr),
             };
             match tried {
-                Ok(bound) => return Ok(bound),
+                // Listening: no other address is tried, whatever the address
+                // lookup answers.
+                Ok(id) => {
+                    let (Some(selector), Some(bound)) =
+                        (self.registered(id), self.listener_addr(id))
+                    else {
+                        // `bind` registered a listener: close it, or the port
+                        // accepts clients until teardown under an earlier
+                        // serve's password, if any, and no guard. Not
+                        // `ray_poll_listener_close`: it reads the port this
+                        // branch may have failed on, and skips rayforce-q's
+                        // listener, which carries no listener mark.
+                        // SAFETY: the runtime's live poll (`live_ptr` held on
+                        // this thread); `id` is what `bind` just registered,
+                        // and an id that does not resolve is left alone.
+                        unsafe { sys::unstable::ray_poll_deregister(self.live_ptr(api)?, id) };
+                        return Err(Error::msg(
+                            ErrorCode::Other,
+                            format!("{api}: the listener on {addr} did not resolve"),
+                        ));
+                    };
+                    return Ok(Listening {
+                        selector,
+                        addr: bound,
+                    });
+                }
                 Err(e) => last = Some(e),
             }
         }
@@ -526,26 +593,66 @@ impl Poll {
         }))
     }
 
+    /// Stop `listener`, which [`listen_on`](Self::listen_on) registered on
+    /// this loop; the connections it accepted stay open. An id that no
+    /// longer holds that listener, by its serial, is left as it is. An error
+    /// naming `api` once the loop is closed.
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "taken whole, so a closed listener cannot be closed again"
+    )]
+    pub(crate) fn close_listener(&self, api: &str, listener: Listening) -> Result<()> {
+        let Listening { selector, .. } = listener;
+        let ptr = self.live_ptr(api)?;
+        if self.holds(selector) {
+            // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on
+            // this thread). The core closes the id only if it is a TCP
+            // listener of the poll, and leaves the connections it accepted.
+            unsafe { sys::ray_poll_listener_close(ptr, selector.id()) };
+        }
+        Ok(())
+    }
+
     /// The address the listener with selector `id` is bound to, its port
     /// the kernel's choice when it was asked for port 0.
     fn listener_addr(&self, id: i64) -> Option<SocketAddr> {
         let fd = self.selector_fd(id)?;
-        // SAFETY: `sockaddr_in` is plain integers, for which zero is valid.
-        let mut sa: libc::sockaddr_in = unsafe { std::mem::zeroed() };
-        let mut len = libc::socklen_t::try_from(std::mem::size_of_val(&sa)).ok()?;
+        // SAFETY: `sockaddr_storage` is plain integers, for which zero is
+        // valid.
+        let mut ss: libc::sockaddr_storage = unsafe { std::mem::zeroed() };
+        let mut len = libc::socklen_t::try_from(std::mem::size_of_val(&ss)).ok()?;
         // SAFETY: `fd` is the live listener's socket, which the core keeps
-        // open while the loop is and this call only reads; `sa` and `len`
-        // are a valid place for an address of `len` bytes. No copy of the
-        // socket is made, so this cannot fail for want of a descriptor.
-        let rc = unsafe { libc::getsockname(fd, (&raw mut sa).cast(), &raw mut len) };
-        // The core listens on IPv4 alone.
-        if rc != 0 || i32::from(sa.sin_family) != libc::AF_INET {
+        // open while the loop is and this call only reads; `ss` and `len`
+        // are a valid place for an address of `len` bytes, room for any
+        // family. No copy of the socket is made, so this cannot fail for
+        // want of a descriptor.
+        let rc = unsafe { libc::getsockname(fd, (&raw mut ss).cast(), &raw mut len) };
+        if rc != 0 {
             return None;
         }
-        Some(SocketAddr::V4(SocketAddrV4::new(
-            Ipv4Addr::from(u32::from_be(sa.sin_addr.s_addr)),
-            u16::from_be(sa.sin_port),
-        )))
+        match i32::from(ss.ss_family) {
+            libc::AF_INET => {
+                // SAFETY: the family says `ss` holds a `sockaddr_in`, which
+                // `sockaddr_storage` is sized and aligned for.
+                let sa = unsafe { &*(&raw const ss).cast::<libc::sockaddr_in>() };
+                Some(SocketAddr::V4(SocketAddrV4::new(
+                    Ipv4Addr::from(u32::from_be(sa.sin_addr.s_addr)),
+                    u16::from_be(sa.sin_port),
+                )))
+            }
+            libc::AF_INET6 => {
+                // SAFETY: the family says `ss` holds a `sockaddr_in6`, which
+                // `sockaddr_storage` is sized and aligned for.
+                let sa = unsafe { &*(&raw const ss).cast::<libc::sockaddr_in6>() };
+                Some(SocketAddr::V6(SocketAddrV6::new(
+                    Ipv6Addr::from(sa.sin6_addr.s6_addr),
+                    u16::from_be(sa.sin6_port),
+                    u32::from_be(sa.sin6_flowinfo),
+                    sa.sin6_scope_id,
+                )))
+            }
+            _ => None,
+        }
     }
 
     /// Raw handle, for the `q_conn_*` calls in [`crate::q`]. An error naming
@@ -555,23 +662,62 @@ impl Poll {
         Ok(self.ptr)
     }
 
-    /// Does selector `id` still resolve, and is it still *the same connection*?
-    ///
-    /// The rx machine deregisters a selector when its peer closes or its frame
-    /// stream goes bad, so this going false *is* the disconnect signal. The
-    /// `data` compare is what makes it a disconnect signal rather than a slot
-    /// probe: `ray_poll_register` hands out the first free index, so an id is
-    /// reused the moment its connection goes away. `q_conn_send` guards itself
-    /// the same way (`q_server.c`: `sel->data != cd`).
-    pub(crate) fn holds(&self, id: i64, data: *mut c_void) -> bool {
-        self.selector(id).is_some_and(|(_, held)| held == data)
+    /// The raw handle, unless the loop is closed (the `Other` refusal of
+    /// [`check_current_for`](Self::check_current_for), naming `api`) or
+    /// this loop no longer [`holds`](Self::holds) `selector` (an `Io`
+    /// refusal, `closed`): what a connection checks before it is used or
+    /// closed.
+    pub(crate) fn live_ptr_holding(
+        &self,
+        api: &str,
+        selector: Selector,
+        closed: &'static &'static str,
+    ) -> Result<*mut sys::ray_poll_t> {
+        self.live_ptr_holding_by(api, || self.holds(selector), closed)
     }
 
-    /// The `data` pointer the rx machine holds for selector `id`, if it
-    /// resolves. This is the per-connection state `q_conn_attach` allocated,
-    /// and doubles as that connection's identity.
-    pub(crate) fn selector_data(&self, id: i64) -> Option<*mut c_void> {
-        self.selector(id).map(|(_, data)| data)
+    /// [`live_ptr_holding`](Self::live_ptr_holding), by `held`, whether the
+    /// caller's selector is still in its slot, by the serial read the
+    /// selector was made with; it runs only once the loop is open, since a
+    /// serial read reaches the loop, which only an open one may.
+    ///
+    /// Off a closed loop the slot reads empty too, so asking `held` first
+    /// would read a closed loop as a gone connection.
+    pub(crate) fn live_ptr_holding_by(
+        &self,
+        api: &str,
+        held: impl FnOnce() -> bool,
+        closed: &'static &'static str,
+    ) -> Result<*mut sys::ray_poll_t> {
+        let ptr = self.live_ptr(api)?;
+        if !held() {
+            return Err(Error::fixed(ErrorCode::Io, closed));
+        }
+        Ok(ptr)
+    }
+
+    /// The serial of the selector `id` holds, a connection or a listener, if
+    /// it resolves: the core's count, set by `ray_poll_register` and never
+    /// repeated in the process, so it tells a selector from any later one in
+    /// the slot.
+    /// Neither the id nor the selector's `data` does: `ray_poll_register`
+    /// hands out the first free index, and `malloc` the freed address.
+    fn serial(&self, id: i64) -> Option<NonZeroU64> {
+        self.selector(id)
+            .and_then(|(_, serial)| NonZeroU64::new(serial))
+    }
+
+    /// The selector `id` holds, read once it is registered on this loop;
+    /// `None` when `id` does not resolve.
+    pub(crate) fn registered(&self, id: i64) -> Option<Selector> {
+        Selector::read(id, |id| self.serial(id))
+    }
+
+    /// Does `selector`'s slot still hold it, by this loop's own serial read,
+    /// as [`registered`](Self::registered) made it? False once the loop is
+    /// closed.
+    pub(crate) fn holds(&self, selector: Selector) -> bool {
+        selector.is_held(|id| self.serial(id))
     }
 
     /// The socket of selector `id`, if it resolves. The core owns it and
@@ -583,9 +729,9 @@ impl Poll {
             .filter(|fd| *fd >= 0)
     }
 
-    /// Selector `id`'s socket and `data`, copied out, if the loop is open on
+    /// Selector `id`'s socket and serial, copied out, if the loop is open on
     /// this thread and `id` resolves.
-    fn selector(&self, id: i64) -> Option<(i64, *mut c_void)> {
+    fn selector(&self, id: i64) -> Option<(i64, u64)> {
         if !self.is_current() {
             return None;
         }
@@ -598,6 +744,95 @@ impl Poll {
         // SAFETY: a non-null selector is registered in the live poll, which
         // owns it until a deregister, and none runs during this copy.
         let sel = unsafe { &*sel };
-        Some((sel.fd, sel.data))
+        Some((sel.fd, sel.serial))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ipc::serve::listen;
+    use crate::Runtime;
+    use std::net::TcpStream;
+
+    /// A listener the core dropped under the crate frees its id, and Rayfall's
+    /// own `.sys.listen` on the same address takes it. Closing the first
+    /// listener's `Listening` leaves that one serving.
+    #[test]
+    fn closing_a_listener_leaves_a_later_one_in_its_id() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            let first = poll.listen_on("test", "127.0.0.1:0", listen)?;
+            let (id, addr) = (first.selector.id(), first.addr());
+            // SAFETY: the runtime's live poll, on its thread; `id` is the
+            // listener just registered, closed once here.
+            unsafe { sys::ray_poll_listener_close(poll.live_ptr("test")?, id) };
+            let later = listen(addr)?;
+            assert_eq!(later, id, "the core reuses the freed id");
+
+            poll.close_listener("test", first)?;
+            assert!(
+                TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_ok(),
+                "closing the first listener closed the later one on {addr}"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// Listen with `listen` on 127.0.0.1 at `port`, then zero the new
+    /// listener's serial, so the read [`Poll::listen_on`] makes after `bind`
+    /// finds none. Asserts that `listen_on` fails with "did not resolve" and
+    /// that the port no longer accepts a connection.
+    fn assert_unresolved_listener_closed(
+        poll: &Poll,
+        port: u16,
+        listen: impl Fn(SocketAddr) -> Result<i64>,
+    ) {
+        let mut bound = None;
+        let err = poll
+            .listen_on("test", ("127.0.0.1", port), |addr| {
+                let id = listen(addr)?;
+                bound = poll.listener_addr(id);
+                // SAFETY: the runtime's live poll, on its thread; `id` is the
+                // listener just registered, so it resolves.
+                let sel = unsafe { sys::unstable::ray_poll_get(poll.live_ptr("test")?, id) };
+                // SAFETY: a resolved selector, which the poll owns until a
+                // deregister; nothing else reads it during the write.
+                unsafe { (*sel).serial = 0 };
+                Ok(id)
+            })
+            .expect_err("a listener without a serial does not resolve");
+        let addr = bound.expect("the listener had an address");
+        assert!(err.to_string().contains("did not resolve"), "{err}");
+        assert!(
+            TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
+            "the port on {addr} still accepts after listen_on failed"
+        );
+    }
+
+    /// A native listener `bind` registered and `listen_on` then failed to
+    /// resolve is closed before the error, so its port does not go on
+    /// accepting clients nothing guards.
+    #[test]
+    fn a_native_listener_that_does_not_resolve_is_closed() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            assert_unresolved_listener_closed(&poll, 0, listen);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// As above, for rayforce-q's listener.
+    #[test]
+    fn a_q_listener_that_does_not_resolve_is_closed() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            let port = crate::test_support::free_port(crate::test_support::SERVE_UNIT_PORTS);
+            assert_unresolved_listener_closed(&poll, port, |addr| poll.q().listen(addr));
+            Ok(())
+        })
+        .unwrap();
     }
 }

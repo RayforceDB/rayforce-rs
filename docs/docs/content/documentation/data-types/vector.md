@@ -168,8 +168,9 @@ assert_eq!(i64::try_from(&rt.eval("(sum xs)")?)?, 4); // the engine skips the nu
 # }).unwrap();
 ```
 
-`set` and `push` write a null through the core's set-null call, so the core
-counts it as null; `set_null(idx)` does the same:
+A null that `set` or `push` writes is a null to the core too, as the core's
+own write raises the vector's null flag when it copies one; `set_null(idx)`
+writes one at an index:
 
 ```rust
 # use rayforce::types::{Vector, I64};

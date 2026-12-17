@@ -109,10 +109,11 @@ extern "C" {
     /// message that is not a table, this is `q_decode`. Since rayforce-q 2.5.0.
     /// Engine thread only.
     ///
-    /// In rayforce-q 2.7.0 the projected table's text columns are not turned
-    /// into `RAY_STR` vectors as `q_decode` turns them: a general list of char
-    /// vectors stays a `RAY_LIST` of string atoms, and a single char vector
-    /// (every cell one character) fails the table build.
+    /// The projected table's text columns are not turned into `RAY_STR`
+    /// vectors as `q_decode` turns them: a general list of char vectors stays
+    /// a `RAY_LIST` of string atoms, and a single char vector (every cell one
+    /// character) fails the table build
+    /// ([RayforceDB/rayforce-q#98](https://github.com/RayforceDB/rayforce-q/issues/98)).
     pub fn q_decode_cols(
         resp: *mut u8,
         resp_len: i64,

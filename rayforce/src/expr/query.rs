@@ -4,12 +4,11 @@
 //! `(select dict)` and evaluated; `update`/`insert`/`upsert` call the core
 //! query builtins directly. Mirrors `rayforce-py/types/table.py`.
 
-use std::collections::HashSet;
-
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::expr::Operation;
 use crate::expr::{col, Expr, Node};
 use crate::runtime::eval_value;
+use crate::types::table::DistinctNames;
 use crate::types::Sym;
 use crate::types::{Dict, Kind, Table, Vector};
 use crate::value::Value;
@@ -55,27 +54,21 @@ fn dag_rewrite(e: &Expr) -> Expr {
 /// (src/ops/query.c).
 const CLAUSES: [&str; 7] = ["from", "where", "by", "take", "asc", "desc", "nearest"];
 
-/// Refuse with `Domain` a column name a query dict cannot carry: a clause
-/// word, whose column the core would skip or read as the clause, and a name
-/// used twice, which the core's dict keeps twice (RayforceDB/rayforce#2607;
-/// drop that half at the core bump that refuses it, #89).
-fn refuse_column_names<'a>(api: &str, names: impl IntoIterator<Item = &'a String>) -> Result<()> {
-    let mut seen = HashSet::new();
-    for name in names {
-        if CLAUSES.contains(&name.as_str()) {
-            return Err(Error::msg(
-                ErrorCode::Domain,
-                format!("{api}: {name:?} is a clause of the query, not a column name"),
-            ));
-        }
-        if !seen.insert(name) {
-            return Err(Error::msg(
-                ErrorCode::Domain,
-                format!("{api}: the column name {name:?} is used twice"),
-            ));
-        }
+/// Refuse with `Domain` a clause word as a column name: the core would skip
+/// its column or read it as the clause. A name used twice the core's
+/// `select` refuses itself (RayforceDB/rayforce#2607); `Update` refuses it
+/// with [`DistinctNames`].
+fn refuse_clause_words<'a>(api: &str, names: impl IntoIterator<Item = &'a String>) -> Result<()> {
+    match names
+        .into_iter()
+        .find(|name| CLAUSES.contains(&name.as_str()))
+    {
+        Some(name) => Err(Error::msg(
+            ErrorCode::Domain,
+            format!("{api}: {name:?} is a clause of the query, not a column name"),
+        )),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// `e` in the engine's form for the select/DAG path.
@@ -125,7 +118,7 @@ impl<'a> QueryDict<'a> {
     /// The dict: the names as a symbol vector, the values as a list.
     fn finish(self) -> Result<Value<Dict>> {
         let keys = Value::<Vector<Sym>>::names(&self.keys)?.into_any();
-        Value::dict_of_distinct_keys(keys, Value::list(&self.vals)?.into_any())
+        Value::dict_skipping_key_check(keys, Value::list(&self.vals)?.into_any())
     }
 }
 
@@ -405,8 +398,8 @@ impl Select {
 
     /// Build the select dict AST.
     fn compile_dict(&self) -> Result<Value<Dict>> {
-        refuse_column_names("select", self.proj.iter().map(|(n, _)| n))?;
-        refuse_column_names("select", self.by.iter().map(|(n, _)| n))?;
+        refuse_clause_words("select", self.proj.iter().map(|(n, _)| n))?;
+        refuse_clause_words("select", self.by.iter().map(|(n, _)| n))?;
         let mut dict = QueryDict::default();
         for (name, expr) in &self.proj {
             dict.push(name, lower_query_expr(expr)?);
@@ -563,7 +556,11 @@ impl Update {
     }
 
     fn compile_dict(&self) -> Result<Value<Dict>> {
-        refuse_column_names("update", self.sets.iter().map(|(n, _)| n))?;
+        refuse_clause_words("update", self.sets.iter().map(|(n, _)| n))?;
+        let mut distinct = DistinctNames::with_capacity(self.sets.len());
+        for (name, _) in &self.sets {
+            distinct.insert("update", name)?;
+        }
         let mut dict = QueryDict::default();
         for (name, expr) in &self.sets {
             dict.push(name, lower_query_expr(expr)?);
@@ -784,34 +781,11 @@ impl Value<Table> {
         // `ray_insert`, which borrows its `n` forms (the header); both are
         // live until the call returns.
         let r = unsafe { sys::ray_insert(args.as_mut_ptr(), 2) };
+        // Values that add different row counts the core refuses with
+        // `Length` (RayforceDB/rayforce#2606).
         // SAFETY: `ray_insert` answers an owned value (maybe lazy) or error, not
         // yet used, on this thread: what `owned_materialized` takes.
-        let t: Self = unsafe { owned_materialized(r) }?.try_into()?;
-        // The core's `insert` appends what each value holds, so values that
-        // add different row counts leave a table whose columns disagree on
-        // its row count (RayforceDB/rayforce#2606). How many rows a value
-        // adds is the core's rule (a list column boxes a whole value as one
-        // cell), so the check reads the table it built. Drop it at the core
-        // bump that refuses them (#89).
-        t.check_rows_added(op, self.nrows())?;
-        Ok(t)
-    }
-
-    /// Refuse with `Length` this table, which an insert built from one of
-    /// `before` rows, when its columns gained different row counts.
-    fn check_rows_added(&self, op: &str, before: usize) -> Result<()> {
-        let columns = self.columns()?;
-        let mut added = columns.iter().map(|c| c.count().saturating_sub(before));
-        let Some(first) = added.next() else {
-            return Ok(());
-        };
-        match added.find(|&n| n != first) {
-            None => Ok(()),
-            Some(other) => Err(Error::msg(
-                ErrorCode::Length,
-                format!("{op}: a column gains {other} rows where the first gains {first}"),
-            )),
-        }
+        unsafe { owned_materialized(r) }?.try_into()
     }
 
     /// Insert or update rows given column-wise, returning the new table;

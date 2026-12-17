@@ -2,6 +2,8 @@
 //! paired with a list of equal-length column vectors, with its construction
 //! and accessors. Queries are in `expr/query.rs`, files in `io/`.
 
+use std::collections::HashSet;
+
 use crate::error::{check, Error, ErrorCode, Result};
 use crate::raw;
 use crate::runtime::assert_on_runtime_thread;
@@ -9,6 +11,33 @@ use crate::text::{Text, TextBuf};
 use crate::types::Table;
 use crate::value::Value;
 use rayforce_sys as sys;
+
+/// The column names a table or an `update` gives, so far: a name given a
+/// second time is refused with `Domain`, as the core does not always refuse
+/// it. `ray_table_add_col`, which builds a table from columns, keeps both
+/// columns, so a read finds the first and `update` writes every one. The
+/// core's `update` refuses a name set twice only for a column the table
+/// lacks: one the table holds it writes with the first expression and
+/// drops the second (RayforceDB/rayforce#3000, point (d)).
+pub(crate) struct DistinctNames<'a>(HashSet<&'a str>);
+
+impl<'a> DistinctNames<'a> {
+    /// Room for `n` names.
+    pub(crate) fn with_capacity(n: usize) -> Self {
+        Self(HashSet::with_capacity(n))
+    }
+
+    /// Take `name`, refused with `Domain` naming `api` when it came before.
+    pub(crate) fn insert(&mut self, api: &str, name: &'a str) -> Result<()> {
+        if self.0.insert(name) {
+            return Ok(());
+        }
+        Err(Error::msg(
+            ErrorCode::Domain,
+            format!("{api}: the column name {name:?} is used twice"),
+        ))
+    }
+}
 
 impl Value<Table> {
     // ---- construction ----
@@ -146,20 +175,19 @@ impl Value<Table> {
                 format!("table: {} names but {} columns", names.len(), columns.len()),
             ));
         }
-        // The core keeps an empty or repeated name: a read finds the first
-        // column of a name, `update` writes every one, and the empty name
-        // has no literal to read it by (RayforceDB/rayforce#2607). Drop this
-        // check at the core bump that refuses them (#89).
-        let mut seen = std::collections::HashSet::with_capacity(names.len());
+        // The core's `table` refuses an empty or repeated name
+        // (RayforceDB/rayforce#2607), but `ray_table_add_col`, which builds
+        // this one, keeps it: the empty name has no literal to read it by,
+        // and `DistinctNames` says what a repeat does.
+        let mut distinct = DistinctNames::with_capacity(names.len());
         for name in names.iter().map(AsRef::as_ref) {
-            let refused = if name.is_empty() {
-                "a column name is empty".to_owned()
-            } else if !seen.insert(name) {
-                format!("the column name {name:?} is used twice")
-            } else {
-                continue;
-            };
-            return Err(Error::msg(ErrorCode::Domain, format!("table: {refused}")));
+            if name.is_empty() {
+                return Err(Error::fixed(
+                    ErrorCode::Domain,
+                    &"table: a column name is empty",
+                ));
+            }
+            distinct.insert("table", name)?;
         }
         for (i, c) in columns.iter().enumerate() {
             if !c.is_vec_or_list() {
@@ -347,6 +375,12 @@ impl Value<Table> {
             .collect()
     }
 
+    /// Refuse with [`ErrorCode::Oom`] a column name with no text, which the
+    /// core answers when it cannot make a lazily loaded symbol's text.
+    pub(crate) fn refuse_textless_names(&self) -> Result<()> {
+        self.column_names().map(drop)
+    }
+
     /// The column named `name`, a new handle to it of unknown kind:
     /// `.try_into()` types it. With a name used twice, the first such
     /// column.
@@ -470,6 +504,20 @@ unsafe fn column_answer(col: raw::Raw) -> Result<Option<Value>> {
 mod tests {
     use super::*;
     use crate::Runtime;
+
+    #[test]
+    fn an_empty_column_name_is_refused_with_an_error_held_inline() {
+        Runtime::scope(|_rt| {
+            let empty = Value::table(["", "b"], [[1i64], [1]]).unwrap_err();
+            assert_eq!(empty.to_string(), "domain: table: a column name is empty");
+            assert!(
+                empty.is_inline(),
+                "its message is fixed, so it allocates nothing"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
 
     // A name with no text is what `ray_sym_str` answers when the core cannot
     // make a lazily loaded symbol's text, out of memory. `ray_table_add_col`

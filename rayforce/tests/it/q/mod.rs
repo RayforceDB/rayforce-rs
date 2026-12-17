@@ -595,13 +595,14 @@ fn decode_response_cols_gives_a_keyed_tables_text_columns_as_decode_response_doe
     .unwrap();
 }
 
-/// rayforce-q 2.7.0's `q_decode_cols` builds its table without the text-column
-/// step `q_decode` takes, and the Rust side can only convert what it gets back.
-/// A text column whose every cell is one character travels as one char vector,
-/// which that table build refuses. When rayforce-q fixes it, this fails: update
-/// the `decode_response_cols` docs and flip the assertion.
+/// rayforce-q's `q_decode_cols` builds its table without the text-column step
+/// `q_decode` takes (RayforceDB/rayforce-q#98), and the Rust side can only
+/// convert what it gets back. A text column whose every cell is one character
+/// travels as one char vector, which that table build refuses. When
+/// rayforce-q fixes it, this fails: update the `decode_response_cols` docs and
+/// flip the assertion.
 #[test]
-fn decode_response_cols_cannot_project_a_one_character_text_column_on_rayforce_q_2_7_0() {
+fn decode_response_cols_cannot_project_a_one_character_text_column() {
     Runtime::scope(|rt| {
         let m = msg(&table(
             &["seq", "c"],
@@ -942,12 +943,11 @@ fn connect_refuses_a_keepalive_budget_past_the_c_int() {
     .unwrap();
 }
 
-/// The core sets the idle time to half the budget in whole seconds and
-/// ignores the kernel's refusal, and Linux refuses an idle time past
-/// 32,767 s: from a 65,536 s budget the first probe silently waits the
-/// system's own idle time. The crate refuses that budget on every platform.
+/// The core caps each probe's wait at 32,767 s, the longest Linux takes
+/// (RayforceDB/rayforce#2587), so a budget whose half passes it is taken,
+/// up to the `c_int` milliseconds the core reads.
 #[test]
-fn connect_refuses_a_keepalive_budget_whose_idle_time_passes_32767_s() {
+fn connect_takes_a_keepalive_budget_up_to_the_c_int() {
     Runtime::scope(|rt| {
         let connect = |budget: Duration| {
             let opts = q::ConnectOptions::default()
@@ -955,26 +955,21 @@ fn connect_refuses_a_keepalive_budget_whose_idle_time_passes_32767_s() {
                 .connect_timeout(Duration::from_secs(2));
             q::Connection::connect(rt, "127.0.0.1:1", &opts).unwrap_err()
         };
-        // 65,535,999 ms: an idle time of 32,767 s, the most Linux takes.
-        let last = connect(Duration::from_millis(65_535_999));
-        assert_eq!(
-            last.code(),
-            ErrorCode::Io,
-            "connects, then finds no peer: {last}"
-        );
-        // 65,536 s, and a hair under it that rounds up to the millisecond.
+        // 65,536 s, whose half passes 32,767 s, and the longest the core reads.
         for budget in [
             Duration::from_secs(65_536),
-            Duration::from_millis(65_535_999) + Duration::from_nanos(1),
+            Duration::from_millis(i32::MAX as u64),
         ] {
             let err = connect(budget);
-            assert_eq!(err.code(), ErrorCode::Range, "{budget:?}: {err}");
-            let shown = err.to_string();
-            assert!(
-                shown.contains("keepalive") && shown.contains("32767 s"),
-                "{budget:?}: {shown}"
+            assert_eq!(
+                err.code(),
+                ErrorCode::Io,
+                "{budget:?}: connects, then finds no peer: {err}"
             );
         }
+        let err = connect(Duration::from_millis(i32::MAX as u64 + 1));
+        assert_eq!(err.code(), ErrorCode::Range, "{err}");
+        assert!(err.to_string().contains("keepalive budget"), "{err}");
         Ok(())
     })
     .unwrap();

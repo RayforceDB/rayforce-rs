@@ -36,7 +36,7 @@ pub(crate) mod kinds;
 pub(crate) mod lambda;
 mod list;
 mod scalars;
-mod table;
+pub(crate) mod table;
 pub(crate) mod vector;
 
 pub use crate::value::WithCapacity;

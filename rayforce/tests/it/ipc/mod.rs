@@ -21,7 +21,7 @@ use std::process::{Child, Command};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use support::ipc::{answer_handshake, handshake_peer, late_peer, silent_peer};
-use support::{free_port, pump_until, IPC_PORTS};
+use support::{free_port, pump_until_holds, IPC_PORTS};
 
 fn binary_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("RAYFORCE_BINARY") {
@@ -618,18 +618,6 @@ fn spawn_hangup_peer() -> u16 {
     handshake_peer(drop)
 }
 
-/// The handle of every connection open in the runtime's event loop. A test
-/// that the next connection does not reach a stale client compares these
-/// before and after, to know the next one took the stale client's slot.
-fn open_handles(rt: &Runtime) -> rayforce::Result<Vec<i64>> {
-    let handles: Value<Vector<I64>> = rt.eval("(at (.ipc.handles) 'handle)")?.try_into()?;
-    Ok(handles.iter().filter_map(I64::get).collect())
-}
-
-/// The message for a next connection that landed in another slot than the
-/// stale client's, which leaves the test with nothing to test.
-const NOT_THE_SAME_SLOT: &str = "the next connection did not take the stale client's slot";
-
 #[test]
 fn a_failed_send_async_reports_the_cores_code() {
     Runtime::scope(|rt| {
@@ -825,125 +813,6 @@ fn a_server_error_leaves_the_connection_open() {
     .unwrap();
 }
 
-#[test]
-fn a_timed_out_client_does_not_reach_the_next_connection() {
-    // The expiry frees the client's slot in the poll, and the next connection
-    // takes it, so the stale client's handle now names that one. Sending on
-    // it would deliver to the wrong server, and dropping it would close a
-    // connection someone else holds.
-    let bin = require_binary!();
-    let port = free_port(IPC_PORTS);
-    let _server = spawn_server(&bin, port);
-
-    Runtime::scope(|rt| {
-        let silent = silent_peer();
-        let stale = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{silent}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        let slot = open_handles(rt)?;
-        assert!(stale
-            .execute_timeout("(+ 1 2)", Duration::from_millis(100))
-            .is_err());
-
-        let live = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{port}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
-        assert!(stale.execute("(+ 1 2)").is_err());
-        drop(stale);
-        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn a_client_whose_server_died_does_not_reach_the_next_connection() {
-    // The same hazard without a deadline: when the peer is gone, the exchange
-    // reads its EOF, or its write fails, and either way the core deregisters
-    // the connection, freeing the slot.
-    let bin = require_binary!();
-    let second = free_port(IPC_PORTS);
-    let _second = spawn_server(&bin, second);
-
-    Runtime::scope(|rt| {
-        let first = free_port(IPC_PORTS);
-        let server = spawn_server(&bin, first);
-        let stale = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{first}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        let slot = open_handles(rt)?;
-        drop(server);
-        assert!(stale.execute("(+ 1 2)").is_err());
-
-        let live = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{second}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
-        let e = stale
-            .execute("(+ 1 2)")
-            .expect_err("the stale client reached the next connection");
-        assert_eq!(e.code(), ErrorCode::Io, "{e}");
-        drop(stale);
-        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn a_client_the_loop_closed_does_not_reach_the_next_connection() {
-    // The client never sends after its peer hangs up: the loop reads the EOF
-    // and closes the connection, so nothing on the client's side saw it go.
-    let bin = require_binary!();
-    let port = free_port(IPC_PORTS);
-    let _server = spawn_server(&bin, port);
-
-    Runtime::scope(|rt| {
-        let stale = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{}", spawn_hangup_peer()),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        let slot = open_handles(rt)?;
-        let poll = rt.poll()?;
-        pump_until(&poll, || open_handles(rt).ok()?.is_empty().then_some(()))
-            .expect("the loop closes the connection its peer hung up");
-
-        let live = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{port}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
-        // Refused with the core's own code for a closed connection, as a send
-        // that reached the core would have been.
-        let e = stale
-            .execute("(+ 1 2)")
-            .expect_err("the stale client reached the next connection");
-        assert_eq!(e.code(), ErrorCode::Io, "{e}");
-        assert_eq!(e.code().as_str(), "io");
-        drop(stale);
-        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
-        Ok(())
-    })
-    .unwrap();
-}
-
 // --- A read-only connection -------------------------------------------------
 
 /// How many `(mark …)` calls a peer's pushes made.
@@ -970,10 +839,10 @@ fn pushing_peer(write: &'static str) -> u16 {
 
 /// Run the poll until the peers' pushes made `n` marks.
 fn pump_until_marked(poll: &rayforce::Poll, n: usize) {
-    let marked = pump_until(poll, || {
-        (MARKS.load(std::sync::atomic::Ordering::SeqCst) >= n).then_some(())
+    let marked = pump_until_holds(poll, || {
+        MARKS.load(std::sync::atomic::Ordering::SeqCst) >= n
     });
-    assert!(marked.is_some(), "the peer's pushes never ran");
+    assert!(marked, "the peer's pushes never ran");
 }
 
 /// A runtime that only connects out runs what a read-only connection's peer

@@ -128,6 +128,32 @@ fn a_lambda_cached_in_a_thread_local_is_built_again_in_the_next_scope() {
     );
 }
 
+/// What a scope sets through `.ipc.txlimit` and `.ipc.transport` ends with
+/// its runtime: the next scope starts with the core's defaults
+/// (RayforceDB/rayforce#2341).
+#[test]
+fn ipc_settings_made_in_one_scope_are_the_defaults_in_the_next() {
+    fn read(rt: &Runtime) -> rayforce::Result<(String, String)> {
+        Ok((
+            rt.eval("(.ipc.txlimit)")?.to_string(),
+            rt.eval("(.ipc.transport)")?.to_string(),
+        ))
+    }
+    let defaults = Runtime::scope(|rt| {
+        let defaults = read(rt)?;
+        rt.eval("(.ipc.txlimit 8388608 64)")?;
+        rt.eval("(.ipc.transport 'tcp)")?;
+        let set = read(rt)?;
+        assert!(
+            set.0 != defaults.0 && set.1 != defaults.1,
+            "the settings did not take: {set:?} against {defaults:?}"
+        );
+        Ok(defaults)
+    })
+    .unwrap();
+    assert_eq!(Runtime::scope(read).unwrap(), defaults);
+}
+
 thread_local! {
     static CACHED: RefCell<Option<Value<Vector<I64>>>> = const { RefCell::new(None) };
 }
@@ -229,6 +255,43 @@ fn a_close_hook_can_keep_its_argument_in_a_thread_local() {
     );
 }
 
+/// A Rayfall close hook that sends synchronously on its own closing
+/// connection crashed the process (RayforceDB/rayforce#2365): neither the
+/// peer hanging up nor the loop closing at teardown does now. At teardown
+/// the send still goes out and waits for its answer, so that peer answers:
+/// a silent one would hold teardown up for good.
+#[test]
+fn a_close_hook_that_sends_on_its_own_connection_leaves_the_process_up() {
+    in_child!(
+        "a_close_hook_that_sends_on_its_own_connection_leaves_the_process_up",
+        || {
+            const HOOK: &str =
+                "(set .ipc.on.close (fn [h] (set hook_ran true) (.ipc.send h \"(+ 1 1)\")))";
+            let hangs_up = ipc::handshake_peer(drop);
+            let answers = ipc::late_peer();
+            Runtime::scope(|rt| {
+                let poll = rt.poll()?;
+                rt.eval(HOOK)?;
+                rt.eval(&format!("(set hung (.ipc.open \"127.0.0.1:{hangs_up}\"))"))?;
+                assert!(
+                    support::pump_until_holds(&poll, || {
+                        rt.get_global("hook_ran").is_ok_and(|v| !v.is_null())
+                    }),
+                    "the peer hung up, and the hook did not run"
+                );
+                // Still open when the closure returns, so teardown closes it.
+                rt.eval(&format!("(set kept (.ipc.open \"127.0.0.1:{answers}\"))"))?;
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(
+                Runtime::scope(|rt| i64::try_from(&rt.eval("(+ 1 1)")?)).unwrap(),
+                2
+            );
+        },
+    );
+}
+
 #[test]
 fn a_panic_in_the_closure_closes_its_connections_and_propagates() {
     in_child!(
@@ -286,11 +349,13 @@ fn refused_by<T>(result: &rayforce::Result<T>, api: &str) -> bool {
 struct LateLoop {
     poll: Poll,
     client: Option<rayforce::ipc::Connection>,
+    server: Option<rayforce::ipc::Server>,
 }
 
 impl Drop for LateLoop {
     fn drop(&mut self) {
         let client = self.client.take().unwrap();
+        let server = self.server.take().unwrap();
         let seen = vec![
             ("the poll is not current", !self.poll.is_current()),
             (
@@ -331,6 +396,10 @@ impl Drop for LateLoop {
                     "ipc::Connection",
                 ),
             ),
+            (
+                "closing the server fails, naming it",
+                refused_by(&server.close(), "ipc::Server::close"),
+            ),
             ("values still build", support::runtime_on_this_thread()),
         ];
         drop(client);
@@ -357,6 +426,11 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
                             &format!("127.0.0.1:{peer}"),
                             &rayforce::ipc::ConnectOptions::default(),
                         )?),
+                        server: Some(
+                            rt.poll()?
+                                .ipc()
+                                .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())?,
+                        ),
                     };
                     LATE_LOOP.with(|l| *l.borrow_mut() = Some(late));
                     Ok(())
@@ -366,7 +440,7 @@ fn a_poll_and_a_client_kept_past_their_loop_refuse_to_touch_it() {
             .join()
             .unwrap();
             let seen = LATE_CALLS.lock().unwrap();
-            assert_eq!(seen.len(), 7, "the kept handles were dropped: {seen:?}");
+            assert_eq!(seen.len(), 8, "the kept handles were dropped: {seen:?}");
             let failed: Vec<_> = seen.iter().filter(|(_, held)| !held).collect();
             assert!(failed.is_empty(), "checks that did not hold: {failed:?}");
             assert_eq!(

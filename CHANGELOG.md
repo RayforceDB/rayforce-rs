@@ -3,6 +3,154 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
+## 2.0.0-beta.2 - 2026-12-17
+
+### Added
+
+- **Breaking: `ipc::Wire::serve` and `q::Wire::serve` listen on IPv6 (#89).**
+  An address such as `[::1]:5000` is served, IPv6 alone, `[::]` too, where
+  both wires refused it with `Nyi` (RayforceDB/rayforce#2600); `local_addr`
+  reports it. On the native wire, port 0 is the core's own pick, where the
+  crate picked a port on a socket of its own, handed it to the core and
+  retried when another socket took it in between. The q wire still refuses
+  port 0 with `Nyi` (RayforceDB/rayforce-q#80). An IPv6 address with a
+  scope, such as `[fe80::1%1]`, is still refused with `Nyi`, as the core's
+  listener does not take one.
+  Still compiles, and does something else: a host name is served on the
+  first of its addresses that binds, so `serve("localhost:5000", ..)` may
+  bind `::1` alone, where `::1` was refused and `127.0.0.1` served, and a
+  client that dials `127.0.0.1` is then refused. Serve `127.0.0.1:5000` to
+  keep IPv4 clients.
+- **`ipc::Server::close` stops a native server listening (#89).** The port is
+  free again once it returns, where the socket stayed open until the runtime
+  ended, dropped server or not. A client already accepted is still served,
+  under the guard, until the runtime ends, so the runtime cannot
+  `ipc::Wire::serve` again before then. It calls the core's new
+  `ray_poll_listener_close`. A `q::Listener` has no `close` yet. That waits
+  for rayforce-q to mark its listener, so a close goes through the same call.
+
+### Changed
+
+- **Breaking: the vendored core is v3.6.0 (`518d7d1`), from v3.5.0
+  (`61a56d8`) (#89).** `CORE_VERSION` is `3.6.0` and `.sys.build` reports it.
+  The core's own notes list what changed in Rayfall; most of its breaking
+  changes make a query answer as the direct call does. Four reach code that
+  did not change: a table or dict that names a column or key twice, or names
+  one empty, is refused with `Domain` wherever the core builds one (`table`,
+  `dict`, `xcol`, a CSV read, a decode); an `insert` whose columns add
+  different row counts fails with `Length` and leaves the table as it was; an
+  append of a type's null value is a null from the start, where the core's
+  `nil?`, `sum` and printing read it as a value until another cell was nulled;
+  and `date` and `time` read the clock only for the atom `0` and are a `Type`
+  error for anything but it or a temporal value, `(date 'local)` included.
+  rayforce-q stays at 2.7.1.
+  Still compiles, and does something else: all but the null append now fail,
+  with `Domain`, `Length` or `Type`. Give every column or key a non-empty
+  name of its own, insert the same number of rows into every column, and pass
+  `date` and `time` `0` or a temporal value.
+- **Breaking: a bound handler shows the name it was bound under (#89).** The
+  value of a handler bound as `upper` displays as `<upper>`, where it
+  displayed as `<.upper>`, and a call with the wrong number of arguments
+  fails with `upper: takes 1 argument, got 2`, where it named `.upper`. The
+  binder put the `.` there so that `pmap` would not run the handler on its
+  workers; the core now runs there only the builtins it registered itself
+  (RayforceDB/rayforce#2577). `pmap` still calls a handler as `map` does.
+  Still compiles: code that matched `<.upper>` or a `.upper:` message
+  reads `<upper>` and `upper:`.
+- **The `Select` builder leaves a column name used twice to the core (#89).**
+  `Select::execute` still fails with `Domain`, now with the core's message:
+  ``select: duplicate column name `x` ``, or `by-dict has duplicate key` for
+  a `by` name given twice, where it read `the column name "x" is used twice`
+  (RayforceDB/rayforce#2607). `Update::execute` keeps the crate's refusal
+  and message for a `set` name given twice: the core's `update` refuses it
+  only for a column the table lacks, and for one the table holds keeps the
+  first expression. A clause word as a column name is still refused by both
+  builders.
+- **`Table::insert_row` and `insert_columns` leave uneven columns to the core
+  (#89).** Values that add different row counts still fail with `Length`, the
+  table unchanged, now with the core's message, where the crate's read
+  `a column gains 1 rows where the first gains 2`
+  (RayforceDB/rayforce#2606).
+- **No copy of a password outlives its use (#89).** The core now clears its
+  own copies, as the crate already cleared its: a client's login buffer once
+  the handshake is over, a server's copy of each login once it is checked, and
+  the password `ServeOptions::password` set when the loop closes
+  (RayforceDB/rayforce#2589).
+- **`q::Keepalive::Budget` takes a budget of 65,536 s or more (#89).**
+  `connect` refused one with `Range`, because Linux refused the first probe's
+  wait, half the budget, and the core ignored that, leaving the system's
+  two-hour default. The core now caps each wait at 32,767 s on every platform
+  (RayforceDB/rayforce#2587), so a silent peer is found dead before such a
+  budget runs out. A budget past `i32::MAX` milliseconds is still `Range`.
+- **Breaking: an empty or over-long `Splayed` or `Parted` path is `Domain`,
+  where it was `Range` (#89).** The core now checks every path a save builds
+  before it writes one, and names the longest that fits the table:
+  `.db.splayed.set path is empty or too long, got 1012 bytes (at most 1011
+  for this table)` (RayforceDB/rayforce#2588). The crate's own check, now
+  gone, counted a path as given; the core counts it as the kernel walks it,
+  with symlinks expanded, so a save under macOS's `/var` that passed the
+  crate's check and then failed with `Io` part way is now refused before it
+  starts. A `Parted` root with no room for the `/.sym` the core adds to it
+  is the core's `Io`, where the crate refused it with `Range`. Still
+  compiles: code that matches `ErrorCode::Range` for a path needs `Domain`,
+  or `Io` for such a `Parted` root.
+- **Breaking: on macOS, serving on a port held on an overlapping address
+  fails with `Io`, as on Linux (#89).** `ipc::Wire::serve` and
+  `q::Wire::serve` on `127.0.0.1:5000` while another socket listens on
+  `0.0.0.0:5000`, or the other way round, are refused, where macOS let both
+  sockets listen and split the clients between them
+  (RayforceDB/rayforce#2612). Still compiles: a serve on macOS that shared
+  such a port fails with `Io`; serve another port.
+- **Breaking: a handler called in a `select` gets the column whole (#89).**
+  Still compiles, and does something else. A handler bound with `bind_unary`
+  or `bind_vary` and named in a query, `(select {u: (f s) from: t})`, was
+  called once per row with that row's cell; it is now called once with the
+  column, or with the rows `where:` keeps, and under `by:` once per group
+  with the group's rows, as `update` and a direct call already called it
+  (RayforceDB/rayforce#2586). A handler bound under a builtin's name, such as
+  `upper`, now runs in a query too, where the core could run its own builtin
+  instead (RayforceDB/rayforce#2585), and so does the `Select` builder's
+  `col("v").sum()` for one bound as `sum`. Such a handler is no aggregate:
+  without `by:`, an atom it answers is repeated on every row.
+- **Breaking: `rayforce-sys`'s `ray_ipc_tx_info` binding is gone (#89).**
+  `rayforce_sys::unstable::ray_ipc_tx_info` and its `ray_ipc_tx_info_t` are
+  no longer generated. Nothing else called it: the safe crate read a
+  connection's opened time from it as its identity, and now reads the
+  serial (`ray_ipc_handle_serial`). Code that needs a connection's queue
+  facts declares the core's function itself.
+
+### Fixed
+
+- **A failed `serve` closes the listener it opened (#89).** When the core or
+  rayforce-q answered a listener that the crate then could not read back,
+  `ipc::Wire::serve` and `q::Wire::serve` returned `Other` ("the listener on
+  ... did not resolve") and left the port open. It accepted clients until
+  the runtime ended. If this serve was the runtime's first, no password or
+  read-only setting applied; otherwise the earlier serve's did. On the
+  native wire no guard ran. The listener is now closed before the error.
+  `rayforce-sys` binds `ray_poll_deregister` in `unstable` for it.
+- **A closed `ipc::Connection` is told from any later connection in its slot,
+  on any clock (#89).** The client knew its connection by the time it was
+  opened and a closed latch, which left two gaps on a coarse wall clock: the
+  event loop closed the connection and nothing asked the client before the
+  next connection took the slot, or a frame the server pushed during an
+  exchange closed it and opened another there. A stale client then reached the
+  new connection, and dropping it closed that one. It now keeps the
+  connection's serial, from a count the core never repeats
+  (`ray_ipc_handle_serial`, core v3.6.0), and closes through
+  `ray_ipc_close_serial`, which leaves a later connection open. The serial
+  is the identity RayforceDB/rayforce#2380 asked for; the core documents and
+  tests it as such. `rayforce-sys` binds both in `unstable`.
+- **A closed `q::Subscription` is told from a client the runtime's own
+  `q::Listener` accepted into its slot (#89).** The subscription knew its
+  connection by its slot, the address of its state and a count the crate
+  kept for each attach. An accepted client takes no count, and its state
+  often lands at the freed address, so a stale subscription read that
+  client as its own: `is_alive` answered true, a send reached the client,
+  and dropping the subscription closed it. It now keeps the selector's
+  serial, from a count the core never repeats in the process and sets for
+  every connection, accepted ones included (core v3.6.0).
+
 ## 2.0.0-beta.1 - 2026-12-14
 
 ### Migrating from 1.x

@@ -229,16 +229,16 @@ fn path_of_len(base: &Path, len: usize) -> std::path::PathBuf {
     std::path::PathBuf::from(std::ffi::OsStr::from_bytes(&p))
 }
 
-/// `err` is the up-front refusal of a splayed path: `Range`, naming the
-/// length and the limit, where the core answered a `type` error, or
-/// nothing at all for a symbol file path.
-fn assert_refused_for_length(err: &rayforce::Error, len: usize, limit: usize) {
-    assert_eq!(err.code(), ErrorCode::Range, "{err}");
+/// `err` is the core's refusal of a path too long for it: `Domain`, naming
+/// the length and, where a save measured it, the longest path that fits
+/// (RayforceDB/rayforce#2588).
+fn assert_too_long(err: &rayforce::Error, len: usize, fits: Option<usize>) {
+    assert_eq!(err.code(), ErrorCode::Domain, "{err}");
     let shown = err.to_string();
-    assert!(
-        shown.contains(&format!("{len} bytes")) && shown.contains(&format!("{limit}")),
-        "{shown}"
-    );
+    assert!(shown.contains(&format!("got {len} bytes")), "{shown}");
+    if let Some(fits) = fits {
+        assert!(shown.contains(&format!("at most {fits} ")), "{shown}");
+    }
 }
 
 /// The core holds a splayed path in 1024 bytes with its NUL, and a save
@@ -256,7 +256,11 @@ fn a_splayed_save_refuses_a_dir_with_no_room_for_its_files() {
         let back = Splayed::new().load(rt, &dir).unwrap();
         assert_eq!(back.shape(), (3, 3));
         let dir = path_of_len(&base, 1012);
-        assert_refused_for_length(&Splayed::new().save(&t, &dir).unwrap_err(), 1012, 1011);
+        assert_too_long(
+            &Splayed::new().save(&t, &dir).unwrap_err(),
+            1012,
+            Some(1011),
+        );
         assert!(!dir.exists(), "a refused save created its dir");
 
         // A 50-byte name: `/<name>.tmp`, 55 bytes, is.
@@ -264,7 +268,11 @@ fn a_splayed_save_refuses_a_dir_with_no_room_for_its_files() {
         let long = Value::table([name.as_str()], [[1i64, 2]]).unwrap();
         Splayed::new().save(&long, path_of_len(&base, 968)).unwrap();
         let dir = path_of_len(&base, 969);
-        assert_refused_for_length(&Splayed::new().save(&long, &dir).unwrap_err(), 969, 968);
+        assert_too_long(
+            &Splayed::new().save(&long, &dir).unwrap_err(),
+            969,
+            Some(968),
+        );
 
         // The core strips a trailing `/` before it appends. A fresh dir: a
         // second save into one writes a generation directory under it.
@@ -278,9 +286,7 @@ fn a_splayed_save_refuses_a_dir_with_no_room_for_its_files() {
     .unwrap();
 }
 
-/// A load does not know the columns before it reads them, so it refuses
-/// only what the core cannot hold: a dir of 1024 bytes or more, which the
-/// core reported as `type: expects a string dir path, got str`.
+/// A load refuses a dir of 1024 bytes or more, which the core cannot hold.
 #[test]
 fn a_splayed_load_refuses_a_dir_the_core_cannot_hold() {
     Runtime::scope(|rt| {
@@ -288,15 +294,16 @@ fn a_splayed_load_refuses_a_dir_the_core_cannot_hold() {
         let err = Splayed::new()
             .load(rt, path_of_len(&base, 1024))
             .unwrap_err();
-        assert_refused_for_length(&err, 1024, 1023);
+        assert_too_long(&err, 1024, None);
         Ok(())
     })
     .unwrap();
 }
 
-/// An empty dir or symbol file path is refused on both ends, and so is an
-/// empty parted root; the core read the dir as a `type` error and dropped
-/// the symbol file path.
+/// An empty dir or symbol file path is refused with `Domain` on both ends,
+/// and so is an empty parted root: the core refuses an empty dir or root,
+/// and the crate an empty symbol file path, which the core reads as none
+/// on a load.
 #[test]
 fn an_empty_splayed_path_is_refused() {
     Runtime::scope(|rt| {
@@ -311,7 +318,7 @@ fn an_empty_splayed_path_is_refused() {
             Splayed::new().sym(empty).load(rt, &ok).unwrap_err(),
             Parted::in_db(empty).load(rt, "t").unwrap_err(),
         ] {
-            assert_eq!(err.code(), ErrorCode::Range, "{err}");
+            assert_eq!(err.code(), ErrorCode::Domain, "{err}");
             assert!(err.to_string().contains("empty"), "{err}");
         }
         assert!(!ok.exists(), "a refused save created its dir");
@@ -321,34 +328,34 @@ fn an_empty_splayed_path_is_refused() {
     .unwrap();
 }
 
-/// A symbol file path of 1024 bytes or more is refused on both ends: the
-/// core dropped it silently, and a load then said the table had no symbol
-/// file. A save also refuses one with no room for `.tmp`, which the core
-/// failed as `the save failed (io)`.
+/// A symbol file path of 1024 bytes or more is refused on both ends, and a
+/// save also refuses one with no room for the `.tmp` it writes beside it.
 #[test]
 fn an_over_long_symbol_file_path_is_refused() {
     Runtime::scope(|rt| {
         let t = sample_table();
-        let base = fresh_dir("splay_symlen");
+        // Resolved: the core measures a path as the kernel walks it, a
+        // symlink such as macOS's `/var` expanded.
+        let base = fresh_dir("splay_symlen").canonicalize().unwrap();
         let dir = base.join("t");
         let sym = path_of_len(&base, 1024);
-        assert_refused_for_length(
+        assert_too_long(
             &Splayed::new().sym(&sym).save(&t, &dir).unwrap_err(),
             1024,
-            1019,
+            None,
         );
         assert!(!dir.exists(), "a refused save created its dir");
         // A save writes `<sym>.tmp` beside it, so it takes 4 bytes less.
         let near = path_of_len(&base, 1020);
-        assert_refused_for_length(
+        assert_too_long(
             &Splayed::new().sym(&near).save(&t, &dir).unwrap_err(),
             1020,
-            1019,
+            Some(1019),
         );
         assert!(!dir.exists(), "a refused save created its dir");
         Splayed::new().sym(base.join("sym")).save(&t, &dir).unwrap();
         let err = Splayed::new().sym(&sym).load(rt, &dir).unwrap_err();
-        assert_refused_for_length(&err, 1024, 1023);
+        assert_too_long(&err, 1024, None);
         let _ = std::fs::remove_dir_all(&base);
         Ok(())
     })
@@ -707,8 +714,9 @@ fn splayed_in_db_refuses_a_name_with_a_dot_led_component() {
     .unwrap();
 }
 
-/// An empty `in_db` root is refused with `Range`, as an empty `Parted` root
-/// is; the save wrote the table and `.sym` into the working directory.
+/// An empty `in_db` root is refused with `Domain`, as the core refuses an
+/// empty `Parted` root; the save wrote the table and `.sym` into the working
+/// directory.
 #[test]
 fn an_empty_in_db_root_is_refused() {
     Runtime::scope(|rt| {
@@ -716,10 +724,10 @@ fn an_empty_in_db_root_is_refused() {
         // The load first: on a build that takes the empty root, it fails
         // here, before the save can write into the working directory.
         let err = Splayed::in_db("").load(rt, &name).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Range, "load: {err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "load: {err}");
         let plain = table! { "v" => [1_i64, 2] }?;
         let err = Splayed::in_db("").save(&plain, &name).unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Range, "save: {err}");
+        assert_eq!(err.code(), ErrorCode::Domain, "save: {err}");
         assert!(!Path::new(&name).exists(), "a refused save wrote {name}");
         Ok(())
     })
@@ -775,16 +783,25 @@ fn parted_loads_every_partition_as_one_table() {
     .unwrap();
 }
 
-/// A parted root is checked as a splayed dir is, with room for the
-/// `/.sym` the core joins to it in the 1023 bytes it holds: past that, it
-/// is refused with `Range` before the core reads it, where the core
-/// answered `Io`.
+/// A parted root of 1024 bytes or more is the core's `Domain`, as a
+/// splayed dir is. One with no room for the `/.sym` the core joins to it is
+/// its `Io`, naming the symbol file path.
 #[test]
 fn a_parted_root_the_core_cannot_hold_is_refused() {
     Runtime::scope(|rt| {
-        let long = path_of_len(&std::env::temp_dir(), 1019);
-        let err = Parted::in_db(&long).load(rt, "trades").unwrap_err();
-        assert_refused_for_length(&err, 1019, 1018);
+        let tmp = std::env::temp_dir();
+        let err = Parted::in_db(path_of_len(&tmp, 1024))
+            .load(rt, "trades")
+            .unwrap_err();
+        assert_too_long(&err, 1024, None);
+        let err = Parted::in_db(path_of_len(&tmp, 1019))
+            .load(rt, "trades")
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert!(
+            err.to_string().contains("symfile path is too long"),
+            "{err}"
+        );
         Ok(())
     })
     .unwrap();
