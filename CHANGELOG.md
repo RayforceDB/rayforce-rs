@@ -19,7 +19,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `sum` and printing read it as a value until another cell was nulled; and
   `date` and `time` read the clock only for the atom `0` and are a `Type`
   error for anything but it or a temporal value, `(date 'local)` included.
-  rayforce-q stays at 2.7.0.
+  rayforce-q stays at 2.7.1.
 
 ## 2.0.0-beta.1 - 2026-12-14
 
