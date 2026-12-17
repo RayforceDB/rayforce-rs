@@ -3,6 +3,24 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Changed
+
+- **The vendored core is v3.6.0 (`518d7d1`), from v3.5.0 (`61a56d8`).**
+  `CORE_VERSION` is `3.6.0` and `.sys.build` reports it. The core's own notes
+  list what changed in Rayfall; most of its breaking changes make a query
+  answer as the direct call does. Four reach code that did not change: a
+  table or dict that names a column or key twice, or names one empty, is
+  refused with `Domain` wherever the core builds one (`table`, `dict`,
+  `xcol`, a CSV read, a decode); an `insert` whose columns add different row
+  counts fails with `Length` and leaves the table as it was; an append of a
+  type's null value is a null from the start, where the core's `nil?`,
+  `sum` and printing read it as a value until another cell was nulled; and
+  `date` and `time` read the clock only for the atom `0` and are a `Type`
+  error for anything but it or a temporal value, `(date 'local)` included.
+  rayforce-q stays at 2.7.1.
+
 ## 2.0.0-beta.1 - 2026-12-14
 
 ### Migrating from 1.x

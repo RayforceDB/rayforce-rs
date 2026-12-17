@@ -137,7 +137,7 @@ crates.io has no git history for the core's Makefile to read a version from).
 mismatch if they disagree:
 
 ```sh
-make bump-core REF=v3.5.0                    # a release tag
+make bump-core REF=v3.6.0                    # a release tag
 make bump-core REF=38fd4be VERSION=3.5.0     # a dev commit, see below
 make test
 ```

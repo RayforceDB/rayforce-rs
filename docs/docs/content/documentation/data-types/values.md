@@ -169,12 +169,6 @@ An `Option` read turns the untyped null, or a null atom of its own type, into
 is. No `Option` converts into a value: write the null by name, `I64::NULL`, or
 build one with `Value::typed_null(Elem::I64)`.
 
-!!! note "Where the crate and the core's vector test differ"
-    An element the engine appended as the reserved value while its vector held
-    no null reads as `None` here, though the core's own vector null test calls
-    it "not null" until the vector's null flag is raised. The two agree once the
-    core keeps a separate validity mask (RayforceDB/rayforce#2520).
-
 ## Guid
 
 A 16-byte globally-unique identifier is a `Guid`, which converts into a value
