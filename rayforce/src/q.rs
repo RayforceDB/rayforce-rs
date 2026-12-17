@@ -1993,3 +1993,68 @@ fn c_reason<'a>(err: &'a [c_char], fallback: &'a str) -> Cow<'a, str> {
         _ => fallback.into(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::wire::{q_client_login, q_login};
+    use crate::test_support::{
+        free_port, one_client_peer, pump_until, with_client, SERVE_UNIT_PORTS,
+    };
+    use std::io::{ErrorKind, Read};
+    use std::thread;
+
+    /// A client the runtime's own q listener accepts takes the slot a dead
+    /// subscription's connection freed, and in about half the rounds the
+    /// address of its rx state too, which `malloc` hands back. The stale
+    /// subscription is not alive, and dropping it leaves the accepted client
+    /// open.
+    #[test]
+    fn a_stale_subscription_does_not_close_a_client_the_listener_accepted() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            let port = free_port(SERVE_UNIT_PORTS);
+            let _listener = poll.q().serve(("127.0.0.1", port), &ServeOptions::default())?;
+            // Kept open, as clients of a serving runtime are.
+            let mut clients = Vec::new();
+            for round in 0..20 {
+                // Logs the subscription in, then hangs up.
+                let publisher =
+                    one_client_peer(q_login, |_| thread::sleep(Duration::from_millis(50)));
+                let stale = Connection::connect(
+                    rt,
+                    &format!("127.0.0.1:{publisher}"),
+                    &ConnectOptions::default(),
+                )?
+                .attach(&poll)?;
+                assert!(
+                    pump_until(&poll, || (!stale.is_alive()).then_some(())).is_some(),
+                    "round {round}: the publisher never went"
+                );
+
+                let accepted = with_client(&poll, move || q_client_login(port, None))
+                    .expect("the listener logs the client in");
+                let taker = poll.registered(stale.selector.id());
+                assert!(
+                    taker.is_some_and(|taker| taker != stale.selector),
+                    "round {round}: the accepted client is not in the stale slot"
+                );
+                assert!(
+                    !stale.is_alive(),
+                    "round {round}: the stale subscription reads the accepted client as its own"
+                );
+                drop(stale);
+                poll.run_for(Duration::from_millis(20))?;
+                accepted.set_nonblocking(true).unwrap();
+                let read = (&accepted).read(&mut [0u8; 1]);
+                assert!(
+                    matches!(&read, Err(e) if e.kind() == ErrorKind::WouldBlock),
+                    "round {round}: dropping the stale subscription closed the accepted client: {read:?}"
+                );
+                clients.push(accepted);
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+}
