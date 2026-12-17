@@ -947,7 +947,7 @@ impl Wire<'_> {
     ///   wire, with another password or read-only setting, as the core
     ///   keeps one of each per runtime
     ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
-    ///   or `addr` is an IPv6 address with a scope, which
+    ///   or the last address `addr` resolves to is IPv6 with a scope, which
     ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) refuses too.
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes.
