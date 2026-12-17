@@ -44,10 +44,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   and `date` and `time` read the clock only for the atom `0` and are a `Type`
   error for anything but it or a temporal value, `(date 'local)` included.
   rayforce-q stays at 2.7.1.
-  Still compiles, and does something else: give every column or key a
-  non-empty name of its own, insert the same number of rows into every
-  column, and pass `date` and `time` `0` or a temporal value; a null
-  appended reads as one at once.
+  Still compiles, and does something else: such code now fails with
+  `Domain`, `Length` or `Type`. Give every column or key a non-empty name
+  of its own, insert the same number of rows into every column, and pass
+  `date` and `time` `0` or a temporal value.
 - **Breaking: a bound handler shows the name it was bound under (#89).** The
   value of a handler bound as `upper` displays as `<upper>`, where it
   displayed as `<.upper>`, and a call with the wrong number of arguments
