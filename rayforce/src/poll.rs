@@ -677,12 +677,12 @@ impl Poll {
     }
 
     /// [`live_ptr_holding`](Self::live_ptr_holding), by `held`, whether the
-    /// selector's slot still holds it by the read it was made with.
+    /// caller's selector is still in its slot, by the serial read the
+    /// selector was made with; it runs only once the loop is open, since a
+    /// serial read reaches the loop, which only an open one may.
     ///
-    /// The loop is asked first, and `held` only once it is open. Off a
-    /// closed loop the slot reads empty too, so a closed loop would read as
-    /// a gone connection, and a serial read reaches the loop, which only an
-    /// open one may.
+    /// Off a closed loop the slot reads empty too, so asking `held` first
+    /// would read a closed loop as a gone connection.
     pub(crate) fn live_ptr_holding_by(
         &self,
         api: &str,
