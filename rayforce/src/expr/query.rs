@@ -556,18 +556,12 @@ impl Update {
     }
 
     fn compile_dict(&self) -> Result<Value<Dict>> {
-        // One walk: a clause word is refused wherever it stands, before a
-        // name given twice, which `DistinctNames` refuses where the core's
-        // `update` would not (RayforceDB/rayforce#3000, point (d)).
+        refuse_clause_words("update", self.sets.iter().map(|(n, _)| n))?;
+        // RayforceDB/rayforce#3000, point (d).
         let mut distinct = DistinctNames::with_capacity(self.sets.len());
-        let mut repeated = Ok(());
         for (name, _) in &self.sets {
-            refuse_clause_words("update", [name])?;
-            if repeated.is_ok() {
-                repeated = distinct.insert("update", name);
-            }
+            distinct.insert("update", name)?;
         }
-        repeated?;
         let mut dict = QueryDict::default();
         for (name, expr) in &self.sets {
             dict.push(name, lower_query_expr(expr)?);
