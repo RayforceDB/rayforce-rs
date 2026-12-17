@@ -908,10 +908,10 @@ mod tests {
             stale.selector.id(),
             "the freed slot is reused"
         );
-        assert!(
-            stale.send_async(1).is_err(),
-            "the stale client reached the next connection"
-        );
+        let refused = stale
+            .send_async(1)
+            .expect_err("the stale client reached the next connection");
+        assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
         drop(stale);
         assert!(
             live.is_alive(),
