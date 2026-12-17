@@ -869,7 +869,7 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::ipc::{handshake_peer, silent_peer};
+    use crate::test_support::ipc::{handshake_peer, read_body, silent_peer};
     use crate::test_support::pump_until_holds;
     use crate::{ErrorCode, Runtime};
 
@@ -953,6 +953,22 @@ mod tests {
                 .send_async(1)
                 .expect_err("the loop closed the connection");
             assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
+            assert_told_from_its_successor(rt, stale)
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_client_whose_server_died_mid_exchange_is_told_from_the_next_connection() {
+        // The exchange itself closes the connection: the peer reads the
+        // request and hangs up, the exchange reads its EOF, and the core
+        // deregisters the connection before the next one takes the freed
+        // slot.
+        Runtime::scope(|rt| {
+            let port = handshake_peer(|mut sock| drop(read_body(&mut sock)));
+            let stale =
+                Connection::connect(rt, &format!("127.0.0.1:{port}"), &ConnectOptions::default())?;
+            assert!(stale.execute("1").is_err());
             assert_told_from_its_successor(rt, stale)
         })
         .unwrap();

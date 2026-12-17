@@ -618,18 +618,6 @@ fn spawn_hangup_peer() -> u16 {
     handshake_peer(drop)
 }
 
-/// The handle of every connection open in the runtime's event loop. A test
-/// that the next connection does not reach a stale client compares these
-/// before and after, to know the next one took the stale client's slot.
-fn open_handles(rt: &Runtime) -> rayforce::Result<Vec<i64>> {
-    let handles: Value<Vector<I64>> = rt.eval("(at (.ipc.handles) 'handle)")?.try_into()?;
-    Ok(handles.iter().filter_map(I64::get).collect())
-}
-
-/// The message for a next connection that landed in another slot than the
-/// stale client's, which leaves the test with nothing to test.
-const NOT_THE_SAME_SLOT: &str = "the next connection did not take the stale client's slot";
-
 #[test]
 fn a_failed_send_async_reports_the_cores_code() {
     Runtime::scope(|rt| {
@@ -820,47 +808,6 @@ fn a_server_error_leaves_the_connection_open() {
             i64::try_from(&client.execute("(+ 1 2)").unwrap()).unwrap(),
             3
         );
-        Ok(())
-    })
-    .unwrap();
-}
-
-#[test]
-fn a_client_whose_server_died_does_not_reach_the_next_connection() {
-    // The next connection takes the slot of one the exchange itself closed:
-    // when the peer is gone, the exchange reads its EOF, or its write fails,
-    // and either way the core deregisters the connection. ipc::tests covers
-    // a slot freed by a deadline or by the loop reading a hang-up.
-    let bin = require_binary!();
-    let second = free_port(IPC_PORTS);
-    let _second = spawn_server(&bin, second);
-
-    Runtime::scope(|rt| {
-        let first = free_port(IPC_PORTS);
-        let server = spawn_server(&bin, first);
-        let stale = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{first}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        let slot = open_handles(rt)?;
-        drop(server);
-        assert!(stale.execute("(+ 1 2)").is_err());
-
-        let live = ipc::Connection::connect(
-            rt,
-            &format!("127.0.0.1:{second}"),
-            &ipc::ConnectOptions::default(),
-        )
-        .unwrap();
-        assert_eq!(open_handles(rt)?, slot, "{NOT_THE_SAME_SLOT}");
-        let e = stale
-            .execute("(+ 1 2)")
-            .expect_err("the stale client reached the next connection");
-        assert_eq!(e.code(), ErrorCode::Io, "{e}");
-        drop(stale);
-        assert_eq!(i64::try_from(&live.execute("(+ 1 2)").unwrap()).unwrap(), 3);
         Ok(())
     })
     .unwrap();
