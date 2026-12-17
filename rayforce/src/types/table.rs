@@ -182,9 +182,9 @@ impl Value<Table> {
         let mut distinct = DistinctNames::with_capacity(names.len());
         for name in names.iter().map(AsRef::as_ref) {
             if name.is_empty() {
-                return Err(Error::msg(
+                return Err(Error::fixed(
                     ErrorCode::Domain,
-                    "table: a column name is empty".to_owned(),
+                    &"table: a column name is empty",
                 ));
             }
             distinct.insert("table", name)?;
@@ -504,6 +504,20 @@ unsafe fn column_answer(col: raw::Raw) -> Result<Option<Value>> {
 mod tests {
     use super::*;
     use crate::Runtime;
+
+    #[test]
+    fn an_empty_column_name_is_refused_with_an_error_held_inline() {
+        Runtime::scope(|_rt| {
+            let empty = Value::table(["", "b"], [[1i64], [1]]).unwrap_err();
+            assert_eq!(empty.to_string(), "domain: table: a column name is empty");
+            assert!(
+                empty.is_inline(),
+                "its message is fixed, so it allocates nothing"
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
 
     // A name with no text is what `ray_sym_str` answers when the core cannot
     // make a lazily loaded symbol's text, out of memory. `ray_table_add_col`
