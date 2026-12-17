@@ -21,7 +21,7 @@ use std::process::{Child, Command};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use support::ipc::{answer_handshake, handshake_peer, late_peer, silent_peer};
-use support::{free_port, pump_until, IPC_PORTS};
+use support::{free_port, pump_until_holds, IPC_PORTS};
 
 fn binary_path() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("RAYFORCE_BINARY") {
@@ -839,10 +839,10 @@ fn pushing_peer(write: &'static str) -> u16 {
 
 /// Run the poll until the peers' pushes made `n` marks.
 fn pump_until_marked(poll: &rayforce::Poll, n: usize) {
-    let marked = pump_until(poll, || {
-        (MARKS.load(std::sync::atomic::Ordering::SeqCst) >= n).then_some(())
+    let marked = pump_until_holds(poll, || {
+        MARKS.load(std::sync::atomic::Ordering::SeqCst) >= n
     });
-    assert!(marked.is_some(), "the peer's pushes never ran");
+    assert!(marked, "the peer's pushes never ran");
 }
 
 /// A runtime that only connects out runs what a read-only connection's peer
