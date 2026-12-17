@@ -86,7 +86,7 @@ fn frame(msgtype: u8, payload: &[u8]) -> Vec<u8> {
 
 /// Read one frame and return its body, the serialized object after the
 /// header.
-fn read_body(sock: &mut TcpStream) -> std::io::Result<Vec<u8>> {
+pub(crate) fn read_body(sock: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let mut header = [0u8; HEADER];
     sock.read_exact(&mut header)?;
     let size = usize::try_from(i64::from_le_bytes(header[8..].try_into().unwrap())).unwrap();

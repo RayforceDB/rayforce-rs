@@ -80,7 +80,6 @@ use std::cell::Cell;
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
-use std::num::NonZeroU64;
 use std::os::fd::BorrowedFd;
 use std::os::raw::{c_char, c_int};
 use std::time::Duration;
@@ -89,7 +88,7 @@ use rayforce_sys as sys;
 
 use crate::connect::{millis, ClientOptions, HostPort};
 use crate::error::{check, owned, Error, ErrorCode, Result};
-use crate::poll::{Access, Poll};
+use crate::poll::{Access, Poll, Selector};
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::types::{Kind, List, Table};
 use crate::value::Value;
@@ -780,7 +779,7 @@ impl Connection {
         };
         // Ids are slot indices and get reused: the serial is what tells this
         // connection from a later one in the slot, an attach or an accept.
-        let Some(serial) = poll.serial(id) else {
+        let Some(selector) = poll.registered(id) else {
             // SAFETY: `id` is the connection just attached to the live poll;
             // closing it releases the state the attach made, once.
             unsafe { sys::q_conn_close(poll_ptr, id) };
@@ -792,8 +791,7 @@ impl Connection {
         Ok(Subscription {
             addr,
             poll: poll.clone(),
-            id,
-            serial,
+            selector,
             waiting: Cell::new(false),
         })
     }
@@ -901,6 +899,9 @@ impl ServeOptions {
     }
 }
 
+/// The public function a refusal of [`Wire::serve`] names.
+const SERVE: &str = "q::Wire::serve";
+
 impl Wire<'_> {
     /// Serve the q wire on `addr`: accept peers, evaluate what they send
     /// synchronously and answer it, dispatch what they push asynchronously
@@ -908,15 +909,12 @@ impl Wire<'_> {
     /// available to an embedding: a runtime that defines `upd` in Rayfall
     /// and serves a port is an RDB a q publisher can write into.
     ///
-    /// `addr` is what [`std::net::TcpListener::bind`] takes, such as
-    /// `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, and it is tried the same
-    /// way: each address it resolves to in turn, until one is bound. A host
-    /// name is served on the first of its addresses that binds and on no
-    /// other: `"localhost:5010"` may bind `::1` alone, which serves IPv6
-    /// alone, and a peer that dials `127.0.0.1` is then refused; serve
-    /// `"127.0.0.1:5010"` to keep IPv4 peers. Name the interface: `0.0.0.0`
-    /// serves every one, and anyone who reaches the port can run code in the
-    /// runtime.
+    /// `addr`, such as `"127.0.0.1:5010"` or `("0.0.0.0", 5010)`, is taken
+    /// and tried as [`ipc::Wire::serve`](crate::ipc::Wire::serve) takes and
+    /// tries it, which says what a host name such as `localhost` binds,
+    /// except port 0, which rayforce-q refuses (see Errors). Name the
+    /// interface: `0.0.0.0` serves every one, and anyone who reaches the
+    /// port can run code in the runtime.
     ///
     /// Frames arrive only while the loop runs, so the caller keeps calling
     /// [`Poll::run_for`]. The listener lives as long as the loop does; see
@@ -946,22 +944,19 @@ impl Wire<'_> {
     ///
     /// - [`ErrorCode::Nyi`]: the port is 0, which rayforce-q refuses
     ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
-    ///   pick the port yourself; or the runtime already serves, on either
-    ///   wire, with another password or read-only setting, as the core
-    ///   keeps one of each per runtime
-    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
-    ///   or the last address `addr` resolves to is IPv6 with a scope, such
-    ///   as `[fe80::1%1]`, which the core's listener does not take.
-    /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
-    /// - [`ErrorCode::Range`]: the password is past 253 bytes.
+    ///   pick the port yourself; or the last address `addr` resolves to is
+    ///   IPv6 with a scope, which [`ipc::Wire::serve`](crate::ipc::Wire::serve)
+    ///   refuses too.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
-    ///   listen on it, such as a port already bound on the same address,
-    ///   or on `0.0.0.0` against a specific one such as `127.0.0.1`, or an
-    ///   address that is not this host's. rayforce-q also prints that
-    ///   reason to standard error.
+    ///   listen on it, for reasons such as those
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives. rayforce-q
+    ///   also prints the reason to standard error.
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
     ///   listened but its listener did not resolve.
+    /// - The password, or the runtime's earlier serve, is refused for the
+    ///   reasons [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives, with
+    ///   the same codes.
     ///
     /// ```
     /// use rayforce::{q, ErrorCode, Runtime};
@@ -973,41 +968,44 @@ impl Wire<'_> {
     /// # Ok::<(), rayforce::Error>(())
     /// ```
     pub fn serve(self, addr: impl ToSocketAddrs, opts: &ServeOptions) -> Result<Listener> {
-        const API: &str = "q::Wire::serve";
-        debug_assert_on_runtime_thread(API);
-        let poll = self.poll.live_ptr(API)?;
-        let listen = || {
-            self.poll.listen_on(API, addr, |addr| {
-                if addr.port() == 0 {
-                    return Err(Error::msg(
-                        ErrorCode::Nyi,
-                        format!(
-                            "{API}: rayforce-q does not listen on port 0 \
-                         (RayforceDB/rayforce-q#80): pick the port"
-                        ),
-                    ));
-                }
-                let host = CString::new(addr.ip().to_string())
-                    .map_err(|e| Error::nul("host contains NUL", e))?;
-                // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on
-                // this thread), which owns the listener the call registers;
-                // `host` is NUL-terminated and outlives the call, which only
-                // reads it.
-                let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
-                if id < 0 {
-                    return Err(Error::msg(
-                        ErrorCode::Io,
-                        format!("{API}: could not listen on {addr}"),
-                    ));
-                }
-                Ok(id)
-            })
-        };
-        let listening = self.poll.serve_with(API, &opts.access, listen)?;
+        debug_assert_on_runtime_thread(SERVE);
+        self.poll.check_current_for(SERVE)?;
+        let listen = || self.poll.listen_on(SERVE, addr, |addr| self.listen(addr));
+        let listening = self.poll.serve_with(SERVE, &opts.access, listen)?;
         Ok(Listener {
             local_addr: listening.addr(),
             poll: self.poll.clone(),
         })
+    }
+
+    /// Listen on `addr` with rayforce-q's listener and answer its selector
+    /// id: the `bind` [`serve`](Self::serve) hands
+    /// [`Poll::listen_on`]. Port 0 is refused with [`ErrorCode::Nyi`], as
+    /// rayforce-q does not take it.
+    pub(crate) fn listen(&self, addr: SocketAddr) -> Result<i64> {
+        let poll = self.poll.live_ptr(SERVE)?;
+        if addr.port() == 0 {
+            return Err(Error::msg(
+                ErrorCode::Nyi,
+                format!(
+                    "{SERVE}: rayforce-q does not listen on port 0 \
+                     (RayforceDB/rayforce-q#80): pick the port"
+                ),
+            ));
+        }
+        let host =
+            CString::new(addr.ip().to_string()).map_err(|e| Error::nul("host contains NUL", e))?;
+        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
+        // thread), which owns the listener the call registers; `host` is
+        // NUL-terminated and outlives the call, which only reads it.
+        let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
+        if id < 0 {
+            return Err(Error::msg(
+                ErrorCode::Io,
+                format!("{SERVE}: could not listen on {addr}"),
+            ));
+        }
+        Ok(id)
     }
 }
 
@@ -1137,12 +1135,10 @@ pub struct Subscription {
     /// The address of the connection it was attached from, for `Debug`.
     addr: String,
     poll: Poll,
-    /// The poll selector this connection was registered under.
-    id: i64,
-    /// The selector's serial, this connection's identity: a later
-    /// connection in slot `id`, one this crate attached or one a listener
-    /// accepted, has another (see [`Poll::serial`]).
-    serial: NonZeroU64,
+    /// The poll selector this connection was registered under, its
+    /// identity: a later connection in its slot, one this crate attached or
+    /// one a listener accepted, is another selector.
+    selector: Selector,
     /// A sync send on this connection is waiting for its response. A
     /// handler it dispatches cannot send sync on it: both would claim the
     /// next response.
@@ -1258,10 +1254,11 @@ impl Subscription {
             ));
         }
         let _waiting = Waiting::set(&self.waiting);
-        // SAFETY: `poll` is the runtime's live poll and `self.id` still this
-        // subscription's connection (`live_poll`); `msg` is live on this thread
-        // (a `Value`'s invariant), and the send borrows it. The answer is owned.
-        let res = unsafe { sys::q_conn_send(poll, self.id, msg.as_ptr()) };
+        // SAFETY: `poll` is the runtime's live poll and `self.selector` still
+        // this subscription's connection (`live_poll`); `msg` is live on this
+        // thread (a `Value`'s invariant), and the send borrows it. The answer
+        // is owned.
+        let res = unsafe { sys::q_conn_send(poll, self.selector.id(), msg.as_ptr()) };
         if res.is_null() {
             return Err(Error::fixed(
                 ErrorCode::Other,
@@ -1286,19 +1283,11 @@ impl Subscription {
     }
 
     /// The poll, unless its event loop is closed (an `Other` refusal naming
-    /// `api`) or the connection is gone (`io`). `ipc::Connection::live_handle`
-    /// in ipc/mod.rs keeps the same order, and says why a closed loop refuses
-    /// a send; change both together.
-    ///
-    /// The loop is asked first: off a closed loop `is_alive` reads false too,
-    /// as `Poll::serial` asks the loop itself, so a closed loop would read as a
-    /// gone connection.
+    /// `api`) or the connection is gone (`io`), in that order
+    /// ([`Poll::live_ptr_holding`]).
     fn live_poll(&self, api: &str) -> Result<*mut sys::ray_poll_t> {
-        let poll = self.poll.live_ptr(api)?;
-        if !self.is_alive() {
-            return Err(Error::fixed(ErrorCode::Io, &"Q: subscription is closed"));
-        }
-        Ok(poll)
+        self.poll
+            .live_ptr_holding(api, self.selector, &"Q: subscription is closed")
     }
 
     /// Is the connection still up?
@@ -1332,7 +1321,7 @@ impl Subscription {
     /// ```
     #[must_use]
     pub fn is_alive(&self) -> bool {
-        self.poll.serial(self.id) == Some(self.serial)
+        self.poll.holds(self.selector)
     }
 
     /// Close the connection now rather than on drop.
@@ -1381,10 +1370,10 @@ impl Drop for Subscription {
         // this cannot deregister a connection that inherited our id after the
         // peer went away — nor touch a poll whose runtime is already gone.
         if let Ok(poll) = self.live_poll("Subscription::drop") {
-            // SAFETY: `poll` is the runtime's live poll and `self.id` still this
-            // subscription's connection (`live_poll` checked its identity);
-            // dropped once, so closed once.
-            unsafe { sys::q_conn_close(poll, self.id) };
+            // SAFETY: `poll` is the runtime's live poll and `self.selector`
+            // still this subscription's connection (`live_poll` checked its
+            // identity); dropped once, so closed once.
+            unsafe { sys::q_conn_close(poll, self.selector.id()) };
         }
     }
 }
@@ -1988,5 +1977,69 @@ fn c_reason<'a>(err: &'a [c_char], fallback: &'a str) -> Cow<'a, str> {
     match CStr::from_bytes_until_nul(bytes) {
         Ok(reason) if !reason.is_empty() => reason.to_string_lossy(),
         _ => fallback.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::wire::{q_client_login, q_login};
+    use crate::test_support::{
+        free_port, one_client_peer, pump_until_holds, with_client, SERVE_UNIT_PORTS,
+    };
+    use std::io::{ErrorKind, Read};
+    use std::thread;
+
+    /// A client the runtime's own q listener accepts takes the slot a dead
+    /// subscription's connection freed, and in about half the rounds the
+    /// address of its rx state too, which `malloc` hands back. The stale
+    /// subscription is not alive, and dropping it leaves the accepted client
+    /// open.
+    #[test]
+    fn a_stale_subscription_does_not_close_a_client_the_listener_accepted() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            let port = free_port(SERVE_UNIT_PORTS);
+            let _listener = poll.q().serve(("127.0.0.1", port), &ServeOptions::default())?;
+            // Kept open, as clients of a serving runtime are.
+            let mut clients = Vec::new();
+            for round in 0..20 {
+                // Logs the subscription in, then hangs up.
+                let publisher =
+                    one_client_peer(q_login, |_| thread::sleep(Duration::from_millis(50)));
+                let stale = Connection::connect(
+                    rt,
+                    &format!("127.0.0.1:{publisher}"),
+                    &ConnectOptions::default(),
+                )?
+                .attach(&poll)?;
+                assert!(
+                    pump_until_holds(&poll, || !stale.is_alive()),
+                    "round {round}: the publisher never went"
+                );
+
+                let accepted = with_client(&poll, move || q_client_login(port, None))
+                    .expect("the listener logs the client in");
+                assert!(
+                    poll.registered(stale.selector.id()).is_some(),
+                    "round {round}: the accepted client is not in the stale slot"
+                );
+                assert!(
+                    !stale.is_alive(),
+                    "round {round}: the stale subscription reads the accepted client as its own"
+                );
+                drop(stale);
+                poll.run_for(Duration::from_millis(20))?;
+                accepted.set_nonblocking(true).unwrap();
+                let read = (&accepted).read(&mut [0u8; 1]);
+                assert!(
+                    matches!(&read, Err(e) if e.kind() == ErrorKind::WouldBlock),
+                    "round {round}: dropping the stale subscription closed the accepted client: {read:?}"
+                );
+                clients.push(accepted);
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 }

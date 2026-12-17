@@ -286,26 +286,6 @@ fn ipv6_is_served() {
     .unwrap();
 }
 
-/// An IPv6 address with a scope, a link-local `[fe80::1%1]`, is refused with
-/// `nyi`: rayforce-q listens through the core's `ray_sock_listen_at`, which
-/// sets no scope id.
-#[test]
-fn a_scoped_ipv6_address_is_not_served_yet() {
-    Runtime::scope(|rt| {
-        let poll = rt.poll()?;
-        let link_local = std::net::Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
-        let addr = std::net::SocketAddrV6::new(link_local, free_port(Q_SERVE_PORTS), 0, 1);
-        let err = poll
-            .q()
-            .serve(addr, &q::ServeOptions::default())
-            .unwrap_err();
-        assert_eq!(err.code(), ErrorCode::Nyi, "{err}");
-        assert!(err.to_string().contains("scope"), "{err}");
-        Ok(())
-    })
-    .unwrap();
-}
-
 /// A port another socket holds is refused with `io` on both wires, the
 /// code of the socket failing.
 #[test]

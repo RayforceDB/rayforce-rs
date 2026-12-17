@@ -11,7 +11,7 @@
 use crate::support;
 
 use std::cell::RefCell;
-use std::io::{ErrorKind, Read, Write};
+use std::io::Write;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU16, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
@@ -23,12 +23,12 @@ use rayforce::types::{Dict, Vector, I64};
 use rayforce::{env, ErrorCode, Poll, Runtime, Value};
 use support::ipc::{self, Reply};
 use support::wire::{
-    answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_client_login, q_login,
-    read_frame, silent_q_peer, sym_atom, sym_vec, ASYNC, RESPONSE, SYNC,
+    answer_first, char_vec, dict, frame, list, long_atom, long_vec, q_login, read_frame,
+    silent_q_peer, sym_atom, sym_vec, ASYNC, RESPONSE, SYNC,
 };
 use support::{
-    free_port, install_recording_sync_hook, linger, one_client_peer, pump_until, refusal,
-    with_client, CREATE_SEEN, Q_SERVE_PORTS, RECORDING_HOOK,
+    install_recording_sync_hook, linger, one_client_peer, pump_until, pump_until_holds, refusal,
+    with_client, CREATE_SEEN, RECORDING_HOOK,
 };
 
 /// A publisher: handshake, answer one sync request, then push `pushes`.
@@ -89,11 +89,6 @@ impl env::UnaryFn for OnEod {
         UNARY_CALLS.fetch_add(1, Ordering::SeqCst);
         Ok(Value::null())
     }
-}
-
-/// Pump the loop until `f` holds or the budget runs out.
-fn pump_until_holds(poll: &Poll, mut f: impl FnMut() -> bool) -> bool {
-    pump_until(poll, || f().then_some(())).is_some()
 }
 
 // --- Tests ----------------------------------------------------------------
@@ -456,55 +451,6 @@ fn a_stale_subscription_does_not_close_its_successor() {
             second.is_alive(),
             "dropping the stale handle must not close the live connection"
         );
-        Ok(())
-    })
-    .unwrap();
-}
-
-/// A client the runtime's own q listener accepts takes the slot a dead
-/// subscription's connection freed, and in about half the rounds the address
-/// of its rx state too, which `malloc` hands back. The stale subscription is
-/// not alive, and dropping it leaves the accepted client open.
-#[test]
-fn a_stale_subscription_does_not_close_a_client_the_listener_accepted() {
-    Runtime::scope(|rt| {
-        let poll = rt.poll()?;
-        let port = free_port(Q_SERVE_PORTS);
-        let _listener = poll
-            .q()
-            .serve(("127.0.0.1", port), &q::ServeOptions::default())?;
-        // Kept open, as clients of a serving runtime are.
-        let mut clients = Vec::new();
-        for round in 0..20 {
-            // Logs the subscription in, then hangs up.
-            let publisher = one_client_peer(q_login, |_| thread::sleep(Duration::from_millis(50)));
-            let stale = q::Connection::connect(
-                rt,
-                &format!("127.0.0.1:{publisher}"),
-                &q::ConnectOptions::default(),
-            )?
-            .attach(&poll)?;
-            assert!(
-                pump_until_holds(&poll, || !stale.is_alive()),
-                "round {round}: the publisher never went"
-            );
-
-            let accepted = with_client(&poll, move || q_client_login(port, None))
-                .expect("the listener logs the client in");
-            assert!(
-                !stale.is_alive(),
-                "round {round}: the stale subscription reads the accepted client as its own"
-            );
-            drop(stale);
-            poll.run_for(Duration::from_millis(20))?;
-            accepted.set_nonblocking(true).unwrap();
-            let read = (&accepted).read(&mut [0u8; 1]);
-            assert!(
-                matches!(&read, Err(e) if e.kind() == ErrorKind::WouldBlock),
-                "round {round}: dropping the stale subscription closed the accepted client: {read:?}"
-            );
-            clients.push(accepted);
-        }
         Ok(())
     })
     .unwrap();

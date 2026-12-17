@@ -4,12 +4,11 @@
 //! `(select dict)` and evaluated; `update`/`insert`/`upsert` call the core
 //! query builtins directly. Mirrors `rayforce-py/types/table.py`.
 
-use std::collections::HashSet;
-
 use crate::error::{owned_materialized, Error, ErrorCode, Result};
 use crate::expr::Operation;
 use crate::expr::{col, Expr, Node};
 use crate::runtime::eval_value;
+use crate::types::table::DistinctNames;
 use crate::types::Sym;
 use crate::types::{Dict, Kind, Table, Vector};
 use crate::value::Value;
@@ -58,7 +57,7 @@ const CLAUSES: [&str; 7] = ["from", "where", "by", "take", "asc", "desc", "neare
 /// Refuse with `Domain` a clause word as a column name: the core would skip
 /// its column or read it as the clause. A name used twice the core's
 /// `select` refuses itself (RayforceDB/rayforce#2607); `Update` refuses it
-/// with [`refuse_repeated_names`].
+/// with [`DistinctNames`].
 fn refuse_clause_words<'a>(api: &str, names: impl IntoIterator<Item = &'a String>) -> Result<()> {
     match names
         .into_iter()
@@ -67,20 +66,6 @@ fn refuse_clause_words<'a>(api: &str, names: impl IntoIterator<Item = &'a String
         Some(name) => Err(Error::msg(
             ErrorCode::Domain,
             format!("{api}: {name:?} is a clause of the query, not a column name"),
-        )),
-        None => Ok(()),
-    }
-}
-
-/// Refuse with `Domain` a name given twice. The core's `update` refuses it
-/// only for a column the table lacks: one the table holds it writes with
-/// the first expression and drops the second.
-fn refuse_repeated_names<'a>(api: &str, names: impl IntoIterator<Item = &'a String>) -> Result<()> {
-    let mut seen = HashSet::new();
-    match names.into_iter().find(|name| !seen.insert(*name)) {
-        Some(name) => Err(Error::msg(
-            ErrorCode::Domain,
-            format!("{api}: the column name {name:?} is used twice"),
         )),
         None => Ok(()),
     }
@@ -572,7 +557,10 @@ impl Update {
 
     fn compile_dict(&self) -> Result<Value<Dict>> {
         refuse_clause_words("update", self.sets.iter().map(|(n, _)| n))?;
-        refuse_repeated_names("update", self.sets.iter().map(|(n, _)| n))?;
+        let mut distinct = DistinctNames::with_capacity(self.sets.len());
+        for (name, _) in &self.sets {
+            distinct.insert("update", name)?;
+        }
         let mut dict = QueryDict::default();
         for (name, expr) in &self.sets {
             dict.push(name, lower_query_expr(expr)?);

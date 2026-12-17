@@ -93,7 +93,7 @@ pub use serve::{By, Ended, RequestEnd, ServeOptions, Server, Wire};
 
 use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, materialize, Error, ErrorCode, Result};
-use crate::poll::Poll;
+use crate::poll::{Poll, Selector};
 use crate::runtime::{assert_on_runtime_thread, Runtime};
 use crate::types::Kind;
 use crate::value::Value;
@@ -421,12 +421,10 @@ pub struct Connection {
     /// The loop the connection lives in. Every use of the connection is
     /// gated on it being open.
     poll: Poll,
-    /// The connection's slot in the loop, which another connection takes
-    /// once this one closes.
-    handle: i64,
-    /// The connection's serial: with `handle`, its identity, which no later
-    /// connection in the slot shares. See [`serial`].
-    serial: NonZeroU64,
+    /// The connection's selector, read through [`serial`]: its slot in the
+    /// loop, which another connection takes once this one closes, and its
+    /// serial, which that one does not share.
+    selector: Selector,
     /// The deadline of a request sent without one of its own, in the core's
     /// milliseconds; 0 waits as long as the server takes.
     request_timeout_ms: i64,
@@ -559,7 +557,7 @@ impl Connection {
                 }
                 Ok(handle)
             })?;
-        let Some(serial) = serial(handle) else {
+        let Some(selector) = Selector::read(handle, serial) else {
             return Err(Error::msg(
                 ErrorCode::Other,
                 format!("connect to {addr} failed: the new connection did not resolve"),
@@ -568,8 +566,7 @@ impl Connection {
         Ok(Self {
             addr: addr.to_owned(),
             poll,
-            handle,
-            serial,
+            selector,
             request_timeout_ms,
         })
     }
@@ -742,36 +739,30 @@ impl Connection {
         Ok(unsafe { Value::from_owned(r) })
     }
 
-    /// Whether the core has closed this client's connection: its slot no
-    /// longer holds the connection with this client's [`serial`].
-    fn is_closed(&self) -> bool {
-        serial(self.handle) != Some(self.serial)
-    }
-
     /// The handle, unless the loop it lives in is closed or the core has
     /// closed the connection: a send timed out, the server went away during
-    /// an exchange, or the loop read its hang-up. Its slot may hold another
-    /// connection by then, which this client must never reach.
+    /// an exchange, or the loop read its hang-up; either way its slot no
+    /// longer holds the connection with this client's [`serial`]. The slot
+    /// may hold another connection by then, which this client must never
+    /// reach.
     ///
-    /// The loop is asked first. From step 1 of
+    /// The loop is asked first ([`Poll::live_ptr_holding_by`]). From step 1 of
     /// [teardown](crate::Runtime::scope) on, its destroy closes every
     /// connection, and the crate refuses every send, a close hook's
-    /// included: a send then waits for its answer as any does, with no
-    /// deadline unless one was set, so a silent peer would hold the
-    /// teardown up. That is the crate's choice, not a gap in the core, whose
-    /// destroy since v3.6.0 frees no selector under a close hook's send
-    /// (RayforceDB/rayforce#2365). `Subscription::live_poll` in q.rs keeps
-    /// the same order; change both together.
+    /// included. The core no longer crashes there: since v3.6.0 its destroy
+    /// frees no selector under a close hook's send
+    /// (RayforceDB/rayforce#2365). But a sync send then still waits for its
+    /// answer with no deadline unless one was set, so a silent peer would
+    /// hold the teardown up (RayforceDB/rayforce#3000, point (c)), and that
+    /// is why the crate refuses.
     fn live_handle(&self) -> Result<i64> {
-        self.poll.check_current_for("ipc::Connection")?;
-        if self.is_closed() {
-            return Err(Error::fixed(
-                ErrorCode::Io,
-                &"ipc::Connection: the connection is closed (a send timed out, or the \
-                 server went away)",
-            ));
-        }
-        Ok(self.handle)
+        self.poll.live_ptr_holding_by(
+            "ipc::Connection",
+            || self.selector.is_held(serial),
+            &"ipc::Connection: the connection is closed (a send timed out, or the \
+             server went away)",
+        )?;
+        Ok(self.selector.id())
     }
 
     /// Whether the connection is still usable: its event loop is open, and
@@ -865,7 +856,12 @@ impl Drop for Connection {
             // SAFETY: the loop is open on this thread; the core closes the
             // connection in `handle` only while it has this client's serial,
             // so a later connection in the slot is left open.
-            unsafe { sys::unstable::ray_ipc_close_serial(self.handle, self.serial.get()) }
+            unsafe {
+                sys::unstable::ray_ipc_close_serial(
+                    self.selector.id(),
+                    self.selector.serial().get(),
+                );
+            }
         }
     }
 }
@@ -873,37 +869,9 @@ impl Drop for Connection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::ipc::{handshake_peer, read_body, silent_peer};
+    use crate::test_support::pump_until_holds;
     use crate::{ErrorCode, Runtime};
-    use std::io::{self, Read, Write};
-    use std::net::{TcpListener, TcpStream};
-    use std::thread;
-    use std::time::Instant;
-
-    /// A peer that completes each client's handshake as a server without
-    /// authentication does, then hands the socket to `then`. The integration
-    /// tests' `support::ipc::handshake_peer`, which a unit test cannot reach.
-    fn handshake_peer(then: fn(TcpStream)) -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        thread::spawn(move || {
-            for mut sock in listener.incoming().flatten() {
-                thread::spawn(move || {
-                    let mut hs = [0u8; 2];
-                    if sock.read_exact(&mut hs).is_ok() && sock.write_all(&[hs[0], 0]).is_ok() {
-                        then(sock);
-                    }
-                });
-            }
-        });
-        port
-    }
-
-    /// A peer that never answers.
-    fn silent_peer() -> u16 {
-        handshake_peer(|mut sock| {
-            let _ = io::copy(&mut sock, &mut io::sink());
-        })
-    }
 
     /// A client whose peer hangs up after the handshake, once the loop has
     /// read the hang-up and closed its connection, which nothing has asked
@@ -912,12 +880,10 @@ mod tests {
         let peer = handshake_peer(drop);
         let stale =
             Connection::connect(rt, &format!("127.0.0.1:{peer}"), &ConnectOptions::default())?;
-        let poll = rt.poll()?;
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while serial(stale.handle).is_some() {
-            assert!(Instant::now() < deadline, "the loop never read the hang-up");
-            poll.run_for(Duration::from_millis(10))?;
-        }
+        assert!(
+            pump_until_holds(&rt.poll()?, || serial(stale.selector.id()).is_none()),
+            "the loop never read the hang-up"
+        );
         Ok(stale)
     }
 
@@ -930,10 +896,26 @@ mod tests {
             &format!("127.0.0.1:{}", silent_peer()),
             &ConnectOptions::default(),
         )?;
-        assert_eq!(live.handle, stale.handle, "the freed slot is reused");
+        assert_eq!(
+            live.selector.id(),
+            stale.selector.id(),
+            "the freed slot is reused"
+        );
+        let refused = stale
+            .send_async(1)
+            .expect_err("the stale client reached the next connection");
+        assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
+        // With a deadline: a request that reached the silent peer would
+        // wait on it.
+        let refused = stale
+            .execute_timeout("1", Duration::from_millis(50))
+            .expect_err("the stale client reached the next connection");
+        assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
+        // A deadline that passed is `Io` too: only `live_handle`'s refusal
+        // says the request never left.
         assert!(
-            stale.send_async(1).is_err(),
-            "the stale client reached the next connection"
+            refused.to_string().contains("the connection is closed"),
+            "{refused}"
         );
         drop(stale);
         assert!(
@@ -971,6 +953,25 @@ mod tests {
                 .send_async(1)
                 .expect_err("the loop closed the connection");
             assert_eq!(refused.code(), ErrorCode::Io, "{refused}");
+            assert_told_from_its_successor(rt, stale)
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_client_whose_server_died_mid_exchange_is_told_from_the_next_connection() {
+        // The exchange itself closes the connection: the peer reads the
+        // request and hangs up, the exchange reads its EOF, and the core
+        // deregisters the connection before the next one takes the freed
+        // slot.
+        Runtime::scope(|rt| {
+            let port = handshake_peer(|mut sock| drop(read_body(&mut sock)));
+            let stale =
+                Connection::connect(rt, &format!("127.0.0.1:{port}"), &ConnectOptions::default())?;
+            let e = stale
+                .execute("1")
+                .expect_err("the peer hung up mid-exchange");
+            assert_eq!(e.code(), ErrorCode::Io, "{e}");
             assert_told_from_its_successor(rt, stale)
         })
         .unwrap();

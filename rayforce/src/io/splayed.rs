@@ -135,10 +135,8 @@ impl Splayed {
 
     fn save_at(&self, table: &Value<Table>, dir: &Path) -> Result<()> {
         let (dir, sym) = self.paths("Splayed::save", dir)?;
-        // A column name with no text, which the core answers when it cannot
-        // make a lazily loaded symbol's text, is Oom here: the core would
-        // save the column under it.
-        table.column_names()?;
+        // The core would save a column under a name with no text.
+        table.refuse_textless_names()?;
         let dir = path_atom(&dir)?;
         let sym = sym.as_deref().map(path_atom).transpose()?;
         let r = if let Some(s) = &sym {
