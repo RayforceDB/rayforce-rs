@@ -714,6 +714,7 @@ impl Poll {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ipc::serve::listen;
     use crate::Runtime;
     use std::net::TcpStream;
 
@@ -724,8 +725,6 @@ mod tests {
     fn closing_a_listener_leaves_a_later_one_in_its_id() {
         Runtime::scope(|rt| {
             let poll = rt.poll()?;
-            let listen =
-                |addr: SocketAddr| i64::try_from(&rt.eval(&format!("(.sys.listen \"{addr}\")"))?);
             let first = poll.listen_on("test", "127.0.0.1:0", listen)?;
             let (id, addr) = (first.selector.id(), first.addr());
             // SAFETY: the runtime's live poll, on its thread; `id` is the
@@ -748,7 +747,11 @@ mod tests {
     /// listener's serial, so the read [`Poll::listen_on`] makes after `bind`
     /// finds none. Asserts that `listen_on` fails with "did not resolve" and
     /// that the port no longer accepts a connection.
-    fn listen_unresolved(poll: &Poll, port: u16, listen: impl Fn(SocketAddr) -> Result<i64>) {
+    fn assert_unresolved_listener_closed(
+        poll: &Poll,
+        port: u16,
+        listen: impl Fn(SocketAddr) -> Result<i64>,
+    ) {
         let mut bound = None;
         let err = poll
             .listen_on("test", ("127.0.0.1", port), |addr| {
@@ -778,9 +781,7 @@ mod tests {
     fn a_native_listener_that_does_not_resolve_is_closed() {
         Runtime::scope(|rt| {
             let poll = rt.poll()?;
-            listen_unresolved(&poll, 0, |addr| {
-                i64::try_from(&rt.eval(&format!("(.sys.listen \"{addr}\")"))?)
-            });
+            assert_unresolved_listener_closed(&poll, 0, listen);
             Ok(())
         })
         .unwrap();
@@ -792,19 +793,7 @@ mod tests {
         Runtime::scope(|rt| {
             let poll = rt.poll()?;
             let port = crate::test_support::free_port(crate::test_support::SERVE_UNIT_PORTS);
-            listen_unresolved(&poll, port, |addr| {
-                // SAFETY: the runtime's live poll, on its thread; the host is
-                // a NUL-terminated literal the call only reads.
-                let id = unsafe {
-                    sys::q_serve_at(
-                        poll.live_ptr("test")?,
-                        c"127.0.0.1".as_ptr(),
-                        i32::from(addr.port()),
-                    )
-                };
-                assert!(id >= 0, "rayforce-q listens on {addr}");
-                Ok(id)
-            });
+            assert_unresolved_listener_closed(&poll, port, |addr| poll.q().listen(addr));
             Ok(())
         })
         .unwrap();

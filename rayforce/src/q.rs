@@ -899,6 +899,9 @@ impl ServeOptions {
     }
 }
 
+/// The public function a refusal of [`Wire::serve`] names.
+const SERVE: &str = "q::Wire::serve";
+
 impl Wire<'_> {
     /// Serve the q wire on `addr`: accept peers, evaluate what they send
     /// synchronously and answer it, dispatch what they push asynchronously
@@ -971,41 +974,44 @@ impl Wire<'_> {
     /// # Ok::<(), rayforce::Error>(())
     /// ```
     pub fn serve(self, addr: impl ToSocketAddrs, opts: &ServeOptions) -> Result<Listener> {
-        const API: &str = "q::Wire::serve";
-        debug_assert_on_runtime_thread(API);
-        let poll = self.poll.live_ptr(API)?;
-        let listen = || {
-            self.poll.listen_on(API, addr, |addr| {
-                if addr.port() == 0 {
-                    return Err(Error::msg(
-                        ErrorCode::Nyi,
-                        format!(
-                            "{API}: rayforce-q does not listen on port 0 \
-                         (RayforceDB/rayforce-q#80): pick the port"
-                        ),
-                    ));
-                }
-                let host = CString::new(addr.ip().to_string())
-                    .map_err(|e| Error::nul("host contains NUL", e))?;
-                // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on
-                // this thread), which owns the listener the call registers;
-                // `host` is NUL-terminated and outlives the call, which only
-                // reads it.
-                let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
-                if id < 0 {
-                    return Err(Error::msg(
-                        ErrorCode::Io,
-                        format!("{API}: could not listen on {addr}"),
-                    ));
-                }
-                Ok(id)
-            })
-        };
-        let listening = self.poll.serve_with(API, &opts.access, listen)?;
+        debug_assert_on_runtime_thread(SERVE);
+        self.poll.check_current_for(SERVE)?;
+        let listen = || self.poll.listen_on(SERVE, addr, |addr| self.listen(addr));
+        let listening = self.poll.serve_with(SERVE, &opts.access, listen)?;
         Ok(Listener {
             local_addr: listening.addr(),
             poll: self.poll.clone(),
         })
+    }
+
+    /// Listen on `addr` with rayforce-q's listener and answer its selector
+    /// id: the `bind` [`serve`](Self::serve) hands
+    /// [`Poll::listen_on`]. Port 0 is refused with [`ErrorCode::Nyi`], as
+    /// rayforce-q does not take it.
+    pub(crate) fn listen(&self, addr: SocketAddr) -> Result<i64> {
+        let poll = self.poll.live_ptr(SERVE)?;
+        if addr.port() == 0 {
+            return Err(Error::msg(
+                ErrorCode::Nyi,
+                format!(
+                    "{SERVE}: rayforce-q does not listen on port 0 \
+                     (RayforceDB/rayforce-q#80): pick the port"
+                ),
+            ));
+        }
+        let host =
+            CString::new(addr.ip().to_string()).map_err(|e| Error::nul("host contains NUL", e))?;
+        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
+        // thread), which owns the listener the call registers; `host` is
+        // NUL-terminated and outlives the call, which only reads it.
+        let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
+        if id < 0 {
+            return Err(Error::msg(
+                ErrorCode::Io,
+                format!("{SERVE}: could not listen on {addr}"),
+            ));
+        }
+        Ok(id)
     }
 }
 

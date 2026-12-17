@@ -703,7 +703,7 @@ fn install_hooks() -> Result<()> {
 /// owns the loop. It takes an IPv6 address as `[v6]:PORT`, as `addr`
 /// displays one, and port 0 as the kernel's pick
 /// (RayforceDB/rayforce#2600).
-fn listen(addr: SocketAddr) -> Result<i64> {
+pub(crate) fn listen(addr: SocketAddr) -> Result<i64> {
     eval(&format!("(.sys.listen \"{addr}\")")).and_then(|id| i64::try_from(&id))
 }
 
