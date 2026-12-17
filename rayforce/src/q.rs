@@ -953,8 +953,8 @@ impl Wire<'_> {
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
-    ///   listen on it, for the reasons
-    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) lists. rayforce-q
+    ///   listen on it, for reasons such as those
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives. rayforce-q
     ///   also prints the reason to standard error.
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
