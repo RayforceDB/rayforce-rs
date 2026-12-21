@@ -10,10 +10,12 @@ use std::os::fd::AsRawFd;
 use std::thread;
 use std::time::Duration;
 
+use rayforce_sys::unstable::ray_ipc_header_t;
+
 const PREFIX: u32 = 0xCEFA_DEFA;
 /// The size of a frame's header: prefix, version, flags, byte order, message
 /// type, then the body's size.
-const HEADER: usize = std::mem::size_of::<rayforce_sys::unstable::ray_ipc_header_t>();
+const HEADER: usize = std::mem::size_of::<ray_ipc_header_t>();
 /// The core's `RAY_SERDE_WIRE_VERSION`: 4 since core #1107, which put an
 /// error's message on the wire after its code. The server drops a peer whose
 /// handshake names any other version, and checks it in every frame header.
@@ -93,6 +95,13 @@ pub(crate) fn read_body(sock: &mut TcpStream) -> std::io::Result<Vec<u8>> {
     let mut body = vec![0u8; size];
     sock.read_exact(&mut body)?;
     Ok(body)
+}
+
+/// Read one frame's header and return its flags byte.
+pub(crate) fn read_flags(sock: &mut TcpStream) -> std::io::Result<u8> {
+    let mut header = [0u8; HEADER];
+    sock.read_exact(&mut header)?;
+    Ok(header[std::mem::offset_of!(ray_ipc_header_t, flags)])
 }
 
 pub(crate) fn reply(sock: &mut TcpStream) -> Reply {

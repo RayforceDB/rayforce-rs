@@ -200,10 +200,9 @@ extern "C" {
 /// struct compresses every frame.
 pub const RAY_IPC_OPEN_OPTS_DEFAULT: ray_ipc_open_opts_t = ray_ipc_open_opts_t {
     timeout_ms: 0,
-    // RAY_IPC_COMPRESS_AUTO, `(size_t)-2`.
-    compress_threshold: usize::MAX - 1,
-    keepalive_ms: 0,
-    transport: 0,
+    compress_threshold: RAY_IPC_COMPRESS_AUTO_VALUE,
+    keepalive_ms: RAY_IPC_KEEPALIVE_AUTO as ::std::os::raw::c_int,
+    transport: RAY_IPC_XPORT_AUTO as ::std::os::raw::c_int,
 };
 
 /// `q_connect` failure codes (mirrors `q.h`).

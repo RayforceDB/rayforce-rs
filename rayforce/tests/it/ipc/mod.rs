@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
-use support::ipc::{answer_handshake, handshake_peer, late_peer, silent_peer};
+use support::ipc::{answer_handshake, handshake_peer, late_peer, read_flags, silent_peer};
 use support::wire::{char_vec, frame, list, long_atom, q_peer, sym_atom, ASYNC};
 use support::{free_port, pump_until_holds, IPC_PORTS};
 
@@ -612,9 +612,7 @@ fn a_request_to_a_loopback_peer_is_not_compressed() {
     const FLAG_COMPRESSED: u8 = 0x01;
     let (tx, rx) = mpsc::channel();
     let port = handshake_peer(move |mut sock| {
-        let mut header = [0u8; 16];
-        sock.read_exact(&mut header).unwrap();
-        tx.send(header[5]).unwrap();
+        tx.send(read_flags(&mut sock).unwrap()).unwrap();
         support::linger(sock);
     });
     Runtime::scope(|rt| {

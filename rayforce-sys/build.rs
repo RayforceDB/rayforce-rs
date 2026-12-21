@@ -333,6 +333,14 @@ fn main() {
         // sees the macros and computes `RAY_VERSION_NUMBER` from them.
         .header_contents("ray_version.h", &version_defines)
         .allowlist_var("RAY_VERSION_.*")
+        // bindgen skips a macro that holds a cast, but evaluates a constant
+        // that names one.
+        .header_contents(
+            "ray_ipc_compress.h",
+            "#include <rayforce.h>\n\
+             static const size_t RAY_IPC_COMPRESS_AUTO_VALUE = RAY_IPC_COMPRESS_AUTO;\n",
+        )
+        .allowlist_var("RAY_IPC_COMPRESS_AUTO_VALUE")
         // Everything the public header declares. This bound is load-bearing:
         // the private headers declare the core's internal functions and
         // constants, so a blanket `ray_.*` would drag in that whole
