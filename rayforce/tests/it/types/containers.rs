@@ -744,6 +744,52 @@ fn collect_and_extend_keep_every_element_across_chunk_boundaries() {
     .unwrap();
 }
 
+/// The blocks the core's allocator gave out while `f` ran, the reading's own
+/// among them.
+fn core_allocations(rt: &Runtime, f: impl FnOnce()) -> rayforce::Result<i64> {
+    let count = || i64::try_from(&rt.eval("(at (.sys.mem) 'alloc-count)")?);
+    let before = count()?;
+    f();
+    Ok(count()? - before)
+}
+
+/// `extend` makes room once for what the iterator's size hint promises, so a
+/// long one allocates as often as a short one; a hint past what the core
+/// can hold is only a hint.
+#[test]
+fn extend_makes_room_once_for_the_size_hint() {
+    Runtime::scope(|rt| {
+        let allocations = |elements: &[I64]| {
+            let mut v = Value::<Vector<I64>>::from([I64::NULL]);
+            core_allocations(rt, || v.extend(elements.iter().copied()))
+        };
+        let elements = vec![I64::NULL; 100_000];
+        assert_eq!(allocations(&elements)?, allocations(&elements[..100])?);
+
+        let mut v = Value::<Vector<I64>>::from([I64::NULL]);
+        v.extend(Overpromising(3));
+        assert_eq!(v.to_string(), "[0Nl 0Nl 0Nl 0Nl]");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// This many nulls, and a promise of more elements than any memory holds.
+struct Overpromising(usize);
+
+impl Iterator for Overpromising {
+    type Item = I64;
+
+    fn next(&mut self) -> Option<I64> {
+        self.0 = self.0.checked_sub(1)?;
+        Some(I64::NULL)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (usize::MAX, None)
+    }
+}
+
 /// `collect` and `extend` append a chunk at a time, and the core's raw
 /// append raises the null flag for a null in any chunk, not only the first
 /// (RayforceDB/rayforce#2594), so Rayfall reads it as null.

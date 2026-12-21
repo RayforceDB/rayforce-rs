@@ -865,10 +865,22 @@ impl<E: Copy> Chunk<E> {
 
 impl<E: FixedElem> Value<Vector<E>> {
     /// Append every element of `iter`, a [`Chunk`] at a time: one raw
-    /// append per chunk. On an error the elements of the chunks before stay
+    /// append per chunk, into room made up front for the lower bound of the
+    /// size hint. On an error the elements of the chunks before stay
     /// appended, and the vector stays valid.
     fn append_iter(&mut self, iter: impl IntoIterator<Item = E>) -> Result<()> {
         let mut iter = iter.into_iter();
+        let hint = iter.size_hint().0;
+        // One chunk's append makes its own room.
+        if hint > CHUNK {
+            // SAFETY: `self` is a live vector of fixed-width cells whose
+            // reference is the one a growing write takes.
+            let r = unsafe { sys::ray_vec_reserve(self.as_ptr(), raw::capacity_i64(hint)) };
+            // A hint may promise more than comes, so room the core cannot
+            // make is no failure: the appends grow the vector as they go.
+            // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+            let _ = unsafe { self.try_install(r) };
+        }
         let mut chunk = Chunk::new();
         loop {
             let more = chunk.refill(&mut iter);
@@ -935,8 +947,9 @@ impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
     }
 }
 
-/// Appends each element, nulls included: gathered on the stack, 256 at a
-/// time, and each run appended in one write.
+/// Appends each element, nulls included: room made once for the lower bound
+/// of the iterator's size hint, then the elements gathered on the stack, 256
+/// at a time, and each run appended in one write.
 ///
 /// ```
 /// use rayforce::types::{Vector, I64};

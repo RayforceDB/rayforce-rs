@@ -69,7 +69,7 @@ fn bench_extend(c: &mut Criterion) {
         });
     });
 
-    // Onto an empty vector, which grows as the chunks arrive.
+    // Onto an empty vector, with room made once from the size hint.
     g.bench_function("extend", |b| {
         b.iter(|| {
             let mut v: Value<Vector<I64>> = Value::with_capacity(0);
