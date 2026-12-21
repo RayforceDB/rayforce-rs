@@ -49,7 +49,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
     another output (RayforceDB/rayforce#3049).
   - `.parquet.splayed` writes one symbol file per symbol column,
     `.<column>.sym`, where all shared one. `{symfile: 'shared}` asks for the
-    one file (RayforceDB/rayforce#3008).
+    one file (RayforceDB/rayforce#3008). An append to a table with a file per
+    column leaves out the symbol-file path, `(.db.splayed.append dir t)`:
+    with one, `(.db.splayed.append dir t "dir/.sym")`, it fails with `Domain`,
+    where v3.6.0 took it.
   - A GUID column saved with `{compress: true}` may use an encoding that
     v3.6.0 refuses with `version`, so upgrade every reader of a shared
     database before a writer, or save with `{compress: false}`
