@@ -170,7 +170,9 @@ const INTERNAL_FNS: &[&str] = &[
     // its argument when the caller holds the only reference or the block is an
     // arena block; otherwise a copy, releasing one reference of the argument.
     // A failed copy answers NULL or an error object, and the argument keeps
-    // its reference.
+    // its reference. `set_null` needs it: the public `ray_str_vec_set` leaves
+    // an attached index on a text vector it copied, and dropping that index
+    // later puts back the string pool the copy has given up.
     "ray_cow",
     // src/store/enccol.h — test hook: the nth allocation inside an encoded column's
     // decode or materialization fails with `oom`, a transient failure (0 disarms).

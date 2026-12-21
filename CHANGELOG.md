@@ -60,7 +60,6 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `Select::execute` still fails with `Domain`, now with
   ``select: duplicate by: key `s` ``, where it read `by-dict has duplicate
   key` (RayforceDB/rayforce#3012).
-
 - **`extend` of a fixed-width vector makes room once (#89).** It reserves the
   lower bound of the iterator's size hint before it appends, as `Vec` does,
   where the vector grew by doubling and copied what it held each time.

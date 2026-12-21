@@ -623,6 +623,31 @@ fn set_null_past_the_end_of_a_shared_slice_answers_type() {
     .unwrap();
 }
 
+/// A text vector's null reaches this value alone too, and an index the
+/// vector carries does not go on finding the text that was there.
+#[test]
+fn set_null_on_an_indexed_text_vector_leaves_no_trace_of_the_old_text() {
+    Runtime::scope(|rt| {
+        rt.eval("(set strs (.idx.hash [\"a\" \"a string past twelve\" \"c\"]))")?;
+        rt.eval("(set syms (.idx.hash ['a 'b 'c]))")?;
+        let mut strs: Value<Vector<Str>> = rt.get_global("strs")?.try_into()?;
+        let mut syms: Value<Vector<Sym>> = rt.get_global("syms")?.try_into()?;
+        strs.set_null(1)?;
+        syms.set_null(1)?;
+        assert_eq!(strs.get(1)?, Some(None));
+        assert_eq!(syms.get(1)?, Some(None));
+        rt.set_global("changed", &strs)?;
+        let found = |q: &str| rt.eval(q).map(|v| v.to_string());
+        assert_eq!(found("(.idx.has? changed)")?, "false");
+        assert_eq!(found("(map nil? changed)")?, "[false true false]");
+        assert_eq!(found("(.idx.has? strs)")?, "true");
+        assert_eq!(found("(map nil? strs)")?, "[false false false]");
+        assert_eq!(found("(map nil? syms)")?, "[false false false]");
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn set_null_on_a_global_leaves_the_environment() {
     Runtime::scope(|rt| {
