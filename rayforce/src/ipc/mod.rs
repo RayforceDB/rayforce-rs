@@ -16,7 +16,8 @@
 //! timeout and a [`Keepalive`]. Its [`execute`](Connection::execute) and
 //! [`send`](Connection::send) block until the server answers, or until the
 //! request timeout, and their `_timeout` forms give up after a deadline of
-//! their own. [`send_async`](Connection::send_async) sends and returns at once.
+//! their own. [`send_async`](Connection::send_async) sends and waits for no
+//! answer.
 //! An error the server answers with leaves the connection open. A deadline
 //! that passes, or a server that goes away, closes it for good: every later
 //! call fails with [`ErrorCode::Io`], and the cure is a new `connect`.
@@ -79,7 +80,7 @@
 //!   clients serves them [`read_only`](ServeOptions::read_only), and a
 //!   client's `set` or `del` of a hook is refused with `access`.
 //! - Dropping the [`Server`] removes the guard, but the port goes on serving,
-//!   unguarded, until the runtime's teardown: the core has no way to stop
+//!   unguarded, until the runtime's teardown. [`Server::close`] stops it
 //!   listening.
 //! - The guard is a stopgap until the core has a per-request time limit and
 //!   a stop on a hang-up (RayforceDB/rayforce#2505).
@@ -689,7 +690,10 @@ impl Connection {
 
     /// [`send`](Self::send), giving up once `timeout` has passed.
     ///
-    /// The deadline covers the whole round trip, the request write included.
+    /// The deadline covers the request write and the wait for the answer. It
+    /// does not cut short a request the server pushes here meanwhile, which
+    /// runs to its end first, so a server that keeps pushing can hold the
+    /// call past it.
     /// On expiry the core sends the server the same cancel as Ctrl-C, closes
     /// the connection, and this returns an `io` error. The client stays closed:
     /// every later call on it fails with an `io` error too, without touching
@@ -801,8 +805,13 @@ impl Connection {
         self.live_handle().is_ok()
     }
 
-    /// Send `msg` for the server to evaluate, and return without waiting: the
-    /// server sends no answer, and an error it hits is not reported here.
+    /// Send `msg` for the server to evaluate, and wait for no answer: the
+    /// server sends none, and an error it hits is not reported here.
+    ///
+    /// The call returns once the connection has taken the message. It has no
+    /// deadline, the [`request_timeout`](ConnectOptions::request_timeout)
+    /// included, so a server that has stopped reading holds it once the
+    /// buffers between are full.
     ///
     /// `Ok` means the core wrote the message, not that the server evaluated
     /// it.

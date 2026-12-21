@@ -169,7 +169,9 @@ Runtime::scope(|rt| {
 `execute` and `send` wait until the connection's request timeout, and as long
 as the server takes without one. To give up after a deadline of the call's
 own, use `execute_timeout` or `send_timeout` with a `Duration`. The deadline
-covers the whole round trip, sending the request included:
+covers sending the request and waiting for the answer. A request the server
+pushes to the client meanwhile runs to its end first, so a server that keeps
+pushing can hold the call past it:
 
 ```rust no_run
 use rayforce::{ipc, ErrorCode, Runtime};
@@ -203,7 +205,8 @@ deadline at all.
 ### :material-send-outline: Fire and forget
 
 For fire-and-forget messages where you do not need a reply, `send_async` sends a
-value and returns immediately:
+value and waits for no answer. It has no deadline: a server that has stopped
+reading holds it once the buffers between are full.
 
 ```rust no_run
 use rayforce::text::sym;
