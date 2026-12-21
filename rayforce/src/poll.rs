@@ -38,8 +38,8 @@ use crate::connect::{c_password, millis, Redacted};
 use crate::error::{Error, ErrorCode, Result};
 
 thread_local! {
-    /// The read-only flag the first server of this thread's poll set, with
-    /// its password; `None` while no server has. A poll is the runtime's,
+    /// The read-only flag the first q server of this thread's poll set, with
+    /// its password; `None` while no q server has. A poll is the runtime's,
     /// and the runtime's thread's; a new poll starts unserved.
     static SERVED: Cell<Option<bool>> = const { Cell::new(None) };
 }
@@ -72,8 +72,8 @@ impl Drop for RestoreReadOnly {
     }
 }
 
-/// `Ok` unless the password or the read-only flag a server asks for differs
-/// from the one the runtime's first server set: then the
+/// `Ok` unless the password or the read-only flag a q server asks for differs
+/// from the one the runtime's first q server set: then the
 /// [`ErrorCode::Nyi`] refusal naming `api` and what differs.
 fn refuse_another(api: &str, password_differs: bool, read_only_differs: bool) -> Result<()> {
     let differs = match (password_differs, read_only_differs) {
@@ -85,16 +85,16 @@ fn refuse_another(api: &str, password_differs: bool, read_only_differs: bool) ->
     Err(Error::msg(
         ErrorCode::Nyi,
         format!(
-            "{api}: this runtime already serves with another {differs}, and the core keeps \
-             one per runtime for every server (RayforceDB/rayforce#2601)"
+            "{api}: this runtime already serves q with another {differs}, and rayforce-q \
+             keeps one per runtime (RayforceDB/rayforce-q#80)"
         ),
     ))
 }
 
-/// What a server asks of the poll: its password and whether its clients are
-/// read-only. The core keeps one of each per poll, for every listener on it,
-/// so the first server sets them and a later one must ask for the same
-/// (RayforceDB/rayforce#2601 asks for them per listener). Each wire's
+/// What a server asks of its clients: its password and whether they are
+/// read-only. A native listener takes its own ([`Poll::guard_listener`]). A
+/// q listener reads the poll's, so the first q server sets them and a later
+/// one must ask for the same ([`Poll::serve_poll_wide`]). Each wire's
 /// `ServeOptions` wraps one.
 #[derive(Clone, Default)]
 pub(crate) struct Access {
@@ -110,6 +110,10 @@ impl Access {
 
     pub(crate) fn set_read_only(&mut self, read_only: bool) {
         self.read_only = read_only;
+    }
+
+    pub(crate) fn read_only(&self) -> bool {
+        self.read_only
     }
 
     /// The fields of a `ServeOptions`' `{:?}`: whether a password is set,
@@ -130,7 +134,7 @@ impl Access {
     /// rather than serve unauthenticated; and one past
     /// `RAY_POLL_PASSWORD_MAX` bytes no client can send, so it is refused
     /// with [`ErrorCode::Range`]. No refusal quotes it.
-    fn c_password(&self, api: &str) -> Result<Option<Zeroizing<CString>>> {
+    pub(crate) fn c_password(&self, api: &str) -> Result<Option<Zeroizing<CString>>> {
         let Some(password) = &self.password else {
             return Ok(None);
         };
@@ -443,13 +447,56 @@ impl Poll {
         Ok(())
     }
 
-    /// Run `listen`, which starts a server, under `access`, naming `api` in
-    /// a refusal. The password is checked first. The poll's first server
-    /// sets the poll's password and read-only flag once it listens; a later
-    /// one, on either wire, is refused with [`ErrorCode::Nyi`] unless it
-    /// asks for what the poll has, as the core keeps one of each per poll
-    /// (RayforceDB/rayforce#2601). Nothing is set when `listen` fails.
-    pub(crate) fn serve_with<T>(
+    /// Give `listener`, a native one just opened, `password` and the
+    /// read-only setting as its own, whatever the poll's are, for the
+    /// clients it accepts from now on. A failure closes it: the core would
+    /// leave it refusing every login.
+    ///
+    /// The poll takes the same two until a q server sets its own: they reach
+    /// the connections made out of the runtime, and a listener opened in
+    /// Rayfall.
+    pub(crate) fn guard_listener(
+        &self,
+        api: &str,
+        listener: Listening,
+        password: Option<&CStr>,
+        read_only: bool,
+    ) -> Result<Listening> {
+        let ptr = self.live_ptr(api)?;
+        let c_password = password.map_or(std::ptr::null(), CStr::as_ptr);
+        let id = listener.selector.id();
+        // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on this
+        // thread); `c_password` is null or NUL-terminated, and outlives the
+        // call, which copies it.
+        let e = unsafe { sys::ray_poll_listener_auth_set(ptr, id, c_password, read_only) };
+        if let Err(e) = Error::check_code(e, || format!("{api}: the listener's password")) {
+            self.close_listener(api, listener)?;
+            return Err(e);
+        }
+        if SERVED.with(Cell::get).is_none() {
+            self.set_access(ptr, password, read_only);
+        }
+        Ok(listener)
+    }
+
+    /// Set the password and the read-only flag of the poll at `ptr`, the
+    /// runtime's live one, for what has none of its own.
+    fn set_access(&self, ptr: *mut sys::ray_poll_t, password: Option<&CStr>, read_only: bool) {
+        debug_assert_eq!(ptr, self.ptr);
+        let password = password.map_or(std::ptr::null(), CStr::as_ptr);
+        // SAFETY: `ptr` is the runtime's live poll, on the thread the header
+        // asks for; `password` is null or NUL-terminated, and outlives the
+        // call, which copies it.
+        unsafe { sys::ray_poll_auth_set(ptr, password, read_only) };
+    }
+
+    /// Run `listen`, which starts a q server, under `access`, naming `api`
+    /// in a refusal. The password is checked first. The first one sets the
+    /// poll's password and read-only flag once it listens; a later one is
+    /// refused with [`ErrorCode::Nyi`] unless it asks for what the poll has,
+    /// as rayforce-q reads the poll's (RayforceDB/rayforce-q#80). Nothing is
+    /// set when `listen` fails.
+    pub(crate) fn serve_poll_wide<T>(
         &self,
         api: &str,
         access: &Access,
@@ -462,19 +509,15 @@ impl Poll {
             read_only,
         } = *access;
         let password = access.c_password(api)?;
+        let password = password.as_ref().map(|p| p.as_c_str());
         let ptr = self.live_ptr(api)?;
         let served = SERVED.with(Cell::get);
-        let password_differs =
-            served.is_some() && !self.holds_password(ptr, password.as_ref().map(|p| p.as_c_str()));
+        let password_differs = served.is_some() && !self.holds_password(ptr, password);
         let read_only_differs = served.is_some_and(|served| served != read_only);
         refuse_another(api, password_differs, read_only_differs)?;
         let listening = listen()?;
         if served.is_none() {
-            let password = password.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
-            // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on
-            // this thread, the one the header asks for); `password` is null
-            // or NUL-terminated, and outlives the call, which copies it.
-            unsafe { sys::ray_poll_auth_set(ptr, password, read_only) };
+            self.set_access(ptr, password, read_only);
             SERVED.with(|s| s.set(Some(read_only)));
         }
         Ok(listening)
@@ -775,6 +818,34 @@ mod tests {
                 TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_ok(),
                 "closing the first listener closed the later one on {addr}"
             );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    /// A listener the core does not give its password is closed, the port no
+    /// longer accepts, and the poll keeps what it had. Driven with a password
+    /// past the core's limit, which `Access` refuses before it gets here: the
+    /// core answers it as it answers no memory, a listener that refuses every
+    /// login.
+    #[test]
+    fn a_listener_refused_its_password_is_closed() {
+        Runtime::scope(|rt| {
+            let poll = rt.poll()?;
+            let listener = poll.listen_on("test", "127.0.0.1:0", listen)?;
+            let addr = listener.addr();
+            let long = CString::new("x".repeat(254)).unwrap();
+            let err = poll
+                .guard_listener("test", listener, Some(&long), true)
+                .expect_err("a password past the core's limit");
+            assert_eq!(err.code(), ErrorCode::Limit, "{err}");
+            assert!(
+                TcpStream::connect_timeout(&addr, Duration::from_secs(1)).is_err(),
+                "the port on {addr} still accepts"
+            );
+            // SAFETY: the runtime's live poll, on its thread.
+            let restricted = unsafe { sys::ray_poll_auth_restricted(poll.live_ptr("test")?) };
+            assert!(!restricted, "the refused server set the poll's flag");
             Ok(())
         })
         .unwrap();

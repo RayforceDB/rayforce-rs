@@ -7,6 +7,16 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Added
 
+- **A native server has a password and a read-only setting of its own (#89).**
+  `ipc::Wire::serve` and `q::Wire::serve` on one runtime may ask for different
+  ones, such as a q feed that writes and native clients that only read. The
+  second of the two was refused with `Nyi`, because the core kept one of each
+  per runtime (RayforceDB/rayforce#2601). Two q servers still share them, and
+  one that asks for another is still refused, now naming
+  RayforceDB/rayforce-q#80. A connection made out of the runtime that asks for
+  no `read_only` of its own takes the first q server's, or the native server's
+  when there is no q server: beside a read-only native server and a writable q
+  server it is writable. `Wire::serve` has the table on both wires.
 - **`ipc::ConnectOptions::keepalive` sets how a native connection notices a
   peer that vanished (#89).** It takes the `Keepalive` the q wire's options
   take, `Auto`, `Off` or `Budget(duration)`, now also at `ipc::Keepalive`. A

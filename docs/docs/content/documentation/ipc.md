@@ -467,19 +467,50 @@ Runtime::scope(|rt| {
 ```
 
 `ipc::ServeOptions::read_only`'s documentation has a table of what a
-read-only peer may do on each wire, lists which connections copy the flag,
-and says what a hook has to check.
+read-only peer may do on each wire, and says what a hook has to check.
 
-/// note | One password and one read-only setting per runtime
+/// note | Who has which password and read-only setting
 
-The core keeps one password and one read-only flag for every server of a
-runtime, on both wires. The first server sets them, and a later one whose
-password or `read_only` differs is refused with `ErrorCode::Nyi` until the
-core keeps them per server
-([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
-A server that asks for the same is served. The flag also reaches the
-connections the runtime opens after the first server, an `ipc::Connection`
-or an attached q connection: there it restricts what the peer pushes back.
+A native server has its own password and its own `read_only`. The q servers of
+a runtime share one of each: the first sets them, and a later one that asks
+for another is refused with `ErrorCode::Nyi` until rayforce-q keeps them per
+server
+([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)).
+So one runtime can take writes from a q publisher and serve native clients
+read-only, each with a password of its own:
+
+```rust no_run
+use rayforce::{ipc, q, Runtime};
+Runtime::scope(|rt| {
+    let poll = rt.poll()?;
+    let writers = q::ServeOptions::default().password("publisher");
+    let _feed = poll.q().serve("127.0.0.1:5010", &writers)?;
+    let readers = ipc::ServeOptions::default().password("reader").read_only(true);
+    let _server = poll.ipc().serve("0.0.0.0:5000", &readers)?;
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
+A server's `read_only` also reaches the connections the runtime opens after
+it, an `ipc::Connection`, an attached q connection, and Rayfall's `.ipc.open`
+and `.q.connect`: there it restricts what the peer pushes back. One that sets
+no `read_only` of its own gets, whichever server was served first:
+
+| Native server | q server | The connection is |
+| --- | --- | --- |
+| none | none | writable |
+| writable | none | writable |
+| read-only | none | read-only |
+| none | writable | writable |
+| none | read-only | read-only |
+| writable | writable | writable |
+| writable | read-only | read-only |
+| read-only | writable | **writable** |
+| read-only | read-only | read-only |
+
+So with the two servers above, a connection that has to be read-only asks for
+it.
 
 A connection sets its own, which protects the program from what its peer
 pushes, whether the runtime serves or not:
@@ -500,8 +531,7 @@ Runtime::scope(|rt| {
 
 Each connection keeps the setting it asked for, and the runtime's servers
 and other connections keep theirs. A q connection takes it at `attach`,
-where its pushes start to run. A connection that asks for nothing takes the
-runtime's, read-only once a read-only server has started.
+where its pushes start to run.
 
 `serve` checks the password as the core would, before anything listens: an
 empty one, which the core reads as none, and one holding a NUL are refused
@@ -569,10 +599,9 @@ often as `cap` requests end to see each one. The Q wire has no request log.
   clients serves them read-only, with `ServeOptions::default().read_only(true)`.
   The core then answers `access` to a client's `set` or `del` of a hook, and
   to any other builtin it marks restricted, and `drain` hands back such a
-  request as `Failed(ErrorCode::Access)`. The flag belongs to the runtime, so
-  it restricts its other connections made after it too.
-  `ipc::ServeOptions::read_only`'s documentation lists them, and has a table
-  of what read-only mode does on each wire.
+  request as `Failed(ErrorCode::Access)`.
+  `ipc::ServeOptions::read_only`'s documentation has a table of what read-only
+  mode does on each wire.
 - `server.close()` stops accepting: the port is free again, and a client
   already accepted is still served, under the guard, until the runtime ends.
   The guard is one per process, so the runtime cannot serve native IPC again

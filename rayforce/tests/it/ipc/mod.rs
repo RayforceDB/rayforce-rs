@@ -13,7 +13,7 @@ mod serve;
 use crate::support;
 
 use rayforce::types::{Vector, I64};
-use rayforce::{ipc, ErrorCode, Runtime, Value};
+use rayforce::{ipc, q, ErrorCode, Runtime, Value};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::PathBuf;
@@ -21,6 +21,7 @@ use std::process::{Child, Command};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use support::ipc::{answer_handshake, handshake_peer, late_peer, silent_peer};
+use support::wire::{char_vec, frame, list, long_atom, q_peer, sym_atom, ASYNC};
 use support::{free_port, pump_until_holds, IPC_PORTS};
 
 fn binary_path() -> Option<PathBuf> {
@@ -1012,6 +1013,128 @@ fn a_connection_keeps_the_read_only_setting_it_was_made_with() {
         Ok(())
     })
     .unwrap();
+}
+
+/// Open a connection that asks for no read-only setting each way there is,
+/// to a peer that pushes a write: whether each ran it read-only, an
+/// `ipc::Connection`, `.ipc.open`, an attached `q::Connection` and
+/// `.q.connect`.
+fn outbound_read_only(rt: &Runtime, poll: &rayforce::Poll) -> rayforce::Result<[bool; 4]> {
+    let q_peer = |write: &'static str| {
+        q_peer(move |mut sock| {
+            let mark = list(&[sym_atom("mark"), long_atom(1)]);
+            let _ = sock.write_all(&frame(ASYNC, &char_vec(write)));
+            let _ = sock.write_all(&frame(ASYNC, &mark));
+            support::linger(sock);
+        })
+    };
+    MARKS.store(0, std::sync::atomic::Ordering::SeqCst);
+    rt.bind_vary::<Mark>("mark")?;
+    let _connection = ipc::Connection::connect(
+        rt,
+        &format!("127.0.0.1:{}", pushing_peer("(set by_connection 1)")),
+        &ipc::ConnectOptions::default(),
+    )?;
+    rt.eval(&format!(
+        "(set opened (.ipc.open \"127.0.0.1:{}\"))",
+        pushing_peer("(set by_open 1)")
+    ))?;
+    let _attached = q::Connection::connect(
+        rt,
+        &format!("127.0.0.1:{}", q_peer("(set by_attach 1)")),
+        &q::ConnectOptions::default(),
+    )?
+    .attach(poll)?;
+    rt.eval(&format!(
+        "(set connected (.q.connect \"127.0.0.1\" {} \"\" \"\" 0))",
+        q_peer("(set by_q_connect 1)")
+    ))?;
+    pump_until_marked(poll, 4);
+    Ok(
+        ["by_connection", "by_open", "by_attach", "by_q_connect"]
+            .map(|name| rt.eval(name).is_err()),
+    )
+}
+
+/// The table in `src/outbound_read_only.md`, each row in both serve orders:
+/// what a connection that asks for no read-only setting gets.
+#[test]
+fn a_connection_that_asks_for_nothing_follows_the_servers() {
+    const WRITABLE: Option<bool> = Some(false);
+    const READ_ONLY: Option<bool> = Some(true);
+    // The native server, the q server, whether the connection is read-only.
+    let rows = [
+        (None, None, false),
+        (WRITABLE, None, false),
+        (READ_ONLY, None, true),
+        (None, WRITABLE, false),
+        (None, READ_ONLY, true),
+        (WRITABLE, WRITABLE, false),
+        (WRITABLE, READ_ONLY, true),
+        (READ_ONLY, WRITABLE, false),
+        (READ_ONLY, READ_ONLY, true),
+    ];
+    for (native, q, read_only) in rows {
+        for native_first in [true, false] {
+            let got = Runtime::scope(|rt| {
+                let poll = rt.poll()?;
+                let serve_native = || {
+                    let opts = native.map(|ro| ipc::ServeOptions::default().read_only(ro));
+                    opts.map(|opts| poll.ipc().serve("127.0.0.1:0", &opts))
+                        .transpose()
+                };
+                let serve_q = || {
+                    let opts = q.map(|ro| q::ServeOptions::default().read_only(ro));
+                    opts.map(|opts| poll.q().serve(("127.0.0.1", free_port(IPC_PORTS)), &opts))
+                        .transpose()
+                };
+                let _servers = if native_first {
+                    let native = serve_native()?;
+                    (native, serve_q()?)
+                } else {
+                    let q = serve_q()?;
+                    (serve_native()?, q)
+                };
+                outbound_read_only(rt, &poll)
+            });
+            assert_eq!(
+                got.unwrap(),
+                [read_only; 4],
+                "native {native:?}, q {q:?}, native first {native_first}"
+            );
+        }
+    }
+}
+
+/// A read-only native server still counts for a connection once it is
+/// closed, and once it is dropped, until another native server is served.
+#[test]
+fn a_connection_follows_a_native_server_that_is_gone() {
+    let read_only = ipc::ServeOptions::default().read_only(true);
+    let closed = Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        poll.ipc().serve("127.0.0.1:0", &read_only)?.close()?;
+        outbound_read_only(rt, &poll)
+    });
+    assert_eq!(closed.unwrap(), [true; 4], "closed");
+    let dropped = Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        drop(poll.ipc().serve("127.0.0.1:0", &read_only)?);
+        outbound_read_only(rt, &poll)
+    });
+    assert_eq!(dropped.unwrap(), [true; 4], "dropped");
+    let replaced = Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        drop(poll.ipc().serve("127.0.0.1:0", &read_only)?);
+        let writable = ipc::ServeOptions::default();
+        let _later = poll.ipc().serve("127.0.0.1:0", &writable)?;
+        outbound_read_only(rt, &poll)
+    });
+    assert_eq!(
+        replaced.unwrap(),
+        [false; 4],
+        "dropped, then another served"
+    );
 }
 
 /// A connection's setting is its own: a writable connection after a

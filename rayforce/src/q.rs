@@ -253,6 +253,8 @@ impl ConnectOptions {
     /// says: `attach` sets the runtime's flag for that moment, where
     /// rayforce-q copies it, and puts back the one it found.
     ///
+    #[doc = include_str!("outbound_read_only.md")]
+    ///
     /// ```
     /// use rayforce::q::ConnectOptions;
     /// let opts = ConnectOptions::default().read_only(true);
@@ -805,11 +807,12 @@ impl ServeOptions {
     /// Require `password` of every peer at login. A peer that sends another,
     /// or none, is refused; the user it sends is not checked.
     ///
-    /// The core keeps one password per runtime, for the servers of both
-    /// wires, so [`Wire::serve`] refuses a server whose password, or
-    /// [`read_only`](Self::read_only) setting, is not the one the runtime
-    /// already has, with [`ErrorCode::Nyi`]
-    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// rayforce-q reads the runtime's password, which the first q server
+    /// sets, so [`Wire::serve`] refuses a second q server whose password, or
+    /// [`read_only`](Self::read_only) setting, is another, with
+    /// [`ErrorCode::Nyi`]
+    /// ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)).
+    /// A native server has its own.
     /// [`ipc::ServeOptions::password`](crate::ipc::ServeOptions::password)
     /// says how it is checked and wiped; it is the same here.
     ///
@@ -829,9 +832,9 @@ impl ServeOptions {
     /// read-only peer's bare string of source text is refused, and so is a
     /// builtin that writes or reaches out; reads and queries run.
     /// [`ipc::ServeOptions::read_only`](crate::ipc::ServeOptions::read_only)
-    /// has the table of what it does on each wire, and which connections of
-    /// the runtime it reaches: the flag is one per runtime, as the password
-    /// is.
+    /// has the table of what it does on each wire. The first q server's
+    /// setting is the runtime's, as its password is, so it also reaches the
+    /// connections made out of the runtime, as [`Wire::serve`] says.
     #[must_use]
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.access.set_read_only(read_only);
@@ -860,6 +863,12 @@ impl Wire<'_> {
     /// [`Poll::run_for`]. The listener lives as long as the loop does; see
     /// [`Listener`].
     ///
+    /// # Connections out of the runtime
+    ///
+    #[doc = include_str!("outbound_read_only.md")]
+    ///
+    /// # Examples
+    ///
     /// ```
     /// use std::time::Duration;
     /// use rayforce::{q, Runtime};
@@ -884,7 +893,8 @@ impl Wire<'_> {
     ///
     /// - [`ErrorCode::Nyi`]: the port is 0, which rayforce-q refuses
     ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
-    ///   pick the port yourself; or the last address `addr` resolves to is
+    ///   pick the port yourself; the runtime already serves q with another
+    ///   password or read-only setting; or the last address `addr` resolves to is
     ///   IPv6 with a scope, which [`ipc::Wire::serve`](crate::ipc::Wire::serve)
     ///   refuses too.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
@@ -894,9 +904,9 @@ impl Wire<'_> {
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
     ///   listened but its listener did not resolve.
-    /// - The password, or the runtime's earlier serve, is refused for the
-    ///   reasons [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives, with
-    ///   the same codes.
+    /// - The password is refused for the reasons
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives, with the same
+    ///   codes.
     ///
     /// ```
     /// use rayforce::{q, ErrorCode, Runtime};
@@ -911,7 +921,7 @@ impl Wire<'_> {
         debug_assert_on_runtime_thread(SERVE);
         self.poll.check_current_for(SERVE)?;
         let listen = || self.poll.listen_on(SERVE, addr, |addr| self.listen(addr));
-        let listening = self.poll.serve_with(SERVE, &opts.access, listen)?;
+        let listening = self.poll.serve_poll_wide(SERVE, &opts.access, listen)?;
         Ok(Listener {
             local_addr: listening.addr(),
             poll: self.poll.clone(),

@@ -155,11 +155,14 @@ fn a_server_password_is_wiped_from_the_options_and_the_copies_serve_makes() {
         let opts = ipc::ServeOptions::default().password(PASSWORD);
         let q_opts = q::ServeOptions::default().password(PASSWORD);
         let port = free_port(PASSWORD_WIPE_PORTS);
+        let second = free_port(PASSWORD_WIPE_PORTS);
         let left = freed_with_password(|| {
-            // The first sets the runtime's password, the second compares
-            // its own with it.
+            // The native server's password is its listener's, the first q
+            // server's the runtime's, and the second q server compares its
+            // own with that.
             let _server = poll.ipc().serve("127.0.0.1:0", &opts).unwrap();
-            let _listener = poll.q().serve(("127.0.0.1", port), &q_opts).unwrap();
+            let _first = poll.q().serve(("127.0.0.1", port), &q_opts).unwrap();
+            let _second = poll.q().serve(("127.0.0.1", second), &q_opts).unwrap();
         });
         assert_eq!(left, 0, "freed blocks still holding the password");
         Ok(())

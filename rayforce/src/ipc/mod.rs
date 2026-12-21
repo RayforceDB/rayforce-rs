@@ -283,11 +283,11 @@ impl ConnectOptions {
     /// function the program bound still runs.
     ///
     /// It is this connection's own: other connections and the runtime's
-    /// servers keep theirs. The core keeps one read-only flag per runtime,
-    /// which each connection copies when it is made, so `connect` sets the
-    /// flag for that moment and puts back the one it found. A connection
-    /// that does not ask takes the runtime's flag: read-only once a
-    /// read-only server has started.
+    /// servers keep theirs. A connection copies the runtime's read-only flag
+    /// when it is made, so `connect` sets the flag for that moment and puts
+    /// back the one it found.
+    ///
+    #[doc = include_str!("../outbound_read_only.md")]
     ///
     /// ```
     /// use rayforce::ipc::ConnectOptions;

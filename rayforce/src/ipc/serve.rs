@@ -39,12 +39,11 @@
 //! The hooks are globals a client can redefine. A server that has to hold its
 //! budget against its own clients serves them read-only, with
 //! [`ServeOptions::read_only`], and a client's `set` or `del` of a hook is
-//! refused with `access`. The flag is the runtime's, so it restricts its
-//! other connections made later too, and [`ServeOptions::read_only`] lists
-//! them and what a read-only client can still reach.
+//! refused with `access`. [`ServeOptions::read_only`] says what a read-only
+//! client can still reach, and which other connections the setting restricts.
 
 use std::collections::VecDeque;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -363,14 +362,10 @@ impl ServeOptions {
     /// Require `password` of every client. A client that sends another, or
     /// none, is refused at login. The user it sends is not checked.
     ///
-    /// The core keeps one password per runtime, for the servers of both
-    /// wires, so every server of a runtime has the same one: [`Wire::serve`]
-    /// refuses a server whose password, or [`read_only`](Self::read_only)
-    /// setting, is not the one the runtime already has, with
-    /// [`ErrorCode::Nyi`], until the core keeps them per server
-    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
-    /// The first server sets both, no password and not read-only included,
-    /// in place of what a raw `ray_poll_auth_set` set before it.
+    /// It is this server's own: a [`q::Wire::serve`](crate::q::Wire::serve)
+    /// on the same runtime may ask for another, or for none. A listener that
+    /// Rayfall opens, with `.sys.listen`, takes the runtime's password, which
+    /// is the first q server's, or this one while there is no q server.
     ///
     /// `serve` checks it as the core would, before anything listens: a NUL
     /// byte, which would end it early, and an empty password, which the core
@@ -432,18 +427,10 @@ impl ServeOptions {
     /// `(.q.handle)` is -1 when no q connection is calling, as for a Rayforce
     /// IPC client or a journal replay outside a q handler.
     ///
-    /// The core keeps the flag once per runtime, as it does the
-    /// [`password`](Self::password), and every connection of the runtime
-    /// copies it when it is made, so the first server's setting holds for
-    /// all but a connection that asks for its own
-    /// ([`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)).
-    /// Inbound, that is a connection either wire's server accepts.
-    /// Outbound, it is an [`ipc::Connection`](crate::ipc::Connection) or
-    /// `.ipc.open`, and a q connection from
-    /// [`q::Connection::attach`](crate::q::Connection::attach) or
-    /// `.q.connect`, made after the first server: there it restricts what
-    /// the server pushes back. A connection made before keeps the mode it
-    /// was made with.
+    /// For the clients this server accepts, the setting is its own, whatever
+    /// a q server on the same runtime asks for. While there is no q server
+    /// it also reaches the connections made out of the runtime, as
+    /// [`Wire::serve`] says.
     ///
     /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
     /// restricted mode)" and "Errors with the server's frames". rayforce-q's
@@ -543,7 +530,13 @@ impl Wire<'_> {
     /// The listener is the core's own, `.sys.listen`, and the guard is the
     /// core's `.ipc.on.sync` and `.ipc.on.async` hooks, installed as globals,
     /// and a watcher thread. Requests are served while [`Poll::run_for`]
-    /// runs:
+    /// runs.
+    ///
+    /// # Connections out of the runtime
+    ///
+    #[doc = include_str!("../outbound_read_only.md")]
+    ///
+    /// # Examples
     ///
     /// ```
     /// use std::time::Duration;
@@ -569,12 +562,9 @@ impl Wire<'_> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorCode::Nyi`]: the runtime already serves, on either wire,
-    ///   with another password or read-only setting, as the core keeps one
-    ///   of each per runtime
-    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
-    ///   or the last address `addr` resolves to is IPv6 with a scope, such
-    ///   as `[fe80::1%1]`, which the core's listener does not take.
+    /// - [`ErrorCode::Nyi`]: the last address `addr` resolves to is IPv6
+    ///   with a scope, such as `[fe80::1%1]`, which the core's listener does
+    ///   not take.
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes, or the
     ///   budget is zero, which would cancel every request.
@@ -587,11 +577,12 @@ impl Wire<'_> {
     ///   is closed, from step 1 of the runtime's
     ///   [teardown](crate::Runtime::scope) on; the watcher thread did not
     ///   start; or the core listened but its listener did not resolve.
+    /// - [`ErrorCode::Oom`]: the core has no memory for the listener's
+    ///   password; the listener is closed.
     /// - The core's error when it refuses the hooks.
     ///
-    /// The runtime's password and read-only setting are set once the first
-    /// server listens; a refused server sets nothing. After an error this
-    /// call's watcher is stopped. When the hooks or the listener failed, the
+    /// A refused server sets no password or read-only setting. After an
+    /// error this call's watcher is stopped. When the hooks or the listener failed, the
     /// hooks are deleted too, and so is the native function they call,
     /// `.serve.guard`. When this process already serves IPC, the running
     /// server's guard is left as it is.
@@ -626,17 +617,17 @@ impl Wire<'_> {
                 &"IPC: a zero budget would cancel every request",
             ));
         }
-        self.poll.serve_with(API, &opts.access, || {
-            self.guard_and_listen(addr, opts, clock)
-        })
+        let password = opts.access.c_password(API)?;
+        self.guard_and_listen(addr, opts, password.as_ref().map(|p| p.as_c_str()), clock)
     }
 
     /// Install the guard and listen on `addr`: what `serve_on` does once the
-    /// options and the runtime's password are settled.
+    /// options are checked.
     fn guard_and_listen(
         self,
         addr: impl ToSocketAddrs,
         opts: &ServeOptions,
+        password: Option<&CStr>,
         clock: Arc<dyn Clock>,
     ) -> Result<Server> {
         let shared = Arc::new(Shared {
@@ -667,7 +658,14 @@ impl Wire<'_> {
             }
             *installed = Some(ours);
         }
-        let listening = install_hooks().and_then(|()| self.poll.listen_on(API, addr, listen));
+        // The loop accepts the clients, and it does not run in here, so none
+        // meets the listener without its password.
+        let listening = install_hooks()
+            .and_then(|()| self.poll.listen_on(API, addr, listen))
+            .and_then(|listener| {
+                self.poll
+                    .guard_listener(API, listener, password, opts.access.read_only())
+            });
         let listening = listening.inspect_err(|_| {
             uninstall_hooks();
             // A failed start leaves nothing behind. A server that started
