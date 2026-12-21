@@ -25,9 +25,10 @@
 //!   its own eval, a timer or a handler on the Q wire: that is no client's
 //!   request, so it runs unbudgeted and has no [`RequestEnd`].
 //!
-//! The watcher is a stopgap. A time limit and a stop on a hang-up belong in
-//! the core, which RayforceDB/rayforce#2505 asks for, and the watcher goes
-//! once a core release has them (this crate's #89, the move to that release).
+//! The watcher is a stopgap: a time limit and a stop on a hang-up belong in
+//! the core. It has the first now, `ray_query_time_set_limit`, which the
+//! budget is to move to (RayforceDB/rayforce-rs#152). The watcher goes once
+//! the core has the second too (RayforceDB/rayforce#2505).
 //!
 //! A writer still waits. When the running request ends, the core takes what is
 //! ready on either wire in an order of its own, so a push can wait for the
@@ -110,9 +111,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The time a request's evaluation is measured in. Injected so that a unit
-/// test can move it, rather than wait out a budget. Crate-private: once the
-/// core enforces a request budget itself (#89), the watcher and this go, with
-/// no public change.
+/// test can move it, rather than wait out a budget. Crate-private: it goes
+/// with the watcher, with no public change.
 pub(crate) trait Clock: Send + Sync + 'static {
     fn now(&self) -> Instant;
 }

@@ -82,8 +82,9 @@
 //! - Dropping the [`Server`] removes the guard, but the port goes on serving,
 //!   unguarded, until the runtime's teardown. [`Server::close`] stops it
 //!   listening.
-//! - The guard is a stopgap until the core has a per-request time limit and
-//!   a stop on a hang-up (RayforceDB/rayforce#2505).
+//! - The guard is a stopgap until the core stops a request whose client hung
+//!   up (RayforceDB/rayforce#2505). The core has a time limit per request
+//!   now, which the budget is to move to (RayforceDB/rayforce-rs#152).
 //!
 //! Everything here reaches the engine, so it runs on the thread of a live
 //! [`Runtime::scope`](crate::Runtime::scope), and every handle is `!Send`.

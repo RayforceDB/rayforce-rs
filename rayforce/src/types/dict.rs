@@ -262,8 +262,8 @@ impl Value {
     /// other value, which `ray_dict_new` refuses as keys itself.
     ///
     /// The core's `dict` refuses a repeated key (RayforceDB/rayforce#2607),
-    /// but `ray_dict_new`, which builds this one, keeps it: a read would
-    /// find the first and `concat` replace only it.
+    /// but `ray_dict_new`, which builds this one, leaves the check to its
+    /// caller: a read would find the first and `concat` replace only it.
     fn has_duplicates(&self) -> Result<bool> {
         if !self.is_vec_or_list() {
             return Ok(false);
