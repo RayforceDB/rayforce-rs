@@ -1054,8 +1054,8 @@ fn outbound_read_only(rt: &Runtime, poll: &rayforce::Poll) -> rayforce::Result<[
     )
 }
 
-/// The table in `src/outbound_read_only.md`, each row in both serve orders:
-/// what a connection that asks for no read-only setting gets.
+/// The table on `ipc::Wire::serve`, each row in both serve orders: what a
+/// connection that asks for no read-only setting gets.
 #[test]
 fn a_connection_that_asks_for_nothing_follows_the_servers() {
     const WRITABLE: Option<bool> = Some(false);

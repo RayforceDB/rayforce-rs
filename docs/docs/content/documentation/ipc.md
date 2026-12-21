@@ -495,19 +495,10 @@ Runtime::scope(|rt| {
 A server's `read_only` also reaches the connections the runtime opens after
 it, an `ipc::Connection`, an attached q connection, and Rayfall's `.ipc.open`
 and `.q.connect`: there it restricts what the peer pushes back. One that sets
-no `read_only` of its own gets, whichever server was served first:
-
-| Native server | q server | The connection is |
-| --- | --- | --- |
-| none | none | writable |
-| writable | none | writable |
-| read-only | none | read-only |
-| none | writable | writable |
-| none | read-only | read-only |
-| writable | writable | writable |
-| writable | read-only | read-only |
-| read-only | writable | **writable** |
-| read-only | read-only | read-only |
+no `read_only` of its own takes the q server's, or the native server's while no
+q server has been served; the
+[`ipc::Wire::serve` documentation](https://docs.rs/rayforce/2/rayforce/ipc/struct.Wire.html#connections-out-of-the-runtime)
+has a table of each case.
 
 So with the two servers above, a connection that has to be read-only asks for
 it.
@@ -537,7 +528,8 @@ where its pushes start to run.
 empty one, which the core reads as none, and one holding a NUL are refused
 with `ErrorCode::Domain`, and one past the 253 bytes a client can send with
 `ErrorCode::Range`. The crate wipes its copies of it, as it does a connect
-password, and the core clears its own: each login once it is checked, and
+password, and the core clears its own: each login once it is checked, a native
+server's copy once its listener is closed and no login on it is pending, and
 the runtime's copy when the loop closes
 ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
 ///

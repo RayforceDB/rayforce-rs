@@ -253,7 +253,10 @@ impl ConnectOptions {
     /// says: `attach` sets the runtime's flag for that moment, where
     /// rayforce-q copies it, and puts back the one it found.
     ///
-    #[doc = include_str!("outbound_read_only.md")]
+    /// With none set, a connection is read-only if the runtime's q server is,
+    /// or, while no q server has been served, if its native server is: the
+    /// table on [`ipc::Wire::serve`](crate::ipc::Wire#connections-out-of-the-runtime)
+    /// has each case.
     ///
     /// ```
     /// use rayforce::q::ConnectOptions;
@@ -865,7 +868,11 @@ impl Wire<'_> {
     ///
     /// # Connections out of the runtime
     ///
-    #[doc = include_str!("outbound_read_only.md")]
+    /// A connection made out of the runtime that sets no `read_only` of its
+    /// own takes the q server's, whatever a native server's is: beside a
+    /// read-only native server and a writable q server it is writable. The
+    /// table on [`ipc::Wire::serve`](crate::ipc::Wire#connections-out-of-the-runtime)
+    /// has each case.
     ///
     /// # Examples
     ///
