@@ -218,10 +218,11 @@ fn a_failed_end_carries_its_error() {
 }
 
 /// An ASYNC request's client gets no answer, so its end is the only record
-/// of how it failed.
+/// of how it failed beside the core's query log, which keeps the code.
 #[test]
 fn an_async_requests_end_carries_its_error() {
     Runtime::scope(|rt| {
+        rt.eval("(.sys.querylog.enable 1)")?;
         let poll = rt.poll()?;
         let ipc = poll.ipc().serve("127.0.0.1:0", &logged())?;
         let port = ipc.local_addr().port();
@@ -235,6 +236,8 @@ fn an_async_requests_end_carries_its_error() {
         assert_eq!(ended(&ends), [Ended::Failed(ErrorCode::Name)]);
         let err = ends[0].error().expect("a failed end's error");
         assert!(err.to_string().contains("no_such_name"), "{err}");
+        let logged = rt.eval("(at (.sys.querylog) 'status)")?;
+        assert_eq!(logged.to_string(), "[name]");
         Ok(())
     })
     .unwrap();

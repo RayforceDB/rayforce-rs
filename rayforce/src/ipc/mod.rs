@@ -749,12 +749,10 @@ impl Connection {
     /// The loop is asked first ([`Poll::live_ptr_holding_by`]). From step 1 of
     /// [teardown](crate::Runtime::scope) on, its destroy closes every
     /// connection, and the crate refuses every send, a close hook's
-    /// included. The core no longer crashes there: since v3.6.0 its destroy
-    /// frees no selector under a close hook's send
-    /// (RayforceDB/rayforce#2365). But a sync send then still waits for its
-    /// answer with no deadline unless one was set, so a silent peer would
-    /// hold the teardown up (RayforceDB/rayforce#3000, point (c)), and that
-    /// is why the crate refuses.
+    /// included: a peer that has stopped reading or answering would hold the
+    /// teardown up. The core's destroy fails a sync send with no deadline at
+    /// once, but one with a deadline waits up to it, and an async send waits
+    /// with none until the peer takes its bytes.
     fn live_handle(&self) -> Result<i64> {
         self.poll.live_ptr_holding_by(
             "ipc::Connection",

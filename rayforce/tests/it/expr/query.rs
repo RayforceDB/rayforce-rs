@@ -264,6 +264,32 @@ fn count_of_filter_in_select_counts_matching_rows() {
     .unwrap();
 }
 
+/// A `select` output reads the outputs before it ahead of a column and a
+/// global of their name, and never one after it; an `update` reads the
+/// table.
+#[test]
+fn an_output_reads_the_outputs_written_before_it() {
+    Runtime::scope(|rt| {
+        rt.set_global("z", 100)?;
+        let t: Value<Table> = rt.eval("(table [x y] (list [1 2] [10 20]))")?.try_into()?;
+        let read = |t: Value<Table>| t.column("read").map(|c| c.to_string());
+        let after_y = t.select().agg("y", col("x") * 2).agg("read", col("y") + 1);
+        assert_eq!(read(after_y.execute()?)?, "[3 5]");
+        let after_z = t.select().agg("z", col("x")).agg("read", col("z") + 1);
+        assert_eq!(read(after_z.execute()?)?, "[2 3]");
+        let before_z = t.select().agg("read", col("z") + 1).agg("z", col("x"));
+        assert_eq!(read(before_z.execute()?)?, "[101 101]");
+        // The aggregate over a later output, where the core once read it.
+        let count_z = t.select().agg("read", col("z").count());
+        let count_z = count_z.agg("z", col("x").sum());
+        assert_eq!(read(count_z.execute()?)?, "[1]");
+        let updated = t.update().set("y", col("x") * 2).set("read", col("y") + 1);
+        assert_eq!(read(updated.execute()?)?, "[11 21]");
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn update_adds_column() {
     Runtime::scope(|_rt| {
@@ -306,8 +332,8 @@ fn update_where_combined() {
 
 /// A column name used twice is refused, by the core's `select`
 /// (RayforceDB/rayforce#2607) and by the `Update` builder, since the core's
-/// `update` refuses a name set twice only for a column the table lacks, and
-/// a name the core reads as a clause of the query, whose column it would drop
+/// ungrouped `update` refuses a name set twice only for a column the table
+/// lacks, and a name the core reads as a clause of the query, whose column it would drop
 /// or misread, by the builder.
 #[test]
 fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
@@ -326,7 +352,7 @@ fn a_builder_refuses_a_repeated_name_or_a_clause_word() {
                 t.select().col("sym").col("sym").execute(),
             ),
             (
-                "by-dict has duplicate key",
+                "duplicate by: key `s`",
                 t.select()
                     .col("size")
                     .by_expr("s", col("sym"))

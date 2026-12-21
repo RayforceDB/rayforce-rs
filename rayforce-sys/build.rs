@@ -30,7 +30,7 @@ use version_probe::{VersionProbe, GOAL};
 /// but a crate unpacked from crates.io has no git history — without this the
 /// core would report itself as `0.0.0`.
 ///
-/// When `vendor/rayforce` is pinned to a release, as now, this is that release's tag.
+/// When `vendor/rayforce` is pinned to a release, this is that release's tag.
 /// When it is pinned to a `dev` commit, it is the newest release that
 /// commit contains, which is what the core's own Makefile stamps on it.
 /// Release tags sit on `master`: a dev commit contains one when the release
@@ -49,7 +49,7 @@ const CORE_VERSION: &str = "3.6.0";
 /// under OUT_DIR, an unset value does not fall back to "unknown" — it silently
 /// reports the HEAD of whatever unrelated repository happens to enclose the
 /// build directory.
-const CORE_COMMIT: &str = "518d7d1";
+const CORE_COMMIT: &str = "c90a564";
 
 /// Warning flags for the vendored core build — the core's own `WARNS_BASE`
 /// (`Makefile:44`) minus `-Werror`. Consumers compile this with whatever

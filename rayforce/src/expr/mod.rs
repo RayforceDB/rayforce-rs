@@ -32,7 +32,8 @@
 //! A **Name** is code: the core resolves it when the query runs, and the
 //! expression holds only the text. Inside a [`Select`] or an
 //! [`Update`], [`col`] names a column of the table, else a
-//! **Global**, else a builtin; outside one, in [`Expr::execute`], a
+//! **Global**, else a builtin, and in a [`Select`] an output written before
+//! it first of all, as [`col`] says; outside one, in [`Expr::execute`], a
 //! **Global** or a builtin. [`call`] names the function it calls the same
 //! way. A name taken from user input can therefore read any **Global** or
 //! call any builtin: pass user values as **Literals**, as [`col`] explains.
@@ -559,7 +560,14 @@ impl fmt::Debug for Expr {
 /// # Names are code
 ///
 /// The core resolves the name when the query runs: a column, else a
-/// **Global**, else a builtin. A name taken from user input is not data, so
+/// **Global**, else a builtin. In a `select`, an output written before this
+/// one comes first: after `agg("y", col("x") * 2)`, `col("y")` is that
+/// output, whatever column or **Global** `y` there is. An aggregate such as
+/// `col("y").sum()` may read the column of that name instead, depending on
+/// the query, so give an output a name no column has. An `update` reads the
+/// table alone.
+///
+/// A name taken from user input is not data, so
 /// `col(user_field)` can read any **Global**. Pass a user-supplied value as a
 /// **Literal** (`lit`, [`sym`], [`string`]), and check a user-supplied
 /// column name against [`column_names`](crate::Value::column_names) first:

@@ -351,9 +351,10 @@ wedge the stream, and implementors write ordinary safe Rust.
 
 A frame the peer pushes has no caller waiting for the answer, so the error a
 handler returns for it, or the panic it fails with, reaches no one: the core
-frees it, and its only trace is one line on stderr
-([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962),
-[RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
+frees it. On the native wire the core's query log, `(.sys.querylog)`, keeps its
+code, not its message, once `(.sys.querylog.enable 1)` turns the log on. On the
+q wire its only trace is one line on stderr
+([RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
 [RayforceDB/rayforce-q#69](https://github.com/RayforceDB/rayforce-q/issues/69)).
 A request an `ipc::Server` serves keeps it in the request log, once
 `ServeOptions::request_log(n)` turns the log on, where `end.error()` gives it.

@@ -263,10 +263,9 @@ impl RequestEnd {
     /// with U+FFFD. `None` for any other end; a cancelled one keeps its
     /// [`By`].
     ///
-    /// For an ASYNC request this is the only record: its client gets no
-    /// answer, the core frees the error
-    /// ([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962)),
-    /// and its own query log keeps at most the code.
+    /// For an ASYNC request this is the only record of the message: its
+    /// client gets no answer, the core frees the error, and its own query
+    /// log, when on, keeps the code alone.
     ///
     /// It is the core's copy of the error, not the one a handler returned:
     /// [`ErrorCode::Other`] and [`ErrorCode::Busy`], which have no code in

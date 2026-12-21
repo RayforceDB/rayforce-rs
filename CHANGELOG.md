@@ -3,6 +3,69 @@
 All notable changes to `rayforce` are documented here. This project adheres to
 [Semantic Versioning](https://semver.org).
 
+## Unreleased
+
+### Changed
+
+- **Breaking: the vendored core is dev `c90a564`, from v3.6.0 (`518d7d1`)
+  (#89).** `CORE_VERSION` stays `3.6.0`, the newest release that commit
+  contains, and `.sys.build` reports it. rayforce-q stays at 2.7.1. The core's
+  own log lists what changed in Rayfall.
+  Still compiles, and does something else:
+  - A `select` or `update` output never reads an output written after it. A
+    name such an output shares with a column or global now reads that column
+    or global, where some queries read the later output
+    (RayforceDB/rayforce#2806). A dotted name in an aggregate without `by:`
+    reads an earlier output, where it read a global of that name
+    (RayforceDB/rayforce#2808).
+  - A null cast to a bool is `false`: `(as 'bool 0Ni)` answered `true`
+    (RayforceDB/rayforce#3040).
+  - A grouped `update` whose expression mixes vectors of different lengths
+    fails with `Length`, where it could store a list per row
+    (RayforceDB/rayforce#3039), and one that sets a name twice with `Domain`,
+    where it could make two columns of that name (RayforceDB/rayforce#3012).
+  - `window` refuses, with `Domain`, an output named like an input column or
+    another output (RayforceDB/rayforce#3049).
+  - `.parquet.splayed` writes one symbol file per symbol column,
+    `.<column>.sym`, where all shared one. `{symfile: 'shared}` asks for the
+    one file (RayforceDB/rayforce#3008).
+  - A GUID column saved with `{compress: true}` may use an encoding that
+    v3.6.0 refuses with `version`, so upgrade every reader of a shared
+    database before a writer, or save with `{compress: false}`
+    (RayforceDB/rayforce#3015).
+- **Breaking: a builtin sent by value is the builtin at the other end, and a
+  handler bound only under a builtin's name cannot be sent (#89).** A function
+  goes on the wire, and through `Value::serialize`, by name. A builtin's name
+  now always means the core's own builtin, where the receiver ran whatever it
+  had bound under that name. A handler bound as `upper` and under no other
+  name fails to serialize with `Domain`, and `frame_len` with it, where it
+  went out as `upper` and arrived as the receiver's `upper`
+  (RayforceDB/rayforce#3062). Bind the handler under a name of its own on both
+  sides, or send the name as a symbol, which the receiver looks up among its
+  own bindings.
+  Still compiles, and does something else: a receiver that bound its own
+  function under a builtin's name now runs the core's builtin for one sent by
+  value, and sending such a handler fails. A peer on v3.6.0 still sends and
+  resolves a function the old way, so upgrade both.
+- **A `by` name given twice is refused with another message (#89).**
+  `Select::execute` still fails with `Domain`, now with
+  ``select: duplicate by: key `s` ``, where it read `by-dict has duplicate
+  key` (RayforceDB/rayforce#3012).
+
+### Fixed
+
+- **A close hook's sync send no longer waits on a silent peer when this side
+  closes the connection (#89).** `(.ipc.send h ..)` with no time limit in
+  `.ipc.on.close` fails at once with `io`, where the end of the runtime's
+  scope, or `(.ipc.close h)`, waited for an answer for as long as the peer
+  kept quiet (RayforceDB/rayforce#3035). A send with a time limit still waits
+  up to it.
+- **The core's query log keeps the code of an error an async request ended in
+  (#89).** With `(.sys.querylog.enable 1)`, the `status` of an async request
+  whose `.ipc.on.async` hook failed is the error's code, where it read `ok`
+  (RayforceDB/rayforce#2823). An `ipc::Server` runs its requests through such
+  a hook, so this covers every async request it serves.
+
 ## 2.0.0-beta.2 - 2026-12-17
 
 ### Added

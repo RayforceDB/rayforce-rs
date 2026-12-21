@@ -609,8 +609,9 @@ impl<K: Kind> Value<K> {
         // fail code this reads: a static NUL-terminated code, or NULL.
         let fail = unsafe { sys::unstable::ray_serde_fail_code() };
         let err = if payload < 0 && !fail.is_null() {
-            // An encoded column failed to decode: its code, and the message it left,
-            // copied out first because making the error overwrites the thread's message.
+            // An encoded column failed to decode, or a function has no name to go by:
+            // its code, and the message it left, copied out first because making the
+            // error overwrites the thread's message.
             // SAFETY: on the runtime's thread; the thread's last message, or NULL.
             let msg = unsafe { sys::ray_error_msg() };
             let msg = if msg.is_null() {
@@ -668,7 +669,8 @@ impl<K: Kind> Value<K> {
     /// # Errors
     ///
     /// The core's refusal: [`ErrorCode::Domain`](crate::ErrorCode::Domain)
-    /// for a value it cannot encode or one past its size limit, the code of an
+    /// for a value it cannot encode, one past its size limit, or a handler
+    /// with [no name of its own](crate::env::VaryFn#on-the-wire); the code of an
     /// encoded column that fails to decode, [`ErrorCode::Oom`](crate::ErrorCode::Oom)
     /// when it cannot allocate the frame.
     ///
