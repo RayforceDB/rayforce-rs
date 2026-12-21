@@ -792,27 +792,15 @@ fn extend_makes_room_once_for_the_size_hint() {
         assert_eq!(allocations(&elements)?, allocations(&elements[..100])?);
 
         let mut v = Value::<Vector<I64>>::from([I64::NULL]);
-        v.extend(Overpromising(3));
-        assert_eq!(v.to_string(), "[0Nl 0Nl 0Nl 0Nl]");
+        v.extend(Lying {
+            next: 0,
+            n: 3,
+            hint: (usize::MAX, None),
+        });
+        assert_eq!(v.to_string(), "[0Nl 0 1 2]");
         Ok(())
     })
     .unwrap();
-}
-
-/// This many nulls, and a promise of more elements than any memory holds.
-struct Overpromising(usize);
-
-impl Iterator for Overpromising {
-    type Item = I64;
-
-    fn next(&mut self) -> Option<I64> {
-        self.0 = self.0.checked_sub(1)?;
-        Some(I64::NULL)
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (usize::MAX, None)
-    }
 }
 
 /// `collect` and `extend` append a chunk at a time, and the core's raw

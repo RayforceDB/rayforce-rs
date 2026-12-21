@@ -866,8 +866,9 @@ impl<E: Copy> Chunk<E> {
 impl<E: FixedElem> Value<Vector<E>> {
     /// Append every element of `iter`, a [`Chunk`] at a time: one raw
     /// append per chunk, into room made up front for the lower bound of the
-    /// size hint. On an error the elements of the chunks before stay
-    /// appended, and the vector stays valid.
+    /// size hint. Room made for a hint that promises too much is held until
+    /// the vector drops, possibly as a file on disk. On an error the elements
+    /// of the chunks before stay appended, and the vector stays valid.
     fn append_iter(&mut self, iter: impl IntoIterator<Item = E>) -> Result<()> {
         let mut iter = iter.into_iter();
         let hint = iter.size_hint().0;
@@ -877,7 +878,8 @@ impl<E: FixedElem> Value<Vector<E>> {
             // reference is the one a growing write takes.
             let r = unsafe { sys::ray_vec_reserve(self.as_ptr(), raw::capacity_i64(hint)) };
             // A hint may promise more than comes, so room the core cannot
-            // make is no failure: the appends grow the vector as they go.
+            // make is no failure here, though `collect`'s `with_capacity`
+            // panics on it: the appends grow the vector as they go.
             // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
             let _ = unsafe { self.try_install(r) };
         }
