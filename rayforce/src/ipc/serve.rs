@@ -43,7 +43,7 @@
 //! client can still reach, and which other connections the setting restricts.
 
 use std::collections::VecDeque;
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::net::{SocketAddr, ToSocketAddrs};
 use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -617,19 +617,18 @@ impl Wire<'_> {
                 &"IPC: a zero budget would cancel every request",
             ));
         }
-        let password = opts.access.c_password(API)?;
-        self.guard_and_listen(addr, opts, password.as_ref().map(|p| p.as_c_str()), clock)
+        self.guard_and_listen(addr, opts, clock)
     }
 
-    /// Install the guard and listen on `addr`: what `serve_on` does once the
-    /// options are checked.
+    /// Check the password, then install the guard and listen on `addr`.
     fn guard_and_listen(
         self,
         addr: impl ToSocketAddrs,
         opts: &ServeOptions,
-        password: Option<&CStr>,
         clock: Arc<dyn Clock>,
     ) -> Result<Server> {
+        // First, so a refused password leaves no watcher, hook or listener.
+        let access = opts.access.checked(API)?;
         let shared = Arc::new(Shared {
             budget: opts.budget,
             clock,
@@ -662,10 +661,7 @@ impl Wire<'_> {
         // meets the listener without its password.
         let listening = install_hooks()
             .and_then(|()| self.poll.listen_on(API, addr, listen))
-            .and_then(|listener| {
-                self.poll
-                    .guard_listener(API, listener, password, opts.access.read_only())
-            });
+            .and_then(|listener| self.poll.guard_listener(API, listener, &access));
         let listening = listening.inspect_err(|_| {
             uninstall_hooks();
             // A failed start leaves nothing behind. A server that started

@@ -22,7 +22,7 @@
 //! ```
 
 use std::cell::Cell;
-use std::ffi::{CStr, CString};
+use std::ffi::{c_char, CString};
 use std::fmt;
 use std::marker::PhantomData;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs};
@@ -41,6 +41,10 @@ thread_local! {
     /// The read-only flag the first q server of this thread's poll set, with
     /// its password; `None` while no q server has. A poll is the runtime's,
     /// and the runtime's thread's; a new poll starts unserved.
+    ///
+    /// Guard for rayforce-q reading the poll's password and flag, not a
+    /// listener's own (RayforceDB/rayforce-q#80, tracked on #89). Remove at
+    /// the rayforce-q pin bump that fixes it, with [`refuse_another`].
     static SERVED: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
@@ -112,10 +116,6 @@ impl Access {
         self.read_only = read_only;
     }
 
-    pub(crate) fn read_only(&self) -> bool {
-        self.read_only
-    }
-
     /// The fields of a `ServeOptions`' `{:?}`: whether a password is set,
     /// as `<redacted>`, and the read-only flag. Every field is named, so a
     /// new one does not compile until it is shown or redacted here.
@@ -128,16 +128,29 @@ impl Access {
             .field("read_only", read_only);
     }
 
-    /// The password as the core takes it, checked as the core would: a NUL
-    /// ends it early, so it is refused with [`ErrorCode::Domain`]; an empty
-    /// one is the core's "no password", so it is refused with `Domain` too
-    /// rather than serve unauthenticated; and one past
-    /// `RAY_POLL_PASSWORD_MAX` bytes no client can send, so it is refused
+    /// The settings as a server applies them, the password checked as the
+    /// core would: a NUL ends it early, so it is refused with
+    /// [`ErrorCode::Domain`]; an empty one is the core's "no password", so it
+    /// is refused with `Domain` too rather than serve unauthenticated; and one
+    /// past `RAY_POLL_PASSWORD_MAX` bytes no client can send, so it is refused
     /// with [`ErrorCode::Range`]. No refusal quotes it.
-    pub(crate) fn c_password(&self, api: &str) -> Result<Option<Zeroizing<CString>>> {
-        let Some(password) = &self.password else {
-            return Ok(None);
-        };
+    pub(crate) fn checked(&self, api: &str) -> Result<CheckedAccess> {
+        // Every field is named, so a new one does not compile until it
+        // is checked and handed on.
+        let Self {
+            password,
+            read_only,
+        } = self;
+        Ok(CheckedAccess {
+            password: password
+                .as_ref()
+                .map(|password| Self::check_password(api, password))
+                .transpose()?,
+            read_only: *read_only,
+        })
+    }
+
+    fn check_password(api: &str, password: &str) -> Result<Zeroizing<CString>> {
         if password.is_empty() {
             return Err(Error::msg(
                 ErrorCode::Domain,
@@ -154,7 +167,30 @@ impl Access {
                 ),
             ));
         }
-        c_password(password).map(Some)
+        c_password(password)
+    }
+}
+
+/// An [`Access`] with its password checked and NUL-terminated for the core:
+/// the one form both wires' servers take, made by [`Access::checked`].
+pub(crate) struct CheckedAccess {
+    /// Wiped when dropped.
+    password: Option<Zeroizing<CString>>,
+    read_only: bool,
+}
+
+impl CheckedAccess {
+    /// The settings as the core's calls take them: the password, null for
+    /// none and live as long as `self`, and the read-only flag.
+    fn as_raw(&self) -> (*const c_char, bool) {
+        // Every field is named, so a new one does not compile until it
+        // reaches the core.
+        let Self {
+            password,
+            read_only,
+        } = self;
+        let password = password.as_ref().map_or(std::ptr::null(), |p| p.as_ptr());
+        (password, *read_only)
     }
 }
 
@@ -447,78 +483,72 @@ impl Poll {
         Ok(())
     }
 
-    /// Give `listener`, a native one just opened, `password` and the
-    /// read-only setting as its own, whatever the poll's are, for the
-    /// clients it accepts from now on. A failure closes it: the core would
-    /// leave it refusing every login.
+    /// Give `listener`, a native one just opened, `access` as its own,
+    /// whatever the poll's is, for the clients it accepts from now on. A
+    /// failure closes it: the core would leave it refusing every login.
     ///
-    /// The poll takes the same two until a q server sets its own: they reach
+    /// The poll takes the same until a q server sets its own: it reaches
     /// the connections made out of the runtime, and a listener opened in
     /// Rayfall.
     pub(crate) fn guard_listener(
         &self,
         api: &str,
         listener: Listening,
-        password: Option<&CStr>,
-        read_only: bool,
+        access: &CheckedAccess,
     ) -> Result<Listening> {
         let ptr = self.live_ptr(api)?;
-        let c_password = password.map_or(std::ptr::null(), CStr::as_ptr);
+        let (password, read_only) = access.as_raw();
         let id = listener.selector.id();
         // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on this
-        // thread); `c_password` is null or NUL-terminated, and outlives the
+        // thread); `password` is null or NUL-terminated, and outlives the
         // call, which copies it.
-        let e = unsafe { sys::ray_poll_listener_auth_set(ptr, id, c_password, read_only) };
+        let e = unsafe { sys::ray_poll_listener_auth_set(ptr, id, password, read_only) };
         if let Err(e) = Error::check_code(e, || format!("{api}: the listener's password")) {
             self.close_listener(api, listener)?;
             return Err(e);
         }
         if SERVED.with(Cell::get).is_none() {
-            self.set_access(ptr, password, read_only);
+            self.set_access(access);
         }
         Ok(listener)
     }
 
-    /// Set the password and the read-only flag of the poll at `ptr`, the
-    /// runtime's live one, for what has none of its own.
-    fn set_access(&self, ptr: *mut sys::ray_poll_t, password: Option<&CStr>, read_only: bool) {
-        debug_assert_eq!(ptr, self.ptr);
-        let password = password.map_or(std::ptr::null(), CStr::as_ptr);
-        // SAFETY: `ptr` is the runtime's live poll, on the thread the header
-        // asks for; `password` is null or NUL-terminated, and outlives the
-        // call, which copies it.
-        unsafe { sys::ray_poll_auth_set(ptr, password, read_only) };
+    /// Set the password and the read-only flag of the poll, which the caller
+    /// has checked is live, for what has none of its own.
+    fn set_access(&self, access: &CheckedAccess) {
+        let (password, read_only) = access.as_raw();
+        // SAFETY: `self.ptr` is the runtime's live poll, on the thread the
+        // header asks for; `password` is null or NUL-terminated, and outlives
+        // the call, which copies it.
+        unsafe { sys::ray_poll_auth_set(self.ptr, password, read_only) };
     }
 
     /// Run `listen`, which starts a q server, under `access`, naming `api`
-    /// in a refusal. The password is checked first. The first one sets the
-    /// poll's password and read-only flag once it listens; a later one is
-    /// refused with [`ErrorCode::Nyi`] unless it asks for what the poll has,
-    /// as rayforce-q reads the poll's (RayforceDB/rayforce-q#80). Nothing is
-    /// set when `listen` fails.
+    /// in a refusal. The first one sets the poll's password and read-only
+    /// flag once it listens; a later one is refused with [`ErrorCode::Nyi`]
+    /// unless it asks for what the poll has, as rayforce-q reads the poll's
+    /// (RayforceDB/rayforce-q#80). Nothing is set when `listen` fails.
     pub(crate) fn serve_poll_wide<T>(
         &self,
         api: &str,
-        access: &Access,
+        access: &CheckedAccess,
         listen: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
         // Every field is named, so a new one does not compile until this
         // check compares it with the poll's.
-        let Access {
-            password: _,
+        let CheckedAccess {
+            password,
             read_only,
-        } = *access;
-        let password = access.c_password(api)?;
-        let password = password.as_ref().map(|p| p.as_c_str());
-        let ptr = self.live_ptr(api)?;
+        } = access;
+        self.check_current_for(api)?;
         let served = SERVED.with(Cell::get);
-        let password_differs = served.is_some() && !self.holds_password(ptr, password);
-        let read_only_differs = served.is_some_and(|served| served != read_only);
+        let password_differs = served.is_some() && !self.holds_password(password.as_deref());
+        let read_only_differs = served.is_some_and(|served| served != *read_only);
         refuse_another(api, password_differs, read_only_differs)?;
         let listening = listen()?;
         if served.is_none() {
-            self.set_access(ptr, password, read_only);
-            SERVED.with(|s| s.set(Some(read_only)));
+            self.set_access(access);
+            SERVED.with(|s| s.set(Some(*read_only)));
         }
         Ok(listening)
     }
@@ -546,14 +576,13 @@ impl Poll {
         connect()
     }
 
-    /// Does the poll at `ptr`, the runtime's live one, hold `password`, or
-    /// none when `None`? Asked of the core, which keeps no copy here.
-    fn holds_password(&self, ptr: *mut sys::ray_poll_t, password: Option<&CStr>) -> bool {
-        debug_assert_eq!(ptr, self.ptr);
-        // SAFETY: `ptr` is the runtime's live poll; with no password set the
-        // core accepts any credentials, a null and empty one included, and
+    /// Does the poll, which the caller has checked is live, hold `password`,
+    /// or none when `None`? Asked of the core, which keeps no copy here.
+    fn holds_password(&self, password: Option<&CString>) -> bool {
+        // SAFETY: `self.ptr` is the runtime's live poll; with no password set
+        // the core accepts any credentials, a null and empty one included, and
         // with one set it refuses those.
-        let has_none = unsafe { sys::ray_poll_auth_check(ptr, std::ptr::null(), 0) };
+        let has_none = unsafe { sys::ray_poll_auth_check(self.ptr, std::ptr::null(), 0) };
         match password {
             None => has_none,
             Some(password) => {
@@ -563,7 +592,8 @@ impl Poll {
                 login.extend_from_slice(password.to_bytes());
                 // SAFETY: as above; `login` is live for its length, which
                 // the core reads and keeps no copy of.
-                !has_none && unsafe { sys::ray_poll_auth_check(ptr, login.as_ptr(), login.len()) }
+                !has_none
+                    && unsafe { sys::ray_poll_auth_check(self.ptr, login.as_ptr(), login.len()) }
             }
         }
     }
@@ -825,8 +855,8 @@ mod tests {
 
     /// A listener the core does not give its password is closed, the port no
     /// longer accepts, and the poll keeps what it had. Driven with a password
-    /// past the core's limit, which `Access` refuses before it gets here: the
-    /// core answers it as it answers no memory, a listener that refuses every
+    /// past the core's limit, which `Access::checked` would refuse: the core
+    /// answers it as it answers no memory, a listener that refuses every
     /// login.
     #[test]
     fn a_listener_refused_its_password_is_closed() {
@@ -834,9 +864,12 @@ mod tests {
             let poll = rt.poll()?;
             let listener = poll.listen_on("test", "127.0.0.1:0", listen)?;
             let addr = listener.addr();
-            let long = CString::new("x".repeat(254)).unwrap();
+            let long = CheckedAccess {
+                password: Some(Zeroizing::new(CString::new("x".repeat(254)).unwrap())),
+                read_only: true,
+            };
             let err = poll
-                .guard_listener("test", listener, Some(&long), true)
+                .guard_listener("test", listener, &long)
                 .expect_err("a password past the core's limit");
             assert_eq!(err.code(), ErrorCode::Limit, "{err}");
             assert!(

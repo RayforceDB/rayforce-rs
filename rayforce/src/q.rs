@@ -920,8 +920,9 @@ impl Wire<'_> {
     pub fn serve(self, addr: impl ToSocketAddrs, opts: &ServeOptions) -> Result<Listener> {
         debug_assert_on_runtime_thread(SERVE);
         self.poll.check_current_for(SERVE)?;
+        let access = opts.access.checked(SERVE)?;
         let listen = || self.poll.listen_on(SERVE, addr, |addr| self.listen(addr));
-        let listening = self.poll.serve_poll_wide(SERVE, &opts.access, listen)?;
+        let listening = self.poll.serve_poll_wide(SERVE, &access, listen)?;
         Ok(Listener {
             local_addr: listening.addr(),
             poll: self.poll.clone(),
