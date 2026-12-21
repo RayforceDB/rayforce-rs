@@ -23,6 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
+use rayforce::ipc::Keepalive;
 use rayforce::{q, Poll, Runtime, Value};
 
 use wire::{frame, RESPONSE};
@@ -267,6 +268,40 @@ pub(crate) fn io_kind(e: &rayforce::Error) -> Option<std::io::ErrorKind> {
     e.get_ref()?
         .downcast_ref::<std::io::Error>()
         .map(std::io::Error::kind)
+}
+
+/// Each choice of keepalive reaches the socket of the connection `connect`
+/// makes with it to `peer`: the first probe waits half the budget, and `Auto`
+/// is the core's 60 s.
+pub(crate) fn assert_keepalive_reaches_the_socket<C>(
+    peer: fn() -> u16,
+    connect: impl Fn(&str, Keepalive) -> rayforce::Result<C>,
+) -> rayforce::Result<()> {
+    for (keepalive, first_probe) in [
+        (Keepalive::Auto, Some(30)),
+        (Keepalive::Off, None),
+        (Keepalive::Budget(Duration::from_secs(20)), Some(10)),
+    ] {
+        let port = peer();
+        let _conn = connect(&format!("127.0.0.1:{port}"), keepalive)?;
+        assert_eq!(first_probe_secs(port), first_probe, "{keepalive:?}");
+    }
+    Ok(())
+}
+
+/// What `a` and `b` answer, `a` run first or `b`.
+pub(crate) fn in_either_order<A, B>(
+    a_first: bool,
+    a: impl FnOnce() -> rayforce::Result<A>,
+    b: impl FnOnce() -> rayforce::Result<B>,
+) -> rayforce::Result<(A, B)> {
+    if a_first {
+        let a = a()?;
+        Ok((a, b()?))
+    } else {
+        let b = b()?;
+        Ok((a()?, b))
+    }
 }
 
 /// How long the kernel waits before the first keepalive probe on this

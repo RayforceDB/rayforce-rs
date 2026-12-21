@@ -480,13 +480,7 @@ fn each_wire_keeps_its_own_access(native_first: bool, native_read_only: bool) {
                 .read_only(!native_read_only);
             poll.q().serve(("127.0.0.1", q_port), &opts)
         };
-        let (server, _listener) = if native_first {
-            let server = native()?;
-            (server, q()?)
-        } else {
-            let listener = q()?;
-            (native()?, listener)
-        };
+        let (server, _listener) = support::in_either_order(native_first, native, q)?;
         let port = server.local_addr().port();
 
         let (native_logins, q_logins, native_write, q_write) = with_client(&poll, move || {

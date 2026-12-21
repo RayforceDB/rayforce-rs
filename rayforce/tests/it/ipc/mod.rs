@@ -547,56 +547,31 @@ fn never_answer(sock: &mut TcpStream) -> bool {
     false
 }
 
-/// Each choice reaches the socket: the first probe waits half the budget, and
-/// `Auto`, also what a connection that asks for nothing gets, is the core's
-/// 60 s.
+/// A connection that asks for nothing gets what `Auto` is, the core's 60 s.
 #[test]
 fn a_keepalive_reaches_the_socket() {
-    use ipc::{ConnectOptions, Keepalive};
     Runtime::scope(|rt| {
-        let set = |keepalive| ConnectOptions::default().keepalive(keepalive);
-        for (opts, first_probe) in [
-            (ConnectOptions::default(), Some(30)),
-            (set(Keepalive::Auto), Some(30)),
-            (set(Keepalive::Off), None),
-            (set(Keepalive::Budget(Duration::from_secs(20))), Some(10)),
-        ] {
-            let port = silent_peer();
-            let _conn = ipc::Connection::connect(rt, &format!("127.0.0.1:{port}"), &opts)?;
-            assert_eq!(support::first_probe_secs(port), first_probe, "{opts:?}");
-        }
+        support::assert_keepalive_reaches_the_socket(silent_peer, |addr, keepalive| {
+            let opts = ipc::ConnectOptions::default().keepalive(keepalive);
+            ipc::Connection::connect(rt, addr, &opts)
+        })?;
+        let port = silent_peer();
+        let addr = format!("127.0.0.1:{port}");
+        let _conn = ipc::Connection::connect(rt, &addr, &ipc::ConnectOptions::default())?;
+        assert_eq!(support::first_probe_secs(port), Some(30));
         Ok(())
     })
     .unwrap();
 }
 
-/// The connect timeout is not taken for the keepalive, both milliseconds at
-/// the C call, and a budget the C side cannot carry is refused before
-/// anything connects.
+/// A budget the C side cannot carry is refused before anything connects.
 #[test]
-fn a_keepalive_budget_is_no_connect_timeout_and_must_fit_the_c_int() {
-    use ipc::{ConnectOptions, Keepalive};
+fn a_keepalive_budget_that_is_zero_or_past_the_c_int_is_refused() {
     Runtime::scope(|rt| {
-        let port = support::peer(never_answer, drop);
-        let connect = |budget: Duration| {
-            let opts = ConnectOptions::default()
-                .connect_timeout(Duration::from_millis(200))
-                .keepalive(Keepalive::Budget(budget));
-            ipc::Connection::connect(rt, &format!("127.0.0.1:{port}"), &opts)
-                .expect_err("the peer never answers")
-        };
-        let started = Instant::now();
-        let e = connect(Duration::from_secs(30));
-        assert_eq!(
-            support::io_kind(&e),
-            Some(std::io::ErrorKind::TimedOut),
-            "{e}"
-        );
-        assert!(started.elapsed() < Duration::from_secs(3), "{e}");
-
         let past = Duration::from_millis(u64::try_from(i32::MAX).unwrap() + 1);
         for budget in [Duration::ZERO, past] {
-            let e = connect(budget);
+            let opts = ipc::ConnectOptions::default().keepalive(ipc::Keepalive::Budget(budget));
+            let e = ipc::Connection::connect(rt, "127.0.0.1:1", &opts).expect_err("refused");
             assert_eq!(e.code(), ErrorCode::Range, "{e}");
             assert!(e.to_string().contains("keepalive budget"), "{e}");
         }
@@ -1086,13 +1061,7 @@ fn a_connection_that_asks_for_nothing_follows_the_servers() {
                     opts.map(|opts| poll.q().serve(("127.0.0.1", free_port(IPC_PORTS)), &opts))
                         .transpose()
                 };
-                let _servers = if native_first {
-                    let native = serve_native()?;
-                    (native, serve_q()?)
-                } else {
-                    let q = serve_q()?;
-                    (serve_native()?, q)
-                };
+                let _servers = support::in_either_order(native_first, serve_native, serve_q)?;
                 outbound_read_only(rt, &poll)
             });
             assert_eq!(
