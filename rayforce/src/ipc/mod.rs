@@ -12,8 +12,8 @@
 //! # A client's lifecycle
 //!
 //! [`Connection::connect`] opens a connection with what a
-//! [`ConnectOptions`] sets: credentials, a connect timeout and a request
-//! timeout. Its [`execute`](Connection::execute) and
+//! [`ConnectOptions`] sets: credentials, a connect timeout, a request
+//! timeout and a [`Keepalive`]. Its [`execute`](Connection::execute) and
 //! [`send`](Connection::send) block until the server answers, or until the
 //! request timeout, and their `_timeout` forms give up after a deadline of
 //! their own. [`send_async`](Connection::send_async) sends and returns at once.
@@ -91,6 +91,8 @@ pub(crate) mod serve;
 
 pub use serve::{By, Ended, RequestEnd, ServeOptions, Server, Wire};
 
+pub use crate::connect::Keepalive;
+
 use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, materialize, Error, ErrorCode, Result};
 use crate::poll::{Poll, Selector};
@@ -104,8 +106,8 @@ use std::ptr;
 use std::time::Duration;
 
 /// What [`Connection::connect`] takes beyond the address. The default is no
-/// credentials, the core's 5 s to connect and no limit on a request; set
-/// what you need by chaining:
+/// credentials, the core's 5 s to connect, no limit on a request and
+/// [`Keepalive::Auto`]; set what you need by chaining:
 ///
 /// ```no_run
 /// use std::time::Duration;
@@ -122,22 +124,7 @@ use std::time::Duration;
 /// ```
 ///
 /// [`q::ConnectOptions`](crate::q::ConnectOptions) is its twin for the q
-/// wire, with the same methods where the wires share a setting. It has a
-/// keepalive this one lacks: the core's public API has no keepalive setting
-/// for its own client
-/// ([RayforceDB/rayforce#2602](https://github.com/RayforceDB/rayforce/issues/2602)),
-/// so a native connection keeps the core's default, a silent peer dead after
-/// about 60 s. Asking for one does not compile:
-///
-/// ```compile_fail
-/// use rayforce::{ipc, q::Keepalive};
-/// let opts = ipc::ConnectOptions::default().keepalive(Keepalive::Off);
-/// ```
-/// Control, the q twin:
-/// ```
-/// use rayforce::q::{self, Keepalive};
-/// let opts = q::ConnectOptions::default().keepalive(Keepalive::Off);
-/// ```
+/// wire, with the same methods where the wires share a setting.
 ///
 /// `{:?}` shows the user and `<redacted>` for the password.
 ///
@@ -266,6 +253,25 @@ impl ConnectOptions {
         self
     }
 
+    /// How the connection notices a server that vanished without closing; see
+    /// [`Keepalive`]. Without one it is [`Keepalive::Auto`]. A server found
+    /// dead closes the connection, as one that hung up does: a request
+    /// waiting for its answer fails with [`Io`](ErrorCode::Io).
+    ///
+    /// `connect` refuses a zero budget with [`Range`](ErrorCode::Range), as
+    /// it does a timeout, and one past `i32::MAX` milliseconds.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use rayforce::ipc::{ConnectOptions, Keepalive};
+    /// let opts = ConnectOptions::default().keepalive(Keepalive::Budget(Duration::from_secs(25)));
+    /// ```
+    #[must_use]
+    pub fn keepalive(mut self, keepalive: Keepalive) -> Self {
+        self.client.set_keepalive(keepalive);
+        self
+    }
+
     /// Run what the server pushes on this connection read-only, or not:
     /// this protects the program from its peer. A server can push requests
     /// back to its client, which the runtime runs as it would a client's,
@@ -327,7 +333,7 @@ fn timeout_ms(timeout: Duration) -> Result<i64> {
     Ok(i64::try_from(ms).map_or(MAX_TIMEOUT_MS, |ms| ms.min(MAX_TIMEOUT_MS)))
 }
 
-/// The error for a failed `ray_ipc_connect`, which answered `code`; `os` is
+/// The error for a failed `ray_ipc_connect_with`, which answered `code`; `os` is
 /// `errno` as the call left it, the cause of a socket error. A failure of
 /// the link carries a `std::io::Error` of its kind as the cause, so a caller
 /// tells a refusal from a timeout by `kind()`, not by the text.
@@ -501,8 +507,8 @@ impl Connection {
     /// - [`Version`](crate::ErrorCode::Version): the server speaks a
     ///   different wire version.
     /// - [`Range`](crate::ErrorCode::Range): `user:password` is longer than
-    ///   the 254 bytes the handshake carries, or a timeout is zero or past
-    ///   `i32::MAX` milliseconds.
+    ///   the 254 bytes the handshake carries, or a timeout or keepalive
+    ///   budget is zero or past `i32::MAX` milliseconds.
     /// - [`Limit`](crate::ErrorCode::Limit): the core ran out of memory or
     ///   connections; back off and retry.
     /// - [`Domain`](crate::ErrorCode::Domain): `addr` is not `HOST:PORT`
@@ -523,8 +529,15 @@ impl Connection {
     ///   the `errno` the core stamps on a name-resolution failure.
     pub fn connect(_rt: &Runtime, addr: &str, opts: &ConnectOptions) -> Result<Self> {
         assert_on_runtime_thread("ipc::Connection::connect");
-        // 0 is the core's 5 s default; `millis` refuses a zero timeout.
-        let timeout_ms = opts.client.connect_timeout_ms()?.unwrap_or(0);
+        let defaults = sys::RAY_IPC_OPEN_OPTS_DEFAULT;
+        let open = sys::ray_ipc_open_opts_t {
+            timeout_ms: opts
+                .client
+                .connect_timeout_ms()?
+                .unwrap_or(defaults.timeout_ms),
+            keepalive_ms: opts.client.keepalive_ms()?,
+            ..defaults
+        };
         let request_timeout_ms = opts.client.request_timeout_ms()?.map_or(0, i64::from);
         let HostPort { host, port } = HostPort::parse("ipc::Connection::connect", addr)?;
         let credentials = opts.client.c_credentials()?;
@@ -541,10 +554,10 @@ impl Connection {
             poll.connect_with("ipc::Connection::connect", opts.client.read_only(), || {
                 // SAFETY: on the runtime's thread (asserted above), with the loop
                 // `install_for` attached; `host` is NUL-terminated and `user` and
-                // `password` null or NUL-terminated, all outliving the call,
-                // which only reads them.
+                // `password` null or NUL-terminated, all outliving the call
+                // with `open`, which only reads them.
                 let handle = unsafe {
-                    sys::ray_ipc_connect(host.as_ptr(), port, user, password, timeout_ms)
+                    sys::ray_ipc_connect_with(host.as_ptr(), port, user, password, &raw const open)
                 };
                 if handle < 0 {
                     // Read first: the formatting below allocates, which may set it.

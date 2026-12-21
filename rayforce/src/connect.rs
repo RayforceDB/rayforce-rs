@@ -1,6 +1,6 @@
-//! The parts both wires' clients share: the address, the credentials and
-//! timeouts, and the rule for a duration the C side takes. Each wire's own
-//! options type, [`crate::ipc::ConnectOptions`] and
+//! The parts both wires' clients share: the address, the credentials,
+//! timeouts and [`Keepalive`], and the rule for a duration the C side takes.
+//! Each wire's own options type, [`crate::ipc::ConnectOptions`] and
 //! [`crate::q::ConnectOptions`], wraps them.
 
 use std::ffi::CString;
@@ -8,13 +8,80 @@ use std::fmt;
 use std::os::raw::c_int;
 use std::time::Duration;
 
+use rayforce_sys as sys;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{Error, ErrorCode, Result};
 
-/// What a client's options hold on both wires: the credentials and the two
-/// timeouts. Each wire's `ConnectOptions` wraps one and documents what each
-/// setting means there.
+/// How a connection notices a peer that vanished without closing, such as a
+/// suspended host or a VPN tunnel reaped with no FIN: the `keepalive` of an
+/// [`ipc::ConnectOptions`](crate::ipc::ConnectOptions::keepalive) or a
+/// [`q::ConnectOptions`](crate::q::ConnectOptions::keepalive). Without it
+/// nothing arrives and nothing fails, and a client that only receives stays
+/// alive forever.
+///
+/// The kernel does the probing, so a peer that is alive but slow to push is
+/// never affected: probes only go out while nothing is in flight.
+///
+/// A later release may add a mode, so a `match` from outside the crate needs
+/// a wildcard arm.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Keepalive {
+    /// The core's default: a silent peer is dead after about 60 s, with no
+    /// bound on how long sent data may stay unacknowledged.
+    #[default]
+    Auto,
+    /// No keepalive. A silent peer is waited on forever.
+    Off,
+    /// A silent peer is dead about this long after the last thing it sent. The
+    /// first probe goes out after half the budget idle, then three more a sixth
+    /// apart, each in whole seconds and at least 1. Sent data that stays
+    /// unacknowledged this long also fails the connection (`TCP_USER_TIMEOUT`
+    /// on Linux), which a live peer that stops reading would trip too.
+    ///
+    /// On Linux the kernel acts on a probe tick, so the connection can fail up
+    /// to one interval late: rayforce-q measured a 25 s budget failing at
+    /// 28.3 s with the peer's packets dropped.
+    ///
+    /// The probes' waits are bounded at both ends:
+    ///
+    /// - Each waits at most 32,767 s, the longest Linux takes, on every
+    ///   platform
+    ///   ([RayforceDB/rayforce#2587](https://github.com/RayforceDB/rayforce/issues/2587)).
+    ///   From a budget of 65,534 s (about 18.2 hours) the first probe waits
+    ///   that long, and from 196,602 s each later one, so a silent peer is
+    ///   found dead before the budget runs out.
+    /// - Under 6,000 ms the probes go out 1 s apart, their floor, and under
+    ///   2,000 ms the first one waits its 1 s floor too. `TCP_USER_TIMEOUT`
+    ///   is still the budget itself, so a short budget limits any
+    ///   acknowledgement: one of 500 ms fails a live connection whose peer
+    ///   takes longer than that to acknowledge what was sent.
+    ///
+    /// `connect` refuses a zero budget and one past `i32::MAX` milliseconds
+    /// (about 24.8 days) with [`ErrorCode::Range`], and rounds one under 1 ms
+    /// up to 1 ms.
+    Budget(Duration),
+}
+
+// Options are built before a scope and moved in.
+assert_send_sync!(Keepalive);
+
+impl Keepalive {
+    /// The `keepalive_ms` both wires' connects take: `q.h` holds its choices
+    /// equal to the core's.
+    fn c_ms(self) -> Result<c_int> {
+        match self {
+            Self::Auto => Ok(sys::RAY_IPC_OPEN_OPTS_DEFAULT.keepalive_ms),
+            Self::Off => Ok(sys::RAY_IPC_KEEPALIVE_OFF),
+            Self::Budget(budget) => millis("keepalive budget", budget),
+        }
+    }
+}
+
+/// What a client's options hold on both wires: the credentials, the two
+/// timeouts, the read-only setting and the keepalive. Each wire's
+/// `ConnectOptions` wraps one and documents what each setting means there.
 #[derive(Clone, Default)]
 pub(crate) struct ClientOptions {
     /// The user and the password, which is wiped when dropped.
@@ -24,6 +91,7 @@ pub(crate) struct ClientOptions {
     /// Whether what the peer pushes runs read-only; `None` takes the
     /// runtime's setting.
     read_only: Option<bool>,
+    keepalive: Keepalive,
 }
 
 impl ClientOptions {
@@ -41,6 +109,16 @@ impl ClientOptions {
 
     pub(crate) fn set_read_only(&mut self, read_only: bool) {
         self.read_only = Some(read_only);
+    }
+
+    pub(crate) fn set_keepalive(&mut self, keepalive: Keepalive) {
+        self.keepalive = keepalive;
+    }
+
+    /// The keepalive in the milliseconds the C side takes, a budget checked
+    /// by [`millis`]'s rule.
+    pub(crate) fn keepalive_ms(&self) -> Result<c_int> {
+        self.keepalive.c_ms()
     }
 
     /// The read-only setting asked for, `None` when none was.
@@ -75,7 +153,7 @@ impl ClientOptions {
     }
 
     /// The fields of a `ConnectOptions`' `{:?}`: the user, `<redacted>` for
-    /// the password, and the timeouts.
+    /// the password, and the rest as they are.
     /// Every field is named, so a new one does not compile until it is
     /// shown or redacted here.
     pub(crate) fn debug_fields(&self, f: &mut fmt::DebugStruct<'_, '_>) {
@@ -84,6 +162,7 @@ impl ClientOptions {
             connect_timeout,
             request_timeout,
             read_only,
+            keepalive,
         } = self;
         let user = credentials.as_ref().map(|(user, _)| user);
         let password = credentials.as_ref().map(|_| Redacted);
@@ -91,7 +170,8 @@ impl ClientOptions {
             .field("password", &password)
             .field("connect_timeout", connect_timeout)
             .field("request_timeout", request_timeout)
-            .field("read_only", read_only);
+            .field("read_only", read_only)
+            .field("keepalive", keepalive);
     }
 }
 

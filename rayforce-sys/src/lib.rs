@@ -195,6 +195,17 @@ extern "C" {
     pub fn q_hooks_release();
 }
 
+/// The core's `RAY_IPC_OPEN_OPTS_DEFAULT`, which bindgen cannot translate: the
+/// options `ray_ipc_connect` connects with. Start from it, since a zeroed
+/// struct compresses every frame.
+pub const RAY_IPC_OPEN_OPTS_DEFAULT: ray_ipc_open_opts_t = ray_ipc_open_opts_t {
+    timeout_ms: 0,
+    // RAY_IPC_COMPRESS_AUTO, `(size_t)-2`.
+    compress_threshold: usize::MAX - 1,
+    keepalive_ms: 0,
+    transport: 0,
+};
+
 /// `q_connect` failure codes (mirrors `q.h`).
 pub const Q_ERR_SOCKET: ::std::os::raw::c_int = -1;
 pub const Q_ERR_HANDSHAKE: ::std::os::raw::c_int = -2;

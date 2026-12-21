@@ -816,6 +816,30 @@ fn connect_connects_with_every_keepalive() {
     .unwrap();
 }
 
+/// Each choice reaches the socket: the first probe waits half the budget, and
+/// `Auto` is the core's 60 s.
+#[test]
+fn a_keepalive_reaches_the_socket() {
+    Runtime::scope(|rt| {
+        for (keepalive, first_probe) in [
+            (Keepalive::Auto, Some(30)),
+            (Keepalive::Off, None),
+            (Keepalive::Budget(Duration::from_secs(20)), Some(10)),
+        ] {
+            let port = support::wire::silent_q_peer();
+            let opts = q::ConnectOptions::default().keepalive(keepalive);
+            let _conn = q::Connection::connect(rt, &format!("127.0.0.1:{port}"), &opts)?;
+            assert_eq!(
+                support::first_probe_secs(port),
+                first_probe,
+                "{keepalive:?}"
+            );
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// The timeout and the keepalive are both `int` milliseconds at the C call, so
 /// swapped they would still compile. Swapped, this connect would wait out the
 /// 30 s budget as its timeout instead of failing at 200 ms.

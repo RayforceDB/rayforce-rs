@@ -269,6 +269,39 @@ pub(crate) fn io_kind(e: &rayforce::Error) -> Option<std::io::ErrorKind> {
         .map(std::io::Error::kind)
 }
 
+/// How long the kernel waits before the first keepalive probe on this
+/// process's connection to `port`, in seconds, or `None` when keepalive is
+/// off there.
+pub(crate) fn first_probe_secs(port: u16) -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    const IDLE: i32 = libc::TCP_KEEPALIVE;
+    #[cfg(not(target_os = "macos"))]
+    const IDLE: i32 = libc::TCP_KEEPIDLE;
+    let get = |fd, level, name| {
+        let mut value = 0i32;
+        let mut len = libc::socklen_t::try_from(size_of::<i32>()).unwrap();
+        // SAFETY: `value` and `len` are live and `len` is `value`'s size.
+        let rc =
+            unsafe { libc::getsockopt(fd, level, name, (&raw mut value).cast(), &raw mut len) };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+        value
+    };
+    let peer_port = |fd| {
+        // SAFETY: `sockaddr_in` is plain integers, for which zero is valid.
+        let mut peer: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        let mut len = libc::socklen_t::try_from(size_of_val(&peer)).unwrap();
+        // SAFETY: `peer` and `len` are a live place for an address of `len`
+        // bytes; a descriptor that is no connected socket is an error.
+        let rc = unsafe { libc::getpeername(fd, (&raw mut peer).cast(), &raw mut len) };
+        (rc == 0 && i32::from(peer.sin_family) == libc::AF_INET)
+            .then(|| u16::from_be(peer.sin_port))
+    };
+    let fd = (0..1024)
+        .find(|&fd| peer_port(fd) == Some(port))
+        .expect("a connection to the port is open");
+    (get(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE) != 0).then(|| get(fd, libc::IPPROTO_TCP, IDLE))
+}
+
 /// A port for a listener, counted up from `base`, one of the ranges above.
 /// The q listener refuses 0, so the number is chosen here: no two calls in this
 /// process share one, and the bind skips a port another process on the box

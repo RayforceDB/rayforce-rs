@@ -546,6 +546,86 @@ fn never_answer(sock: &mut TcpStream) -> bool {
     false
 }
 
+/// Each choice reaches the socket: the first probe waits half the budget, and
+/// `Auto`, also what a connection that asks for nothing gets, is the core's
+/// 60 s.
+#[test]
+fn a_keepalive_reaches_the_socket() {
+    use ipc::{ConnectOptions, Keepalive};
+    Runtime::scope(|rt| {
+        let set = |keepalive| ConnectOptions::default().keepalive(keepalive);
+        for (opts, first_probe) in [
+            (ConnectOptions::default(), Some(30)),
+            (set(Keepalive::Auto), Some(30)),
+            (set(Keepalive::Off), None),
+            (set(Keepalive::Budget(Duration::from_secs(20))), Some(10)),
+        ] {
+            let port = silent_peer();
+            let _conn = ipc::Connection::connect(rt, &format!("127.0.0.1:{port}"), &opts)?;
+            assert_eq!(support::first_probe_secs(port), first_probe, "{opts:?}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The connect timeout is not taken for the keepalive, both milliseconds at
+/// the C call, and a budget the C side cannot carry is refused before
+/// anything connects.
+#[test]
+fn a_keepalive_budget_is_no_connect_timeout_and_must_fit_the_c_int() {
+    use ipc::{ConnectOptions, Keepalive};
+    Runtime::scope(|rt| {
+        let port = support::peer(never_answer, drop);
+        let connect = |budget: Duration| {
+            let opts = ConnectOptions::default()
+                .connect_timeout(Duration::from_millis(200))
+                .keepalive(Keepalive::Budget(budget));
+            ipc::Connection::connect(rt, &format!("127.0.0.1:{port}"), &opts)
+                .expect_err("the peer never answers")
+        };
+        let started = Instant::now();
+        let e = connect(Duration::from_secs(30));
+        assert_eq!(
+            support::io_kind(&e),
+            Some(std::io::ErrorKind::TimedOut),
+            "{e}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(3), "{e}");
+
+        let past = Duration::from_millis(u64::try_from(i32::MAX).unwrap() + 1);
+        for budget in [Duration::ZERO, past] {
+            let e = connect(budget);
+            assert_eq!(e.code(), ErrorCode::Range, "{e}");
+            assert!(e.to_string().contains("keepalive budget"), "{e}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// What a loopback peer is sent is not compressed, the core's own choice: the
+/// options' zero would compress every frame.
+#[test]
+fn a_request_to_a_loopback_peer_is_not_compressed() {
+    const FLAG_COMPRESSED: u8 = 0x01;
+    let (tx, rx) = mpsc::channel();
+    let port = handshake_peer(move |mut sock| {
+        let mut header = [0u8; 16];
+        sock.read_exact(&mut header).unwrap();
+        tx.send(header[5]).unwrap();
+        support::linger(sock);
+    });
+    Runtime::scope(|rt| {
+        let addr = format!("127.0.0.1:{port}");
+        let conn = ipc::Connection::connect(rt, &addr, &ipc::ConnectOptions::default())?;
+        conn.send_async(vec![7i64; 10_000])
+    })
+    .unwrap();
+    let flags = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(flags & FLAG_COMPRESSED, 0, "flags {flags:#x}");
+}
+
 #[test]
 fn a_handshake_never_answered_times_out_as_io() {
     // The core's connect budget is 5 s, and this call does not set one.

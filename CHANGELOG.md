@@ -5,6 +5,15 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ## Unreleased
 
+### Added
+
+- **`ipc::ConnectOptions::keepalive` sets how a native connection notices a
+  peer that vanished (#89).** It takes the `Keepalive` the q wire's options
+  take, `Auto`, `Off` or `Budget(duration)`, now also at `ipc::Keepalive`. A
+  native connection could only keep the core's default, a silent peer dead
+  after about 60 s, because the core's public API had no setting for its own
+  client (RayforceDB/rayforce#2602).
+
 ### Changed
 
 - **Breaking: the vendored core is dev `c90a564`, from v3.6.0 (`518d7d1`)

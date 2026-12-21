@@ -71,10 +71,9 @@ The connect timeout bounds the connect and the handshake. The request timeout
 is the deadline of every request sent without one of its own, as
 [below](#bounding-a-request). `Duration::ZERO` is refused for either with
 `ErrorCode::Range`, as is one past `i32::MAX` milliseconds, and one under a
-millisecond rounds up to 1 ms. There is no keepalive setting: the core's
-public API has none for its own client
-([RayforceDB/rayforce#2602](https://github.com/RayforceDB/rayforce/issues/2602)),
-so a native connection keeps the core's 60 s default.
+millisecond rounds up to 1 ms. A server that vanishes without closing is
+found dead after about 60 s, or after the budget a `keepalive` sets: see
+[A peer that goes silent](#subscribing-to-a-push-feed).
 
 A failure names its cause rather than reporting "failed", and its code sorts
 it, so a `match` on `err.code()` tells them apart without reading the text:
@@ -99,13 +98,12 @@ it, so a `match` on `err.code()` tells them apart without reading the text:
 
 A q connection, `q::Connection::connect(rt, addr, &opts)`, takes the same
 address and
-`q::ConnectOptions`, with the same methods and a `keepalive`, and answers the
+`q::ConnectOptions`, with the same methods, and answers the
 same way: `Io` when its socket fails or the connect times out, and `Access`
 when the login fails, which rayforce-q also reports for a peer that hangs up
 during the login. Its connect timeout bounds the connect and the login, and
 its request timeout every request on the connection; without them q waits as
-long as it takes. Its keepalive is under
-[A peer that goes silent](#subscribing-to-a-push-feed).
+long as it takes.
 
 The connection is **closed on drop** — when the `ipc::Connection` goes out of scope the
 socket is released. You can also close it explicitly with `client.close()`.
@@ -300,7 +298,7 @@ closes it, and fails with `ErrorCode::Io` too.
 `is_alive()` turns false when the peer closes. A peer that vanishes without
 closing, such as a VPN tunnel reaped with no FIN, sends nothing to notice,
 so the kernel's keepalive probes it instead. `connect` arms it at the
-core's 60 s default. To notice sooner, connect with a budget:
+core's 60 s default, on either wire. To notice sooner, connect with a budget:
 
 ```rust no_run
 # use std::time::Duration;
@@ -312,9 +310,9 @@ let conn = q::Connection::connect(rt, "127.0.0.1:5010", &opts)?;
 # }).unwrap();
 ```
 
-The budget is roughly when a silent peer counts as dead. On Linux it can be
-up to one probe interval late, because the kernel acts on a probe tick. The
-probes' waits are bounded at both ends. Each waits at most 32,767 s, the
+`ipc::ConnectOptions::keepalive` takes the same `Keepalive`. The budget is
+roughly when a silent peer counts as dead. On Linux it can be up to one probe
+interval late, because the kernel acts on a probe tick. The probes' waits are bounded at both ends. Each waits at most 32,767 s, the
 longest Linux takes, on every platform
 ([RayforceDB/rayforce#2587](https://github.com/RayforceDB/rayforce/issues/2587)),
 so from a budget of about 18.2 hours a silent peer is found dead before the
