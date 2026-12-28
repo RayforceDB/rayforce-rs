@@ -36,7 +36,8 @@ Runtime::scope(|_rt| {
 core, which detects it by how the text looks. A save and a load keep a column's
 type only when you name it: a string column reads back as symbols, a symbol
 that looks like a number, a date or a boolean as that type, `007` as the
-integer 7, and a whole-number `F64` or an `I32` as an `I64`.
+integer 7, and an `I32` as an `I64`. A whole-number `F64` reads back as one: a
+save writes it with its `.0`, as `150.0`.
 `column_types(&[Elem])` names the type of each column instead, one per column
 in the file's order. A `Csv` holds its column types for both directions, and a
 save ignores them.

@@ -466,6 +466,30 @@ fn a_csv_load_detects_the_types_unless_they_are_named() {
     .unwrap();
 }
 
+/// A save writes a whole number of an `F64` column as `150.0`, so a load
+/// that detects the types reads the column back as `F64`.
+#[test]
+fn a_csv_save_keeps_a_whole_number_f64_column_an_f64() {
+    Runtime::scope(|rt| {
+        let base = fresh_dir("csv_whole_f64");
+        let path = base.join("t.csv");
+        let t: Value<Table> = rt
+            .eval("(table [px n] (list [150.0 -2.0] [1 2]))")?
+            .try_into()?;
+        Csv::new().save(&t, &path)?;
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "px,n\n150.0,1\n-2.0,2\n"
+        );
+        let back = Csv::new().load(rt, &path)?;
+        assert_eq!(types(&back), [Elem::F64, Elem::I64].map(Type::Vector));
+        assert_eq!(back.to_string(), t.to_string());
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// An empty `column_types` reaches the core as given, which refuses it.
 #[test]
 fn an_empty_list_of_csv_column_types_is_the_cores_length_error() {

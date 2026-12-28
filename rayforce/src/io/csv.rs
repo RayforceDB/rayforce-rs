@@ -17,8 +17,9 @@ use std::path::Path;
 /// detect each column's type by how its text looks, so a save and a load
 /// keep a column's type only when `column_types` names it: a [`Str`] column
 /// reads back as [`Sym`], a [`Sym`] that looks like a number, a date or a
-/// boolean as that type, `007` as the [`I64`] 7, and a whole-number [`F64`]
-/// or an [`I32`] as an `I64`.
+/// boolean as that type, `007` as the [`I64`] 7, and an [`I32`] as an
+/// `I64`. A whole-number [`F64`] reads back as one: a save writes it with
+/// its `.0`, as `150.0`.
 ///
 /// ```
 /// use rayforce::io::Csv;

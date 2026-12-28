@@ -683,13 +683,7 @@ impl<K: Kind> Value<K> {
         assert_on_runtime_thread("Value::serialize");
         // SAFETY: a live object, on the runtime's thread (asserted above); `ray_ser`
         // borrows it and answers an owned U8 vector or an owned error.
-        let ser = unsafe { sys::unstable::ray_ser(self.as_ptr()) };
-        if ser.is_null() {
-            return Err(crate::error::Error::fixed(
-                error::ErrorCode::Other,
-                &"serialize returned null",
-            ));
-        }
+        let ser = unsafe { sys::ray_ser(self.as_ptr()) };
         // SAFETY: `ray_ser`'s answer, owned and not yet used, on this thread:
         // what `owned` takes.
         let v = unsafe { error::owned(ser) }?;

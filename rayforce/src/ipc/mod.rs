@@ -82,9 +82,9 @@
 //! - Dropping the [`Server`] removes the guard, but the port goes on serving,
 //!   unguarded, until the runtime's teardown. [`Server::close`] stops it
 //!   listening.
-//! - The guard is a stopgap until the core stops a request whose client hung
-//!   up (RayforceDB/rayforce#2505). The core has a time limit per request
-//!   now, which the budget is to move to (RayforceDB/rayforce-rs#152).
+//! - The guard is a stopgap. The core can now limit a request's time and stop
+//!   one whose client hung up itself (RayforceDB/rayforce#2505), and the guard
+//!   is to move to both (RayforceDB/rayforce-rs#152).
 //!
 //! Everything here reaches the engine, so it runs on the thread of a live
 //! [`Runtime::scope`](crate::Runtime::scope), and every handle is `!Send`.
@@ -317,7 +317,7 @@ fn serial(handle: i64) -> Option<NonZeroU64> {
     // SAFETY: on the runtime's thread, as every caller is, with its loop
     // open: the core reads the runtime's poll unlocked. A handle that names
     // no connection of that poll is answered 0, not dereferenced.
-    NonZeroU64::new(unsafe { sys::unstable::ray_ipc_handle_serial(handle) })
+    NonZeroU64::new(unsafe { sys::ray_ipc_handle_serial(handle) })
 }
 
 /// The core adds the timeout to its monotonic millisecond clock to get a
@@ -881,10 +881,7 @@ impl Drop for Connection {
             // connection in `handle` only while it has this client's serial,
             // so a later connection in the slot is left open.
             unsafe {
-                sys::unstable::ray_ipc_close_serial(
-                    self.selector.id(),
-                    self.selector.serial().get(),
-                );
+                sys::ray_ipc_close_serial(self.selector.id(), self.selector.serial().get());
             }
         }
     }

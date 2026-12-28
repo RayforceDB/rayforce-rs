@@ -28,7 +28,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Changed
 
-- **Breaking: the vendored core is dev `c90a564`, from v3.6.0 (`518d7d1`)
+- **Breaking: the vendored core is dev `2171d6d`, from v3.6.0 (`518d7d1`)
   (#89).** `CORE_VERSION` stays `3.6.0`, the newest release that commit
   contains, and `.sys.build` reports it. rayforce-q stays at 2.7.1. The core's
   own log lists what changed in Rayfall.
@@ -57,6 +57,32 @@ All notable changes to `rayforce` are documented here. This project adheres to
     v3.6.0 refuses with `version`, so upgrade every reader of a shared
     database before a writer, or save with `{compress: false}`
     (RayforceDB/rayforce#3015).
+  - `Csv::save` writes a whole number of an `F64` column as `150.0`, where it
+    wrote `150`. A load that detects the types now reads the column back as
+    `F64`, where it read `I64`, and one whose `column_types` says `I64` reads
+    those cells as null, with no error. Name such a column `F64`
+    (RayforceDB/rayforce#3104).
+  - In a `select` without `by:`, `sum` or `count` of an aggregate counts its
+    one value once per row beside a literal output too, as it did without one:
+    over `[1 2 3 4]`, `(sum (sum v))` beside `k: 7` is 40, where it was 10
+    (RayforceDB/rayforce#3250, RayforceDB/rayforce#3349).
+  - A column whose own name has a dot, `my.X`, comes before the member `X` of
+    a global dict `my`, which an aggregate read instead
+    (RayforceDB/rayforce#3139).
+  - `avg` and `med` of the `first`, `last`, `min` or `max` of a date, time or
+    timestamp column are an `F64` beside a literal output too, where `avg`
+    gave the date and `med` failed (RayforceDB/rayforce#3273).
+  - A query compares two constant `I64`s or timestamps exactly, where large
+    neighbours compared equal: `(== 9007199254740993 9007199254740992)` kept
+    every row (RayforceDB/rayforce#3279, RayforceDB/rayforce#3263).
+  - `prod` over a group whose values are all null is null in every query,
+    where some answered 1 (RayforceDB/rayforce#3217).
+  - `window` refuses `sum` and `avg` of a string, GUID or list column with
+    `Type`, where `sum` of a string column answered 0
+    (RayforceDB/rayforce#3285).
+  - A table's open no longer reliably notices a symbol index that belongs to
+    another copy of its symbol file. Copy, back up and restore a database
+    root as a whole, never a `.sym` alone (RayforceDB/rayforce#3127).
 - **Breaking: a builtin sent by value is the builtin at the other end, and a
   handler bound only under a builtin's name cannot be sent (#89).** A function
   goes on the wire, and through `Value::serialize`, by name. A builtin's name
@@ -75,6 +101,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `Select::execute` still fails with `Domain`, now with
   ``select: duplicate by: key `s` ``, where it read `by-dict has duplicate
   key` (RayforceDB/rayforce#3012).
+- **Breaking, in `rayforce-sys`: `ray_ser`, `ray_ipc_handle_serial` and
+  `ray_ipc_close_serial` are at the crate root, from `unstable` (#89).** The
+  core's public header declares them now (RayforceDB/rayforce#2628).
 - **`extend` of a fixed-width vector makes room once (#89).** It reserves the
   lower bound of the iterator's size hint before it appends, as `Vec` does,
   where the vector grew by doubling and copied what it held each time.

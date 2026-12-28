@@ -49,7 +49,7 @@ const CORE_VERSION: &str = "3.6.0";
 /// under OUT_DIR, an unset value does not fall back to "unknown" — it silently
 /// reports the HEAD of whatever unrelated repository happens to enclose the
 /// build directory.
-const CORE_COMMIT: &str = "c90a564";
+const CORE_COMMIT: &str = "2171d6d";
 
 /// Warning flags for the vendored core build — the core's own `WARNS_BASE`
 /// (`Makefile:44`) minus `-Werror`. Consumers compile this with whatever
@@ -92,8 +92,8 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// the build rather than passing silently.
 ///
 /// The serve guard's watcher alone uses `ray_cancel_request`, `ray_ipc_request_kind` and
-/// `ray_sock_peer_closed`; they go once the core stops a request whose client hung up
-/// (RayforceDB/rayforce#2505) and the guard's budget is the core's own limit (#152).
+/// `ray_sock_peer_closed`; they go once the guard uses the core's own time limit and its
+/// stop on a hang-up (RayforceDB/rayforce#2505), which is #152.
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",
@@ -112,8 +112,7 @@ const INTERNAL_FNS: &[&str] = &[
     // forwards this cancel to its server once and leaves it set, whereas a sync
     // send takes the process cancel for itself and the request runs on.
     "ray_cancel_request",
-    // src/store/serde.h — serialize / deserialize a U8 vector with IPC header
-    "ray_ser",
+    // src/store/serde.h — deserialize a U8 vector with IPC header
     "ray_de",
     // src/store/serde.h — payload size `ray_ser` will emit (excluding the IPC header;
     // <= 0 on failure). Paired with the `ray_ipc_header_t` type below.
@@ -124,12 +123,6 @@ const INTERNAL_FNS: &[&str] = &[
     "ray_serde_fail_clear",
     // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
     "ray_type_name",
-    // src/core/ipc.h — the serial of the connection at a handle, 0 for none,
-    // from a count that never repeats, and a close that does nothing once the
-    // handle holds another serial: the safe crate's connection identity, as
-    // a handle is reused
-    "ray_ipc_handle_serial",
-    "ray_ipc_close_serial",
     // src/core/ipc.h — the message type of the IPC request being evaluated:
     // RAY_IPC_MSG_SYNC or RAY_IPC_MSG_ASYNC, or -1 when none is running. The
     // serve guard budgets only a request, and checks only a SYNC one's client
