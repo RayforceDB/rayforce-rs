@@ -1,0 +1,20 @@
+/* Additions to the rayforcedb.com port (extra.css, landing.css) that this
+   site needs and rayforcedb.com does not. */
+
+/* Hero console holding one highlighted code block instead of the live demo. */
+.hero-console.hero-console--code { height: auto; grid-template-rows: 48px auto 34px; }
+.hero-console--code .highlight,
+.hero-console--code .highlight pre { margin: 0; }
+.hero-console--code .demo-code pre { height: auto; padding: 24px; font-size: .82rem; line-height: 1.75; }
+
+.hero-console--code .demo-foot { font-size: .62rem; }
+
+/* Material's icon and permalink markup inside the ported navigation and hero. */
+.nav-github svg { flex-shrink: 0; }
+.landing-root .headerlink { display: none; }
+
+/* The engine artwork is amber: shift it to this site's accent. */
+.hero-art { filter: hue-rotate(-18deg) saturate(1.1) contrast(1.04); }
+
+/* extra.css's inline-code padding also lands on code blocks: restore theirs. */
+.md-typeset:not(.md-search-result__article) pre > code { padding: .9em 1.2em; }

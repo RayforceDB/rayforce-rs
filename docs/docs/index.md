@@ -1,140 +1,30 @@
 ---
-hide:
-  - navigation
-  - toc
+template: home.html
 ---
 
-<div class="hero-section" markdown>
-<div class="hero-content" markdown>
+<section class="hero rf-screen" aria-labelledby="hero-title" markdown>
+<div class="hero-art" aria-hidden="true"></div>
+<div class="hero-glow" aria-hidden="true"></div>
+<div class="rf-container hero-layout" markdown>
 
-<div class="hero-text scroll-fade-in" markdown>
-# Experience Database<br>**Like Never Before** {.scroll-fade-in}
-
-<div class="hero-description scroll-fade-in">
-  <span class="hero-description-faded">Get sub-millisecond <a href="https://rayforcedb.com" class="hero-subtitle-logo-link"><img src="assets/logo_light_full.svg" alt="RayforceDB" class="hero-subtitle-logo hero-subtitle-logo--dark"><img src="assets/logo_dark_full.svg" alt="RayforceDB" class="hero-subtitle-logo hero-subtitle-logo--light"></a> performance on analytical workloads through columnar storage and SIMD vectorization — all from safe, zero-copy <strong>Rust</strong>.</span>
-  <br>
-
-</div>
-
-<div class="hero-buttons scroll-fade-in">
-<a href="content/get-started/overview.html" class="md-button md-button--primary hero-cta-button">Get Started
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-<line x1="5" y1="12" x2="19" y2="12"></line>
-<polyline points="12 5 19 12 12 19"></polyline>
-</svg>
-</a>
-<a href="https://github.com/RayforceDB/rayforce-rs" class="md-button hero-demo-button">
-<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-<path d="M9 19c-5 1.5-5-2.5-7-3m14 6v-3.87a3.37 3.37 0 0 0-.94-2.61c3.14-.35 6.44-1.54 6.44-7A5.44 5.44 0 0 0 20 4.77 5.07 5.07 0 0 0 19.91 1S18.73.65 16 2.48a13.38 13.38 0 0 0-7 0C6.27.65 5.09 1 5.09 1A5.07 5.07 0 0 0 5 4.77a5.44 5.44 0 0 0-1.5 3.78c0 5.42 3.3 6.61 6.44 7A3.37 3.37 0 0 0 9 18.13V22"></path>
-</svg>
-View on GitHub
-</a>
-</div>
-
-<div class="hero-socials scroll-fade-in">
-<a href="https://github.com/RayforceDB/rayforce-rs" title="GitHub" class="hero-social-link">
-  <img src="assets/github-logo.svg" alt="GitHub" class="hero-social-icon">
-</a>
-<a href="https://crates.io/crates/rayforce" title="crates.io" class="hero-social-link">
-  <img src="assets/rust_logo.svg" alt="crates.io" class="hero-social-icon">
-</a>
-<a href="https://rayforcedb.zulipchat.com/#narrow/channel/549008-Discuss" title="Zulip Chat" class="hero-social-link">
-  <img src="assets/zulip-logo.svg" alt="Zulip Chat" class="hero-social-icon">
-</a>
-<a href="content/license.html" title="MIT License" class="hero-social-link">
-  <img src="assets/mit-logo.svg" alt="MIT License" class="hero-social-icon">
-</a>
+<div class="hero-copy">
+<p class="rf-kicker"><span></span> Open source · Rust · Zero-copy</p>
+<h1 id="hero-title">Experience database<br><em>like never before.</em></h1>
+<p class="hero-lede">Get sub-millisecond <a href="https://rayforcedb.com">RayforceDB</a> performance on analytical workloads through columnar storage and SIMD vectorization — all from safe, zero-copy Rust.</p>
+<div class="hero-actions">
+<a class="rf-button rf-button--primary" href="content/get-started/overview.html">Get started <span>↗</span></a>
+<a class="rf-button rf-button--quiet" href="content/documentation/overview.html">Docs</a>
+<a class="rf-button rf-button--quiet" href="https://github.com/RayforceDB/rayforce-rs" target="_blank" rel="noopener">View on GitHub</a>
 </div>
 </div>
 
-<div class="hero-logo-wrapper scroll-fade-in">
-<img src="assets/logo_dark_full.svg" alt="Rayforce-RS" class="hero-logo light-only">
-<img src="assets/logo_light_full.svg" alt="Rayforce-RS" class="hero-logo dark-only">
+<div class="hero-console hero-console--code" markdown>
+<div class="console-bar">
+<div class="console-dots" aria-hidden="true"><i></i><i></i><i></i></div>
+<span>main.rs</span>
+<span class="console-status"><i></i> cargo add rayforce</span>
 </div>
-
-</div>
-</div>
-
-<div class="bento-section scroll-fade-in">
-<div class="bento-grid-static">
-
-<a href="content/get-started/technical-details.html" class="bento-card-link">
-<div class="bento-card bento-card-brand-gold">
-<div class="bento-card-content">
-<h3><strong>Zero Overhead</strong></h3>
-<p>Calls the RayforceDB core's C API directly — no marshalling shim. Reads are zero-copy: a numeric column is a <code>&amp;[T]</code> slice, not a per-element copy.</p>
-<div class="hero-socials">
-<a href="content/get-started/technical-details.html" title="Technical Details" class="hero-social-link">
-  <img src="assets/wrench-icon.svg" alt="Technical Details" class="hero-social-icon">
-</a>
-</div>
-</div>
-</div>
-</a>
-
-<a href="content/get-started/technical-details.html" class="bento-card-link">
-<div class="bento-card bento-card-wide bento-card-brand-navy-light">
-<div class="bento-card-content">
-<h3><strong>Performance</strong></h3>
-<p>Columnar storage and SIMD vectorization deliver consistent sub-millisecond latency on analytical workloads. Build a column in a single <code>memcpy</code>; read it back as a borrow.</p>
-</div>
-</div>
-</a>
-
-<a href="https://rayforcedb.com" class="bento-card-link">
-<div class="bento-card bento-card-tall bento-card-brand-navy">
-<div class="bento-card-content">
-<h3><strong>Ecosystem</strong></h3>
-<p>RayforceDB spans <strong>multiple languages and in-house tools</strong>, from the C core to editor tooling — enabling high-performance, distributed solutions.</p>
-<div class="hero-socials">
-<a href="https://core.rayforcedb.com" title="RayforceDB" class="hero-social-link-light">
-  <img src="assets/logo_gray.svg" alt="RayforceDB" class="hero-social-icon-light">
-</a>
-<a href="https://vscode.rayforcedb.com" title="Rayforce-VSCode" class="hero-social-link-light">
-  <img src="assets/vscode.svg" alt="Rayforce-VSCode" class="hero-social-icon-light">
-</a>
-<a href="https://github.com/RayforceDB/rayforce-rs" title="Rayforce-RS" class="hero-social-link-light">
-  <img src="assets/rust_logo.svg" alt="Rayforce-RS" class="hero-social-icon-light">
-</a>
-</div>
-</div>
-</div>
-</a>
-
-<a href="content/documentation/query-guide/overview.html" class="bento-card-link">
-<div class="bento-card bento-card-brand-gold-light">
-<div class="bento-card-content">
-<h3><strong>Fluent Queries</strong></h3>
-<p>Chainable query builders that <strong>read like the operation</strong>. Operator overloads for arithmetic, methods for comparisons, aggregations either way.</p>
-</div>
-</div>
-</a>
-
-<a href="content/documentation/data-types/overview.html" class="bento-card-link">
-<div class="bento-card bento-card-brand-gold">
-<div class="bento-card-content">
-<h3><strong>Type-Safe &amp; Zero-Copy</strong></h3>
-<p>A full value model — atoms, vectors, lists, dicts, tables — with std <code>From</code>/<code>TryFrom</code> conversions, std time, and <code>jiff</code> or <code>chrono</code> temporals on request.</p>
-</div>
-</div>
-</a>
-
-<a href="content/documentation/ipc.html" class="bento-card-link">
-<div class="bento-card bento-card-wide bento-card-brand-navy">
-<div class="bento-card-content">
-<h3><strong>TCP Servers</strong></h3>
-<p>Execute queries over TCP with low latency. <strong>Connect to servers</strong>, organize data in a <strong>distributed manner</strong>, and build distributed processing applications.</p>
-</div>
-</div>
-</a>
-
-</div>
-</div>
-
-<div class="pylab-section scroll-fade-in" markdown>
-<div class="pylab-content" markdown>
-<h2><strong>Rayforce-RS</strong> in a few lines</h2>
-<p>Build a table, run a grouped aggregation, and print it — all from safe Rust.</p>
+<div class="demo-code" markdown>
 
 ```rust
 use rayforce::expr::{col, sum};
@@ -162,43 +52,79 @@ Runtime::scope(|_rt| {
 ```
 
 </div>
+<div class="demo-foot">
+<span>Build a table, aggregate it, print it</span>
+<a href="content/documentation/query-guide/overview.html">Query guide ↗</a>
+</div>
 </div>
 
-<style>
-.scroll-fade-in {
-  opacity: 0;
-  transform: translateY(20px);
-  transition: opacity 0.6s ease-out, transform 0.6s ease-out;
-}
-.scroll-fade-in.visible {
-  opacity: 1;
-  transform: translateY(0);
-}
-.hero-content > .scroll-fade-in:first-child {
-  opacity: 1 !important;
-  transform: translateY(0) !important;
-  transition-delay: 0s !important;
-}
-.hero-content > h1.scroll-fade-in,
-.hero-content > .hero-description.scroll-fade-in { transition-delay: 0.2s; }
-.hero-content > .hero-buttons.scroll-fade-in { transition-delay: 0.3s; }
-.hero-content > .hero-socials.scroll-fade-in { transition-delay: 0.4s; }
-</style>
+</div>
 
-<script>
-document.addEventListener('DOMContentLoaded', function() {
-  const observer = new IntersectionObserver(function(entries) {
-    entries.forEach(entry => {
-      if (entry.isIntersecting) entry.target.classList.add('visible');
-    });
-  }, { threshold: 0.1, rootMargin: '0px 0px -50px 0px' });
+<div class="hero-foot rf-container">
+<p>Find Rayforce-RS</p>
+<div class="hero-socials" aria-label="Rayforce-RS links">
+<a href="https://github.com/RayforceDB/rayforce-rs" target="_blank" rel="noopener">GitHub</a>
+<a href="https://crates.io/crates/rayforce" target="_blank" rel="noopener">crates.io</a>
+<a href="https://rayforcedb.zulipchat.com/#narrow/channel/549008-Discuss" target="_blank" rel="noopener">Zulip</a>
+<a href="content/license.html">MIT License</a>
+</div>
+</div>
+</section>
 
-  document.querySelectorAll('.scroll-fade-in').forEach(el => {
-    if (!el.matches('.hero-content > .scroll-fade-in:first-child')) {
-      observer.observe(el);
-    } else {
-      el.classList.add('visible');
-    }
-  });
-});
-</script>
+<section id="features" class="capabilities rf-screen">
+<div class="rf-container capabilities-layout">
+<div class="capabilities-intro reveal">
+<p class="rf-kicker"><span></span> Why Rayforce-RS</p>
+<h2>Native speed.<br>Safe Rust.</h2>
+<p>Everything RayforceDB can do, through fluent Rust builders that call the engine's C API directly.</p>
+</div>
+
+<div class="capability-list">
+<a class="capability reveal" href="content/get-started/technical-details.html">
+<span>01</span><div><h3>Zero overhead</h3><p>Calls the RayforceDB core's C API directly — no marshalling shim. Reads are zero-copy: a numeric column is a <code>&amp;[T]</code> slice, not a per-element copy.</p></div><i>↗</i>
+</a>
+<a class="capability reveal" href="content/get-started/technical-details.html">
+<span>02</span><div><h3>Performance</h3><p>Columnar storage and SIMD vectorization deliver consistent sub-millisecond latency on analytical workloads. Build a column in a single <code>memcpy</code>; read it back as a borrow.</p></div><i>↗</i>
+</a>
+<a class="capability reveal" href="content/documentation/query-guide/overview.html">
+<span>03</span><div><h3>Fluent queries</h3><p>Chainable query builders that read like the operation. Operator overloads for arithmetic, methods for comparisons, aggregations either way.</p></div><i>↗</i>
+</a>
+<a class="capability reveal" href="content/documentation/data-types/overview.html">
+<span>04</span><div><h3>Type-safe &amp; zero-copy</h3><p>A full value model — atoms, vectors, lists, dicts, tables — with std <code>From</code>/<code>TryFrom</code> conversions, std time, and <code>jiff</code> or <code>chrono</code> temporals on request.</p></div><i>↗</i>
+</a>
+<a class="capability reveal" href="content/documentation/ipc.html">
+<span>05</span><div><h3>TCP servers</h3><p>Execute queries over TCP with low latency. Connect to servers, organize data in a distributed manner, and build distributed processing applications.</p></div><i>↗</i>
+</a>
+</div>
+</div>
+</section>
+
+<section class="open-source rf-screen">
+<div class="rf-container open-layout reveal">
+<p class="rf-kicker"><span></span> Open source · MIT</p>
+<h2>Get started<br>in seconds.</h2>
+<p>Rayforce-RS is open source under the MIT license. The RayforceDB core ships inside the crate and links statically — nothing to install at runtime.</p>
+<div class="open-actions">
+<a class="rf-button rf-button--primary" href="content/get-started/installation.html">Install <span>↗</span></a>
+<a class="rf-button rf-button--quiet" href="https://github.com/RayforceDB/rayforce-rs" target="_blank" rel="noopener">View on GitHub</a>
+</div>
+<div class="open-stats">
+<div><strong>MIT</strong><span>licensed</span></div>
+<div><strong>Linux · macOS</strong><span>supported today</span></div>
+<div><strong>crates.io</strong><span>cargo add rayforce</span></div>
+</div>
+</div>
+</section>
+
+<footer class="footer landing-footer">
+<div class="rf-container footer-grid">
+<div class="footer-brand">
+<img src="assets/logo_light_full.svg" alt="RayforceDB" width="172" height="58">
+<p>Rust bindings for RayforceDB — columnar analytics at native speed.</p>
+</div>
+<div class="footer-column"><span>DOCUMENTATION</span><a href="content/get-started/overview.html">Getting started</a><a href="content/get-started/installation.html">Installation</a><a href="content/documentation/overview.html">Documentation</a><a href="content/get-started/technical-details.html">Technical details</a></div>
+<div class="footer-column"><span>PROJECT</span><a href="https://github.com/RayforceDB/rayforce-rs" target="_blank" rel="noopener">GitHub</a><a href="https://crates.io/crates/rayforce" target="_blank" rel="noopener">crates.io</a><a href="content/CHANGELOG.html">Changelog</a><a href="https://github.com/RayforceDB/rayforce-rs/issues" target="_blank" rel="noopener">Issues</a><a href="content/license.html">MIT License</a></div>
+<div class="footer-column"><span>ECOSYSTEM</span><a href="https://rayforcedb.com" target="_blank" rel="noopener">RayforceDB</a><a href="https://py.rayforcedb.com" target="_blank" rel="noopener">Rayforce-Py</a><a href="https://vscode.rayforcedb.com" target="_blank" rel="noopener">VS Code extension</a><a href="https://rayforcedb.zulipchat.com/#narrow/channel/549008-Discuss" target="_blank" rel="noopener">Zulip community</a></div>
+</div>
+<div class="rf-container footer-bottom"><span>© 2026 RayforceDB</span><span>MIT licensed</span></div>
+</footer>
