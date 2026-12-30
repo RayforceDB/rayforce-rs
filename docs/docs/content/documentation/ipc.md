@@ -476,8 +476,7 @@ A native server has its own password and its own `read_only`. The q servers of
 a runtime share one of each: the first sets them, and a later one that asks
 for another is refused with `ErrorCode::Nyi` until rayforce-q keeps them per
 server
-([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80),
-which [rayforce-q#107](https://github.com/RayforceDB/rayforce-q/pull/107) fixes).
+([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)).
 So one runtime can take writes from a q publisher and serve native clients
 read-only, each with a password of its own:
 

@@ -571,10 +571,8 @@ impl Wire<'_> {
     ///
     /// The runtime's setting stands in for two that do not exist yet: a q
     /// server's own password and role
-    /// ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80),
-    /// which [rayforce-q#107](https://github.com/RayforceDB/rayforce-q/pull/107)
-    /// fixes), and the core's own for a `.sys.listen` port or a dialled
-    /// connection
+    /// ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)),
+    /// and the core's own for a `.sys.listen` port or a dialled connection
     /// ([RayforceDB/rayforce#3483](https://github.com/RayforceDB/rayforce/issues/3483)).
     ///
     /// # Examples
