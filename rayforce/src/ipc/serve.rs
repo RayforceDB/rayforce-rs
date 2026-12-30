@@ -531,7 +531,7 @@ impl Wire<'_> {
     /// who reaches the port can run code in the runtime. Port 0 binds a port
     /// the kernel picks, which [`Server::local_addr`] reports.
     ///
-    /// The listener is the core's own, `.sys.listen`, and the guard is the
+    /// The listener is the core's own, as `.sys.listen` opens, and the guard is the
     /// core's `.ipc.on.sync` and `.ipc.on.async` hooks, installed as globals,
     /// and a watcher thread. Requests are served while [`Poll::run_for`]
     /// runs.
@@ -600,6 +600,7 @@ impl Wire<'_> {
     ///   listen on it, such as a port another socket holds on the same
     ///   address, or on `0.0.0.0` against a specific one such as
     ///   `127.0.0.1`, or an address that is not this host's.
+    ///   [`Error::get_ref`] is the [`std::io::Error`], such as `AddrInUse`.
     /// - [`ErrorCode::Other`]: this process already serves IPC through
     ///   here, because the core's hooks are one per process; the event loop
     ///   is closed, from step 1 of the runtime's
@@ -688,7 +689,7 @@ impl Wire<'_> {
         // The loop accepts the clients, and it does not run in here, so none
         // meets the listener without its password.
         let listening = install_hooks()
-            .and_then(|()| self.poll.listen_on(API, addr, listen))
+            .and_then(|()| self.poll.listen_on(API, addr, |addr| self.listen(addr)))
             .and_then(|listener| self.poll.guard_listener(API, listener, &access));
         let listening = listening.inspect_err(|_| {
             uninstall_hooks();
@@ -704,6 +705,29 @@ impl Wire<'_> {
             poll: self.poll.clone(),
         })
     }
+
+    /// Listen on `addr` with the core's own listener and answer its selector
+    /// id: the `bind` [`serve`](Self::serve) hands [`Poll::listen_on`]. An
+    /// IPv6 address listens on IPv6 alone, and port 0 is the kernel's pick.
+    pub(crate) fn listen(&self, addr: SocketAddr) -> Result<i64> {
+        let poll = self.poll.live_ptr(API)?;
+        let host =
+            CString::new(addr.ip().to_string()).map_err(|e| Error::nul("host contains NUL", e))?;
+        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
+        // thread), which owns the listener the call registers; `host` is
+        // NUL-terminated and outlives the call, which only reads it.
+        let id = unsafe { sys::ray_ipc_listen_at(poll, host.as_ptr(), addr.port()) };
+        if id < 0 {
+            // Read first: the formatting below allocates, which may set it.
+            let os = std::io::Error::last_os_error();
+            return Err(Error::caused(
+                ErrorCode::Io,
+                format!("{API}: could not listen on {addr}"),
+                os,
+            ));
+        }
+        Ok(id)
+    }
 }
 
 /// Bind the native guard, then point both hooks at it. The core calls a hook
@@ -717,15 +741,6 @@ fn install_hooks() -> Result<()> {
         ))?;
     }
     Ok(())
-}
-
-/// Listen on `addr` with the core's own listener, `.sys.listen`, and answer
-/// its selector id: Rayfall is the documented way in for an embedder that
-/// owns the loop. It takes an IPv6 address as `[v6]:PORT`, as `addr`
-/// displays one, and port 0 as the kernel's pick
-/// (RayforceDB/rayforce#2600).
-pub(crate) fn listen(addr: SocketAddr) -> Result<i64> {
-    eval(&format!("(.sys.listen \"{addr}\")")).and_then(|id| i64::try_from(&id))
 }
 
 /// Undo what `serve` did. Best effort: a hook that cannot be deleted is still

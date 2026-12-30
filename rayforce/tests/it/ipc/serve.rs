@@ -846,6 +846,11 @@ fn a_failed_start_removes_the_guard_and_its_hooks() {
             .serve(held.local_addr().unwrap(), &logged())
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(
+            support::io_kind(&err),
+            Some(std::io::ErrorKind::AddrInUse),
+            "{err}"
+        );
         for name in [".serve.guard", ".ipc.on.sync", ".ipc.on.async"] {
             assert_eq!(
                 rt.get_global(name).unwrap_err().code(),

@@ -824,7 +824,6 @@ impl Poll {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ipc::serve::listen;
     use crate::Runtime;
     use std::net::TcpStream;
 
@@ -835,12 +834,12 @@ mod tests {
     fn closing_a_listener_leaves_a_later_one_in_its_id() {
         Runtime::scope(|rt| {
             let poll = rt.poll()?;
-            let first = poll.listen_on("test", "127.0.0.1:0", listen)?;
+            let first = poll.listen_on("test", "127.0.0.1:0", |addr| poll.ipc().listen(addr))?;
             let (id, addr) = (first.selector.id(), first.addr());
             // SAFETY: the runtime's live poll, on its thread; `id` is the
             // listener just registered, closed once here.
             unsafe { sys::ray_poll_listener_close(poll.live_ptr("test")?, id) };
-            let later = listen(addr)?;
+            let later = i64::try_from(&rt.eval(&format!("(.sys.listen \"{addr}\")"))?)?;
             assert_eq!(later, id, "the core reuses the freed id");
 
             poll.close_listener("test", first)?;
@@ -862,7 +861,7 @@ mod tests {
     fn a_listener_refused_its_password_is_closed() {
         Runtime::scope(|rt| {
             let poll = rt.poll()?;
-            let listener = poll.listen_on("test", "127.0.0.1:0", listen)?;
+            let listener = poll.listen_on("test", "127.0.0.1:0", |addr| poll.ipc().listen(addr))?;
             let addr = listener.addr();
             let long = CheckedAccess {
                 password: Some(Zeroizing::new(CString::new("x".repeat(254)).unwrap())),
@@ -922,7 +921,7 @@ mod tests {
     fn a_native_listener_that_does_not_resolve_is_closed() {
         Runtime::scope(|rt| {
             let poll = rt.poll()?;
-            assert_unresolved_listener_closed(&poll, 0, listen);
+            assert_unresolved_listener_closed(&poll, 0, |addr| poll.ipc().listen(addr));
             Ok(())
         })
         .unwrap();

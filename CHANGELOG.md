@@ -174,6 +174,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   core's public header declares them now (RayforceDB/rayforce#2628).
   `unstable::ray_cow` is gone: `ray_vec_set` and `ray_str_vec_set` copy a
   shared vector themselves, and write a null.
+- **A native server that cannot listen keeps the OS error (#89).** The error
+  of `ipc::Wire::serve` for a port in use is still `Io`, and `get_ref` now
+  reaches a `std::io::Error` of the kind `AddrInUse`, where the reason was
+  text alone.
 - **`extend` of a fixed-width vector makes room once (#89).** It reserves the
   lower bound of the iterator's size hint before it appends, as `Vec` does,
   where the vector grew by doubling and copied what it held each time.
