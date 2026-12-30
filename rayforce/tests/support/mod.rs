@@ -23,6 +23,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rayforce::env::UnaryFn;
+use rayforce::ipc::Keepalive;
 use rayforce::{q, Poll, Runtime, Value};
 
 use wire::{frame, RESPONSE};
@@ -267,6 +268,73 @@ pub(crate) fn io_kind(e: &rayforce::Error) -> Option<std::io::ErrorKind> {
     e.get_ref()?
         .downcast_ref::<std::io::Error>()
         .map(std::io::Error::kind)
+}
+
+/// Each choice of keepalive reaches the socket of the connection `connect`
+/// makes with it to `peer`: the first probe waits half the budget, and `Auto`
+/// is the core's 60 s.
+pub(crate) fn assert_keepalive_reaches_the_socket<C>(
+    peer: fn() -> u16,
+    connect: impl Fn(&str, Keepalive) -> rayforce::Result<C>,
+) -> rayforce::Result<()> {
+    for (keepalive, first_probe) in [
+        (Keepalive::Auto, Some(30)),
+        (Keepalive::Off, None),
+        (Keepalive::Budget(Duration::from_secs(20)), Some(10)),
+    ] {
+        let port = peer();
+        let _conn = connect(&format!("127.0.0.1:{port}"), keepalive)?;
+        assert_eq!(first_probe_secs(port), first_probe, "{keepalive:?}");
+    }
+    Ok(())
+}
+
+/// What `a` and `b` answer, `a` run first or `b`.
+pub(crate) fn in_either_order<A, B>(
+    a_first: bool,
+    a: impl FnOnce() -> rayforce::Result<A>,
+    b: impl FnOnce() -> rayforce::Result<B>,
+) -> rayforce::Result<(A, B)> {
+    if a_first {
+        let a = a()?;
+        Ok((a, b()?))
+    } else {
+        let b = b()?;
+        Ok((a()?, b))
+    }
+}
+
+/// How long the kernel waits before the first keepalive probe on this
+/// process's connection to `port`, in seconds, or `None` when keepalive is
+/// off there.
+pub(crate) fn first_probe_secs(port: u16) -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    const IDLE: i32 = libc::TCP_KEEPALIVE;
+    #[cfg(not(target_os = "macos"))]
+    const IDLE: i32 = libc::TCP_KEEPIDLE;
+    let get = |fd, level, name| {
+        let mut value = 0i32;
+        let mut len = libc::socklen_t::try_from(size_of::<i32>()).unwrap();
+        // SAFETY: `value` and `len` are live and `len` is `value`'s size.
+        let rc =
+            unsafe { libc::getsockopt(fd, level, name, (&raw mut value).cast(), &raw mut len) };
+        assert_eq!(rc, 0, "{}", std::io::Error::last_os_error());
+        value
+    };
+    let peer_port = |fd| {
+        // SAFETY: `sockaddr_in` is plain integers, for which zero is valid.
+        let mut peer: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        let mut len = libc::socklen_t::try_from(size_of_val(&peer)).unwrap();
+        // SAFETY: `peer` and `len` are a live place for an address of `len`
+        // bytes; a descriptor that is no connected socket is an error.
+        let rc = unsafe { libc::getpeername(fd, (&raw mut peer).cast(), &raw mut len) };
+        (rc == 0 && i32::from(peer.sin_family) == libc::AF_INET)
+            .then(|| u16::from_be(peer.sin_port))
+    };
+    let fd = (0..1024)
+        .find(|&fd| peer_port(fd) == Some(port))
+        .expect("a connection to the port is open");
+    (get(fd, libc::SOL_SOCKET, libc::SO_KEEPALIVE) != 0).then(|| get(fd, libc::IPPROTO_TCP, IDLE))
 }
 
 /// A port for a listener, counted up from `base`, one of the ranges above.

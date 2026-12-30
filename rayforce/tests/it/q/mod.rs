@@ -816,6 +816,20 @@ fn connect_connects_with_every_keepalive() {
     .unwrap();
 }
 
+#[test]
+fn a_keepalive_reaches_the_socket() {
+    Runtime::scope(|rt| {
+        support::assert_keepalive_reaches_the_socket(
+            support::wire::silent_q_peer,
+            |addr, keepalive| {
+                let opts = q::ConnectOptions::default().keepalive(keepalive);
+                q::Connection::connect(rt, addr, &opts)
+            },
+        )
+    })
+    .unwrap();
+}
+
 /// The timeout and the keepalive are both `int` milliseconds at the C call, so
 /// swapped they would still compile. Swapped, this connect would wait out the
 /// 30 s budget as its timeout instead of failing at 200 ms.

@@ -604,6 +604,11 @@ fn a_refused_set_null_on_a_clone_copies_nothing() {
         let err = b.set_null(3).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
+        let a = Value::<Vector<B8>>::from([true]);
+        let mut b = a.clone();
+        let err = b.set_null(0).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
+        assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
         Ok(())
     })
     .unwrap();
@@ -618,6 +623,94 @@ fn set_null_past_the_end_of_a_shared_slice_answers_type() {
         let err = t.set_null(5).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Type, "{err}");
         assert_eq!(s.ref_count(), 2, "the refused call detached the clone");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A text vector's null reaches this value alone too, and an index the
+/// vector carries does not go on finding the text that was there.
+#[test]
+fn set_null_on_an_indexed_text_vector_leaves_no_trace_of_the_old_text() {
+    Runtime::scope(|rt| {
+        rt.eval("(set strs (.idx.hash [\"a\" \"a string past twelve\" \"c\"]))")?;
+        rt.eval("(set syms (.idx.hash ['a 'b 'c]))")?;
+        let mut strs: Value<Vector<Str>> = rt.get_global("strs")?.try_into()?;
+        let mut syms: Value<Vector<Sym>> = rt.get_global("syms")?.try_into()?;
+        strs.set_null(1)?;
+        syms.set_null(1)?;
+        assert_eq!(strs.get(1)?, Some(None));
+        assert_eq!(syms.get(1)?, Some(None));
+        rt.set_global("changed", &strs)?;
+        let found = |q: &str| rt.eval(q).map(|v| v.to_string());
+        assert_eq!(found("(.idx.has? changed)")?, "false");
+        assert_eq!(found("(map nil? changed)")?, "[false true false]");
+        assert_eq!(found("(.idx.has? strs)")?, "true");
+        assert_eq!(found("(map nil? strs)")?, "[false false false]");
+        assert_eq!(found("(map nil? syms)")?, "[false false false]");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A null written to a text vector that carries a hash index, held alone or
+/// shared: the index goes, `find` answers from the cells, and dropping the
+/// index afterwards puts back no old text (RayforceDB/rayforce#3394).
+#[test]
+fn set_null_on_an_indexed_text_vector_keeps_every_other_cell() {
+    const TEXT: [&str; 3] = ["a", "a string past twelve", "another one past twelve"];
+    Runtime::scope(|rt| {
+        for shared in [false, true] {
+            for null in 0..TEXT.len() {
+                let mut v: Value<Vector<Str>> = rt
+                    .eval(&format!("(.idx.hash {TEXT:?})").replace(',', ""))?
+                    .try_into()?;
+                let other = shared.then(|| v.clone());
+                v.set_null(null)?;
+                drop(other);
+                // Text in fresh blocks, over any the write let go of.
+                let _fresh: Vec<Value<Vector<Str>>> = (0..64)
+                    .map(|_| [string("################################"); 8].try_into())
+                    .collect::<rayforce::Result<_>>()?;
+                rt.set_global("written", &v)?;
+                let dropped: Value<Vector<Str>> = rt.eval("(.idx.drop written)")?.try_into()?;
+                for (i, text) in TEXT.into_iter().enumerate() {
+                    let case = format!("shared {shared}, null {null}, cell {i}");
+                    let want = (i != null).then(|| TextBuf::from(text));
+                    assert_eq!(v.get(i)?, Some(want.clone()), "{case}");
+                    assert_eq!(dropped.get(i)?, Some(want), "{case}, dropped");
+                    let found = rt.eval(&format!("(find written {text:?})"))?;
+                    let at = (i != null).then(|| i64::try_from(i).unwrap());
+                    assert_eq!(Option::<i64>::try_from(found)?, at, "{case}, find");
+                }
+            }
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A null is an empty cell, so writing one copies none of the text the vector
+/// shares with the column it was taken from.
+#[test]
+fn set_null_on_a_query_result_copies_no_text() {
+    let rows: Vec<String> = (0..10_000).map(|i| format!("{i:0100}")).collect();
+    Runtime::scope(|rt| {
+        let column: Value<Vector<Str>> = rows
+            .iter()
+            .map(|s| string(s))
+            .collect::<Vec<_>>()
+            .try_into()?;
+        rt.set_global("shared_text", &column)?;
+        let mut few: Value<Vector<Str>> = rt.eval("(take shared_text 3)")?.try_into()?;
+        let allocated = || i64::try_from(&rt.eval("(at (.sys.mem) 'bytes-allocated)")?);
+        let before = allocated()?;
+        few.set_null(0)?;
+        let grown = allocated()? - before;
+        assert!(grown < 100_000, "one null allocated {grown} bytes");
+        assert_eq!(few.get(0)?, Some(None));
+        assert_eq!(few.get(1)?, Some(Some(TextBuf::from(rows[1].as_str()))));
+        assert_eq!(column.get(0)?, Some(Some(TextBuf::from(rows[0].as_str()))));
         Ok(())
     })
     .unwrap();
@@ -739,6 +832,40 @@ fn collect_and_extend_keep_every_element_across_chunk_boundaries() {
                 "extend of {n}"
             );
         }
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// The blocks the core's allocator gave out while `f` ran, the reading's own
+/// among them.
+fn core_allocations(rt: &Runtime, f: impl FnOnce()) -> rayforce::Result<i64> {
+    let count = || i64::try_from(&rt.eval("(at (.sys.mem) 'alloc-count)")?);
+    let before = count()?;
+    f();
+    Ok(count()? - before)
+}
+
+/// `extend` makes room once for what the iterator's size hint promises, so a
+/// long one allocates as often as a short one; a hint past what the core
+/// can hold is only a hint.
+#[test]
+fn extend_makes_room_once_for_the_size_hint() {
+    Runtime::scope(|rt| {
+        let allocations = |elements: &[I64]| {
+            let mut v = Value::<Vector<I64>>::from([I64::NULL]);
+            core_allocations(rt, || v.extend(elements.iter().copied()))
+        };
+        let elements = vec![I64::NULL; 100_000];
+        assert_eq!(allocations(&elements)?, allocations(&elements[..100])?);
+
+        let mut v = Value::<Vector<I64>>::from([I64::NULL]);
+        v.extend(Lying {
+            next: 0,
+            n: 3,
+            hint: (usize::MAX, None),
+        });
+        assert_eq!(v.to_string(), "[0Nl 0 1 2]");
         Ok(())
     })
     .unwrap();

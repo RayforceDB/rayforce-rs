@@ -286,8 +286,8 @@ fn ipv6_is_served() {
     .unwrap();
 }
 
-/// A port another socket holds is refused with `io` on both wires, the
-/// code of the socket failing.
+/// A port another socket holds is refused with `io` on both wires, and the
+/// OS error is the cause.
 #[test]
 fn a_port_in_use_is_io() {
     Runtime::scope(|rt| {
@@ -304,6 +304,10 @@ fn a_port_in_use_is_io() {
             .serve(addr, &rayforce::ipc::ServeOptions::default())
             .unwrap_err();
         assert_eq!(native.code(), ErrorCode::Io, "{native}");
+        for e in [q, native] {
+            let kind = support::io_kind(&e);
+            assert_eq!(kind, Some(std::io::ErrorKind::AddrInUse), "{e}");
+        }
         Ok(())
     })
     .unwrap();
@@ -364,9 +368,10 @@ fn the_listener_binds_the_address_it_is_given() {
 
 // --- The runtime's password and read-only setting ------------------------------
 //
-// The core keeps one password and one read-only flag per poll, for every
-// listener on it (RayforceDB/rayforce#2601 asks for them per listener). The
-// first server sets them; a later one on either wire must ask for the same.
+// A native server has its own password and read-only setting. rayforce-q
+// reads the poll's, one of each (RayforceDB/rayforce-q#80 asks for them per
+// listener): the first q server sets them, and a later one must ask for the
+// same.
 
 /// A q peer logs in with the server's password, and is refused without it.
 #[test]
@@ -410,11 +415,11 @@ fn a_native_client_logs_in_with_the_password_alone() {
     .unwrap();
 }
 
-/// A second server, on either wire, whose password or read-only setting is
-/// not the runtime's is refused with `nyi`, and the first server's password
-/// still holds; one that asks for the same is served.
+/// A second q server whose password or read-only setting is not the first's
+/// is refused with `nyi`, and the first one's password still holds; one that
+/// asks for the same is served.
 #[test]
-fn a_second_server_with_another_password_or_read_only_is_refused() {
+fn a_second_q_server_with_another_password_or_read_only_is_refused() {
     Runtime::scope(|rt| {
         let poll = rt.poll()?;
         let first = free_port(Q_SERVE_PORTS);
@@ -432,14 +437,9 @@ fn a_second_server_with_another_password_or_read_only_is_refused() {
                 .serve(("127.0.0.1", free_port(Q_SERVE_PORTS)), opts)
                 .expect_err("another password or read-only setting");
             assert_eq!(err.code(), ErrorCode::Nyi, "{opts:?}: {err}");
-            assert!(err.to_string().contains("rayforce#2601"), "{err}");
+            assert!(err.to_string().contains("rayforce-q#80"), "{err}");
             assert!(!err.to_string().contains("first"), "{err}");
         }
-        let native = poll
-            .ipc()
-            .serve("127.0.0.1:0", &rayforce::ipc::ServeOptions::default())
-            .expect_err("the other wire too");
-        assert_eq!(native.code(), ErrorCode::Nyi, "{native}");
 
         let logins = with_client(&poll, move || {
             [Some("second"), Some("first")].map(|pw| q_client_login(first, pw).is_some())
@@ -449,8 +449,110 @@ fn a_second_server_with_another_password_or_read_only_is_refused() {
         let _second = poll
             .q()
             .serve(("127.0.0.1", free_port(Q_SERVE_PORTS)), &same)?;
-        let native = rayforce::ipc::ServeOptions::default().password("first");
-        let _third = poll.ipc().serve("127.0.0.1:0", &native)?;
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A native server and a q server each keep the password and the read-only
+/// setting they asked for, whichever is served first: the clients of one do
+/// not get in with the other's password, and only the read-only one's are
+/// refused a write.
+#[test]
+fn a_native_and_a_q_server_each_keep_their_own_access() {
+    for native_first in [true, false] {
+        for native_read_only in [true, false] {
+            each_wire_keeps_its_own_access(native_first, native_read_only);
+        }
+    }
+}
+
+/// A port Rayfall opens has no access of its own. It takes the native
+/// server's, then the q server's once one is served, for the clients it
+/// accepts from then on: here a password and read-only, then neither.
+#[test]
+fn a_q_server_served_later_opens_a_port_rayfall_opened() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let strict = rayforce::ipc::ServeOptions::default()
+            .password("native")
+            .read_only(true);
+        let _server = poll.ipc().serve("127.0.0.1:0", &strict)?;
+        let port = free_port(Q_SERVE_PORTS);
+        rt.eval(&format!("(.sys.listen \"127.0.0.1:{port}\")"))?;
+
+        let write = |password: Option<&'static str>| {
+            with_client(&poll, move || {
+                let mut client = support::ipc::login(port, password)?;
+                support::ipc::send(&mut client, "(do (set n 1) 1)");
+                Some(support::ipc::reply(&mut client))
+            })
+        };
+        assert_eq!(write(None), None, "no password");
+        let refused = Some(support::ipc::Reply::Error("access".into()));
+        assert_eq!(write(Some("native")), refused);
+
+        let open = q::ServeOptions::default();
+        let _listener = poll
+            .q()
+            .serve(("127.0.0.1", free_port(Q_SERVE_PORTS)), &open)?;
+        assert_eq!(write(None), Some(support::ipc::Reply::Long(1)));
+        Ok(())
+    })
+    .unwrap();
+}
+
+fn each_wire_keeps_its_own_access(native_first: bool, native_read_only: bool) {
+    let case = format!("native first {native_first}, native read-only {native_read_only}");
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let q_port = free_port(Q_SERVE_PORTS);
+        let native = || {
+            let opts = rayforce::ipc::ServeOptions::default()
+                .password("native")
+                .read_only(native_read_only);
+            poll.ipc().serve("127.0.0.1:0", &opts)
+        };
+        let q = || {
+            let opts = q::ServeOptions::default()
+                .password("queue")
+                .read_only(!native_read_only);
+            poll.q().serve(("127.0.0.1", q_port), &opts)
+        };
+        let (server, _listener) = support::in_either_order(native_first, native, q)?;
+        let port = server.local_addr().port();
+
+        let (native_logins, q_logins, native_write, q_write) = with_client(&poll, move || {
+            let passwords = [None, Some("queue"), Some("native")];
+            let native = passwords.map(|pw| support::ipc::login(port, pw));
+            let q = passwords.map(|pw| q_client_login(q_port, pw));
+            let logins = (
+                native.each_ref().map(Option::is_some),
+                q.each_ref().map(Option::is_some),
+            );
+            let [_, _, native] = native;
+            let [_, q, _] = q;
+            let mut native = native.expect("the native password is the native server's");
+            support::ipc::send(&mut native, "(set n 1)");
+            let mut q = q.expect("the q password is the q server's");
+            q.write_all(&frame(SYNC, &char_vec("(set m 1)"))).unwrap();
+            (
+                logins.0,
+                logins.1,
+                support::ipc::reply(&mut native),
+                read_frame(&mut q),
+            )
+        });
+        assert_eq!(native_logins, [false, false, true], "{case}: native");
+        assert_eq!(q_logins, [false, true, false], "{case}: q");
+        let refused = matches!(&native_write, support::ipc::Reply::Error(e) if e == "access");
+        assert_eq!(refused, native_read_only, "{case}: {native_write:?}");
+        assert_eq!(rt.eval("n").is_err(), native_read_only, "{case}: native");
+        assert_eq!(
+            rt.eval("m").is_ok(),
+            native_read_only,
+            "{case}: q {q_write:?}"
+        );
         Ok(())
     })
     .unwrap();

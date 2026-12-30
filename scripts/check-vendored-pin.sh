@@ -5,7 +5,7 @@
 # The build script stamps CORE_VERSION / CORE_COMMIT into librayforce.a because
 # a crate unpacked from crates.io has no git history for the core's Makefile to
 # read them from (it takes the newest vX.Y.Z tag and `git rev-parse`, see
-# Makefile:26 and Makefile:34 in the core). If the constants and the submodule
+# RAY_VERSION and GIT_HASH there). If the constants and the submodule
 # disagree, published crates report a version they were not built from.
 #
 # Two pins pass:

@@ -32,14 +32,20 @@ Runtime::scope(|rt| {
 There are two leaves in every expression tree:
 
 - `col(name)`: a name. Inside a builder it is a column, or a global binding
-  when the table has no such column; evaluated standalone, a global binding.
+  when the table has no such column, and in a `select` an output of that name
+  written before it comes first; evaluated standalone, a global binding.
 - `lit(value)`: a literal, kept as Rust data until the query runs.
 
-A name is code, not data: the core resolves it when the query runs, as a
-column, else a global, else a builtin, so a name taken from user input can
-read any global (`col`) or call any builtin (`expr::call`). Pass a
-user-supplied value through `lit`, `sym` or `string`, and check a
-user-supplied column name against `column_names()` first.
+A name is code, not data: the core resolves it when the query runs, as an
+earlier output of a `select`, else a column, else a global, else a builtin. An
+aggregate such as `col("y").sum()` may read a column `y` over an output `y`,
+depending on the query, so give an output a name no column has. The function
+`expr::call` names is the exception: a global or builtin of that name comes
+before an output.
+
+Being code, a name taken from user input can read any global (`col`) or call
+any builtin (`expr::call`). Pass a user-supplied value through `lit`, `sym` or
+`string`, and check a user-supplied column name against `column_names()` first.
 
 ```rust
 # use rayforce::expr::{

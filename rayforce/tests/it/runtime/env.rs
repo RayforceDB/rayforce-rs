@@ -320,6 +320,17 @@ impl UnaryFn for Seen {
     }
 }
 
+/// [`Seen`] for any number of arguments: one entry per call.
+struct SeenVary;
+
+impl VaryFn for SeenVary {
+    fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
+        let args: Vec<_> = args.iter().map(Value::to_string).collect();
+        SEEN.lock().unwrap().push(args.join(" "));
+        Value::try_from(1)
+    }
+}
+
 /// `query`'s result and the arguments `Seen` got while it ran.
 fn seen_by(rt: &Runtime, query: &str) -> rayforce::Result<(Value, Vec<String>)> {
     SEEN.lock().unwrap().clear();
@@ -349,6 +360,49 @@ fn a_handler_in_a_select_is_handed_whole_columns() {
         rt.bind_unary::<Seen>("seen")?;
         let (_, seen) = seen_by(rt, "(select {u: (seen s) from: t})")?;
         assert_eq!(seen, ["[ab cd ef gh]"]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Where a query calls a handler once per row, and where the same form still
+/// hands it a column or a group whole.
+#[test]
+fn a_handler_in_a_query_is_called_per_row_in_some_places() {
+    Runtime::scope(|rt| {
+        rt.eval(KSV)?;
+        rt.bind_unary::<Seen>("seen")?;
+        rt.bind_vary::<SeenVary>("tick")?;
+        let cases: [(&str, &[&str]); 9] = [
+            // The rows that reach the call, each with its own cell.
+            ("(select {u: (if (> v 2) (seen v) 0) from: t})", &["3", "4"]),
+            ("(update {u: (if (> v 2) (seen v) 0) from: t})", &["3", "4"]),
+            (
+                "(select {u: (and (> v 2) (> (seen v) 0)) from: t})",
+                &["3", "4"],
+            ),
+            (
+                "(select {u: (try (seen v) (fn [e] 0)) from: t})",
+                &["1", "2", "3", "4"],
+            ),
+            // A test that is one value picks for the column whole.
+            (
+                "(select {u: (if (> (sum v) 2) (seen v) 0) from: t})",
+                &["[1 2 3 4]"],
+            ),
+            // Under `by:`, a group whole, its rows that skip the arm too.
+            (
+                "(select {u: (if (> v 2) (seen v) 0) from: t by: k})",
+                &["[1 3]", "[2 4]"],
+            ),
+            ("(select {u: (seen v) from: t})", &["[1 2 3 4]"]),
+            // With no argument.
+            ("(select {u: (tick) from: t})", &["", "", "", ""]),
+            ("(update {u: (tick) from: t})", &[""]),
+        ];
+        for (query, calls) in cases {
+            assert_eq!(seen_by(rt, query)?.1, calls, "{query}");
+        }
         Ok(())
     })
     .unwrap();

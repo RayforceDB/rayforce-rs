@@ -66,6 +66,9 @@ impl Parted {
     /// plain name and for partitions it cannot load;
     /// [`ErrorCode::Oom`](crate::ErrorCode::Oom) when the core cannot
     /// allocate the string that carries the path.
+    ///
+    /// Damage in a compressed column's chunks is not caught at the load:
+    /// [`Splayed::load`](super::Splayed::load) says what it does.
     pub fn load(&self, _rt: &Runtime, name: &str) -> Result<Value<Table>> {
         assert_on_runtime_thread("Parted::load");
         let root = path_atom(&self.root)?;

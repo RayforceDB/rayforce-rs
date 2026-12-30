@@ -86,73 +86,14 @@ use std::time::Duration;
 
 use rayforce_sys as sys;
 
-use crate::connect::{millis, ClientOptions, HostPort};
+pub use crate::connect::Keepalive;
+
+use crate::connect::{ClientOptions, HostPort};
 use crate::error::{check, owned, Error, ErrorCode, Result};
 use crate::poll::{Access, Poll, Selector};
 use crate::runtime::{assert_on_runtime_thread, debug_assert_on_runtime_thread, Runtime};
 use crate::types::{Kind, List, Table};
 use crate::value::Value;
-
-/// How a [`Connection`] notices a peer that vanished without closing, such as
-/// a suspended host or a VPN tunnel reaped with no FIN. Without keepalive
-/// nothing arrives and nothing fails, and a [`Subscription`] that only receives
-/// stays alive forever.
-///
-/// The same three choices as the core's own client (`ray_ipc_connect_opts`).
-/// The kernel does the probing, so a peer that is alive but slow to push is
-/// never affected: probes only go out while nothing is in flight.
-///
-/// A later release may add a mode, so a `match` from outside the crate needs
-/// a wildcard arm.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Keepalive {
-    /// The core's default: a silent peer is dead after about 60 s, with no
-    /// bound on how long sent data may stay unacknowledged.
-    #[default]
-    Auto,
-    /// No keepalive. A silent peer is waited on forever.
-    Off,
-    /// A silent peer is dead about this long after the last thing it sent. The
-    /// first probe goes out after half the budget idle, then three more a sixth
-    /// apart, each in whole seconds and at least 1. Sent data that stays
-    /// unacknowledged this long also fails the connection (`TCP_USER_TIMEOUT`
-    /// on Linux), which a live peer that stops reading would trip too.
-    ///
-    /// On Linux the kernel acts on a probe tick, so the connection can fail up
-    /// to one interval late: rayforce-q measured a 25 s budget failing at
-    /// 28.3 s with the peer's packets dropped.
-    ///
-    /// The probes' waits are bounded at both ends:
-    ///
-    /// - Each waits at most 32,767 s, the longest Linux takes, on every
-    ///   platform
-    ///   ([RayforceDB/rayforce#2587](https://github.com/RayforceDB/rayforce/issues/2587)).
-    ///   From a budget of 65,534 s (about 18.2 hours) the first probe waits
-    ///   that long, and from 196,602 s each later one, so a silent peer is
-    ///   found dead before the budget runs out.
-    /// - Under 6,000 ms the probes go out 1 s apart, their floor, and under
-    ///   2,000 ms the first one waits its 1 s floor too. `TCP_USER_TIMEOUT`
-    ///   is still the budget itself, so a short budget limits any
-    ///   acknowledgement: one of 500 ms fails a live connection whose peer
-    ///   takes longer than that to acknowledge what was sent.
-    ///
-    /// `connect` refuses a zero budget and one past `i32::MAX` milliseconds
-    /// (about 24.8 days) with [`ErrorCode::Range`], and rounds one under 1 ms
-    /// up to 1 ms.
-    Budget(Duration),
-}
-
-impl Keepalive {
-    /// The `keepalive_ms` `q_connect_opts` takes.
-    fn c_ms(self) -> Result<c_int> {
-        match self {
-            Self::Auto => Ok(sys::Q_KEEPALIVE_AUTO),
-            Self::Off => Ok(sys::Q_KEEPALIVE_OFF),
-            Self::Budget(budget) => millis("keepalive budget", budget),
-        }
-    }
-}
 
 /// What [`Connection::connect`] takes beyond the address. The default is no
 /// credentials, no limit on the connect or on a request, and
@@ -174,7 +115,7 @@ impl Keepalive {
 ///
 /// [`ipc::ConnectOptions`](crate::ipc::ConnectOptions) is its twin for
 /// Rayforce's own wire, with the same methods where the wires share a
-/// setting; it has no [`keepalive`](Self::keepalive).
+/// setting.
 ///
 /// `{:?}` shows the user and `<redacted>` for the password. The fields are
 /// private, so a later option is not a breaking change, and a builder
@@ -182,20 +123,19 @@ impl Keepalive {
 #[derive(Clone, Default)]
 pub struct ConnectOptions {
     client: ClientOptions,
-    keepalive: Keepalive,
 }
 
 // Options are built before a scope and moved in.
-assert_send_sync!(ConnectOptions, ServeOptions, Keepalive);
+assert_send_sync!(ConnectOptions, ServeOptions);
 
 impl std::fmt::Debug for ConnectOptions {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Every field is named, so a new one does not compile until it is
         // shown or redacted here.
-        let Self { client, keepalive } = self;
+        let Self { client } = self;
         let mut s = f.debug_struct("ConnectOptions");
         client.debug_fields(&mut s);
-        s.field("keepalive", keepalive).finish()
+        s.finish()
     }
 }
 
@@ -262,8 +202,9 @@ impl ConnectOptions {
     /// Give up on a request after `timeout`: it bounds every
     /// [`execute`](Connection::execute) and [`send`](Connection::send), and
     /// once the connection is [attached](Connection::attach), every
-    /// [`Subscription::send`]. A request that runs out of it shuts the
-    /// connection. Without one, a request waits as long as the peer takes.
+    /// [`Subscription::send`], but not a handler that send dispatches. A
+    /// request that runs out of it shuts the connection. Without one, a
+    /// request waits as long as the peer takes.
     ///
     /// It is the socket's receive and send timeout (`SO_RCVTIMEO`,
     /// `SO_SNDTIMEO`), set once the login is done; rayforce-q reads it at
@@ -280,7 +221,7 @@ impl ConnectOptions {
     }
 
     /// How the connection notices a peer that vanished without closing; see
-    /// [`Keepalive`].
+    /// [`Keepalive`]. Without one it is [`Keepalive::Auto`].
     ///
     /// `connect` refuses a zero budget with [`Range`](ErrorCode::Range), as
     /// it does a timeout, and one past `i32::MAX` milliseconds; see
@@ -293,7 +234,7 @@ impl ConnectOptions {
     /// ```
     #[must_use]
     pub fn keepalive(mut self, keepalive: Keepalive) -> Self {
-        self.keepalive = keepalive;
+        self.client.set_keepalive(keepalive);
         self
     }
 
@@ -312,6 +253,10 @@ impl ConnectOptions {
     /// [`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)
     /// says: `attach` sets the runtime's flag for that moment, where
     /// rayforce-q copies it, and puts back the one it found.
+    ///
+    /// With none set, it takes the runtime's, which the table on
+    /// [`ipc::Wire::serve`](crate::ipc::Wire#connections-out-of-the-runtime)
+    /// gives.
     ///
     /// ```
     /// use rayforce::q::ConnectOptions;
@@ -479,7 +424,7 @@ impl Connection {
         // 0 is no timeout to q; `millis` refuses a zero timeout.
         let timeout_ms = opts.client.connect_timeout_ms()?.unwrap_or(0);
         let request_timeout_ms = opts.client.request_timeout_ms()?;
-        let keepalive_ms = opts.keepalive.c_ms()?;
+        let keepalive_ms = opts.client.keepalive_ms()?;
         let HostPort { host, port } = HostPort::parse("q::Connection::connect", addr)?;
         let read_only = opts.client.read_only();
         let credentials = opts.client.c_credentials()?;
@@ -865,11 +810,12 @@ impl ServeOptions {
     /// Require `password` of every peer at login. A peer that sends another,
     /// or none, is refused; the user it sends is not checked.
     ///
-    /// The core keeps one password per runtime, for the servers of both
-    /// wires, so [`Wire::serve`] refuses a server whose password, or
-    /// [`read_only`](Self::read_only) setting, is not the one the runtime
-    /// already has, with [`ErrorCode::Nyi`]
-    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
+    /// rayforce-q reads the runtime's password, which the first q server
+    /// sets, so [`Wire::serve`] refuses a second q server whose password, or
+    /// [`read_only`](Self::read_only) setting, is another, with
+    /// [`ErrorCode::Nyi`]
+    /// ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)).
+    /// A native server has its own.
     /// [`ipc::ServeOptions::password`](crate::ipc::ServeOptions::password)
     /// says how it is checked and wiped; it is the same here.
     ///
@@ -889,9 +835,8 @@ impl ServeOptions {
     /// read-only peer's bare string of source text is refused, and so is a
     /// builtin that writes or reaches out; reads and queries run.
     /// [`ipc::ServeOptions::read_only`](crate::ipc::ServeOptions::read_only)
-    /// has the table of what it does on each wire, and which connections of
-    /// the runtime it reaches: the flag is one per runtime, as the password
-    /// is.
+    /// has the table of what it does on each wire. It also reaches the
+    /// connections made out of the runtime, as [`Wire::serve`] says.
     #[must_use]
     pub fn read_only(mut self, read_only: bool) -> Self {
         self.access.set_read_only(read_only);
@@ -920,6 +865,14 @@ impl Wire<'_> {
     /// [`Poll::run_for`]. The listener lives as long as the loop does; see
     /// [`Listener`].
     ///
+    /// # Connections out of the runtime
+    ///
+    /// What a connection made out of the runtime, or a listener opened with
+    /// `.sys.listen`, runs under is in the table on
+    /// [`ipc::Wire::serve`](crate::ipc::Wire#connections-out-of-the-runtime).
+    ///
+    /// # Examples
+    ///
     /// ```
     /// use std::time::Duration;
     /// use rayforce::{q, Runtime};
@@ -944,19 +897,22 @@ impl Wire<'_> {
     ///
     /// - [`ErrorCode::Nyi`]: the port is 0, which rayforce-q refuses
     ///   ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)):
-    ///   pick the port yourself; or the last address `addr` resolves to is
+    ///   pick the port yourself; the runtime already serves q with another
+    ///   password or read-only setting; or the last address `addr` resolves to is
     ///   IPv6 with a scope, which [`ipc::Wire::serve`](crate::ipc::Wire::serve)
     ///   refuses too.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
     ///   listen on it, for reasons such as those
-    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives. rayforce-q
-    ///   also prints the reason to standard error.
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives. For a refused
+    ///   listen, [`Error::get_ref`] is the [`std::io::Error`], such as
+    ///   `AddrInUse`. rayforce-q also prints the refusal to standard error,
+    ///   and when that print fails, the cause is the print's error.
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
     ///   listened but its listener did not resolve.
-    /// - The password, or the runtime's earlier serve, is refused for the
-    ///   reasons [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives, with
-    ///   the same codes.
+    /// - The password is refused for the reasons
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives, with the same
+    ///   codes.
     ///
     /// ```
     /// use rayforce::{q, ErrorCode, Runtime};
@@ -970,8 +926,9 @@ impl Wire<'_> {
     pub fn serve(self, addr: impl ToSocketAddrs, opts: &ServeOptions) -> Result<Listener> {
         debug_assert_on_runtime_thread(SERVE);
         self.poll.check_current_for(SERVE)?;
+        let access = opts.access.checked(SERVE)?;
         let listen = || self.poll.listen_on(SERVE, addr, |addr| self.listen(addr));
-        let listening = self.poll.serve_with(SERVE, &opts.access, listen)?;
+        let listening = self.poll.serve_poll_wide(SERVE, &access, listen)?;
         Ok(Listener {
             local_addr: listening.addr(),
             poll: self.poll.clone(),
@@ -983,7 +940,6 @@ impl Wire<'_> {
     /// [`Poll::listen_on`]. Port 0 is refused with [`ErrorCode::Nyi`], as
     /// rayforce-q does not take it.
     pub(crate) fn listen(&self, addr: SocketAddr) -> Result<i64> {
-        let poll = self.poll.live_ptr(SERVE)?;
         if addr.port() == 0 {
             return Err(Error::msg(
                 ErrorCode::Nyi,
@@ -993,19 +949,12 @@ impl Wire<'_> {
                 ),
             ));
         }
-        let host =
-            CString::new(addr.ip().to_string()).map_err(|e| Error::nul("host contains NUL", e))?;
-        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
-        // thread), which owns the listener the call registers; `host` is
-        // NUL-terminated and outlives the call, which only reads it.
-        let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
-        if id < 0 {
-            return Err(Error::msg(
-                ErrorCode::Io,
-                format!("{SERVE}: could not listen on {addr}"),
-            ));
-        }
-        Ok(id)
+        // SAFETY: `poll` is the runtime's live poll (`listen_at`'s promise),
+        // which owns the listener the call registers; `host` is NUL-terminated,
+        // and the call only reads it.
+        self.poll.listen_at(SERVE, addr, |poll, host, port| unsafe {
+            sys::q_serve_at(poll, host.as_ptr(), port.into())
+        })
     }
 }
 
@@ -1173,8 +1122,9 @@ impl Subscription {
     ///
     /// The send waits as long as the
     /// [`request_timeout`](ConnectOptions::request_timeout) the connection
-    /// was opened with, and forever without one. A send that times out closes the
-    /// connection.
+    /// was opened with, and forever without one. The deadline does not cut
+    /// short a handler this call dispatches, which runs to its end first. A
+    /// send that times out closes the connection.
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.

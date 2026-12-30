@@ -46,10 +46,12 @@
 //!   and `busy`, which read back as [`ErrorCode::Domain`], as any code the
 //!   core does not know does.
 //! - A message a peer pushes has no caller waiting for the answer, so its
-//!   handler's `Err` reaches no one: the core frees it, and its only trace
-//!   is one line on stderr
-//!   ([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962),
-//!   [RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
+//!   handler's `Err` reaches no one: the core frees it. On the native wire
+//!   the core's query log, `(.sys.querylog)`, keeps its code, not its
+//!   message, once `(.sys.querylog.enable 1)` turns the log on. While an
+//!   [`ipc::Server`](crate::ipc::Server) is up, the core also prints the code
+//!   on stderr. On the q wire its only trace is one line on stderr
+//!   ([RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
 //!   [RayforceDB/rayforce-q#69](https://github.com/RayforceDB/rayforce-q/issues/69)).
 //!   A request an [`ipc::Server`](crate::ipc::Server) serves keeps it in the
 //!   request log, once
@@ -66,8 +68,9 @@
 //!
 //! The core's parallel map, `pmap`, calls a handler as `map` would, whatever
 //! name it is bound under: [Reached from `pmap`](VaryFn#reached-from-pmap)
-//! says how. A query calls a handler on a column, not a row, whatever name
-//! it is bound under: [Reached from a query](VaryFn#reached-from-a-query).
+//! says how. A query calls a handler on a column, or in some places once per
+//! row, whatever name it is bound under:
+//! [Reached from a query](VaryFn#reached-from-a-query).
 //!
 //! # State, and a borrow across an engine call
 //!
@@ -216,14 +219,31 @@ use crate::value::Value;
 ///
 /// # Reached from a query
 ///
-/// Binding a builtin's name replaces the builtin everywhere, queries
-/// included: `(select {u: (upper s) from: t})` calls the handler, as do the
-/// [`Select`](crate::expr::Select) builder's own operations that name it
-/// (`col("v").sum()` emits `(sum v)`). In a `select` the handler takes the
-/// column whole, or only the rows `where:` keeps, and under `by:` each
-/// group's rows, as `update` and a direct call give them. It is never an
+/// Binding a builtin's name replaces the builtin wherever that name is looked
+/// up, queries included: `(select {u: (upper s) from: t})` calls the handler,
+/// as do the [`Select`](crate::expr::Select) builder's own operations that
+/// name it (`col("v").sum()` emits `(sum v)`). In a `select` the handler
+/// takes the column whole, or only the rows `where:` keeps, and under `by:`
+/// each group's rows, as `update` and a direct call give them. It is never an
 /// aggregate: without `by:`, an atom it answers is repeated on every row,
 /// where the core's `sum` gives one row.
+///
+/// The core may call it once per row instead, with the row's own cell: inside
+/// an `if`, `and`, `or` or `try`, where only the rows that reach the call
+/// make one, and in a `select` for a call with no argument. Which it does
+/// depends on the query, so a handler that a query reaches takes an atom as
+/// well as a vector, and does not count its calls.
+///
+/// # On the wire
+///
+/// A function travels by name, to a peer and through
+/// [`Value::serialize`](crate::Value::serialize), and a builtin's name
+/// always means the builtin: one that arrives is the core's own, whatever
+/// is bound under its name here. A handler goes as the name of a global
+/// that holds it, which the receiver looks up among its own globals. One
+/// bound only under a builtin's name has no such name, and sending it fails
+/// with [`ErrorCode::Domain`]; bind it under a name of its own too, or send
+/// that name as a symbol.
 ///
 /// # Open to implement
 ///
@@ -268,9 +288,10 @@ pub trait VaryFn {
 /// # Ok::<(), rayforce::Error>(())
 /// ```
 ///
-/// `pmap` and a query reach it as they reach a [`VaryFn`]: see
-/// [Reached from `pmap`](VaryFn#reached-from-pmap) and
-/// [Reached from a query](VaryFn#reached-from-a-query).
+/// `pmap` and a query reach it as they reach a [`VaryFn`], and it travels as
+/// one: see [Reached from `pmap`](VaryFn#reached-from-pmap),
+/// [Reached from a query](VaryFn#reached-from-a-query) and
+/// [On the wire](VaryFn#on-the-wire).
 ///
 /// # Open to implement
 ///

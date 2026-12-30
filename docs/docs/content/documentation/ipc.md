@@ -71,10 +71,9 @@ The connect timeout bounds the connect and the handshake. The request timeout
 is the deadline of every request sent without one of its own, as
 [below](#bounding-a-request). `Duration::ZERO` is refused for either with
 `ErrorCode::Range`, as is one past `i32::MAX` milliseconds, and one under a
-millisecond rounds up to 1 ms. There is no keepalive setting: the core's
-public API has none for its own client
-([RayforceDB/rayforce#2602](https://github.com/RayforceDB/rayforce/issues/2602)),
-so a native connection keeps the core's 60 s default.
+millisecond rounds up to 1 ms. A server that vanishes without closing is
+found dead after about 60 s, or after the budget a `keepalive` sets: see
+[A peer that goes silent](#subscribing-to-a-push-feed).
 
 A failure names its cause rather than reporting "failed", and its code sorts
 it, so a `match` on `err.code()` tells them apart without reading the text:
@@ -99,13 +98,12 @@ it, so a `match` on `err.code()` tells them apart without reading the text:
 
 A q connection, `q::Connection::connect(rt, addr, &opts)`, takes the same
 address and
-`q::ConnectOptions`, with the same methods and a `keepalive`, and answers the
+`q::ConnectOptions`, with the same methods, and answers the
 same way: `Io` when its socket fails or the connect times out, and `Access`
 when the login fails, which rayforce-q also reports for a peer that hangs up
 during the login. Its connect timeout bounds the connect and the login, and
 its request timeout every request on the connection; without them q waits as
-long as it takes. Its keepalive is under
-[A peer that goes silent](#subscribing-to-a-push-feed).
+long as it takes.
 
 The connection is **closed on drop** — when the `ipc::Connection` goes out of scope the
 socket is released. You can also close it explicitly with `client.close()`.
@@ -171,7 +169,9 @@ Runtime::scope(|rt| {
 `execute` and `send` wait until the connection's request timeout, and as long
 as the server takes without one. To give up after a deadline of the call's
 own, use `execute_timeout` or `send_timeout` with a `Duration`. The deadline
-covers the whole round trip, sending the request included:
+covers sending the request and waiting for the answer. A request the server
+pushes to the client meanwhile runs to its end first, so a server that keeps
+pushing can hold the call past it:
 
 ```rust no_run
 use rayforce::{ipc, ErrorCode, Runtime};
@@ -205,7 +205,8 @@ deadline at all.
 ### :material-send-outline: Fire and forget
 
 For fire-and-forget messages where you do not need a reply, `send_async` sends a
-value and returns immediately:
+value and waits for no answer. It has no deadline: a server that has stopped
+reading holds it once the buffers between are full.
 
 ```rust no_run
 use rayforce::text::sym;
@@ -292,15 +293,17 @@ fn main() -> rayforce::Result<()> {
 
 Once the peer is gone, `send` and `execute` on the subscription fail with
 `ErrorCode::Io`, as an `ipc::Connection`'s calls do; connect and attach again to carry
-on. A send that outlives the request timeout the connection was opened with
-closes it, and fails with `ErrorCode::Io` too.
+on. A send whose answer has not come by the request timeout the connection was
+opened with closes it, and fails with `ErrorCode::Io` too. A handler the send
+dispatches meanwhile runs to its end first, and an answer that has come by then
+still counts.
 
 /// note | A peer that goes silent
 
 `is_alive()` turns false when the peer closes. A peer that vanishes without
 closing, such as a VPN tunnel reaped with no FIN, sends nothing to notice,
 so the kernel's keepalive probes it instead. `connect` arms it at the
-core's 60 s default. To notice sooner, connect with a budget:
+core's 60 s default, on either wire. To notice sooner, connect with a budget:
 
 ```rust no_run
 # use std::time::Duration;
@@ -312,9 +315,9 @@ let conn = q::Connection::connect(rt, "127.0.0.1:5010", &opts)?;
 # }).unwrap();
 ```
 
-The budget is roughly when a silent peer counts as dead. On Linux it can be
-up to one probe interval late, because the kernel acts on a probe tick. The
-probes' waits are bounded at both ends. Each waits at most 32,767 s, the
+`ipc::ConnectOptions::keepalive` takes the same `Keepalive`. The budget is
+roughly when a silent peer counts as dead. On Linux it can be up to one probe
+interval late, because the kernel acts on a probe tick. The probes' waits are bounded at both ends. Each waits at most 32,767 s, the
 longest Linux takes, on every platform
 ([RayforceDB/rayforce#2587](https://github.com/RayforceDB/rayforce/issues/2587)),
 so from a budget of about 18.2 hours a silent peer is found dead before the
@@ -351,9 +354,11 @@ wedge the stream, and implementors write ordinary safe Rust.
 
 A frame the peer pushes has no caller waiting for the answer, so the error a
 handler returns for it, or the panic it fails with, reaches no one: the core
-frees it, and its only trace is one line on stderr
-([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962),
-[RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
+frees it. On the native wire the core's query log, `(.sys.querylog)`, keeps its
+code, not its message, once `(.sys.querylog.enable 1)` turns the log on. While
+an `ipc::Server` is up, the core also prints the code on stderr. On the q wire
+its only trace is one line on stderr
+([RayforceDB/rayforce-q#58](https://github.com/RayforceDB/rayforce-q/issues/58),
 [RayforceDB/rayforce-q#69](https://github.com/RayforceDB/rayforce-q/issues/69)).
 A request an `ipc::Server` serves keeps it in the request log, once
 `ServeOptions::request_log(n)` turns the log on, where `end.error()` gives it.
@@ -465,19 +470,44 @@ Runtime::scope(|rt| {
 ```
 
 `ipc::ServeOptions::read_only`'s documentation has a table of what a
-read-only peer may do on each wire, lists which connections copy the flag,
-and says what a hook has to check.
+read-only peer may do on each wire, and says what a hook has to check.
 
-/// note | One password and one read-only setting per runtime
+/// note | Who has which password and read-only setting
 
-The core keeps one password and one read-only flag for every server of a
-runtime, on both wires. The first server sets them, and a later one whose
-password or `read_only` differs is refused with `ErrorCode::Nyi` until the
-core keeps them per server
-([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
-A server that asks for the same is served. The flag also reaches the
-connections the runtime opens after the first server, an `ipc::Connection`
-or an attached q connection: there it restricts what the peer pushes back.
+A native server has its own password and its own `read_only`. The q servers of
+a runtime share one of each: the first sets them, and a later one that asks
+for another is refused with `ErrorCode::Nyi` until rayforce-q keeps them per
+server
+([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)).
+So one runtime can take writes from a q publisher and serve native clients
+read-only, each with a password of its own:
+
+```rust no_run
+use rayforce::{ipc, q, Runtime};
+Runtime::scope(|rt| {
+    let poll = rt.poll()?;
+    let writers = q::ServeOptions::default().password("publisher");
+    let _feed = poll.q().serve("127.0.0.1:5010", &writers)?;
+    let readers = ipc::ServeOptions::default().password("reader").read_only(true);
+    let _server = poll.ipc().serve("0.0.0.0:5000", &readers)?;
+    Ok(())
+})?;
+# Ok::<(), rayforce::Error>(())
+```
+
+A server's `read_only` also reaches the connections the runtime opens after
+it, an `ipc::Connection`, an attached q connection, and Rayfall's `.ipc.open`
+and `.q.connect`: there it restricts what the peer pushes back. The
+[`ipc::Wire::serve` documentation](https://docs.rs/rayforce/2/rayforce/ipc/struct.Wire.html#connections-out-of-the-runtime)
+has a table of what one that sets no `read_only` of its own takes. So with the
+two servers above, a connection that has to be read-only asks for it.
+
+A port a script opens with `.sys.listen` follows the same table, for its
+password too, and at each client it accepts: a server served later with no
+password, or a writable one, can open that port up. Open it after the last
+server. A password and role of its own for such a port, and for a dialled
+connection, is
+[RayforceDB/rayforce#3483](https://github.com/RayforceDB/rayforce/issues/3483).
 
 A connection sets its own, which protects the program from what its peer
 pushes, whether the runtime serves or not:
@@ -498,14 +528,14 @@ Runtime::scope(|rt| {
 
 Each connection keeps the setting it asked for, and the runtime's servers
 and other connections keep theirs. A q connection takes it at `attach`,
-where its pushes start to run. A connection that asks for nothing takes the
-runtime's, read-only once a read-only server has started.
+where its pushes start to run.
 
 `serve` checks the password as the core would, before anything listens: an
 empty one, which the core reads as none, and one holding a NUL are refused
 with `ErrorCode::Domain`, and one past the 253 bytes a client can send with
 `ErrorCode::Range`. The crate wipes its copies of it, as it does a connect
-password, and the core clears its own: each login once it is checked, and
+password, and the core clears its own: each login once it is checked, a native
+server's copy once its listener is closed and no login on it is pending, and
 the runtime's copy when the loop closes
 ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
 ///
@@ -567,10 +597,9 @@ often as `cap` requests end to see each one. The Q wire has no request log.
   clients serves them read-only, with `ServeOptions::default().read_only(true)`.
   The core then answers `access` to a client's `set` or `del` of a hook, and
   to any other builtin it marks restricted, and `drain` hands back such a
-  request as `Failed(ErrorCode::Access)`. The flag belongs to the runtime, so
-  it restricts its other connections made after it too.
-  `ipc::ServeOptions::read_only`'s documentation lists them, and has a table
-  of what read-only mode does on each wire.
+  request as `Failed(ErrorCode::Access)`.
+  `ipc::ServeOptions::read_only`'s documentation has a table of what read-only
+  mode does on each wire.
 - `server.close()` stops accepting: the port is free again, and a client
   already accepted is still served, under the guard, until the runtime ends.
   The guard is one per process, so the runtime cannot serve native IPC again
@@ -590,8 +619,3 @@ often as `cap` requests end to see each one. The Q wire has no request log.
 - A zero budget, which would cancel every request, is refused with
   `ErrorCode::Range`. A port another socket holds on the same address, or
   on `0.0.0.0` against `127.0.0.1`, is refused with `ErrorCode::Io`.
-- The budget and the hang-up check are a stopgap until a core release has a
-  time limit per request and a stop on a hang-up, asked for in
-  [RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505).
-  The move to that release is tracked on
-  [#89](https://github.com/RayforceDB/rayforce-rs/issues/89).

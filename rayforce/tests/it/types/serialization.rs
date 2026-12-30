@@ -261,6 +261,57 @@ fn frame_len_fails_as_serialize_does() {
     .unwrap();
 }
 
+/// Answers its argument.
+struct Echo;
+impl UnaryFn for Echo {
+    fn call(_rt: &Runtime, arg: Value) -> rayforce::Result<Value> {
+        Ok(arg)
+    }
+}
+
+/// A handler goes on the wire as the name of a global that holds it, and a
+/// builtin's name stands for the builtin alone: one bound only under such a
+/// name has no wire form, and one bound under a name of its own has.
+#[test]
+fn a_handler_bound_only_under_a_builtins_name_has_no_wire_form() {
+    Runtime::scope(|rt| {
+        rt.bind_unary::<Echo>("upper")?;
+        let handler = rt.get_global("upper")?;
+        for refused in [
+            handler.serialize().map(drop).unwrap_err(),
+            handler.frame_len().map(drop).unwrap_err(),
+        ] {
+            assert_eq!(refused.code(), ErrorCode::Domain, "{refused}");
+            assert!(refused.to_string().contains("'upper'"), "{refused}");
+        }
+
+        rt.bind_unary::<Echo>("echo")?;
+        let handler = rt.get_global("echo")?;
+        assert_eq!(roundtrip(rt, &handler).to_string(), "<echo>");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A builtin that arrives as a function value is the core's own, whatever
+/// is bound under its name here; the name as a symbol is what is bound.
+#[test]
+fn a_received_builtin_is_the_cores_own_whatever_is_bound_here() {
+    Runtime::scope(|rt| {
+        let by_value = rt.eval("(list upper \"ab\")")?.serialize()?;
+        let by_name = rt.eval("(list 'upper \"ab\")")?.serialize()?;
+        rt.bind_unary::<Echo>("upper")?;
+        let run = |bytes: &[u8]| {
+            rt.eval_value(&Value::deserialize(rt, bytes)?)
+                .and_then(|v| String::try_from(&v))
+        };
+        assert_eq!(run(&by_value)?, "AB");
+        assert_eq!(run(&by_name)?, "ab");
+        Ok(())
+    })
+    .unwrap();
+}
+
 /// What [`PeekV`] saw: `get_global("v")`'s result, as `v`'s type before `frame_len` and
 /// `frame_len`'s result. The test body asserts on it; a panic in the handler would be
 /// swallowed and turned into a null reply.

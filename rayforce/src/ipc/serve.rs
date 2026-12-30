@@ -6,10 +6,10 @@
 //!
 //! The server evaluates one request at a time, on the loop's thread. A
 //! request that runs for minutes holds every other client for minutes, and
-//! in an RDB that includes the writer pushing on the Q wire. The core stops a
-//! request only when its own client sends a cancel; nothing stops one that
-//! runs too long, or whose client has gone. This module does both from the
-//! outside, with no change to the core:
+//! in an RDB that includes the writer pushing on the Q wire. By default the
+//! core stops a request only when its own client sends a cancel; nothing stops
+//! one that runs too long, or whose client has gone. This module does both
+//! from the outside, with no change to the core:
 //!
 //! - It installs `.ipc.on.sync` and `.ipc.on.async`, which the core calls with
 //!   each request's payload in place of evaluating it. The core takes a hook
@@ -25,9 +25,10 @@
 //!   its own eval, a timer or a handler on the Q wire: that is no client's
 //!   request, so it runs unbudgeted and has no [`RequestEnd`].
 //!
-//! The watcher is a stopgap. A time limit and a stop on a hang-up belong in
-//! the core, which RayforceDB/rayforce#2505 asks for, and the watcher goes
-//! once a core release has them (this crate's #89, the move to that release).
+//! The watcher is a stopgap: a time limit and a stop on a hang-up belong in
+//! the core. It has both now, `ray_query_time_set_limit` and
+//! `ray_ipc_hangup_cancel_set` (RayforceDB/rayforce#2505), and the watcher
+//! goes once the guard uses them (RayforceDB/rayforce-rs#152).
 //!
 //! A writer still waits. When the running request ends, the core takes what is
 //! ready on either wire in an order of its own, so a push can wait for the
@@ -38,9 +39,8 @@
 //! The hooks are globals a client can redefine. A server that has to hold its
 //! budget against its own clients serves them read-only, with
 //! [`ServeOptions::read_only`], and a client's `set` or `del` of a hook is
-//! refused with `access`. The flag is the runtime's, so it restricts its
-//! other connections made later too, and [`ServeOptions::read_only`] lists
-//! them and what a read-only client can still reach.
+//! refused with `access`. [`ServeOptions::read_only`] says what a read-only
+//! client can still reach, and which other connections the setting restricts.
 
 use std::collections::VecDeque;
 use std::ffi::CString;
@@ -110,9 +110,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// The time a request's evaluation is measured in. Injected so that a unit
-/// test can move it, rather than wait out a budget. Crate-private: once the
-/// core enforces a request budget itself (#89), the watcher and this go, with
-/// no public change.
+/// test can move it, rather than wait out a budget. Crate-private: it goes
+/// with the watcher, with no public change.
 pub(crate) trait Clock: Send + Sync + 'static {
     fn now(&self) -> Instant;
 }
@@ -169,7 +168,10 @@ impl Clock for Monotonic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Ended {
-    /// Evaluated, and its value sent back.
+    /// Evaluated, and its value handed to the core to send. The core can
+    /// still send an error instead, which is not seen here, such as `limit`
+    /// when its own time limit or an `.ipc.defer` ran out, or `domain` for a
+    /// value it cannot serialize.
     Answered,
     /// Evaluated to an error, which was sent back. A cancel is not one of these.
     Failed(ErrorCode),
@@ -263,10 +265,9 @@ impl RequestEnd {
     /// with U+FFFD. `None` for any other end; a cancelled one keeps its
     /// [`By`].
     ///
-    /// For an ASYNC request this is the only record: its client gets no
-    /// answer, the core frees the error
-    /// ([RayforceDB/rayforce#1962](https://github.com/RayforceDB/rayforce/issues/1962)),
-    /// and its own query log keeps at most the code.
+    /// For an ASYNC request this is the only record of the message: its
+    /// client gets no answer, the core frees the error, and its own query
+    /// log, when on, keeps the code alone.
     ///
     /// It is the core's copy of the error, not the one a handler returned:
     /// [`ErrorCode::Other`] and [`ErrorCode::Busy`], which have no code in
@@ -364,14 +365,10 @@ impl ServeOptions {
     /// Require `password` of every client. A client that sends another, or
     /// none, is refused at login. The user it sends is not checked.
     ///
-    /// The core keeps one password per runtime, for the servers of both
-    /// wires, so every server of a runtime has the same one: [`Wire::serve`]
-    /// refuses a server whose password, or [`read_only`](Self::read_only)
-    /// setting, is not the one the runtime already has, with
-    /// [`ErrorCode::Nyi`], until the core keeps them per server
-    /// ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601)).
-    /// The first server sets both, no password and not read-only included,
-    /// in place of what a raw `ray_poll_auth_set` set before it.
+    /// It is this server's own: a [`q::Wire::serve`](crate::q::Wire::serve)
+    /// on the same runtime may ask for another, or for none. A listener that
+    /// Rayfall opens with `.sys.listen` has none of its own, and
+    /// [`Wire::serve`] says which it takes.
     ///
     /// `serve` checks it as the core would, before anything listens: a NUL
     /// byte, which would end it early, and an empty password, which the core
@@ -384,8 +381,9 @@ impl ServeOptions {
     /// clone's, one a second `password` call replaces, and the copies
     /// `serve` makes for the core. A `String` you pass in is moved in and
     /// wiped with them; a `&str` is copied, and stays yours. The core clears
-    /// its own: each login once it is checked, and the runtime's copy when
-    /// the loop closes
+    /// its own: each login once it is checked, a native server's copy once
+    /// its listener is closed and no login on it is pending, and the
+    /// runtime's copy when the loop closes
     /// ([RayforceDB/rayforce#2589](https://github.com/RayforceDB/rayforce/issues/2589)).
     ///
     /// ```
@@ -433,18 +431,10 @@ impl ServeOptions {
     /// `(.q.handle)` is -1 when no q connection is calling, as for a Rayforce
     /// IPC client or a journal replay outside a q handler.
     ///
-    /// The core keeps the flag once per runtime, as it does the
-    /// [`password`](Self::password), and every connection of the runtime
-    /// copies it when it is made, so the first server's setting holds for
-    /// all but a connection that asks for its own
-    /// ([`ipc::ConnectOptions::read_only`](crate::ipc::ConnectOptions::read_only)).
-    /// Inbound, that is a connection either wire's server accepts.
-    /// Outbound, it is an [`ipc::Connection`](crate::ipc::Connection) or
-    /// `.ipc.open`, and a q connection from
-    /// [`q::Connection::attach`](crate::q::Connection::attach) or
-    /// `.q.connect`, made after the first server: there it restricts what
-    /// the server pushes back. A connection made before keeps the mode it
-    /// was made with.
+    /// For the clients this server accepts, the setting is its own, whatever
+    /// a q server on the same runtime asks for. While there is no q server
+    /// it also reaches the connections made out of the runtime and a
+    /// listener opened with `.sys.listen`, as [`Wire::serve`] says.
     ///
     /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
     /// restricted mode)" and "Errors with the server's frames". rayforce-q's
@@ -541,10 +531,51 @@ impl Wire<'_> {
     /// who reaches the port can run code in the runtime. Port 0 binds a port
     /// the kernel picks, which [`Server::local_addr`] reports.
     ///
-    /// The listener is the core's own, `.sys.listen`, and the guard is the
+    /// The listener is the core's own, as `.sys.listen` opens, and the guard is the
     /// core's `.ipc.on.sync` and `.ipc.on.async` hooks, installed as globals,
     /// and a watcher thread. Requests are served while [`Poll::run_for`]
-    /// runs:
+    /// runs.
+    ///
+    /// # Connections out of the runtime
+    ///
+    /// A connection made out of the runtime that sets no `read_only` of its
+    /// own runs what its peer pushes by the servers the runtime has served by
+    /// then, in either order:
+    ///
+    /// | Native server | q server | The connection is |
+    /// |---|---|---|
+    /// | none | none | writable |
+    /// | writable | none | writable |
+    /// | read-only | none | read-only |
+    /// | none | writable | writable |
+    /// | none | read-only | read-only |
+    /// | writable | writable | writable |
+    /// | writable | read-only | read-only |
+    /// | read-only | writable | writable |
+    /// | read-only | read-only | read-only |
+    ///
+    /// So the q server's setting holds, and the last native server's only
+    /// while there is no q server: a read-only native server beside a writable
+    /// q server leaves the connection writable. That is so for an
+    /// [`ipc::Connection`](crate::ipc::Connection), a q connection from
+    /// [`q::Connection::attach`](crate::q::Connection::attach), and Rayfall's
+    /// `.ipc.open` and `.q.connect`. A connection keeps what it got when it
+    /// was made. A server that was closed or dropped still counts, and of two
+    /// native servers, the second served after the first was dropped, the
+    /// later one does.
+    ///
+    /// A listener Rayfall opens with `.sys.listen` follows the same rule, for
+    /// its password too, and at each client it accepts. So while no q server
+    /// has been served, a later server with no password, or a writable one,
+    /// opens that port up. Open such a port after the last server.
+    ///
+    /// The runtime's setting stands in for two that do not exist yet: a q
+    /// server's own password and role
+    /// ([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)),
+    /// and the core's own for a `.sys.listen` port or a dialled connection
+    /// ([RayforceDB/rayforce#3483](https://github.com/RayforceDB/rayforce/issues/3483)).
+    ///
+    /// # Examples
     ///
     /// ```
     /// use std::time::Duration;
@@ -570,12 +601,9 @@ impl Wire<'_> {
     ///
     /// # Errors
     ///
-    /// - [`ErrorCode::Nyi`]: the runtime already serves, on either wire,
-    ///   with another password or read-only setting, as the core keeps one
-    ///   of each per runtime
-    ///   ([RayforceDB/rayforce#2601](https://github.com/RayforceDB/rayforce/issues/2601));
-    ///   or the last address `addr` resolves to is IPv6 with a scope, such
-    ///   as `[fe80::1%1]`, which the core's listener does not take.
+    /// - [`ErrorCode::Nyi`]: the last address `addr` resolves to is IPv6
+    ///   with a scope, such as `[fe80::1%1]`, which the core's listener does
+    ///   not take.
     /// - [`ErrorCode::Domain`]: the password is empty or holds a NUL byte.
     /// - [`ErrorCode::Range`]: the password is past 253 bytes, or the
     ///   budget is zero, which would cancel every request.
@@ -583,16 +611,19 @@ impl Wire<'_> {
     ///   listen on it, such as a port another socket holds on the same
     ///   address, or on `0.0.0.0` against a specific one such as
     ///   `127.0.0.1`, or an address that is not this host's.
+    ///   For a refused listen, [`Error::get_ref`] is the [`std::io::Error`],
+    ///   such as `AddrInUse`.
     /// - [`ErrorCode::Other`]: this process already serves IPC through
     ///   here, because the core's hooks are one per process; the event loop
     ///   is closed, from step 1 of the runtime's
     ///   [teardown](crate::Runtime::scope) on; the watcher thread did not
     ///   start; or the core listened but its listener did not resolve.
+    /// - [`ErrorCode::Oom`]: the core has no memory for the listener's
+    ///   password; the listener is closed.
     /// - The core's error when it refuses the hooks.
     ///
-    /// The runtime's password and read-only setting are set once the first
-    /// server listens; a refused server sets nothing. After an error this
-    /// call's watcher is stopped. When the hooks or the listener failed, the
+    /// A refused server sets no password or read-only setting. After an
+    /// error this call's watcher is stopped. When the hooks or the listener failed, the
     /// hooks are deleted too, and so is the native function they call,
     /// `.serve.guard`. When this process already serves IPC, the running
     /// server's guard is left as it is.
@@ -627,19 +658,18 @@ impl Wire<'_> {
                 &"IPC: a zero budget would cancel every request",
             ));
         }
-        self.poll.serve_with(API, &opts.access, || {
-            self.guard_and_listen(addr, opts, clock)
-        })
+        self.guard_and_listen(addr, opts, clock)
     }
 
-    /// Install the guard and listen on `addr`: what `serve_on` does once the
-    /// options and the runtime's password are settled.
+    /// Check the password, then install the guard and listen on `addr`.
     fn guard_and_listen(
         self,
         addr: impl ToSocketAddrs,
         opts: &ServeOptions,
         clock: Arc<dyn Clock>,
     ) -> Result<Server> {
+        // First, so a refused password leaves no watcher, hook or listener.
+        let access = opts.access.checked(API)?;
         let shared = Arc::new(Shared {
             budget: opts.budget,
             clock,
@@ -668,7 +698,11 @@ impl Wire<'_> {
             }
             *installed = Some(ours);
         }
-        let listening = install_hooks().and_then(|()| self.poll.listen_on(API, addr, listen));
+        // The loop accepts the clients, and it does not run in here, so none
+        // meets the listener without its password.
+        let listening = install_hooks()
+            .and_then(|()| self.poll.listen_on(API, addr, |addr| self.listen(addr)))
+            .and_then(|listener| self.poll.guard_listener(API, listener, &access));
         let listening = listening.inspect_err(|_| {
             uninstall_hooks();
             // A failed start leaves nothing behind. A server that started
@@ -681,6 +715,18 @@ impl Wire<'_> {
             listening,
             shared,
             poll: self.poll.clone(),
+        })
+    }
+
+    /// Listen on `addr` with the core's own listener and answer its selector
+    /// id: the `bind` [`serve`](Self::serve) hands [`Poll::listen_on`]. An
+    /// IPv6 address listens on IPv6 alone, and port 0 is the kernel's pick.
+    pub(crate) fn listen(&self, addr: SocketAddr) -> Result<i64> {
+        // SAFETY: `poll` is the runtime's live poll (`listen_at`'s promise),
+        // which owns the listener the call registers; `host` is NUL-terminated,
+        // and the call only reads it.
+        self.poll.listen_at(API, addr, |poll, host, port| unsafe {
+            sys::ray_ipc_listen_at(poll, host.as_ptr(), port)
         })
     }
 }
@@ -696,15 +742,6 @@ fn install_hooks() -> Result<()> {
         ))?;
     }
     Ok(())
-}
-
-/// Listen on `addr` with the core's own listener, `.sys.listen`, and answer
-/// its selector id: Rayfall is the documented way in for an embedder that
-/// owns the loop. It takes an IPv6 address as `[v6]:PORT`, as `addr`
-/// displays one, and port 0 as the kernel's pick
-/// (RayforceDB/rayforce#2600).
-pub(crate) fn listen(addr: SocketAddr) -> Result<i64> {
-    eval(&format!("(.sys.listen \"{addr}\")")).and_then(|id| i64::try_from(&id))
 }
 
 /// Undo what `serve` did. Best effort: a hook that cannot be deleted is still

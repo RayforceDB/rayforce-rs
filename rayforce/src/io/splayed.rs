@@ -175,6 +175,12 @@ impl Splayed {
     /// refuses and for files
     /// that are not a splayed table; [`ErrorCode::Oom`] when the core cannot
     /// allocate the string that carries a path.
+    ///
+    /// A load reads a compressed column's headers, not its chunks: damage
+    /// there fails with [`ErrorCode::Corrupt`] when the column is read, is
+    /// not noticed, or crashes the process
+    /// ([RayforceDB/rayforce#3504](https://github.com/RayforceDB/rayforce/issues/3504)).
+    /// Load only files you trust to be whole.
     pub fn load(&self, _rt: &Runtime, dir: impl AsRef<Path>) -> Result<Value<Table>> {
         self.load_at(dir.as_ref())
     }

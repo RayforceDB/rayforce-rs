@@ -26,11 +26,11 @@ use stale::remove_stale;
 use version_probe::{VersionProbe, GOAL};
 
 /// Version stamped into the vendored core at compile time. The core's Makefile
-/// normally takes the newest `vX.Y.Z` tag of its repository (`Makefile:26`),
+/// normally takes the newest `vX.Y.Z` tag of its repository (its `RAY_VERSION`),
 /// but a crate unpacked from crates.io has no git history — without this the
 /// core would report itself as `0.0.0`.
 ///
-/// When `vendor/rayforce` is pinned to a release, as now, this is that release's tag.
+/// When `vendor/rayforce` is pinned to a release, this is that release's tag.
 /// When it is pinned to a `dev` commit, it is the newest release that
 /// commit contains, which is what the core's own Makefile stamps on it.
 /// Release tags sit on `master`: a dev commit contains one when the release
@@ -38,26 +38,25 @@ use version_probe::{VersionProbe, GOAL};
 /// tree, the release PR's head, is. CI asserts either form, see
 /// `scripts/check-vendored-pin.sh` and the "Check vendored core pin" step in
 /// `.github/workflows/ci.yml`.
-const CORE_VERSION: &str = "3.6.0";
+const CORE_VERSION: &str = "3.7.0";
 
 /// Commit the `vendor/rayforce` submodule is pinned to, stamped alongside
 /// [`CORE_VERSION`]. Also checked by CI's "Check vendored core pin" step.
 ///
 /// This must be passed explicitly for the same reason as the version, and for
-/// one more: `Makefile:34` resolves it with `git rev-parse --short HEAD`, and
+/// one more: the Makefile's `GIT_HASH` is `git rev-parse --short HEAD`, and
 /// git searches *upward* from the working directory. Since the core is built
 /// under OUT_DIR, an unset value does not fall back to "unknown" — it silently
 /// reports the HEAD of whatever unrelated repository happens to enclose the
 /// build directory.
-const CORE_COMMIT: &str = "518d7d1";
+const CORE_COMMIT: &str = "47cba34";
 
 /// Warning flags for the vendored core build — the core's own `WARNS_BASE`
-/// (`Makefile:44`) minus `-Werror`. Consumers compile this with whatever
-/// toolchain they happen to have, and a new diagnostic from a future compiler
-/// should not be a hard failure inside someone else's dependency tree. The
-/// core's own CI is where `-Werror` belongs. (Its `WARNS`, `Makefile:59`, adds
-/// a demotion of clang's AVX10 feature-promotion warning that only matters
-/// under `-Werror`.)
+/// minus `-Werror`. Consumers compile this with whatever toolchain they happen
+/// to have, and a new diagnostic from a future compiler should not be a hard
+/// failure inside someone else's dependency tree. The core's own CI is where
+/// `-Werror` belongs. (Its `WARNS` adds a demotion of clang's AVX10
+/// feature-promotion warning that only matters under `-Werror`.)
 const CORE_WARNS: &str = "-Wall -Wextra -Wstrict-prototypes -Wno-unused-parameter";
 
 /// Core headers outside `include/` that declare [`INTERNAL_FNS`]. Private to
@@ -73,7 +72,6 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
     "core/poll.h",
     "core/sock.h",
     "lang/env.h",
-    "mem/heap.h",
     "store/enccol.h",
     "lang/format.h",
 ];
@@ -92,7 +90,7 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// the build rather than passing silently.
 ///
 /// The serve guard's watcher alone uses `ray_cancel_request`, `ray_ipc_request_kind` and
-/// `ray_sock_peer_closed`; they go once a core release has RayforceDB/rayforce#2505 (#89).
+/// `ray_sock_peer_closed`; they go with RayforceDB/rayforce-rs#152.
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",
@@ -111,24 +109,18 @@ const INTERNAL_FNS: &[&str] = &[
     // forwards this cancel to its server once and leaves it set, whereas a sync
     // send takes the process cancel for itself and the request runs on.
     "ray_cancel_request",
-    // src/store/serde.h — serialize / deserialize a U8 vector with IPC header
-    "ray_ser",
+    // src/store/serde.h — deserialize a U8 vector with IPC header
     "ray_de",
     // src/store/serde.h — payload size `ray_ser` will emit (excluding the IPC header;
     // <= 0 on failure). Paired with the `ray_ipc_header_t` type below.
     "ray_serde_size",
-    // src/store/serde.h — the code of the encoded column whose decode failed the last
-    // size pass (NULL when none did), and its reset, called before the pass.
-    "ray_serde_fail_code",
+    // src/store/serde.h — the failure the last size pass left, an encoded column's
+    // decode or a function with no name, as an owned error (NULL when it left none),
+    // and its reset, called before the pass.
+    "ray_serde_fail_error",
     "ray_serde_fail_clear",
     // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
     "ray_type_name",
-    // src/core/ipc.h — the serial of the connection at a handle, 0 for none,
-    // from a count that never repeats, and a close that does nothing once the
-    // handle holds another serial: the safe crate's connection identity, as
-    // a handle is reused
-    "ray_ipc_handle_serial",
-    "ray_ipc_close_serial",
     // src/core/ipc.h — the message type of the IPC request being evaluated:
     // RAY_IPC_MSG_SYNC or RAY_IPC_MSG_ASYNC, or -1 when none is running. The
     // serve guard budgets only a request, and checks only a SYNC one's client
@@ -166,12 +158,6 @@ const INTERNAL_FNS: &[&str] = &[
     // local holding the lambda under its generated name would then get the
     // user's global of that name deleted.
     "ray_env_get_global",
-    // src/mem/heap.h — copy a shared block before an in-place write. Answers
-    // its argument when the caller holds the only reference or the block is an
-    // arena block; otherwise a copy, releasing one reference of the argument.
-    // A failed copy answers NULL or an error object, and the argument keeps
-    // its reference.
-    "ray_cow",
     // src/store/enccol.h — test hook: the nth allocation inside an encoded column's
     // decode or materialization fails with `oom`, a transient failure (0 disarms).
     // Compiled into every core flavour; the safe crate's tests arm it, and
@@ -321,8 +307,9 @@ fn main() {
     println!("cargo:root={}", core.display());
 
     // --- bindgen ---
-    // The public header into the crate root and the private symbols into
-    // `unstable`, one run each, as bindgen writes one file per run.
+    // The public header into the crate root, the connect defaults into a
+    // private module and the private symbols into `unstable`, one run each, as
+    // bindgen writes one file per run.
     let public = bindings_builder(&include, &core)
         // `rayforce.h` reads 0.0.0 unless the version is defined before it,
         // as `make lib` defines it on the command line. The same definitions,
@@ -337,6 +324,23 @@ fn main() {
         // OUT_DIR, which may itself contain regex metacharacters.
         .allowlist_file(PUBLIC_HEADER);
     write_bindings(public, "bindings.rs");
+
+    // The fields of `RAY_IPC_OPEN_OPTS_DEFAULT`, for the constant of that name
+    // in lib.rs: bindgen skips the macro, an initializer, but evaluates a
+    // constant made from it. In a file of their own, as they are no names of
+    // the core's.
+    let open_opts = bindings_builder(&include, &core)
+        .header_contents(
+            "ray_ipc_open_opts.h",
+            "#include <rayforce.h>\n\
+             #define DEFAULT(f) (((ray_ipc_open_opts_t)RAY_IPC_OPEN_OPTS_DEFAULT).f)\n\
+             static const int TIMEOUT_MS = DEFAULT(timeout_ms);\n\
+             static const size_t COMPRESS_THRESHOLD = DEFAULT(compress_threshold);\n\
+             static const int KEEPALIVE_MS = DEFAULT(keepalive_ms);\n\
+             static const int TRANSPORT = DEFAULT(transport);\n",
+        )
+        .allowlist_var("TIMEOUT_MS|COMPRESS_THRESHOLD|KEEPALIVE_MS|TRANSPORT");
+    write_bindings(open_opts, "open_opts.rs");
 
     let mut private = bindings_builder(&include, &core)
         // What the public header declares is at the crate root already, which
@@ -367,11 +371,12 @@ fn main() {
     // src/lang/eval.h — the attributes `ray_fn_unary` and `ray_fn_vary` take, as
     // `u8` (see [`FnAttrs`]). Every `RAY_FN_*` constant the private headers
     // define, so a flag the core adds arrives with the bump, but those that
-    // are no attribute: eval.h's `RAY_FN_COMPILED`, a lambda's own flag on
-    // `RAY_FN_ROWWISE`'s bit, and env.h's `RAY_FN_NAME_INLINE`, a name length.
+    // are no attribute: eval.h's `RAY_FN_COMPILED` and `RAY_FN_CAPALL`, a
+    // lambda's own flags on the bits of `RAY_FN_ROWWISE` and
+    // `RAY_FN_LEFT_ATOMIC`, and env.h's `RAY_FN_NAME_INLINE`, a name length.
     private = private
         .allowlist_var("RAY_FN_.*")
-        .blocklist_item("RAY_FN_COMPILED|RAY_FN_NAME_INLINE")
+        .blocklist_item("RAY_FN_COMPILED|RAY_FN_CAPALL|RAY_FN_NAME_INLINE")
         .parse_callbacks(Box::new(FnAttrs));
     write_bindings(private, "unstable.rs");
 
@@ -423,7 +428,7 @@ impl bindgen::callbacks::ParseCallbacks for FnAttrs {
 /// 1. `RAYFORCE_SRC` — an explicit checkout, for building the bindings against
 ///    an unreleased core.
 /// 2. `vendor/rayforce` — the submodule shipped inside this crate, pinned to
-///    [`CORE_VERSION`]. Present both in a git checkout (once submodules are
+///    [`CORE_COMMIT`]. Present both in a git checkout (once submodules are
 ///    initialized) and in the `.crate` published to crates.io.
 fn core_src_dir() -> PathBuf {
     println!("cargo:rerun-if-env-changed=RAYFORCE_SRC");
@@ -463,8 +468,8 @@ fn out_dir() -> PathBuf {
 /// Mirror the parts of the vendored core that `make lib` needs into
 /// `OUT_DIR/core`, and return that path.
 ///
-/// The core's Makefile builds strictly in-tree — `Makefile:271` names objects
-/// `src/<dir>/<file>.lib.o` and `Makefile:324` drops `librayforce.a` at the
+/// The core's Makefile builds strictly in-tree — `LIB_LIB_OBJ` names objects
+/// `src/<dir>/<file>.lib.o` and the `lib` target drops `librayforce.a` at the
 /// root — so running it where the sources sit would write into the crate's own
 /// directory. For a crates.io consumer that is the shared registry cache, and
 /// it is what makes `cargo package`'s verify step fail with "files added".
@@ -528,7 +533,7 @@ fn is_current(from: &Path, to: &Path) -> bool {
 
 /// Delete staged sources that no longer exist upstream. Without this, a file
 /// dropped by a core version bump would linger in OUT_DIR and still be compiled
-/// in via the Makefile's `$(wildcard src/*/*.c)` (`Makefile:221`). Only `.c` /
+/// in via the Makefile's `$(wildcard src/*/*.c)` (`LIB_SRC`). Only `.c` /
 /// `.h` are considered, so the objects and archive built here survive.
 fn prune_stale(dst: &Path, staged: &HashSet<PathBuf>) {
     for root in [dst.join("src"), dst.join("include")] {
@@ -559,7 +564,7 @@ fn walk(root: &Path, visit: &mut dyn FnMut(&Path)) {
 }
 
 /// Drop the compiled objects when the definitions passed to make change. The
-/// Makefile tracks header dependencies (`Makefile:69`) but not flag changes,
+/// Makefile tracks header dependencies (`DEPFLAGS`) but not flag changes,
 /// so a [`Flavour`] switch or a `RAY_MARCH` change is unsafe: release and
 /// debug objects, and objects built for different CPUs, share every filename,
 /// so make would archive a mixed library. Every definition passed to make

@@ -255,35 +255,61 @@ fn a_close_hook_can_keep_its_argument_in_a_thread_local() {
     );
 }
 
+/// What the close hook's sends in
+/// [`a_close_hook_that_sends_on_its_own_connection_returns`] answered, as
+/// text, one per connection closed.
+static HOOK_ANSWERS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Records its argument in [`HOOK_ANSWERS`].
+struct Answered;
+
+impl UnaryFn for Answered {
+    fn call(_rt: &Runtime, answer: Value) -> rayforce::Result<Value> {
+        HOOK_ANSWERS.lock().unwrap().push(answer.to_string());
+        Ok(Value::null())
+    }
+}
+
 /// A Rayfall close hook that sends synchronously on its own closing
-/// connection crashed the process (RayforceDB/rayforce#2365): neither the
-/// peer hanging up nor the loop closing at teardown does now. At teardown
-/// the send still goes out and waits for its answer, so that peer answers:
-/// a silent one would hold teardown up for good.
+/// connection, with no time limit, returns with an `io` error. It crashed
+/// the process once (RayforceDB/rayforce#2365), and a silent peer then held
+/// up a close this side began: here the peer hangs up, `.ipc.close` closes
+/// the connection to a silent one, and teardown closes another.
 #[test]
-fn a_close_hook_that_sends_on_its_own_connection_leaves_the_process_up() {
+fn a_close_hook_that_sends_on_its_own_connection_returns() {
     in_child!(
-        "a_close_hook_that_sends_on_its_own_connection_leaves_the_process_up",
+        "a_close_hook_that_sends_on_its_own_connection_returns",
         || {
-            const HOOK: &str =
-                "(set .ipc.on.close (fn [h] (set hook_ran true) (.ipc.send h \"(+ 1 1)\")))";
             let hangs_up = ipc::handshake_peer(drop);
-            let answers = ipc::late_peer();
+            let silent = silent_peer();
             Runtime::scope(|rt| {
                 let poll = rt.poll()?;
-                rt.eval(HOOK)?;
+                set_close_hook::<Answered>(
+                    rt,
+                    "answered",
+                    "(try (.ipc.send h \"(+ 1 1)\") (fn [e] (at e 'msg)))",
+                )?;
                 rt.eval(&format!("(set hung (.ipc.open \"127.0.0.1:{hangs_up}\"))"))?;
                 assert!(
                     support::pump_until_holds(&poll, || {
-                        rt.get_global("hook_ran").is_ok_and(|v| !v.is_null())
+                        !HOOK_ANSWERS.lock().unwrap().is_empty()
                     }),
                     "the peer hung up, and the hook did not run"
                 );
+                rt.eval(&format!("(.ipc.close (.ipc.open \"127.0.0.1:{silent}\"))"))?;
                 // Still open when the closure returns, so teardown closes it.
-                rt.eval(&format!("(set kept (.ipc.open \"127.0.0.1:{answers}\"))"))?;
+                rt.eval(&format!("(set kept (.ipc.open \"127.0.0.1:{silent}\"))"))?;
                 Ok(())
             })
             .unwrap();
+            assert_eq!(
+                *HOOK_ANSWERS.lock().unwrap(),
+                [
+                    r#""connection closed""#,
+                    r#""connection closing""#,
+                    r#""connection closing""#,
+                ]
+            );
             assert_eq!(
                 Runtime::scope(|rt| i64::try_from(&rt.eval("(+ 1 1)")?)).unwrap(),
                 2

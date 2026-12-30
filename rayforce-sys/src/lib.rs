@@ -7,14 +7,14 @@
 //! the C ABI; use the safe `rayforce` crate instead.
 //!
 //! `RAY_VERSION_MAJOR`, `RAY_VERSION_MINOR`, `RAY_VERSION_PATCH` and
-//! `RAY_VERSION_NUMBER` are the version the core was compiled with: the
-//! pinned release for the vendored core. For a core built from `RAYFORCE_SRC`
-//! they are the definitions that checkout's Makefile compiles with, asked of
-//! `make` itself. A version the checkout's Makefile reads from outside what the
-//! build script watches, such as a git tag made later, reaches neither the
-//! library nor the constants until the build script runs again: an edit to
-//! that checkout's `Makefile`, `include/` or `src/`, or a change of
-//! `RAY_VERSION`, makes it run.
+//! `RAY_VERSION_NUMBER` are the version the core was compiled with: for the
+//! vendored core, the newest release its pinned commit contains. For a core
+//! built from `RAYFORCE_SRC` they are the definitions that checkout's Makefile
+//! compiles with, asked of `make` itself. A version the checkout's Makefile
+//! reads from outside what the build script watches, such as a git tag made
+//! later, reaches neither the library nor the constants until the build script
+//! runs again: an edit to that checkout's `Makefile`, `include/` or `src/`, or
+//! a change of `RAY_VERSION`, makes it run.
 //!
 //! The header's function-like macros (`ray_type`, `ray_len`, `ray_data`,
 //! `RAY_IS_ERR`, `RAY_IS_NULL`, …) are not emitted by bindgen — the safe crate
@@ -166,9 +166,9 @@ extern "C" {
     /// Register a Q-protocol *listener* on `poll`, bound to TCP `port`.
     /// Returns the poll selector id (>= 0), or -1 on failure.
     pub fn q_serve(poll: *mut ray_poll_t, port: ::std::os::raw::c_int) -> i64;
-    /// As `q_serve`, bound to one IPv4 address, such as `"127.0.0.1"`. A
-    /// null or empty `host` is `q_serve`'s every interface; a host that is
-    /// not an IPv4 address fails (-1) rather than widening to every one.
+    /// As `q_serve`, bound to one address, such as `"127.0.0.1"` or `"::1"`.
+    /// A null or empty `host` is `q_serve`'s every interface; a host that is
+    /// no address fails (-1) rather than widening to every one.
     pub fn q_serve_at(
         poll: *mut ray_poll_t,
         host: *const ::std::os::raw::c_char,
@@ -195,6 +195,21 @@ extern "C" {
     pub fn q_hooks_release();
 }
 
+/// Each field of the core's `RAY_IPC_OPEN_OPTS_DEFAULT`, read off the header.
+mod open_opts {
+    include!(concat!(env!("OUT_DIR"), "/open_opts.rs"));
+}
+
+/// The core's `RAY_IPC_OPEN_OPTS_DEFAULT`, which bindgen cannot translate: the
+/// options `ray_ipc_connect` connects with. Start from it, since a zeroed
+/// struct compresses every frame.
+pub const RAY_IPC_OPEN_OPTS_DEFAULT: ray_ipc_open_opts_t = ray_ipc_open_opts_t {
+    timeout_ms: open_opts::TIMEOUT_MS,
+    compress_threshold: open_opts::COMPRESS_THRESHOLD,
+    keepalive_ms: open_opts::KEEPALIVE_MS,
+    transport: open_opts::TRANSPORT,
+};
+
 /// `q_connect` failure codes (mirrors `q.h`).
 pub const Q_ERR_SOCKET: ::std::os::raw::c_int = -1;
 pub const Q_ERR_HANDSHAKE: ::std::os::raw::c_int = -2;
@@ -205,6 +220,6 @@ pub const Q_ERR_TIMEOUT: ::std::os::raw::c_int = -3;
 ///
 /// AUTO is keepalive at the core's 60 s default, with no bound on
 /// unacknowledged data.
-pub const Q_KEEPALIVE_AUTO: ::std::os::raw::c_int = 0;
+pub const Q_KEEPALIVE_AUTO: ::std::os::raw::c_int = RAY_IPC_KEEPALIVE_AUTO as _;
 /// No keepalive.
-pub const Q_KEEPALIVE_OFF: ::std::os::raw::c_int = -1;
+pub const Q_KEEPALIVE_OFF: ::std::os::raw::c_int = RAY_IPC_KEEPALIVE_OFF;

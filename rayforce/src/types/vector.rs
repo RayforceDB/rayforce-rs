@@ -36,6 +36,15 @@ pub(crate) mod sealed {
         const ELEM: Elem;
         /// The marker's name, for `Debug`.
         const MARKER: &'static str;
+
+        /// Store this type's null in element `idx` of `v`: `v` itself, written
+        /// in place, or the answer of the core's growing write. `None`, `v`
+        /// untouched, where a vector holds no null (`B8` and `U8`).
+        ///
+        /// # Safety
+        /// `v` is a live vector of this type whose reference the write may
+        /// take, `idx` is below its length, on the runtime's thread.
+        unsafe fn write_null(v: Raw, idx: usize) -> Option<Raw>;
     }
 
     /// A fixed-width element: its atom and its null.
@@ -115,12 +124,19 @@ pub trait VecElem: sealed::Sealed {}
 pub trait FixedElem: VecElem + sealed::Fixed {}
 
 /// The sealed traits of a fixed-width element, with the constructor `$atom`
-/// and the reader `$read` of its atom.
+/// and the reader `$read` of its atom, and the null a vector of them stores,
+/// if it stores one.
 macro_rules! fixed_elem {
-    ($($t:ident = $elem:ident, |$x:ident| $atom:expr, |$v:ident| $read:expr;)+) => {$(
+    ($($t:ident = $elem:ident, $null:expr, |$x:ident| $atom:expr, |$v:ident| $read:expr;)+) => {$(
         impl sealed::Sealed for $t {
             const ELEM: Elem = Elem::$elem;
             const MARKER: &'static str = stringify!($t);
+            unsafe fn write_null(v: Raw, idx: usize) -> Option<Raw> {
+                let null: Option<Self> = $null;
+                // SAFETY: a vector of these cells to write to and an index in
+                // range (this function's contract), and a cell of their width.
+                null.map(|null| unsafe { write_cell(v, idx, &null) })
+            }
         }
         impl VecElem for $t {}
         impl FixedElem for $t {}
@@ -144,18 +160,18 @@ macro_rules! fixed_elem {
     )+};
 }
 fixed_elem!(
-    B8 = B8, |x| sys::ray_bool(x != 0), |v| u8::from(raw::as_b8(v));
-    U8 = U8, |x| sys::ray_u8(x), |v| raw::as_u8(v);
-    I16 = I16, |x| sys::ray_i16(x), |v| raw::as_i16(v);
-    I32 = I32, |x| sys::ray_i32(x), |v| raw::as_i32(v);
-    I64 = I64, |x| sys::ray_i64(x), |v| raw::as_i64(v);
-    F32 = F32, |x| sys::ray_f32(x), |v| raw::as_f32(v);
-    F64 = F64, |x| sys::ray_f64(x), |v| raw::as_f64(v);
-    Date = Date, |x| sys::ray_date(i64::from(x)), |v| raw::as_i32(v);
-    Time = Time, |x| sys::ray_time(i64::from(x)), |v| raw::as_i32(v);
-    Timestamp = Timestamp, |x| sys::ray_timestamp(x), |v| raw::as_i64(v);
-    Timespan = Timespan, |x| sys::ray_timespan(x), |v| raw::as_i64(v);
-    Guid = Guid, |x| sys::ray_guid(x.as_ptr()), |v| raw::guid_bytes(v).unwrap_or([0; 16]);
+    B8 = B8, None, |x| sys::ray_bool(x != 0), |v| u8::from(raw::as_b8(v));
+    U8 = U8, None, |x| sys::ray_u8(x), |v| raw::as_u8(v);
+    I16 = I16, Some(I16::NULL), |x| sys::ray_i16(x), |v| raw::as_i16(v);
+    I32 = I32, Some(I32::NULL), |x| sys::ray_i32(x), |v| raw::as_i32(v);
+    I64 = I64, Some(I64::NULL), |x| sys::ray_i64(x), |v| raw::as_i64(v);
+    F32 = F32, Some(F32::NULL), |x| sys::ray_f32(x), |v| raw::as_f32(v);
+    F64 = F64, Some(F64::NULL), |x| sys::ray_f64(x), |v| raw::as_f64(v);
+    Date = Date, Some(Date::NULL), |x| sys::ray_date(i64::from(x)), |v| raw::as_i32(v);
+    Time = Time, Some(Time::NULL), |x| sys::ray_time(i64::from(x)), |v| raw::as_i32(v);
+    Timestamp = Timestamp, Some(Timestamp::NULL), |x| sys::ray_timestamp(x), |v| raw::as_i64(v);
+    Timespan = Timespan, Some(Timespan::NULL), |x| sys::ray_timespan(x), |v| raw::as_i64(v);
+    Guid = Guid, Some(Guid::NULL), |x| sys::ray_guid(x.as_ptr()), |v| raw::guid_bytes(v).unwrap_or([0; 16]);
 );
 
 /// The element marker of a symbol vector: `Value<Vector<Sym>>`. Zero-sized,
@@ -183,13 +199,55 @@ impl Str {
 impl sealed::Sealed for Sym {
     const ELEM: Elem = Elem::Sym;
     const MARKER: &'static str = "Sym";
+    unsafe fn write_null(v: Raw, idx: usize) -> Option<Raw> {
+        // The null is position 0 of every symbol domain, in a cell of 1, 2,
+        // 4 or 8 bytes: zeros of the widest serve each.
+        // SAFETY: a symbol vector and an index in range (this function's
+        // contract), and a cell as wide as the widest it can have.
+        Some(unsafe { write_cell(v, idx, &0i64) })
+    }
 }
 impl VecElem for Sym {}
 impl sealed::Sealed for Str {
     const ELEM: Elem = Elem::Str;
     const MARKER: &'static str = "Str";
+    unsafe fn write_null(v: Raw, idx: usize) -> Option<Raw> {
+        let idx = raw::to_i64(idx);
+        // SAFETY: a live vector (this function's contract).
+        if unsafe { raw::rc(v) } == 1 {
+            // In place, which leaves the text pool alone. `ray_str_vec_set`
+            // first copies one that other vectors share, as a query's result
+            // shares its column's.
+            // SAFETY: a live string vector with one reference, which the
+            // setter asks for, and an index in range (this function's
+            // contract).
+            let written = unsafe { sys::ray_vec_set_null_checked(v, idx, true) };
+            if written == sys::ray_err_t_RAY_OK {
+                return Some(v);
+            }
+        }
+        // Shared, or a slice, which the setter refuses.
+        // SAFETY: a string vector whose reference the write may take (this
+        // function's contract); the core reads none of the 0 bytes at the
+        // literal.
+        Some(unsafe { sys::ray_str_vec_set(v, idx, c"".as_ptr(), 0) })
+    }
 }
 impl VecElem for Str {}
+
+/// Overwrite cell `idx` of `v` with `cell`: the answer of the core's growing
+/// write, which raises the vector's null flag for a null and drops an index
+/// it carries.
+///
+/// # Safety
+/// `v` is a live fixed-width or symbol vector whose reference the write may
+/// take, `idx` is below its length, and `cell` is at least as wide as a cell
+/// of `v` and starts with its bits; on the runtime's thread.
+unsafe fn write_cell<T>(v: Raw, idx: usize, cell: &T) -> Raw {
+    // SAFETY: this function's contract; the core copies one cell out of
+    // `cell`, which it does not keep.
+    unsafe { sys::ray_vec_set(v, raw::to_i64(idx), std::ptr::from_ref(cell).cast()) }
+}
 
 /// Cell `idx` of a vector payload whose cells are `T`.
 ///
@@ -301,9 +359,9 @@ impl<E: VecElem> Value<Vector<E>> {
     /// replaced. Overwrite the element with [`set`](Self::set) to clear it.
     ///
     /// A vector this value shares (a clone, a global from `get_global`) is
-    /// copied first, so the write reaches this value alone. A call refused for
-    /// a view from [`slice`](Self::slice) or an index past the end copies
-    /// nothing; a `bool`/`u8` vector is copied before the core refuses it.
+    /// copied first, so the write reaches this value alone. A shared text
+    /// vector is copied with all its text, even for one null. A refused call
+    /// copies nothing.
     ///
     /// ```
     /// use rayforce::types::{Vector, I64};
@@ -329,30 +387,22 @@ impl<E: VecElem> Value<Vector<E>> {
     /// [`ErrorCode::Range`] for an index past the end; the core's error,
     /// such as [`ErrorCode::Oom`], when it cannot copy a shared vector.
     pub fn set_null(&mut self, idx: usize) -> Result<()> {
-        let op = || format!("set_null({idx})");
-        // The core's refusals up to its range check, in its order, so these
-        // calls copy nothing; bool/u8 stay the core's.
+        let refuse = |code| Error::msg(code, format!("set_null({idx})"));
         // SAFETY: `self` is live on the runtime's thread (a `Value`'s invariant).
         let attrs = unsafe { raw::attrs(self.as_ptr()) };
-        let refused = if attrs & raw::flag(sys::RAY_ATTR_SLICE) != 0 {
-            sys::ray_err_t_RAY_ERR_TYPE
-        } else if idx >= self.len() {
-            sys::ray_err_t_RAY_ERR_RANGE
-        } else {
-            sys::ray_err_t_RAY_OK
-        };
-        Error::check_code(refused, op)?;
-        // The core's setter writes in place and leaves the copy to us.
-        // SAFETY: `self` is live and holds the reference `ray_cow` releases
-        // when it copies; it answers `self`, a copy, NULL or an error.
-        let r = unsafe { sys::unstable::ray_cow(self.as_ptr()) };
-        // SAFETY: `r` is what `ray_cow` answered for `self.as_ptr()`.
-        unsafe { self.install_mutation(r, "set_null") }?;
-        // SAFETY: after `ray_cow`, `self` holds the vector's only reference,
-        // which the in-place setter asks for; it is a vector, not a slice,
-        // and `idx` is in range (all checked above).
-        let e = unsafe { sys::ray_vec_set_null_checked(self.as_ptr(), raw::to_i64(idx), true) };
-        Error::check_code(e, op)
+        if attrs & raw::flag(sys::RAY_ATTR_SLICE) != 0 {
+            return Err(refuse(ErrorCode::Type));
+        }
+        if idx >= self.len() {
+            return Err(refuse(ErrorCode::Range));
+        }
+        // SAFETY: `self` is a live vector of `E`s whose reference is the one a
+        // growing write takes, and `idx` is in range.
+        let r =
+            unsafe { E::write_null(self.as_ptr(), idx) }.ok_or_else(|| refuse(ErrorCode::Type))?;
+        // SAFETY: `r` is `self.as_ptr()`, written in place, or what a growing
+        // write answered for it (`write_null`).
+        unsafe { self.install_mutation(r, "set_null") }
     }
 
     /// A zero-copy view of the elements in `range`, as `&v[range]` is for a
@@ -631,17 +681,8 @@ impl<E: FixedElem> Value<Vector<E>> {
             ));
         }
         // SAFETY: `self` is a live vector of `E` cells whose reference is the
-        // one a growing write takes; the core copies one cell of `E`'s width
-        // from `elem`, and `idx` is in range.
-        let r = unsafe {
-            sys::ray_vec_set(
-                self.as_ptr(),
-                raw::to_i64(idx),
-                (&raw const elem).cast::<c_void>(),
-            )
-        };
-        // A null's bits raise the vector's null flag in the core's write
-        // (RayforceDB/rayforce#2520).
+        // one a growing write takes, and `idx` is in range.
+        let r = unsafe { write_cell(self.as_ptr(), idx, &elem) };
         // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
         unsafe { self.install_mutation(r, "set") }
     }
@@ -865,10 +906,24 @@ impl<E: Copy> Chunk<E> {
 
 impl<E: FixedElem> Value<Vector<E>> {
     /// Append every element of `iter`, a [`Chunk`] at a time: one raw
-    /// append per chunk. On an error the elements of the chunks before stay
-    /// appended, and the vector stays valid.
+    /// append per chunk, into room made up front for the lower bound of the
+    /// size hint. Room made for a hint that promises too much is held until
+    /// the vector drops, possibly as a file on disk. On an error the elements
+    /// of the chunks before stay appended, and the vector stays valid.
     fn append_iter(&mut self, iter: impl IntoIterator<Item = E>) -> Result<()> {
         let mut iter = iter.into_iter();
+        let hint = iter.size_hint().0;
+        // One chunk's append makes its own room.
+        if hint > CHUNK {
+            // SAFETY: `self` is a live vector of fixed-width cells whose
+            // reference is the one a growing write takes.
+            let r = unsafe { sys::ray_vec_reserve(self.as_ptr(), raw::capacity_i64(hint)) };
+            // A hint may promise more than comes, so room the core cannot
+            // make is no failure here, though `collect`'s `with_capacity`
+            // panics on it: the appends grow the vector as they go.
+            // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+            let _ = unsafe { self.try_install(r) };
+        }
         let mut chunk = Chunk::new();
         loop {
             let more = chunk.refill(&mut iter);
@@ -935,8 +990,9 @@ impl<E: FixedElem> FromIterator<E> for Value<Vector<E>> {
     }
 }
 
-/// Appends each element, nulls included: gathered on the stack, 256 at a
-/// time, and each run appended in one write.
+/// Appends each element, nulls included: room made once for the lower bound
+/// of the iterator's size hint, then the elements gathered on the stack, 256
+/// at a time, and each run appended in one write.
 ///
 /// ```
 /// use rayforce::types::{Vector, I64};
@@ -1165,25 +1221,25 @@ impl<K: Kind> Value<K> {
     }
 
     /// Install the answer of a growing write on `self`, or answer its error as
-    /// the core classed it. A NULL answer, `ray_cow`'s failed copy, is `oom`.
-    /// On an error `self` keeps its value.
+    /// the core classed it. On an error `self` keeps its value.
     ///
     /// # Safety
-    /// `result` must be what a growing write (`ray_vec_append`, `ray_vec_set`,
-    /// `ray_list_append` and the like) or `ray_cow` answered for
-    /// `self.as_ptr()`.
+    /// `result` must be `self.as_ptr()` itself, written in place, or what a
+    /// growing write (`ray_vec_append`, `ray_vec_set`, `ray_list_append` and
+    /// the like) answered for it, or NULL, which none answers and which is
+    /// refused as `oom`.
     pub(crate) unsafe fn try_install(&mut self, result: Raw) -> Result<()> {
-        // A growing write or a copy that fails leaves its input untouched and
-        // still the caller's (core #1862), so `self` keeps its value and its
-        // reference. Only an error object is ours to free, and `check` frees it.
+        // A growing write that fails leaves its input untouched and still the
+        // caller's (core #1862), so `self` keeps its value and its reference.
+        // Only an error object is ours to free, and `check` frees it.
         if result.is_null() {
             return Err(ErrorCode::Oom.into());
         }
-        // SAFETY: `result` is the owned answer of a growing write or `ray_cow`
-        // (this function's contract), NULL excluded above.
+        // SAFETY: `result` is `self`'s own block or the owned answer of a
+        // growing write (this function's contract), NULL excluded above.
         let result = unsafe { check(result) }?;
-        // SAFETY: on success a growing write or `ray_cow` took `self`'s old
-        // reference, and `result` is the owned vector that replaces it.
+        // SAFETY: `result` carries `self`'s reference, or a growing write took
+        // that one and `result` is the owned vector that replaces it.
         unsafe { self.replace_ptr_consumed(result) };
         Ok(())
     }
@@ -1251,13 +1307,13 @@ mod tests {
         .unwrap();
     }
 
-    // ray_cow answers NULL when its copy fails to allocate.
+    // No growing write answers NULL; one that did must not install it.
     #[test]
     fn a_null_answer_is_oom_and_keeps_the_value() {
         Runtime::scope(|_rt| {
             let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
             let held = v.as_ptr();
-            // SAFETY: NULL is `ray_cow`'s answer for a failed copy.
+            // SAFETY: NULL is an answer `try_install` takes, and refuses.
             let r = unsafe { v.try_install(std::ptr::null_mut()) };
             let kept = v.as_ptr() == held;
             if !kept {

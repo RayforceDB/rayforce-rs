@@ -343,16 +343,14 @@ impl Value<Vector<Sym>> {
         let v = unsafe { owned(p) }?;
         // SAFETY: not an error, so the vector the core made, of this kind.
         let mut v: Self = unsafe { v.into_kind() };
-        for (idx, item) in items.enumerate() {
+        for item in items {
+            // Id 0 is the null symbol, whose append raises the null flag.
             let id = item.map_or(Ok(0), intern)?;
             // SAFETY: `v` is live and its reference is the one a growing write
             // takes; `id` is an `i64`, the width of a W64 cell, copied in.
             let r = unsafe { sys::ray_vec_append(v.as_ptr(), (&raw const id).cast::<c_void>()) };
             // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
             unsafe { v.install_mutation(r, "Value::try_from") }?;
-            if item.is_none() {
-                v.set_null(idx)?;
-            }
         }
         Ok(v)
     }
@@ -390,7 +388,8 @@ impl Value<Vector<Str>> {
         let v = unsafe { owned(p) }?;
         // SAFETY: not an error, so the vector the core made, of this kind.
         let mut v: Self = unsafe { v.into_kind() };
-        for (idx, item) in items.iter().enumerate() {
+        for item in items {
+            // An empty string is the null, whose append raises the null flag.
             let bytes = item.0.unwrap_or_default();
             // SAFETY: `v` is a live string vector whose reference is the one a
             // growing write takes; the core copies the `bytes.len()` bytes.
@@ -398,9 +397,6 @@ impl Value<Vector<Str>> {
                 unsafe { sys::ray_str_vec_append(v.as_ptr(), bytes.as_ptr().cast(), bytes.len()) };
             // SAFETY: `r` is what the growing write answered for `v.as_ptr()`.
             unsafe { v.install_mutation(r, "Value::try_from") }?;
-            if item.0.is_none() {
-                v.set_null(idx)?;
-            }
         }
         Ok(v)
     }

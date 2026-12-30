@@ -13,12 +13,13 @@ use crate::value::Value;
 use rayforce_sys as sys;
 
 /// The column names a table or an `update` gives, so far: a name given a
-/// second time is refused with `Domain`, as the core does not always refuse
-/// it. `ray_table_add_col`, which builds a table from columns, keeps both
-/// columns, so a read finds the first and `update` writes every one. The
-/// core's `update` refuses a name set twice only for a column the table
-/// lacks: one the table holds it writes with the first expression and
-/// drops the second (RayforceDB/rayforce#3000, point (d)).
+/// second time is refused with `Domain`, as the core by its own decision
+/// (RayforceDB/rayforce#3000) does not always refuse it.
+/// `ray_table_add_col`, which builds a table from columns, keeps both
+/// columns and leaves the check to its caller; a read finds the first and
+/// `update` writes every one. The core's `update` without `by:` refuses a
+/// name set twice only for a column the table lacks: one the table holds it
+/// writes with the first expression and drops the second.
 pub(crate) struct DistinctNames<'a>(HashSet<&'a str>);
 
 impl<'a> DistinctNames<'a> {

@@ -168,6 +168,32 @@ fn splayed_roundtrip() {
     .unwrap();
 }
 
+/// A load reads a compressed column's headers alone: the table loads over a
+/// damaged chunk directory, and a read of the whole column refuses it.
+#[test]
+fn damage_past_a_compressed_columns_headers_shows_at_the_read_not_the_load() {
+    Runtime::scope(|rt| {
+        let dir = fresh_dir("splay_damaged");
+        rt.eval(&format!(
+            "(.db.splayed.set {dir:?} (table [v] (list (* 7 (til 200000)))) {{compress: true}})"
+        ))?;
+        // The chunk directory follows the headers, and byte 96 is in it. A
+        // new file, so no mapping of the old one changes under the core.
+        let column = dir.join("v");
+        let mut bytes = std::fs::read(&column).unwrap();
+        bytes[96..128].fill(0xff);
+        std::fs::remove_file(&column).unwrap();
+        std::fs::write(&column, bytes).unwrap();
+
+        let t = Splayed::new().load(rt, &dir)?;
+        assert_eq!(t.shape(), (200_000, 1));
+        assert_eq!(t.serialize().unwrap_err().code(), ErrorCode::Corrupt);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn splayed_sym_values_roundtrip() {
     // A SYM column loaded from a splayed table must resolve to its original
@@ -460,6 +486,30 @@ fn a_csv_load_detects_the_types_unless_they_are_named() {
             .column_types(&[Elem::Str, Elem::F64, Elem::I64])
             .load(rt, &path)?;
         assert_eq!(types(&named)[0], Type::Vector(Elem::Str));
+        let _ = std::fs::remove_dir_all(&base);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A save writes a whole number of an `F64` column as `150.0`, so a load
+/// that detects the types reads the column back as `F64`.
+#[test]
+fn a_csv_save_keeps_a_whole_number_f64_column_an_f64() {
+    Runtime::scope(|rt| {
+        let base = fresh_dir("csv_whole_f64");
+        let path = base.join("t.csv");
+        let t: Value<Table> = rt
+            .eval("(table [px n] (list [150.0 -2.0] [1 2]))")?
+            .try_into()?;
+        Csv::new().save(&t, &path)?;
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "px,n\n150.0,1\n-2.0,2\n"
+        );
+        let back = Csv::new().load(rt, &path)?;
+        assert_eq!(types(&back), [Elem::F64, Elem::I64].map(Type::Vector));
+        assert_eq!(back.to_string(), t.to_string());
         let _ = std::fs::remove_dir_all(&base);
         Ok(())
     })

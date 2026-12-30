@@ -218,10 +218,11 @@ fn a_failed_end_carries_its_error() {
 }
 
 /// An ASYNC request's client gets no answer, so its end is the only record
-/// of how it failed.
+/// of how it failed beside the core's query log, which keeps the code.
 #[test]
 fn an_async_requests_end_carries_its_error() {
     Runtime::scope(|rt| {
+        rt.eval("(.sys.querylog.enable 1)")?;
         let poll = rt.poll()?;
         let ipc = poll.ipc().serve("127.0.0.1:0", &logged())?;
         let port = ipc.local_addr().port();
@@ -235,6 +236,8 @@ fn an_async_requests_end_carries_its_error() {
         assert_eq!(ended(&ends), [Ended::Failed(ErrorCode::Name)]);
         let err = ends[0].error().expect("a failed end's error");
         assert!(err.to_string().contains("no_such_name"), "{err}");
+        let logged = rt.eval("(at (.sys.querylog) 'status)")?;
+        assert_eq!(logged.to_string(), "[name]");
         Ok(())
     })
     .unwrap();
@@ -354,6 +357,26 @@ fn an_error_is_answered_and_handed_back_as_failed() {
         let reply = with_client(&poll, move || ipc::ask(port, "(no_such_name 1)"));
         assert_eq!(reply, Reply::Error("name".into()));
         assert_eq!(ended(&ipc.drain()), [Ended::Failed(ErrorCode::Name)]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A request ends when the guard hands its value over. What the core sends
+/// after that is not in the log: here an error for a deferred answer nobody
+/// gave, and for a value with no wire form, a handler under a builtin's name.
+#[test]
+fn an_answer_the_core_replaces_is_still_handed_back_as_answered() {
+    Runtime::scope(|rt| {
+        rt.bind_unary::<Sleep>("upper")?;
+        let poll = rt.poll()?;
+        let ipc = poll.ipc().serve("127.0.0.1:0", &logged())?;
+        for (request, sent) in [("(.ipc.defer 50)", "limit"), ("upper", "domain")] {
+            let port = ipc.local_addr().port();
+            let reply = with_client(&poll, move || ipc::ask(port, request));
+            assert_eq!(reply, Reply::Error(sent.into()), "{request}");
+            assert_eq!(ended(&ipc.drain()), [Ended::Answered], "{request}");
+        }
         Ok(())
     })
     .unwrap();
@@ -823,6 +846,11 @@ fn a_failed_start_removes_the_guard_and_its_hooks() {
             .serve(held.local_addr().unwrap(), &logged())
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Io, "{err}");
+        assert_eq!(
+            support::io_kind(&err),
+            Some(std::io::ErrorKind::AddrInUse),
+            "{err}"
+        );
         for name in [".serve.guard", ".ipc.on.sync", ".ipc.on.async"] {
             assert_eq!(
                 rt.get_global(name).unwrap_err().code(),
