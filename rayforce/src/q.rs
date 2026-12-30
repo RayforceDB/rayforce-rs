@@ -202,8 +202,9 @@ impl ConnectOptions {
     /// Give up on a request after `timeout`: it bounds every
     /// [`execute`](Connection::execute) and [`send`](Connection::send), and
     /// once the connection is [attached](Connection::attach), every
-    /// [`Subscription::send`]. A request that runs out of it shuts the
-    /// connection. Without one, a request waits as long as the peer takes.
+    /// [`Subscription::send`], but not a handler that send dispatches. A
+    /// request that runs out of it shuts the connection. Without one, a
+    /// request waits as long as the peer takes.
     ///
     /// It is the socket's receive and send timeout (`SO_RCVTIMEO`,
     /// `SO_SNDTIMEO`), set once the login is done; rayforce-q reads it at
@@ -1120,8 +1121,9 @@ impl Subscription {
     ///
     /// The send waits as long as the
     /// [`request_timeout`](ConnectOptions::request_timeout) the connection
-    /// was opened with, and forever without one. A send that times out closes the
-    /// connection.
+    /// was opened with, and forever without one. The deadline does not cut
+    /// short a handler this call dispatches, which runs to its end first. A
+    /// send that times out closes the connection.
     ///
     /// ```no_run
     /// // Needs a q process listening on port 5010.
