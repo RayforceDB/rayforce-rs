@@ -6,10 +6,10 @@
 //!
 //! The server evaluates one request at a time, on the loop's thread. A
 //! request that runs for minutes holds every other client for minutes, and
-//! in an RDB that includes the writer pushing on the Q wire. The core stops a
-//! request only when its own client sends a cancel; nothing stops one that
-//! runs too long, or whose client has gone. This module does both from the
-//! outside, with no change to the core:
+//! in an RDB that includes the writer pushing on the Q wire. By default the
+//! core stops a request only when its own client sends a cancel; nothing stops
+//! one that runs too long, or whose client has gone. This module does both
+//! from the outside, with no change to the core:
 //!
 //! - It installs `.ipc.on.sync` and `.ipc.on.async`, which the core calls with
 //!   each request's payload in place of evaluating it. The core takes a hook
