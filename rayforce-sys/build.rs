@@ -115,9 +115,10 @@ const INTERNAL_FNS: &[&str] = &[
     // src/store/serde.h — payload size `ray_ser` will emit (excluding the IPC header;
     // <= 0 on failure). Paired with the `ray_ipc_header_t` type below.
     "ray_serde_size",
-    // src/store/serde.h — the code of the encoded column whose decode failed the last
-    // size pass (NULL when none did), and its reset, called before the pass.
-    "ray_serde_fail_code",
+    // src/store/serde.h — the failure the last size pass left, an encoded column's
+    // decode or a function with no name, as an owned error (NULL when it left none),
+    // and its reset, called before the pass.
+    "ray_serde_fail_error",
     "ray_serde_fail_clear",
     // src/lang/format.h — a type's name, as `ray_ser`'s refusals spell it
     "ray_type_name",

@@ -14,7 +14,7 @@ use crate::types::Type;
 use crate::types::U8;
 use crate::types::{Any, Kind, Vector};
 use rayforce_sys as sys;
-use std::ffi::{c_int, CStr, CString};
+use std::ffi::c_int;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
@@ -605,24 +605,16 @@ impl<K: Kind> Value<K> {
     /// message, read from what this size pass left behind. Not a retry through `serialize`:
     /// a failed decode can be transient (`oom`), and a retry that succeeds builds the frame.
     fn size_refusal(&self, payload: i64) -> error::Error {
-        // SAFETY: on the runtime's thread, straight after the size pass whose thread-local
-        // fail code this reads: a static NUL-terminated code, or NULL.
-        let fail = unsafe { sys::unstable::ray_serde_fail_code() };
-        let err = if payload < 0 && !fail.is_null() {
-            // An encoded column failed to decode, or a function has no name to go by:
-            // its code, and the message it left, copied out first because making the
-            // error overwrites the thread's message.
-            // SAFETY: on the runtime's thread; the thread's last message, or NULL.
-            let msg = unsafe { sys::ray_error_msg() };
-            let msg = if msg.is_null() {
-                CString::default()
-            } else {
-                // SAFETY: a NUL-terminated message, valid until the next error on this
-                // thread, which is made only after this copy.
-                unsafe { CStr::from_ptr(msg) }.to_owned()
-            };
-            // SAFETY: `fail` and `msg` are NUL-terminated, and `%s` is given one string.
-            unsafe { sys::ray_error(fail, c"%s".as_ptr(), msg.as_ptr()) }
+        let failed = if payload < 0 {
+            // SAFETY: on the runtime's thread, straight after the size pass, whose
+            // failure this makes an owned error of: an encoded column that did not
+            // decode, or a function with no name to go by. NULL when it left none.
+            unsafe { sys::unstable::ray_serde_fail_error() }
+        } else {
+            std::ptr::null_mut()
+        };
+        let err = if !failed.is_null() {
+            failed
         } else if payload < 0 {
             // SAFETY: two NUL-terminated literals; the format names no argument.
             unsafe {
@@ -643,8 +635,8 @@ impl<K: Kind> Value<K> {
                 )
             }
         };
-        // SAFETY: `ray_error` answers an owned error (`RAY_OOM_OBJ` at worst), which
-        // `from_obj` takes over and frees.
+        // SAFETY: an owned error in each arm (`RAY_OOM_OBJ` at worst), which `from_obj`
+        // takes over and frees.
         unsafe { error::Error::from_obj(err) }.context("frame_len")
     }
 
