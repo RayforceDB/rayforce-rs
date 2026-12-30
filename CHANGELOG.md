@@ -33,7 +33,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
 - **Breaking: the vendored core is v3.7.0 (`47cba34`), from v3.6.0
   (`518d7d1`) (#89).** `CORE_VERSION` is `3.7.0` and `.sys.build` reports it.
   rayforce-q stays at 2.7.1. The list below is a selection: more queries with
-  a helper, an `eval` or an `if` answer differently. The core's
+  a helper, an `eval`, an `if` or an `enlist` answer differently. The core's
   [3.7.0 notes](https://github.com/RayforceDB/rayforce/blob/v3.7.0/releases/3.7.0.md)
   say what to check before upgrading, and its
   [list of changes](https://github.com/RayforceDB/rayforce/blob/v3.7.0/releases/CHANGELOG-3.7.0.md)
@@ -68,24 +68,82 @@ All notable changes to `rayforce` are documented here. This project adheres to
     `F64`, where it read `I64`, and one whose `column_types` says `I64` reads
     those cells as null, with no error. Name such a column `F64`
     (RayforceDB/rayforce#3104).
-  - In a `select` without `by:`, `sum` or `count` of an aggregate counts its
-    one value once per row beside a literal output too, as it did without one:
-    over `[1 2 3 4]`, `(sum (sum v))` beside `k: 7` is 40, where it was 10
-    (RayforceDB/rayforce#3250, RayforceDB/rayforce#3349).
+  - In a `select` without `by:`, an aggregate of an aggregate counts its one
+    value once per row beside a literal or a column too, as it did alone, also
+    with arithmetic around the inner one: over `[1 2 3 4]`, beside `k: 7`,
+    `(sum (sum v))` is 40, where it was 10, `(prod (sum v))` 10000, where it
+    was 10, and `(sum (div (sum v) 3))` 12, where it was 3
+    (RayforceDB/rayforce#3250, RayforceDB/rayforce#3349,
+    RayforceDB/rayforce#3351, RayforceDB/rayforce#3403). Drop the outer
+    aggregate for the one value. Through a helper that aggregates it counts
+    once: with `g` as `(fn [x] (sum x))`, `(sum (g v))` alone is 10, where it
+    was 40. An `update` still answers 40 (RayforceDB/rayforce#3339,
+    RayforceDB/rayforce#3388).
+  - In a `select` without `by:`, a helper with an effect under an aggregate
+    runs once, not once per row, also with arithmetic around it: with `E`
+    counting its calls and adding 1, `(sum (+ 0 (E (sum v))))` is 44 after one
+    call, where it was 14 after four (RayforceDB/rayforce#3371,
+    RayforceDB/rayforce#3375, RayforceDB/rayforce#3364). For a call per row
+    write `(map E v)`. An `if` whose test is one value gives the arm taken as
+    it is (RayforceDB/rayforce#3189, RayforceDB/rayforce#3233).
+  - In a `select` without `by:`, an aggregate of a helper that gives a
+    constant is one row beside a literal, where it was one per row: with `P`
+    as `(fn [] 'abc)`, `(count (P))` beside `k: 7` is `[4]`, where it was
+    `[1 1 1 1]` (RayforceDB/rayforce#3370, RayforceDB/rayforce#3393). An
+    aggregate of an `eval` whose code calls an aggregate runs that code once,
+    where it ran per row: `(prod (eval (quote (sum v))))` over `[1 2 3 4]` is
+    10, where it was 24 (RayforceDB/rayforce#3298).
+  - A helper that starts with a `let` runs over the column at once, where it
+    ran once per cell. With `F` as
+    `(fn [x] (let y (+ x 1)) (+ y [10 20 30 40]))` over the four rows, `(F v)`
+    is `[12 23 34 45]`, where each row held a list of four, and a vector of
+    another length fails with `Length`. `(map F v)` still runs it per cell.
+    Where its `if` has an `I64` and an `F64` arm, the column can come back as
+    the other type; wrap the call in `(as 'F64 ..)` if you read it as `F64`
+    (RayforceDB/rayforce#3384, RayforceDB/rayforce#3436).
+  - Under `by:` with `where:`, an output that is a `scan`, `scan-left` or
+    `scan-right` of a column runs over the whole table before the filter, as
+    `sums` does, where it ran over the rows kept: with `g` `[1 1 2 2]` and `v`
+    `[9 2 3 4]`, `(scan + v)` where `(< v 9)` gives `[11]` and `[14 18]`,
+    where it gave `[2]` and `[5 9]`. Filter in `from:` to scan the rows kept
+    (RayforceDB/rayforce#3425). Without `by:` such an output answers, over the
+    whole table too, where it failed with `Type` (RayforceDB/rayforce#3423).
+  - An integer `scan` that wraps onto the null value stays null
+    (RayforceDB/rayforce#3237).
   - A column whose own name has a dot, `my.X`, comes before the member `X` of
-    a global dict `my`, which an aggregate read instead
-    (RayforceDB/rayforce#3139).
+    a global dict `my`, which an expression in a `select` or `update`, its
+    `where:` and `by:` included, read instead (RayforceDB/rayforce#3139).
   - `avg` and `med` of the `first`, `last`, `min` or `max` of a date, time or
     timestamp column are an `F64` beside a literal output too, where `avg`
-    gave the date and `med` failed (RayforceDB/rayforce#3273).
+    gave the date and `med` failed (RayforceDB/rayforce#3273). `sum` of the
+    `first`, `last`, `min` or `max` of a date or timestamp column fails with
+    `Type` there, as it did alone, where it gave the date. Drop the `sum`
+    (RayforceDB/rayforce#3331).
   - A query compares two constant `I64`s or timestamps exactly, where large
     neighbours compared equal: `(== 9007199254740993 9007199254740992)` kept
     every row (RayforceDB/rayforce#3279, RayforceDB/rayforce#3263).
-  - `prod` over a group whose values are all null is null in every query,
-    where some answered 1 (RayforceDB/rayforce#3217).
-  - `window` refuses `sum` and `avg` of a string, GUID or list column with
-    `Type`, where `sum` of a string column answered 0
-    (RayforceDB/rayforce#3285).
+  - `prod` over a group whose values are all null is null in every grouped
+    `select`, where one with a string, list or several keys beside an output
+    such as `(reverse v)` answered 1. A `select` without `by:` and a grouped
+    `update` still answer 1 (RayforceDB/rayforce#3217).
+  - `window` takes a quoted key, `part: 'k` or `asc: 'o`, where it ignored it
+    (RayforceDB/rayforce#3235), and a trailing `sum` or `avg` counts only the
+    rows in its frame, where a large value that had left it could still
+    distort the result (RayforceDB/rayforce#3284). It refuses `sum` and `avg`
+    of a string, GUID or list column with `Type`, where `sum` of a string
+    column answered 0 (RayforceDB/rayforce#3285).
+  - `.emb.cos-dist` and `.emb.l2-dist` are null when a coordinate is null
+    (RayforceDB/rayforce#3360), and `.emb.ann` puts such a row last with a
+    null distance, where it gave cosine distance 1.0
+    (RayforceDB/rayforce#3353). An `F32` vector against another type is
+    measured in `F64` (RayforceDB/rayforce#3343). `norm` of `[3e200 4e200]` is
+    5e200, where it was null, and of `[3e-200 4e-200]` 5e-200, where it was 0
+    (RayforceDB/rayforce#3344).
+  - `count`, `take`, `reverse` and `at` by position of a `.parquet.scan` read
+    the file's rows, where they read the descriptor: `(count scan)` is the row
+    count, where it was 1, and `(at scan 0)` the first row, where it was null.
+    `first`, `filter` and `distinct` answer too, where they failed. All but
+    `count` read the whole file (RayforceDB/rayforce#3129).
   - A table's open no longer reliably notices a symbol index that belongs to
     another copy of its symbol file. Copy, back up and restore a database
     root as a whole, never a `.sym` alone (RayforceDB/rayforce#3127). Nor does
@@ -100,7 +158,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   went out as `upper` and arrived as the receiver's `upper`
   (RayforceDB/rayforce#3062). Bind the handler under a name of its own on both
   sides, or send the name as a symbol, which the receiver looks up among its
-  own bindings.
+  own bindings. `converge`, `require` and `hconcat` are builtins since this
+  core, so a handler bound only under one of those names cannot be sent any
+  more.
   Still compiles, and does something else: a receiver that bound its own
   function under a builtin's name now runs the core's builtin for one sent by
   value, and sending such a handler fails. A peer on v3.6.0 still sends and
