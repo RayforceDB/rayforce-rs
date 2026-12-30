@@ -212,10 +212,25 @@ impl sealed::Sealed for Str {
     const ELEM: Elem = Elem::Str;
     const MARKER: &'static str = "Str";
     unsafe fn write_null(v: Raw, idx: usize) -> Option<Raw> {
+        let idx = raw::to_i64(idx);
+        // SAFETY: a live vector (this function's contract).
+        if unsafe { raw::rc(v) } == 1 {
+            // In place, which leaves the text pool alone. `ray_str_vec_set`
+            // first copies one that other vectors share, as a query's result
+            // shares its column's.
+            // SAFETY: a live string vector with one reference, which the
+            // setter asks for, and an index in range (this function's
+            // contract).
+            let written = unsafe { sys::ray_vec_set_null_checked(v, idx, true) };
+            if written == sys::ray_err_t_RAY_OK {
+                return Some(v);
+            }
+        }
+        // Shared, or a slice, which the setter refuses.
         // SAFETY: a string vector whose reference the write may take (this
         // function's contract); the core reads none of the 0 bytes at the
         // literal.
-        Some(unsafe { sys::ray_str_vec_set(v, raw::to_i64(idx), c"".as_ptr(), 0) })
+        Some(unsafe { sys::ray_str_vec_set(v, idx, c"".as_ptr(), 0) })
     }
 }
 impl VecElem for Str {}
@@ -344,7 +359,8 @@ impl<E: VecElem> Value<Vector<E>> {
     /// replaced. Overwrite the element with [`set`](Self::set) to clear it.
     ///
     /// A vector this value shares (a clone, a global from `get_global`) is
-    /// copied first, so the write reaches this value alone. A refused call
+    /// copied first, so the write reaches this value alone. A shared text
+    /// vector is copied with all its text, even for one null. A refused call
     /// copies nothing.
     ///
     /// ```

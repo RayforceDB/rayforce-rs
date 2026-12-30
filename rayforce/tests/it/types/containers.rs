@@ -690,6 +690,32 @@ fn set_null_on_an_indexed_text_vector_keeps_every_other_cell() {
     .unwrap();
 }
 
+/// A null is an empty cell, so writing one copies none of the text the vector
+/// shares with the column it was taken from.
+#[test]
+fn set_null_on_a_query_result_copies_no_text() {
+    let rows: Vec<String> = (0..10_000).map(|i| format!("{i:0100}")).collect();
+    Runtime::scope(|rt| {
+        let column: Value<Vector<Str>> = rows
+            .iter()
+            .map(|s| string(s))
+            .collect::<Vec<_>>()
+            .try_into()?;
+        rt.set_global("shared_text", &column)?;
+        let mut few: Value<Vector<Str>> = rt.eval("(take shared_text 3)")?.try_into()?;
+        let allocated = || i64::try_from(&rt.eval("(at (.sys.mem) 'bytes-allocated)")?);
+        let before = allocated()?;
+        few.set_null(0)?;
+        let grown = allocated()? - before;
+        assert!(grown < 100_000, "one null allocated {grown} bytes");
+        assert_eq!(few.get(0)?, Some(None));
+        assert_eq!(few.get(1)?, Some(Some(TextBuf::from(rows[1].as_str()))));
+        assert_eq!(column.get(0)?, Some(Some(TextBuf::from(rows[0].as_str()))));
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn set_null_on_a_global_leaves_the_environment() {
     Runtime::scope(|rt| {
