@@ -169,9 +169,9 @@ impl Clock for Monotonic {
 #[non_exhaustive]
 pub enum Ended {
     /// Evaluated, and its value handed to the core to send. The core can
-    /// still send an error instead, which is not seen here: `limit` when its
-    /// own time limit or an `.ipc.defer` ran out, `domain` for a value it
-    /// cannot serialize.
+    /// still send an error instead, which is not seen here, such as `limit`
+    /// when its own time limit or an `.ipc.defer` ran out, or `domain` for a
+    /// value it cannot serialize.
     Answered,
     /// Evaluated to an error, which was sent back. A cancel is not one of these.
     Failed(ErrorCode),
@@ -367,9 +367,8 @@ impl ServeOptions {
     ///
     /// It is this server's own: a [`q::Wire::serve`](crate::q::Wire::serve)
     /// on the same runtime may ask for another, or for none. A listener that
-    /// Rayfall opens, with `.sys.listen`, takes the runtime's password, which
-    /// is the first q server's, or this one while there is no q server, at
-    /// each client it accepts, so a server served later can change it.
+    /// Rayfall opens with `.sys.listen` has none of its own, and
+    /// [`Wire::serve`] says which it takes.
     ///
     /// `serve` checks it as the core would, before anything listens: a NUL
     /// byte, which would end it early, and an empty password, which the core
@@ -606,7 +605,8 @@ impl Wire<'_> {
     ///   listen on it, such as a port another socket holds on the same
     ///   address, or on `0.0.0.0` against a specific one such as
     ///   `127.0.0.1`, or an address that is not this host's.
-    ///   [`Error::get_ref`] is the [`std::io::Error`], such as `AddrInUse`.
+    ///   For a refused listen, [`Error::get_ref`] is the [`std::io::Error`],
+    ///   such as `AddrInUse`.
     /// - [`ErrorCode::Other`]: this process already serves IPC through
     ///   here, because the core's hooks are one per process; the event loop
     ///   is closed, from step 1 of the runtime's
