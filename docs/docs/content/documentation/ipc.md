@@ -293,8 +293,10 @@ fn main() -> rayforce::Result<()> {
 
 Once the peer is gone, `send` and `execute` on the subscription fail with
 `ErrorCode::Io`, as an `ipc::Connection`'s calls do; connect and attach again to carry
-on. A send that outlives the request timeout the connection was opened with
-closes it, and fails with `ErrorCode::Io` too.
+on. A send whose answer has not come by the request timeout the connection was
+opened with closes it, and fails with `ErrorCode::Io` too. A handler the send
+dispatches meanwhile runs to its end first, and an answer that has come by then
+still counts.
 
 /// note | A peer that goes silent
 
