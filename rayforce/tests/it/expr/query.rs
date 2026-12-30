@@ -7,7 +7,7 @@
 
 // `col` here is the query builder's; the test helper reads a result column.
 use crate::common::col as column;
-use rayforce::expr::{col, sum, Expr, Operation, Order};
+use rayforce::expr::{call, col, sum, Expr, Operation, Order};
 use rayforce::text::sym;
 use rayforce::types::{Sym, Table, Vector, F64, I64};
 use rayforce::{columns, row, ErrorCode, Runtime, Value};
@@ -288,6 +288,29 @@ fn an_output_reads_the_outputs_written_before_it() {
         Ok(())
     })
     .unwrap();
+}
+
+/// The function a `call` names is looked up past an earlier output of its
+/// name, which a `col` of that name reads; a column of its name hides it.
+#[test]
+fn a_call_is_not_answered_by_an_earlier_output() -> rayforce::Result<()> {
+    Runtime::scope(|rt| {
+        rt.eval("(set twice (fn [x] (* x 2)))")?;
+        let t = Value::table(["x"], [[1i64, 2, 3]])?;
+        let r = t
+            .select()
+            .agg("twice", col("x"))
+            .agg("called", call("twice", [col("x")]))
+            .agg("read", col("twice"))
+            .execute()?;
+        assert_eq!(r.column("called")?.to_string(), "[2 4 6]");
+        assert_eq!(r.column("read")?.to_string(), "[1 2 3]");
+
+        let t = Value::table(["x", "twice"], [[1i64, 2, 3], [7, 8, 9]])?;
+        let hidden = t.select().agg("r", call("twice", [col("x")]));
+        assert_eq!(hidden.execute().unwrap_err().code(), ErrorCode::Type);
+        Ok(())
+    })
 }
 
 #[test]

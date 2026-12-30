@@ -34,8 +34,8 @@
 //! [`Update`], [`col`] names a column of the table, else a
 //! **Global**, else a builtin, and in a [`Select`] an output written before
 //! it first of all, as [`col`] says; outside one, in [`Expr::execute`], a
-//! **Global** or a builtin. [`call`] names the function it calls the same
-//! way. A name taken from user input can therefore read any **Global** or
+//! **Global** or a builtin. [`call`] looks its function up by a rule of its
+//! own. A name taken from user input can therefore read any **Global** or
 //! call any builtin: pass user values as **Literals**, as [`col`] explains.
 //!
 //! # Literals
@@ -629,11 +629,15 @@ pub fn lit(v: impl Into<Expr>) -> Expr {
 ///
 /// # Names are code
 ///
-/// The core resolves `name` when the query runs, as it resolves a [`col`]:
-/// a column, else a **Global**, else a builtin. A name taken from user input
-/// can therefore invoke any builtin, file and IPC builtins included. Call
-/// only names your code chooses, and pass user-supplied values as arguments
-/// through `lit`, [`sym`] or [`string`].
+/// The core resolves `name` when the query runs. Unlike a [`col`], an output
+/// of the `select` written earlier does not come first: a **Global** or a
+/// builtin of that name is called. A column named as a **Global** function
+/// does hide it, and the call fails with
+/// [`ErrorCode::Type`](crate::ErrorCode::Type).
+///
+/// A name taken from user input can therefore invoke any builtin, file and
+/// IPC builtins included. Call only names your code chooses, and pass
+/// user-supplied values as arguments through `lit`, [`sym`] or [`string`].
 ///
 /// ```
 /// use rayforce::expr::col;
