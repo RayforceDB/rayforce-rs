@@ -13,14 +13,13 @@ All notable changes to `rayforce` are documented here. This project adheres to
   second of the two was refused with `Nyi`, because the core kept one of each
   per runtime (RayforceDB/rayforce#2601). Two q servers still share them, and
   one that asks for another is still refused, now naming
-  RayforceDB/rayforce-q#80. A connection made out of the runtime that asks for
-  no `read_only` of its own takes the first q server's, or the native server's
-  when there is no q server: beside a read-only native server and a writable q
-  server it is writable. `ipc::Wire::serve` has the table. A port Rayfall
-  opens with `.sys.listen` follows the same rule, for its password too, so a
-  server served later can open it up: open it after the last server. A raw
-  `ray_poll_auth_set` or `ray_poll_set_restricted` of `rayforce-sys` no longer
-  reaches a native server already served; `ray_poll_listener_auth_set` does.
+  RayforceDB/rayforce-q#80. A connection made out of the runtime that sets
+  no `read_only`, and a port Rayfall opens with `.sys.listen`, take the
+  runtime's setting, the port its password too (RayforceDB/rayforce#3483): the
+  first q server's, or the native server's while there is no q server. Beside a
+  read-only native server and a writable q server they are writable, and a
+  server served later can open such a port up, so open it after the last
+  server. `ipc::Wire::serve` has the table.
 - **`ipc::ConnectOptions::keepalive` sets how a native connection notices a
   peer that vanished (#89).** It takes the `Keepalive` the q wire's options
   take, `Auto`, `Off` or `Budget(duration)`, now also at `ipc::Keepalive`. A
@@ -178,6 +177,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
   shared vector themselves, and write a null. `unstable::ray_serde_fail_code`
   is gone for `ray_serde_fail_error`, which answers the failure as an owned
   error, its message included.
+- **Breaking, in `rayforce-sys`: a raw `ray_poll_auth_set` or
+  `ray_poll_set_restricted` no longer reaches a native server already served
+  (#89).** Still compiles, and does something else: the server keeps the
+  password and read-only setting it was served with, with no error, so one
+  served without a password stays open. Set `password` and `read_only` in
+  `ipc::ServeOptions`. To change them on a running server, for the clients
+  it accepts from then on, call `ray_poll_listener_auth_set` with the
+  listener's `id` from `(.sys.listeners)`.
 - **A server that cannot listen keeps the OS error (#89).** The error of
   `ipc::Wire::serve` and of `q::Wire::serve` for a port in use is still `Io`,
   and `get_ref` now reaches a `std::io::Error` of the kind `AddrInUse`, where
