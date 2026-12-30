@@ -175,7 +175,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   `ray_ipc_close_serial` are at the crate root, from `unstable` (#89).** The
   core's public header declares them now (RayforceDB/rayforce#2628).
   `unstable::ray_cow` is gone: `ray_vec_set` and `ray_str_vec_set` copy a
-  shared vector themselves, and write a null.
+  shared vector themselves, and write a null. `unstable::ray_serde_fail_code`
+  is gone for `ray_serde_fail_error`, which answers the failure as an owned
+  error, its message included.
 - **A native server that cannot listen keeps the OS error (#89).** The error
   of `ipc::Wire::serve` for a port in use is still `Io`, and `get_ref` now
   reaches a `std::io::Error` of the kind `AddrInUse`, where the reason was

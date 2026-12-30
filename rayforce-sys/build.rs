@@ -307,9 +307,9 @@ fn main() {
     println!("cargo:root={}", core.display());
 
     // --- bindgen ---
-    // The public header into the crate root, the connect defaults and the
-    // private symbols into `unstable`, one run each, as bindgen writes one
-    // file per run.
+    // The public header into the crate root, the connect defaults into a
+    // private module and the private symbols into `unstable`, one run each, as
+    // bindgen writes one file per run.
     let public = bindings_builder(&include, &core)
         // `rayforce.h` reads 0.0.0 unless the version is defined before it,
         // as `make lib` defines it on the command line. The same definitions,
