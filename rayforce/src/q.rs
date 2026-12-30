@@ -949,8 +949,9 @@ impl Wire<'_> {
                 ),
             ));
         }
-        // SAFETY: `poll` is the runtime's live poll, which owns the listener
-        // the call registers, and `host` is only read (`listen_at`'s promise).
+        // SAFETY: `poll` is the runtime's live poll (`listen_at`'s promise),
+        // which owns the listener the call registers; `host` is NUL-terminated,
+        // and the call only reads it.
         self.poll.listen_at(SERVE, addr, |poll, host, port| unsafe {
             sys::q_serve_at(poll, host.as_ptr(), port.into())
         })

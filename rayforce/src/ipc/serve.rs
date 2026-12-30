@@ -722,8 +722,9 @@ impl Wire<'_> {
     /// id: the `bind` [`serve`](Self::serve) hands [`Poll::listen_on`]. An
     /// IPv6 address listens on IPv6 alone, and port 0 is the kernel's pick.
     pub(crate) fn listen(&self, addr: SocketAddr) -> Result<i64> {
-        // SAFETY: `poll` is the runtime's live poll, which owns the listener
-        // the call registers, and `host` is only read (`listen_at`'s promise).
+        // SAFETY: `poll` is the runtime's live poll (`listen_at`'s promise),
+        // which owns the listener the call registers; `host` is NUL-terminated,
+        // and the call only reads it.
         self.poll.listen_at(API, addr, |poll, host, port| unsafe {
             sys::ray_ipc_listen_at(poll, host.as_ptr(), port)
         })

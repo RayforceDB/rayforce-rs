@@ -37,9 +37,9 @@ pub(crate) mod sealed {
         /// The marker's name, for `Debug`.
         const MARKER: &'static str;
 
-        /// Store this type's null in element `idx` of `v`: the answer of the
-        /// core's growing write, or `None`, `v` untouched, where a vector
-        /// holds no null (`B8` and `U8`).
+        /// Store this type's null in element `idx` of `v`: `v` itself, written
+        /// in place, or the answer of the core's growing write. `None`, `v`
+        /// untouched, where a vector holds no null (`B8` and `U8`).
         ///
         /// # Safety
         /// `v` is a live vector of this type whose reference the write may
@@ -400,7 +400,8 @@ impl<E: VecElem> Value<Vector<E>> {
         // growing write takes, and `idx` is in range.
         let r =
             unsafe { E::write_null(self.as_ptr(), idx) }.ok_or_else(|| refuse(ErrorCode::Type))?;
-        // SAFETY: `r` is what the growing write answered for `self.as_ptr()`.
+        // SAFETY: `r` is `self.as_ptr()`, written in place, or what a growing
+        // write answered for it (`write_null`).
         unsafe { self.install_mutation(r, "set_null") }
     }
 
@@ -1223,9 +1224,10 @@ impl<K: Kind> Value<K> {
     /// the core classed it. On an error `self` keeps its value.
     ///
     /// # Safety
-    /// `result` must be what a growing write (`ray_vec_append`, `ray_vec_set`,
-    /// `ray_list_append` and the like) answered for `self.as_ptr()`, or NULL,
-    /// which none answers and which is refused as `oom`.
+    /// `result` must be `self.as_ptr()` itself, written in place, or what a
+    /// growing write (`ray_vec_append`, `ray_vec_set`, `ray_list_append` and
+    /// the like) answered for it, or NULL, which none answers and which is
+    /// refused as `oom`.
     pub(crate) unsafe fn try_install(&mut self, result: Raw) -> Result<()> {
         // A growing write that fails leaves its input untouched and still the
         // caller's (core #1862), so `self` keeps its value and its reference.
@@ -1233,11 +1235,11 @@ impl<K: Kind> Value<K> {
         if result.is_null() {
             return Err(ErrorCode::Oom.into());
         }
-        // SAFETY: `result` is the owned answer of a growing write (this
-        // function's contract), NULL excluded above.
+        // SAFETY: `result` is `self`'s own block or the owned answer of a
+        // growing write (this function's contract), NULL excluded above.
         let result = unsafe { check(result) }?;
-        // SAFETY: on success a growing write took `self`'s old reference, and
-        // `result` is the owned vector that replaces it.
+        // SAFETY: `result` carries `self`'s reference, or a growing write took
+        // that one and `result` is the owned vector that replaces it.
         unsafe { self.replace_ptr_consumed(result) };
         Ok(())
     }
