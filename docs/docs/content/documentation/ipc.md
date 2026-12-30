@@ -476,7 +476,8 @@ A native server has its own password and its own `read_only`. The q servers of
 a runtime share one of each: the first sets them, and a later one that asks
 for another is refused with `ErrorCode::Nyi` until rayforce-q keeps them per
 server
-([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80)).
+([RayforceDB/rayforce-q#80](https://github.com/RayforceDB/rayforce-q/issues/80),
+which [rayforce-q#107](https://github.com/RayforceDB/rayforce-q/pull/107) fixes).
 So one runtime can take writes from a q publisher and serve native clients
 read-only, each with a password of its own:
 
@@ -503,7 +504,9 @@ two servers above, a connection that has to be read-only asks for it.
 A port a script opens with `.sys.listen` follows the same table, for its
 password too, and at each client it accepts: a server served later with no
 password, or a writable one, can open that port up. Open it after the last
-server.
+server. A password and role of its own for such a port, and for a dialled
+connection, is
+[RayforceDB/rayforce#3483](https://github.com/RayforceDB/rayforce/issues/3483).
 
 A connection sets its own, which protects the program from what its peer
 pushes, whether the runtime serves or not:
