@@ -604,6 +604,11 @@ fn a_refused_set_null_on_a_clone_copies_nothing() {
         let err = b.set_null(3).unwrap_err();
         assert_eq!(err.code(), ErrorCode::Range, "{err}");
         assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
+        let a = Value::<Vector<B8>>::from([true]);
+        let mut b = a.clone();
+        let err = b.set_null(0).unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Type, "{err}");
+        assert_eq!(a.ref_count(), 2, "the refused call detached the clone");
         Ok(())
     })
     .unwrap();
@@ -643,6 +648,43 @@ fn set_null_on_an_indexed_text_vector_leaves_no_trace_of_the_old_text() {
         assert_eq!(found("(.idx.has? strs)")?, "true");
         assert_eq!(found("(map nil? strs)")?, "[false false false]");
         assert_eq!(found("(map nil? syms)")?, "[false false false]");
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// A null written to a text vector that carries a hash index, held alone or
+/// shared: the index goes, `find` answers from the cells, and dropping the
+/// index afterwards puts back no old text (RayforceDB/rayforce#3394).
+#[test]
+fn set_null_on_an_indexed_text_vector_keeps_every_other_cell() {
+    const TEXT: [&str; 3] = ["a", "a string past twelve", "another one past twelve"];
+    Runtime::scope(|rt| {
+        for shared in [false, true] {
+            for null in 0..TEXT.len() {
+                let mut v: Value<Vector<Str>> = rt
+                    .eval(&format!("(.idx.hash {TEXT:?})").replace(',', ""))?
+                    .try_into()?;
+                let other = shared.then(|| v.clone());
+                v.set_null(null)?;
+                drop(other);
+                // Text in fresh blocks, over any the write let go of.
+                let _fresh: Vec<Value<Vector<Str>>> = (0..64)
+                    .map(|_| [string("################################"); 8].try_into())
+                    .collect::<rayforce::Result<_>>()?;
+                rt.set_global("written", &v)?;
+                let dropped: Value<Vector<Str>> = rt.eval("(.idx.drop written)")?.try_into()?;
+                for (i, text) in TEXT.into_iter().enumerate() {
+                    let case = format!("shared {shared}, null {null}, cell {i}");
+                    let want = (i != null).then(|| TextBuf::from(text));
+                    assert_eq!(v.get(i)?, Some(want.clone()), "{case}");
+                    assert_eq!(dropped.get(i)?, Some(want), "{case}, dropped");
+                    let found = rt.eval(&format!("(find written {text:?})"))?;
+                    let at = (i != null).then(|| i64::try_from(i).unwrap());
+                    assert_eq!(Option::<i64>::try_from(found)?, at, "{case}, find");
+                }
+            }
+        }
         Ok(())
     })
     .unwrap();

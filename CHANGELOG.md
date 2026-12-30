@@ -108,6 +108,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
 - **Breaking, in `rayforce-sys`: `ray_ser`, `ray_ipc_handle_serial` and
   `ray_ipc_close_serial` are at the crate root, from `unstable` (#89).** The
   core's public header declares them now (RayforceDB/rayforce#2628).
+  `unstable::ray_cow` is gone: `ray_vec_set` and `ray_str_vec_set` copy a
+  shared vector themselves, and write a null.
 - **`extend` of a fixed-width vector makes room once (#89).** It reserves the
   lower bound of the iterator's size hint before it appends, as `Vec` does,
   where the vector grew by doubling and copied what it held each time.

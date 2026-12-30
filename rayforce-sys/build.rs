@@ -73,7 +73,6 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
     "core/poll.h",
     "core/sock.h",
     "lang/env.h",
-    "mem/heap.h",
     "store/enccol.h",
     "lang/format.h",
 ];
@@ -160,14 +159,6 @@ const INTERNAL_FNS: &[&str] = &[
     // local holding the lambda under its generated name would then get the
     // user's global of that name deleted.
     "ray_env_get_global",
-    // src/mem/heap.h — copy a shared block before an in-place write. Answers
-    // its argument when the caller holds the only reference or the block is an
-    // arena block; otherwise a copy, releasing one reference of the argument.
-    // A failed copy answers NULL or an error object, and the argument keeps
-    // its reference. `set_null` needs it: the public `ray_str_vec_set` leaves
-    // an attached index on a text vector it copied, and dropping that index
-    // later puts back the string pool the copy has given up.
-    "ray_cow",
     // src/store/enccol.h — test hook: the nth allocation inside an encoded column's
     // decode or materialization fails with `oom`, a transient failure (0 disarms).
     // Compiled into every core flavour; the safe crate's tests arm it, and
