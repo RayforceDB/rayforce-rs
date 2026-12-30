@@ -150,7 +150,7 @@ All notable changes to `rayforce` are documented here. This project adheres to
     another copy of its symbol file. Copy, back up and restore a database
     root as a whole, never a `.sym` alone (RayforceDB/rayforce#3127). Nor does
     it check a compressed column's chunk directory: damage there fails with
-    `Corrupt` when the column is read, not at the load.
+    `Corrupt` when the column is read, not at the load, or is not noticed.
 - **Breaking: a builtin sent by value is the builtin at the other end, and a
   handler bound only under a builtin's name cannot be sent (#89).** A function
   goes on the wire, and through `Value::serialize`, by name. A builtin's name

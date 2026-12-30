@@ -177,8 +177,9 @@ impl Splayed {
     /// allocate the string that carries a path.
     ///
     /// A load reads a compressed column's headers, not its chunks: damage
-    /// there fails with [`ErrorCode::Corrupt`] when the column is read, or
-    /// is not noticed.
+    /// there fails with [`ErrorCode::Corrupt`] when the column is read, is
+    /// not noticed, or crashes the process. Load only files you trust to be
+    /// whole.
     pub fn load(&self, _rt: &Runtime, dir: impl AsRef<Path>) -> Result<Value<Table>> {
         self.load_at(dir.as_ref())
     }
