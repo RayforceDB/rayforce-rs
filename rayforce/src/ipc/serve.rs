@@ -368,7 +368,8 @@ impl ServeOptions {
     /// It is this server's own: a [`q::Wire::serve`](crate::q::Wire::serve)
     /// on the same runtime may ask for another, or for none. A listener that
     /// Rayfall opens, with `.sys.listen`, takes the runtime's password, which
-    /// is the first q server's, or this one while there is no q server.
+    /// is the first q server's, or this one while there is no q server, at
+    /// each client it accepts, so a server served later can change it.
     ///
     /// `serve` checks it as the core would, before anything listens: a NUL
     /// byte, which would end it early, and an empty password, which the core
@@ -433,8 +434,8 @@ impl ServeOptions {
     ///
     /// For the clients this server accepts, the setting is its own, whatever
     /// a q server on the same runtime asks for. While there is no q server
-    /// it also reaches the connections made out of the runtime, as
-    /// [`Wire::serve`] says.
+    /// it also reaches the connections made out of the runtime and a
+    /// listener opened with `.sys.listen`, as [`Wire::serve`] says.
     ///
     /// The core's `storage/ipc.md` has the IPC rule, in "-U (password +
     /// restricted mode)" and "Errors with the server's frames". rayforce-q's
@@ -563,6 +564,11 @@ impl Wire<'_> {
     /// was made. A server that was closed or dropped still counts, and of two
     /// native servers, the second served after the first was dropped, the
     /// later one does.
+    ///
+    /// A listener Rayfall opens with `.sys.listen` follows the same rule, for
+    /// its password too, and at each client it accepts. So while no q server
+    /// has been served, a later server with no password, or a writable one,
+    /// opens that port up. Open such a port after the last server.
     ///
     /// # Examples
     ///

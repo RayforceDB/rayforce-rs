@@ -495,14 +495,15 @@ Runtime::scope(|rt| {
 
 A server's `read_only` also reaches the connections the runtime opens after
 it, an `ipc::Connection`, an attached q connection, and Rayfall's `.ipc.open`
-and `.q.connect`: there it restricts what the peer pushes back. One that sets
-no `read_only` of its own takes the q server's, or the native server's while no
-q server has been served; the
+and `.q.connect`: there it restricts what the peer pushes back. The
 [`ipc::Wire::serve` documentation](https://docs.rs/rayforce/2/rayforce/ipc/struct.Wire.html#connections-out-of-the-runtime)
-has a table of each case.
+has a table of what one that sets no `read_only` of its own takes. So with the
+two servers above, a connection that has to be read-only asks for it.
 
-So with the two servers above, a connection that has to be read-only asks for
-it.
+A port a script opens with `.sys.listen` follows the same table, for its
+password too, and at each client it accepts: a server served later with no
+password, or a writable one, can open that port up. Open it after the last
+server.
 
 A connection sets its own, which protects the program from what its peer
 pushes, whether the runtime serves or not:

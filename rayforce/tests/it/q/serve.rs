@@ -463,6 +463,41 @@ fn a_native_and_a_q_server_each_keep_their_own_access() {
     }
 }
 
+/// A port Rayfall opens has no access of its own. It takes the native
+/// server's, then the q server's once one is served, for the clients it
+/// accepts from then on: here a password and read-only, then neither.
+#[test]
+fn a_q_server_served_later_opens_a_port_rayfall_opened() {
+    Runtime::scope(|rt| {
+        let poll = rt.poll()?;
+        let strict = rayforce::ipc::ServeOptions::default()
+            .password("native")
+            .read_only(true);
+        let _server = poll.ipc().serve("127.0.0.1:0", &strict)?;
+        let port = free_port(Q_SERVE_PORTS);
+        rt.eval(&format!("(.sys.listen \"127.0.0.1:{port}\")"))?;
+
+        let write = |password: Option<&'static str>| {
+            with_client(&poll, move || {
+                let mut client = support::ipc::login(port, password)?;
+                support::ipc::send(&mut client, "(do (set n 1) 1)");
+                Some(support::ipc::reply(&mut client))
+            })
+        };
+        assert_eq!(write(None), None, "no password");
+        let refused = Some(support::ipc::Reply::Error("access".into()));
+        assert_eq!(write(Some("native")), refused);
+
+        let open = q::ServeOptions::default();
+        let _listener = poll
+            .q()
+            .serve(("127.0.0.1", free_port(Q_SERVE_PORTS)), &open)?;
+        assert_eq!(write(None), Some(support::ipc::Reply::Long(1)));
+        Ok(())
+    })
+    .unwrap();
+}
+
 fn each_wire_keeps_its_own_access(native_first: bool, native_read_only: bool) {
     let case = format!("native first {native_first}, native read-only {native_read_only}");
     Runtime::scope(|rt| {

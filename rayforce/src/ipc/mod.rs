@@ -284,10 +284,8 @@ impl ConnectOptions {
     /// when it is made, so `connect` sets the flag for that moment and puts
     /// back the one it found.
     ///
-    /// With none set, a connection is read-only if the runtime's q server is,
-    /// or, while no q server has been served, if its native server is: the
-    /// table on [`Wire::serve`](Wire#connections-out-of-the-runtime) has each
-    /// case.
+    /// With none set, it takes the runtime's, which the table on
+    /// [`Wire::serve`](Wire#connections-out-of-the-runtime) gives.
     ///
     /// ```
     /// use rayforce::ipc::ConnectOptions;

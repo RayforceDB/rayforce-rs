@@ -253,10 +253,9 @@ impl ConnectOptions {
     /// says: `attach` sets the runtime's flag for that moment, where
     /// rayforce-q copies it, and puts back the one it found.
     ///
-    /// With none set, a connection is read-only if the runtime's q server is,
-    /// or, while no q server has been served, if its native server is: the
-    /// table on [`ipc::Wire::serve`](crate::ipc::Wire#connections-out-of-the-runtime)
-    /// has each case.
+    /// With none set, it takes the runtime's, which the table on
+    /// [`ipc::Wire::serve`](crate::ipc::Wire#connections-out-of-the-runtime)
+    /// gives.
     ///
     /// ```
     /// use rayforce::q::ConnectOptions;
@@ -835,8 +834,7 @@ impl ServeOptions {
     /// read-only peer's bare string of source text is refused, and so is a
     /// builtin that writes or reaches out; reads and queries run.
     /// [`ipc::ServeOptions::read_only`](crate::ipc::ServeOptions::read_only)
-    /// has the table of what it does on each wire. The first q server's
-    /// setting is the runtime's, as its password is, so it also reaches the
+    /// has the table of what it does on each wire. It also reaches the
     /// connections made out of the runtime, as [`Wire::serve`] says.
     #[must_use]
     pub fn read_only(mut self, read_only: bool) -> Self {
@@ -868,11 +866,9 @@ impl Wire<'_> {
     ///
     /// # Connections out of the runtime
     ///
-    /// A connection made out of the runtime that sets no `read_only` of its
-    /// own takes the q server's, whatever a native server's is: beside a
-    /// read-only native server and a writable q server it is writable. The
-    /// table on [`ipc::Wire::serve`](crate::ipc::Wire#connections-out-of-the-runtime)
-    /// has each case.
+    /// What a connection made out of the runtime, or a listener opened with
+    /// `.sys.listen`, runs under is in the table on
+    /// [`ipc::Wire::serve`](crate::ipc::Wire#connections-out-of-the-runtime).
     ///
     /// # Examples
     ///

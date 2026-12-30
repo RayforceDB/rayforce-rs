@@ -16,7 +16,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   RayforceDB/rayforce-q#80. A connection made out of the runtime that asks for
   no `read_only` of its own takes the first q server's, or the native server's
   when there is no q server: beside a read-only native server and a writable q
-  server it is writable. `ipc::Wire::serve` has the table. A raw
+  server it is writable. `ipc::Wire::serve` has the table. A port Rayfall
+  opens with `.sys.listen` follows the same rule, for its password too, so a
+  server served later can open it up: open it after the last server. A raw
   `ray_poll_auth_set` or `ray_poll_set_restricted` of `rayforce-sys` no longer
   reaches a native server already served; `ray_poll_listener_auth_set` does.
 - **`ipc::ConnectOptions::keepalive` sets how a native connection notices a
