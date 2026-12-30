@@ -427,7 +427,7 @@ impl bindgen::callbacks::ParseCallbacks for FnAttrs {
 /// 1. `RAYFORCE_SRC` — an explicit checkout, for building the bindings against
 ///    an unreleased core.
 /// 2. `vendor/rayforce` — the submodule shipped inside this crate, pinned to
-///    [`CORE_VERSION`]. Present both in a git checkout (once submodules are
+///    [`CORE_COMMIT`]. Present both in a git checkout (once submodules are
 ///    initialized) and in the `.crate` published to crates.io.
 fn core_src_dir() -> PathBuf {
     println!("cargo:rerun-if-env-changed=RAYFORCE_SRC");
