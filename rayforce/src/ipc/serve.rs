@@ -724,23 +724,11 @@ impl Wire<'_> {
     /// id: the `bind` [`serve`](Self::serve) hands [`Poll::listen_on`]. An
     /// IPv6 address listens on IPv6 alone, and port 0 is the kernel's pick.
     pub(crate) fn listen(&self, addr: SocketAddr) -> Result<i64> {
-        let poll = self.poll.live_ptr(API)?;
-        let host =
-            CString::new(addr.ip().to_string()).map_err(|e| Error::nul("host contains NUL", e))?;
-        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
-        // thread), which owns the listener the call registers; `host` is
-        // NUL-terminated and outlives the call, which only reads it.
-        let id = unsafe { sys::ray_ipc_listen_at(poll, host.as_ptr(), addr.port()) };
-        if id < 0 {
-            // Read first: the formatting below allocates, which may set it.
-            let os = std::io::Error::last_os_error();
-            return Err(Error::caused(
-                ErrorCode::Io,
-                format!("{API}: could not listen on {addr}"),
-                os,
-            ));
-        }
-        Ok(id)
+        // SAFETY: `poll` is the runtime's live poll, which owns the listener
+        // the call registers, and `host` is only read (`listen_at`'s promise).
+        self.poll.listen_at(API, addr, |poll, host, port| unsafe {
+            sys::ray_ipc_listen_at(poll, host.as_ptr(), port)
+        })
     }
 }
 

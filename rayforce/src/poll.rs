@@ -22,7 +22,7 @@
 //! ```
 
 use std::cell::Cell;
-use std::ffi::{c_char, CString};
+use std::ffi::{c_char, CStr, CString};
 use std::fmt;
 use std::marker::PhantomData;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, ToSocketAddrs};
@@ -44,7 +44,8 @@ thread_local! {
     ///
     /// Guard for rayforce-q reading the poll's password and flag, not a
     /// listener's own (RayforceDB/rayforce-q#80, tracked on #89). Remove at
-    /// the rayforce-q pin bump that fixes it, with [`refuse_another`].
+    /// the rayforce-q pin bump that fixes it, with [`refuse_another`],
+    /// [`Poll::serve_poll_wide`] and [`Poll::holds_password`].
     static SERVED: Cell<Option<bool>> = const { Cell::new(None) };
 }
 
@@ -508,19 +509,22 @@ impl Poll {
             return Err(e);
         }
         if SERVED.with(Cell::get).is_none() {
-            self.set_access(access);
+            self.set_access(api, access)?;
         }
         Ok(listener)
     }
 
-    /// Set the password and the read-only flag of the poll, which the caller
-    /// has checked is live, for what has none of its own.
-    fn set_access(&self, access: &CheckedAccess) {
+    /// Set the password and the read-only flag of the poll, for what has none
+    /// of its own: a q server (RayforceDB/rayforce-q#80), and a dialled
+    /// connection and a `.sys.listen` port (RayforceDB/rayforce#3483).
+    fn set_access(&self, api: &str, access: &CheckedAccess) -> Result<()> {
+        let ptr = self.live_ptr(api)?;
         let (password, read_only) = access.as_raw();
-        // SAFETY: `self.ptr` is the runtime's live poll, on the thread the
-        // header asks for; `password` is null or NUL-terminated, and outlives
-        // the call, which copies it.
-        unsafe { sys::ray_poll_auth_set(self.ptr, password, read_only) };
+        // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on this
+        // thread); `password` is null or NUL-terminated, and outlives the
+        // call, which copies it.
+        unsafe { sys::ray_poll_auth_set(ptr, password, read_only) };
+        Ok(())
     }
 
     /// Run `listen`, which starts a q server, under `access`, naming `api`
@@ -542,12 +546,13 @@ impl Poll {
         } = access;
         self.check_current_for(api)?;
         let served = SERVED.with(Cell::get);
-        let password_differs = served.is_some() && !self.holds_password(password.as_deref());
+        let password_differs =
+            served.is_some() && !self.holds_password(api, password.as_deref())?;
         let read_only_differs = served.is_some_and(|served| served != *read_only);
         refuse_another(api, password_differs, read_only_differs)?;
         let listening = listen()?;
         if served.is_none() {
-            self.set_access(access);
+            self.set_access(api, access)?;
             SERVED.with(|s| s.set(Some(*read_only)));
         }
         Ok(listening)
@@ -576,14 +581,15 @@ impl Poll {
         connect()
     }
 
-    /// Does the poll, which the caller has checked is live, hold `password`,
-    /// or none when `None`? Asked of the core, which keeps no copy here.
-    fn holds_password(&self, password: Option<&CString>) -> bool {
-        // SAFETY: `self.ptr` is the runtime's live poll; with no password set
-        // the core accepts any credentials, a null and empty one included, and
-        // with one set it refuses those.
-        let has_none = unsafe { sys::ray_poll_auth_check(self.ptr, std::ptr::null(), 0) };
-        match password {
+    /// Does the poll hold `password`, or none when `None`? Asked of the core,
+    /// so no copy is kept here.
+    fn holds_password(&self, api: &str, password: Option<&CString>) -> Result<bool> {
+        let ptr = self.live_ptr(api)?;
+        // SAFETY: `ptr` is the runtime's live poll (`live_ptr` held on this
+        // thread); with no password set the core accepts any credentials, a
+        // null and empty one included, and with one set it refuses those.
+        let has_none = unsafe { sys::ray_poll_auth_check(ptr, std::ptr::null(), 0) };
+        Ok(match password {
             None => has_none,
             Some(password) => {
                 // The core reads the password after the first ':'.
@@ -592,10 +598,9 @@ impl Poll {
                 login.extend_from_slice(password.to_bytes());
                 // SAFETY: as above; `login` is live for its length, which
                 // the core reads and keeps no copy of.
-                !has_none
-                    && unsafe { sys::ray_poll_auth_check(self.ptr, login.as_ptr(), login.len()) }
+                !has_none && unsafe { sys::ray_poll_auth_check(ptr, login.as_ptr(), login.len()) }
             }
-        }
+        })
     }
 
     /// Listen on the first address `addr` resolves to that `bind` takes,
@@ -664,6 +669,29 @@ impl Poll {
                 format!("{api}: the address resolves to no address"),
             )
         }))
+    }
+
+    /// Listen on `addr` alone, a `bind` for [`listen_on`](Self::listen_on):
+    /// `listen` gets the runtime's live poll, the host and the port, and
+    /// answers the listener's selector id, or a negative one with the reason
+    /// in `errno`, which the error, naming `api`, has as its cause.
+    pub(crate) fn listen_at(
+        &self,
+        api: &str,
+        addr: SocketAddr,
+        listen: impl FnOnce(*mut sys::ray_poll_t, &CStr, u16) -> i64,
+    ) -> Result<i64> {
+        let ptr = self.live_ptr(api)?;
+        let host =
+            CString::new(addr.ip().to_string()).map_err(|e| Error::nul("host contains NUL", e))?;
+        let id = listen(ptr, &host, addr.port());
+        if id < 0 {
+            // Read first: the formatting below allocates, which may set it.
+            let os = std::io::Error::last_os_error();
+            let context = format!("{api}: could not listen on {addr}");
+            return Err(Error::caused(ErrorCode::Io, context, os));
+        }
+        Ok(id)
     }
 
     /// Stop `listener`, which [`listen_on`](Self::listen_on) registered on

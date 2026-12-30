@@ -286,8 +286,8 @@ fn ipv6_is_served() {
     .unwrap();
 }
 
-/// A port another socket holds is refused with `io` on both wires, the
-/// code of the socket failing.
+/// A port another socket holds is refused with `io` on both wires, and the
+/// OS error is the cause.
 #[test]
 fn a_port_in_use_is_io() {
     Runtime::scope(|rt| {
@@ -304,6 +304,10 @@ fn a_port_in_use_is_io() {
             .serve(addr, &rayforce::ipc::ServeOptions::default())
             .unwrap_err();
         assert_eq!(native.code(), ErrorCode::Io, "{native}");
+        for e in [q, native] {
+            let kind = support::io_kind(&e);
+            assert_eq!(kind, Some(std::io::ErrorKind::AddrInUse), "{e}");
+        }
         Ok(())
     })
     .unwrap();

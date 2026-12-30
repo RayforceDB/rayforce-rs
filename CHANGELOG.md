@@ -178,10 +178,10 @@ All notable changes to `rayforce` are documented here. This project adheres to
   shared vector themselves, and write a null. `unstable::ray_serde_fail_code`
   is gone for `ray_serde_fail_error`, which answers the failure as an owned
   error, its message included.
-- **A native server that cannot listen keeps the OS error (#89).** The error
-  of `ipc::Wire::serve` for a port in use is still `Io`, and `get_ref` now
-  reaches a `std::io::Error` of the kind `AddrInUse`, where the reason was
-  text alone.
+- **A server that cannot listen keeps the OS error (#89).** The error of
+  `ipc::Wire::serve` and of `q::Wire::serve` for a port in use is still `Io`,
+  and `get_ref` now reaches a `std::io::Error` of the kind `AddrInUse`, where
+  the native one gave the reason as text alone and the q one gave none.
 - **`extend` of a fixed-width vector makes room once (#89).** It reserves the
   lower bound of the iterator's size hint before it appends, as `Vec` does,
   where the vector grew by doubling and copied what it held each time.

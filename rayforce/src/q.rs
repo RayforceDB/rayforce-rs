@@ -902,8 +902,10 @@ impl Wire<'_> {
     ///   refuses too.
     /// - [`ErrorCode::Io`]: `addr` does not resolve, or rayforce-q cannot
     ///   listen on it, for reasons such as those
-    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives. rayforce-q
-    ///   also prints the reason to standard error.
+    ///   [`ipc::Wire::serve`](crate::ipc::Wire::serve) gives. For a refused
+    ///   listen, [`Error::get_ref`] is the [`std::io::Error`], such as
+    ///   `AddrInUse`. rayforce-q also prints the refusal to standard error,
+    ///   and when that print fails, the cause is the print's error.
     /// - [`ErrorCode::Other`]: the loop is closed, from step 1 of the
     ///   runtime's [teardown](crate::Runtime::scope) on, or rayforce-q
     ///   listened but its listener did not resolve.
@@ -937,7 +939,6 @@ impl Wire<'_> {
     /// [`Poll::listen_on`]. Port 0 is refused with [`ErrorCode::Nyi`], as
     /// rayforce-q does not take it.
     pub(crate) fn listen(&self, addr: SocketAddr) -> Result<i64> {
-        let poll = self.poll.live_ptr(SERVE)?;
         if addr.port() == 0 {
             return Err(Error::msg(
                 ErrorCode::Nyi,
@@ -947,19 +948,11 @@ impl Wire<'_> {
                 ),
             ));
         }
-        let host =
-            CString::new(addr.ip().to_string()).map_err(|e| Error::nul("host contains NUL", e))?;
-        // SAFETY: `poll` is the runtime's live poll (`live_ptr` held on this
-        // thread), which owns the listener the call registers; `host` is
-        // NUL-terminated and outlives the call, which only reads it.
-        let id = unsafe { sys::q_serve_at(poll, host.as_ptr(), i32::from(addr.port())) };
-        if id < 0 {
-            return Err(Error::msg(
-                ErrorCode::Io,
-                format!("{SERVE}: could not listen on {addr}"),
-            ));
-        }
-        Ok(id)
+        // SAFETY: `poll` is the runtime's live poll, which owns the listener
+        // the call registers, and `host` is only read (`listen_at`'s promise).
+        self.poll.listen_at(SERVE, addr, |poll, host, port| unsafe {
+            sys::q_serve_at(poll, host.as_ptr(), port.into())
+        })
     }
 }
 
