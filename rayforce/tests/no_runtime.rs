@@ -5,7 +5,7 @@
 //! build one.
 //!
 //! Nothing here used to fail. `ray_alloc` lazily mmaps a thread-local heap when
-//! none exists (core `heap.c:1386-1390`), so a constructor with no runtime
+//! none exists (`heap_alloc_impl`, src/mem/heap.c), so a constructor with no runtime
 //! quietly allocated into an orphan heap instead of crashing — which is why the
 //! hole survived so long.
 

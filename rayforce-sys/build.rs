@@ -26,7 +26,7 @@ use stale::remove_stale;
 use version_probe::{VersionProbe, GOAL};
 
 /// Version stamped into the vendored core at compile time. The core's Makefile
-/// normally takes the newest `vX.Y.Z` tag of its repository (`Makefile:26`),
+/// normally takes the newest `vX.Y.Z` tag of its repository (its `RAY_VERSION`),
 /// but a crate unpacked from crates.io has no git history — without this the
 /// core would report itself as `0.0.0`.
 ///
@@ -44,7 +44,7 @@ const CORE_VERSION: &str = "3.7.0";
 /// [`CORE_VERSION`]. Also checked by CI's "Check vendored core pin" step.
 ///
 /// This must be passed explicitly for the same reason as the version, and for
-/// one more: `Makefile:34` resolves it with `git rev-parse --short HEAD`, and
+/// one more: the Makefile's `GIT_HASH` is `git rev-parse --short HEAD`, and
 /// git searches *upward* from the working directory. Since the core is built
 /// under OUT_DIR, an unset value does not fall back to "unknown" — it silently
 /// reports the HEAD of whatever unrelated repository happens to enclose the
@@ -52,12 +52,11 @@ const CORE_VERSION: &str = "3.7.0";
 const CORE_COMMIT: &str = "47cba34";
 
 /// Warning flags for the vendored core build — the core's own `WARNS_BASE`
-/// (`Makefile:44`) minus `-Werror`. Consumers compile this with whatever
-/// toolchain they happen to have, and a new diagnostic from a future compiler
-/// should not be a hard failure inside someone else's dependency tree. The
-/// core's own CI is where `-Werror` belongs. (Its `WARNS`, `Makefile:59`, adds
-/// a demotion of clang's AVX10 feature-promotion warning that only matters
-/// under `-Werror`.)
+/// minus `-Werror`. Consumers compile this with whatever toolchain they happen
+/// to have, and a new diagnostic from a future compiler should not be a hard
+/// failure inside someone else's dependency tree. The core's own CI is where
+/// `-Werror` belongs. (Its `WARNS` adds a demotion of clang's AVX10
+/// feature-promotion warning that only matters under `-Werror`.)
 const CORE_WARNS: &str = "-Wall -Wextra -Wstrict-prototypes -Wno-unused-parameter";
 
 /// Core headers outside `include/` that declare [`INTERNAL_FNS`]. Private to
@@ -468,8 +467,8 @@ fn out_dir() -> PathBuf {
 /// Mirror the parts of the vendored core that `make lib` needs into
 /// `OUT_DIR/core`, and return that path.
 ///
-/// The core's Makefile builds strictly in-tree — `Makefile:271` names objects
-/// `src/<dir>/<file>.lib.o` and `Makefile:324` drops `librayforce.a` at the
+/// The core's Makefile builds strictly in-tree — `LIB_LIB_OBJ` names objects
+/// `src/<dir>/<file>.lib.o` and the `lib` target drops `librayforce.a` at the
 /// root — so running it where the sources sit would write into the crate's own
 /// directory. For a crates.io consumer that is the shared registry cache, and
 /// it is what makes `cargo package`'s verify step fail with "files added".
@@ -533,7 +532,7 @@ fn is_current(from: &Path, to: &Path) -> bool {
 
 /// Delete staged sources that no longer exist upstream. Without this, a file
 /// dropped by a core version bump would linger in OUT_DIR and still be compiled
-/// in via the Makefile's `$(wildcard src/*/*.c)` (`Makefile:221`). Only `.c` /
+/// in via the Makefile's `$(wildcard src/*/*.c)` (`LIB_SRC`). Only `.c` /
 /// `.h` are considered, so the objects and archive built here survive.
 fn prune_stale(dst: &Path, staged: &HashSet<PathBuf>) {
     for root in [dst.join("src"), dst.join("include")] {
@@ -564,7 +563,7 @@ fn walk(root: &Path, visit: &mut dyn FnMut(&Path)) {
 }
 
 /// Drop the compiled objects when the definitions passed to make change. The
-/// Makefile tracks header dependencies (`Makefile:69`) but not flag changes,
+/// Makefile tracks header dependencies (`DEPFLAGS`) but not flag changes,
 /// so a [`Flavour`] switch or a `RAY_MARCH` change is unsafe: release and
 /// debug objects, and objects built for different CPUs, share every filename,
 /// so make would archive a mixed library. Every definition passed to make
