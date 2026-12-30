@@ -168,6 +168,32 @@ fn splayed_roundtrip() {
     .unwrap();
 }
 
+/// A load reads a compressed column's headers alone: the table loads over a
+/// damaged chunk directory, and a read of the whole column refuses it.
+#[test]
+fn damage_past_a_compressed_columns_headers_shows_at_the_read_not_the_load() {
+    Runtime::scope(|rt| {
+        let dir = fresh_dir("splay_damaged");
+        rt.eval(&format!(
+            "(.db.splayed.set {dir:?} (table [v] (list (* 7 (til 200000)))) {{compress: true}})"
+        ))?;
+        // The chunk directory follows the headers, and byte 96 is in it. A
+        // new file, so no mapping of the old one changes under the core.
+        let column = dir.join("v");
+        let mut bytes = std::fs::read(&column).unwrap();
+        bytes[96..128].fill(0xff);
+        std::fs::remove_file(&column).unwrap();
+        std::fs::write(&column, bytes).unwrap();
+
+        let t = Splayed::new().load(rt, &dir)?;
+        assert_eq!(t.shape(), (200_000, 1));
+        assert_eq!(t.serialize().unwrap_err().code(), ErrorCode::Corrupt);
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn splayed_sym_values_roundtrip() {
     // A SYM column loaded from a splayed table must resolve to its original

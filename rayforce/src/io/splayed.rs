@@ -175,6 +175,10 @@ impl Splayed {
     /// refuses and for files
     /// that are not a splayed table; [`ErrorCode::Oom`] when the core cannot
     /// allocate the string that carries a path.
+    ///
+    /// A load reads a compressed column's headers, not its chunks: damage
+    /// there fails with [`ErrorCode::Corrupt`] when the column is read, or
+    /// is not noticed.
     pub fn load(&self, _rt: &Runtime, dir: impl AsRef<Path>) -> Result<Value<Table>> {
         self.load_at(dir.as_ref())
     }
