@@ -91,8 +91,7 @@ const CORE_PRIVATE_HEADERS: &[&str] = &[
 /// the build rather than passing silently.
 ///
 /// The serve guard's watcher alone uses `ray_cancel_request`, `ray_ipc_request_kind` and
-/// `ray_sock_peer_closed`; they go once the guard uses the core's own time limit and its
-/// stop on a hang-up (RayforceDB/rayforce#2505), which is #152.
+/// `ray_sock_peer_closed`; they go with RayforceDB/rayforce-rs#152.
 const INTERNAL_FNS: &[&str] = &[
     // src/lang/eval.h — evaluate an already-compiled AST object
     "ray_eval",

@@ -614,8 +614,3 @@ often as `cap` requests end to see each one. The Q wire has no request log.
 - A zero budget, which would cancel every request, is refused with
   `ErrorCode::Range`. A port another socket holds on the same address, or
   on `0.0.0.0` against `127.0.0.1`, is refused with `ErrorCode::Io`.
-- The budget and the hang-up check are a stopgap. The core can now do both
-  itself
-  ([RayforceDB/rayforce#2505](https://github.com/RayforceDB/rayforce/issues/2505)),
-  and moving the guard to it is
-  [#152](https://github.com/RayforceDB/rayforce-rs/issues/152).
