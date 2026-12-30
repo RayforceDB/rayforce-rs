@@ -28,10 +28,14 @@ All notable changes to `rayforce` are documented here. This project adheres to
 
 ### Changed
 
-- **Breaking: the vendored core is dev `2171d6d`, from v3.6.0 (`518d7d1`)
-  (#89).** `CORE_VERSION` stays `3.6.0`, the newest release that commit
-  contains, and `.sys.build` reports it. rayforce-q stays at 2.7.1. The core's
-  own log lists what changed in Rayfall.
+- **Breaking: the vendored core is v3.7.0 (`47cba34`), from v3.6.0
+  (`518d7d1`) (#89).** `CORE_VERSION` is `3.7.0` and `.sys.build` reports it.
+  rayforce-q stays at 2.7.1. The list below is a selection: more queries with
+  a helper, an `eval` or an `if` answer differently. The core's
+  [3.7.0 notes](https://github.com/RayforceDB/rayforce/blob/v3.7.0/releases/3.7.0.md)
+  say what to check before upgrading, and its
+  [list of changes](https://github.com/RayforceDB/rayforce/blob/v3.7.0/releases/CHANGELOG-3.7.0.md)
+  has each breaking one.
   Still compiles, and does something else:
   - A `select` or `update` output never reads an output written after it. A
     name such an output shares with a column or global now reads that column

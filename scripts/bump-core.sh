@@ -3,14 +3,14 @@
 # it. The pin lives in both places and they must agree; see "Choosing the core
 # version" in the README.
 #
-#   bump-core.sh v3.6.0            a release: CORE_VERSION is read off the tag
+#   bump-core.sh v3.7.0            a release: CORE_VERSION is read off the tag
 #   bump-core.sh 38fd4be 3.5.0     a dev commit: name the newest release it contains
 set -euo pipefail
 
 ref="${1:-}"
 version="${2:-}"
 if [ -z "$ref" ]; then
-  echo "usage: make bump-core REF=v3.6.0   or   make bump-core REF=<commit> VERSION=<X.Y.Z>" >&2
+  echo "usage: make bump-core REF=v3.7.0   or   make bump-core REF=<commit> VERSION=<X.Y.Z>" >&2
   exit 2
 fi
 if [ -z "$version" ]; then

@@ -180,7 +180,7 @@ docs: ## Serve the docs site locally
 docs-build: ## Build the docs site, failing on any warning, as CI does
 	$(MKDOCS) build --strict -f docs/mkdocs.yml
 
-bump-core: ## Move the vendored core: REF=v3.6.0, or REF=<commit> VERSION=<newest release it contains>
+bump-core: ## Move the vendored core: REF=v3.7.0, or REF=<commit> VERSION=<newest release it contains>
 	./scripts/bump-core.sh "$(REF)" "$(VERSION)"
 
 release: ## Step 1 of a release: open the pull request into dev that sets VERSION=X.Y.Z
