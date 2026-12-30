@@ -1208,12 +1208,12 @@ impl<K: Kind> Value<K> {
     ///
     /// # Safety
     /// `result` must be what a growing write (`ray_vec_append`, `ray_vec_set`,
-    /// `ray_list_append` and the like) answered for `self.as_ptr()`.
+    /// `ray_list_append` and the like) answered for `self.as_ptr()`, or NULL,
+    /// which none answers and which is refused as `oom`.
     pub(crate) unsafe fn try_install(&mut self, result: Raw) -> Result<()> {
         // A growing write that fails leaves its input untouched and still the
         // caller's (core #1862), so `self` keeps its value and its reference.
         // Only an error object is ours to free, and `check` frees it.
-        // A NULL is no answer of theirs, and would be no value to install.
         if result.is_null() {
             return Err(ErrorCode::Oom.into());
         }
@@ -1295,7 +1295,7 @@ mod tests {
         Runtime::scope(|_rt| {
             let mut v = Value::<Vector<I64>>::try_from([1i64, 2, 3])?;
             let held = v.as_ptr();
-            // SAFETY: a NULL answer is what this checks; it is not installed.
+            // SAFETY: NULL is an answer `try_install` takes, and refuses.
             let r = unsafe { v.try_install(std::ptr::null_mut()) };
             let kept = v.as_ptr() == held;
             if !kept {
