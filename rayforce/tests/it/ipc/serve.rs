@@ -362,6 +362,26 @@ fn an_error_is_answered_and_handed_back_as_failed() {
     .unwrap();
 }
 
+/// A request ends when the guard hands its value over. What the core sends
+/// after that is not in the log: here an error for a deferred answer nobody
+/// gave, and for a value with no wire form, a handler under a builtin's name.
+#[test]
+fn an_answer_the_core_replaces_is_still_handed_back_as_answered() {
+    Runtime::scope(|rt| {
+        rt.bind_unary::<Sleep>("upper")?;
+        let poll = rt.poll()?;
+        let ipc = poll.ipc().serve("127.0.0.1:0", &logged())?;
+        for (request, sent) in [("(.ipc.defer 50)", "limit"), ("upper", "domain")] {
+            let port = ipc.local_addr().port();
+            let reply = with_client(&poll, move || ipc::ask(port, request));
+            assert_eq!(reply, Reply::Error(sent.into()), "{request}");
+            assert_eq!(ended(&ipc.drain()), [Ended::Answered], "{request}");
+        }
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[test]
 fn a_request_past_its_budget_is_cancelled() {
     Runtime::scope(|rt| {

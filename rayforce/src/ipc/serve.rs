@@ -168,7 +168,10 @@ impl Clock for Monotonic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Ended {
-    /// Evaluated, and its value sent back.
+    /// Evaluated, and its value handed to the core to send. The core can
+    /// still send an error instead, which is not seen here: `limit` when its
+    /// own time limit or an `.ipc.defer` ran out, `domain` for a value it
+    /// cannot serialize.
     Answered,
     /// Evaluated to an error, which was sent back. A cancel is not one of these.
     Failed(ErrorCode),
