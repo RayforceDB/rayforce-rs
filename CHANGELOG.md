@@ -25,6 +25,8 @@ All notable changes to `rayforce` are documented here. This project adheres to
   native connection could only keep the core's default, a silent peer dead
   after about 60 s, because the core's public API had no setting for its own
   client (RayforceDB/rayforce#2602).
+- **`rayforce-sys` has `RAY_IPC_OPEN_OPTS_DEFAULT` (#89).** It is the options
+  `ray_ipc_connect_with` starts from, read off the core's header.
 
 ### Changed
 

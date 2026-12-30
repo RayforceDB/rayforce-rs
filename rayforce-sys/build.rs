@@ -307,8 +307,9 @@ fn main() {
     println!("cargo:root={}", core.display());
 
     // --- bindgen ---
-    // The public header into the crate root and the private symbols into
-    // `unstable`, one run each, as bindgen writes one file per run.
+    // The public header into the crate root, the connect defaults and the
+    // private symbols into `unstable`, one run each, as bindgen writes one
+    // file per run.
     let public = bindings_builder(&include, &core)
         // `rayforce.h` reads 0.0.0 unless the version is defined before it,
         // as `make lib` defines it on the command line. The same definitions,
@@ -316,14 +317,6 @@ fn main() {
         // sees the macros and computes `RAY_VERSION_NUMBER` from them.
         .header_contents("ray_version.h", &version_defines)
         .allowlist_var("RAY_VERSION_.*")
-        // bindgen skips a macro that holds a cast, but evaluates a constant
-        // that names one.
-        .header_contents(
-            "ray_ipc_compress.h",
-            "#include <rayforce.h>\n\
-             static const size_t RAY_IPC_COMPRESS_AUTO_VALUE = RAY_IPC_COMPRESS_AUTO;\n",
-        )
-        .allowlist_var("RAY_IPC_COMPRESS_AUTO_VALUE")
         // Everything the public header declares. This bound is load-bearing:
         // the private headers declare the core's internal functions and
         // constants, so a blanket `ray_.*` would drag in that whole
@@ -331,6 +324,23 @@ fn main() {
         // OUT_DIR, which may itself contain regex metacharacters.
         .allowlist_file(PUBLIC_HEADER);
     write_bindings(public, "bindings.rs");
+
+    // The fields of `RAY_IPC_OPEN_OPTS_DEFAULT`, for the constant of that name
+    // in lib.rs: bindgen skips the macro, an initializer, but evaluates a
+    // constant made from it. In a file of their own, as they are no names of
+    // the core's.
+    let open_opts = bindings_builder(&include, &core)
+        .header_contents(
+            "ray_ipc_open_opts.h",
+            "#include <rayforce.h>\n\
+             #define DEFAULT(f) (((ray_ipc_open_opts_t)RAY_IPC_OPEN_OPTS_DEFAULT).f)\n\
+             static const int TIMEOUT_MS = DEFAULT(timeout_ms);\n\
+             static const size_t COMPRESS_THRESHOLD = DEFAULT(compress_threshold);\n\
+             static const int KEEPALIVE_MS = DEFAULT(keepalive_ms);\n\
+             static const int TRANSPORT = DEFAULT(transport);\n",
+        )
+        .allowlist_var("TIMEOUT_MS|COMPRESS_THRESHOLD|KEEPALIVE_MS|TRANSPORT");
+    write_bindings(open_opts, "open_opts.rs");
 
     let mut private = bindings_builder(&include, &core)
         // What the public header declares is at the crate root already, which

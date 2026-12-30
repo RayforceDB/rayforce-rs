@@ -68,6 +68,19 @@ fn version_constants_are_the_compiled_core_version() {
     );
 }
 
+/// `RAY_IPC_OPEN_OPTS_DEFAULT` holds what the header's macro does: the peer
+/// decides on compression, `(size_t)-2`, where a zero would compress every
+/// frame; the other fields are 0, each its automatic choice.
+#[test]
+fn the_connect_defaults_are_the_headers() {
+    let opts = rayforce_sys::RAY_IPC_OPEN_OPTS_DEFAULT;
+    assert_eq!(opts.compress_threshold, usize::MAX - 1);
+    assert_eq!(
+        (opts.timeout_ms, opts.keepalive_ms, opts.transport),
+        (0, 0, 0)
+    );
+}
+
 /// The `RAY_FN_*` constants in `unstable` are the attributes `ray_fn_unary`
 /// and `ray_fn_vary` take, typed as their `uint8_t`, generated from the
 /// core's header. eval.h's `RAY_FN_COMPILED`, a lambda's own flag, and env.h's

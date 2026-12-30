@@ -195,14 +195,19 @@ extern "C" {
     pub fn q_hooks_release();
 }
 
+/// Each field of the core's `RAY_IPC_OPEN_OPTS_DEFAULT`, read off the header.
+mod open_opts {
+    include!(concat!(env!("OUT_DIR"), "/open_opts.rs"));
+}
+
 /// The core's `RAY_IPC_OPEN_OPTS_DEFAULT`, which bindgen cannot translate: the
 /// options `ray_ipc_connect` connects with. Start from it, since a zeroed
 /// struct compresses every frame.
 pub const RAY_IPC_OPEN_OPTS_DEFAULT: ray_ipc_open_opts_t = ray_ipc_open_opts_t {
-    timeout_ms: 0,
-    compress_threshold: RAY_IPC_COMPRESS_AUTO_VALUE,
-    keepalive_ms: RAY_IPC_KEEPALIVE_AUTO as ::std::os::raw::c_int,
-    transport: RAY_IPC_XPORT_AUTO as ::std::os::raw::c_int,
+    timeout_ms: open_opts::TIMEOUT_MS,
+    compress_threshold: open_opts::COMPRESS_THRESHOLD,
+    keepalive_ms: open_opts::KEEPALIVE_MS,
+    transport: open_opts::TRANSPORT,
 };
 
 /// `q_connect` failure codes (mirrors `q.h`).
@@ -215,6 +220,6 @@ pub const Q_ERR_TIMEOUT: ::std::os::raw::c_int = -3;
 ///
 /// AUTO is keepalive at the core's 60 s default, with no bound on
 /// unacknowledged data.
-pub const Q_KEEPALIVE_AUTO: ::std::os::raw::c_int = 0;
+pub const Q_KEEPALIVE_AUTO: ::std::os::raw::c_int = RAY_IPC_KEEPALIVE_AUTO as _;
 /// No keepalive.
-pub const Q_KEEPALIVE_OFF: ::std::os::raw::c_int = -1;
+pub const Q_KEEPALIVE_OFF: ::std::os::raw::c_int = RAY_IPC_KEEPALIVE_OFF;
