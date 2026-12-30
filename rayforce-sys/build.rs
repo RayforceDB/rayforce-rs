@@ -371,11 +371,12 @@ fn main() {
     // src/lang/eval.h — the attributes `ray_fn_unary` and `ray_fn_vary` take, as
     // `u8` (see [`FnAttrs`]). Every `RAY_FN_*` constant the private headers
     // define, so a flag the core adds arrives with the bump, but those that
-    // are no attribute: eval.h's `RAY_FN_COMPILED`, a lambda's own flag on
-    // `RAY_FN_ROWWISE`'s bit, and env.h's `RAY_FN_NAME_INLINE`, a name length.
+    // are no attribute: eval.h's `RAY_FN_COMPILED` and `RAY_FN_CAPALL`, a
+    // lambda's own flags on the bits of `RAY_FN_ROWWISE` and
+    // `RAY_FN_LEFT_ATOMIC`, and env.h's `RAY_FN_NAME_INLINE`, a name length.
     private = private
         .allowlist_var("RAY_FN_.*")
-        .blocklist_item("RAY_FN_COMPILED|RAY_FN_NAME_INLINE")
+        .blocklist_item("RAY_FN_COMPILED|RAY_FN_CAPALL|RAY_FN_NAME_INLINE")
         .parse_callbacks(Box::new(FnAttrs));
     write_bindings(private, "unstable.rs");
 
