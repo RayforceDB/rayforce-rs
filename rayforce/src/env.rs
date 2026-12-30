@@ -68,8 +68,8 @@
 //!
 //! The core's parallel map, `pmap`, calls a handler as `map` would, whatever
 //! name it is bound under: [Reached from `pmap`](VaryFn#reached-from-pmap)
-//! says how. A query calls a handler on a column, whatever name it is bound
-//! under, and on a row inside an `if`:
+//! says how. A query calls a handler on a column, or in some places once per
+//! row, whatever name it is bound under:
 //! [Reached from a query](VaryFn#reached-from-a-query).
 //!
 //! # State, and a borrow across an engine call
@@ -224,11 +224,15 @@ use crate::value::Value;
 /// as do the [`Select`](crate::expr::Select) builder's own operations that
 /// name it (`col("v").sum()` emits `(sum v)`). In a `select` the handler
 /// takes the column whole, or only the rows `where:` keeps, and under `by:`
-/// each group's rows, as `update` and a direct call give them. Two calls are
-/// made once per row instead: one in an arm of an `if` whose test differs by
-/// row, with the row's own cell and for the rows that take the arm, and one
-/// with no argument. A handler is never an aggregate: without `by:`, an atom
-/// it answers is repeated on every row, where the core's `sum` gives one row.
+/// each group's rows, as `update` and a direct call give them. It is never an
+/// aggregate: without `by:`, an atom it answers is repeated on every row,
+/// where the core's `sum` gives one row.
+///
+/// The core may call it once per row instead, with the row's own cell: inside
+/// an `if`, `and`, `or` or `try`, where only the rows that reach the call
+/// make one, and in a `select` for a call with no argument. Which it does
+/// depends on the query, so a handler that a query reaches takes an atom as
+/// well as a vector, and does not count its calls.
 ///
 /// # On the wire
 ///
