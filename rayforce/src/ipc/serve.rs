@@ -554,9 +554,9 @@ impl Wire<'_> {
     /// | read-only | writable | writable |
     /// | read-only | read-only | read-only |
     ///
-    /// So the q server's setting holds, and the native server's only while
-    /// there is no q server: a read-only native server beside a writable q
-    /// server leaves the connection writable. That is so for an
+    /// So the q server's setting holds, and the last native server's only
+    /// while there is no q server: a read-only native server beside a writable
+    /// q server leaves the connection writable. That is so for an
     /// [`ipc::Connection`](crate::ipc::Connection), a q connection from
     /// [`q::Connection::attach`](crate::q::Connection::attach), and Rayfall's
     /// `.ipc.open` and `.q.connect`. A connection keeps what it got when it

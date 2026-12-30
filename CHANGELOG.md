@@ -16,9 +16,9 @@ All notable changes to `rayforce` are documented here. This project adheres to
   RayforceDB/rayforce-q#80. A connection made out of the runtime that sets
   no `read_only`, and a port Rayfall opens with `.sys.listen`, take the
   runtime's setting, the port its password too (RayforceDB/rayforce#3483): the
-  first q server's, or the native server's while there is no q server. Beside a
-  read-only native server and a writable q server they are writable, and a
-  server served later can open such a port up, so open it after the last
+  first q server's, or the last native server's while there is no q server.
+  Beside a read-only native server and a writable q server they are writable,
+  and a server served later can open such a port up, so open it after the last
   server. `ipc::Wire::serve` has the table.
 - **`ipc::ConnectOptions::keepalive` sets how a native connection notices a
   peer that vanished (#89).** It takes the `Keepalive` the q wire's options
