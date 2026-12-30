@@ -320,6 +320,17 @@ impl UnaryFn for Seen {
     }
 }
 
+/// [`Seen`] for any number of arguments: one entry per call.
+struct SeenVary;
+
+impl VaryFn for SeenVary {
+    fn call(_rt: &Runtime, args: &[Value]) -> rayforce::Result<Value> {
+        let args: Vec<_> = args.iter().map(Value::to_string).collect();
+        SEEN.lock().unwrap().push(args.join(" "));
+        Value::try_from(1)
+    }
+}
+
 /// `query`'s result and the arguments `Seen` got while it ran.
 fn seen_by(rt: &Runtime, query: &str) -> rayforce::Result<(Value, Vec<String>)> {
     SEEN.lock().unwrap().clear();
@@ -349,6 +360,32 @@ fn a_handler_in_a_select_is_handed_whole_columns() {
         rt.bind_unary::<Seen>("seen")?;
         let (_, seen) = seen_by(rt, "(select {u: (seen s) from: t})")?;
         assert_eq!(seen, ["[ab cd ef gh]"]);
+        Ok(())
+    })
+    .unwrap();
+}
+
+/// Two calls in a query are made once per row: one in an arm of an `if`
+/// that a row's cell picks, for the rows that take the arm, and one with no
+/// argument.
+#[test]
+fn a_handler_in_an_if_or_with_no_argument_is_called_per_row() {
+    Runtime::scope(|rt| {
+        rt.eval(KSV)?;
+        rt.bind_unary::<Seen>("seen")?;
+        rt.bind_vary::<SeenVary>("tick")?;
+        for query in [
+            "(select {u: (if (> v 2) (seen v) 0) from: t})",
+            "(update {u: (if (> v 2) (seen v) 0) from: t})",
+        ] {
+            let (_, seen) = seen_by(rt, query)?;
+            assert_eq!(seen, ["3", "4"], "{query}");
+        }
+        // A test that is one value picks for the column whole.
+        let whole = "(select {u: (if (> (sum v) 2) (seen v) 0) from: t})";
+        assert_eq!(seen_by(rt, whole)?.1, ["[1 2 3 4]"]);
+        let (_, seen) = seen_by(rt, "(select {u: (tick) from: t})")?;
+        assert_eq!(seen, ["", "", "", ""]);
         Ok(())
     })
     .unwrap();

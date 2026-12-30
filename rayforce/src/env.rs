@@ -68,8 +68,9 @@
 //!
 //! The core's parallel map, `pmap`, calls a handler as `map` would, whatever
 //! name it is bound under: [Reached from `pmap`](VaryFn#reached-from-pmap)
-//! says how. A query calls a handler on a column, not a row, whatever name
-//! it is bound under: [Reached from a query](VaryFn#reached-from-a-query).
+//! says how. A query calls a handler on a column, whatever name it is bound
+//! under, and on a row inside an `if`:
+//! [Reached from a query](VaryFn#reached-from-a-query).
 //!
 //! # State, and a borrow across an engine call
 //!
@@ -218,14 +219,16 @@ use crate::value::Value;
 ///
 /// # Reached from a query
 ///
-/// Binding a builtin's name replaces the builtin wherever that name is
-/// looked up, queries included: `(select {u: (upper s) from: t})` calls the
-/// handler, as do the [`Select`](crate::expr::Select) builder's own
-/// operations that name it (`col("v").sum()` emits `(sum v)`). In a `select` the handler takes the
-/// column whole, or only the rows `where:` keeps, and under `by:` each
-/// group's rows, as `update` and a direct call give them. It is never an
-/// aggregate: without `by:`, an atom it answers is repeated on every row,
-/// where the core's `sum` gives one row.
+/// Binding a builtin's name replaces the builtin wherever that name is looked
+/// up, queries included: `(select {u: (upper s) from: t})` calls the handler,
+/// as do the [`Select`](crate::expr::Select) builder's own operations that
+/// name it (`col("v").sum()` emits `(sum v)`). In a `select` the handler
+/// takes the column whole, or only the rows `where:` keeps, and under `by:`
+/// each group's rows, as `update` and a direct call give them. Two calls are
+/// made once per row instead: one in an arm of an `if` whose test differs by
+/// row, with the row's own cell and for the rows that take the arm, and one
+/// with no argument. A handler is never an aggregate: without `by:`, an atom
+/// it answers is repeated on every row, where the core's `sum` gives one row.
 ///
 /// # On the wire
 ///
